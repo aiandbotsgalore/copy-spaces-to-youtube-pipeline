@@ -217,8 +217,14 @@ export function readTimestampSeconds(segment: any, key: 'start' | 'end', scale: 
 
 export function normalizeSpeakerLabel(value: unknown): string {
   const raw = String(value ?? 'A').trim() || 'A';
-  if (/^Speaker\s+/i.test(raw)) return raw;
-  return raw.length <= 3 ? `Speaker ${raw}` : raw;
+  if (/^Speaker\s+/i.test(raw)) {
+    const rest = raw.replace(/^Speaker\s+/i, '').trim();
+    if (rest && !/^(?:\d+|[A-Z])$/.test(rest)) return rest;
+    return rest ? `Speaker ${rest}` : 'Speaker A';
+  }
+  // Only pure numbers ('1', '02') or single uppercase diarizer letters ('A', 'B') are generic IDs;
+  // never prepend 'Speaker ' to short real names/handles like 'Oor', 'Sav', 'KB', or 'Dan'.
+  return /^(?:\d+|[A-Z])$/.test(raw) ? `Speaker ${raw}` : raw;
 }
 
 export function isLikelyTranscriptAsset(asset: ReleaseAssetLike): boolean {

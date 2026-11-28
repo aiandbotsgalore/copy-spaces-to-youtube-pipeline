@@ -28,6 +28,7 @@ import { fetchJsonCandidates } from '../utils/safeFetch';
 import { isAudioCached, cacheAudioFile, getCachedAudioUrl, removeCachedAudio } from '../utils/audioCache';
 import { toSliceableUrl } from '../utils/audioUrl';
 import { parseEpisodeSummaries } from '../utils/contracts/transcript';
+import { normalizeSpeakerLabel } from '../utils/transcriptData';
 import type { VoiceProfile, VoiceProfilesCatalog } from '../types';
 import { collectConfirmedProfiles, mergeVoiceCatalog, readSpeakerAssignments, readVoiceCatalog,
   recordConfirmedProfiles, resolveSpeakerName } from '../utils/voiceProfiles';
@@ -269,12 +270,6 @@ function readTimestampSeconds(segment: any, key: 'start' | 'end', scale: 1 | 100
   if (typeof value === 'number' && Number.isFinite(value)) return value / scale;
   if (typeof value === 'string') return parseTimeToSeconds(value);
   return null;
-}
-
-function normalizeSpeakerLabel(value: unknown): string {
-  const raw = String(value ?? 'A').trim() || 'A';
-  if (/^Speaker\s+/i.test(raw)) return raw;
-  return raw.length <= 3 ? `Speaker ${raw}` : raw;
 }
 
 function isLikelyTranscriptAsset(asset: ReleaseAssetLike): boolean {
