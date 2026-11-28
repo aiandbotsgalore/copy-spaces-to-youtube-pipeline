@@ -9,3 +9,4 @@ torchaudio==2.11.0+cpu
 speechbrain==1.1.2
 huggingface_hub==2.4.0
 kaggle>=1.6.0
+six>=1.16.0

@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 660
     outputs:
-      dispatched: ${{ steps.check_queue.outputs.has_items }}
+      dispatched: ${{ steps.push_kernel.outcome == 'success' }}
 
     steps:
       - name: Checkout Repository
@@ -67,7 +67,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install Light Coordinator Dependencies
-        run: pip install --quiet requests kaggle>=1.6.0
+        run: |
+          pip install --quiet requests "kaggle>=1.6.0" six
+          kaggle --version
 
       - name: Check Remaining Queue
         id: check_queue
@@ -85,6 +87,7 @@ jobs:
           python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '6' }}" $EXTRA --emit-matrix
 
       - name: Prepare & Push Private Kaggle GPU T4 x2 Worker
+        id: push_kernel
         if: steps.check_queue.outputs.has_items == 'true'
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
