@@ -803,6 +803,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const [transcribing, setTranscribing] = useState(false);
+  const [rediarizing, setRediarizing] = useState(false);
   const [transcribeSuccess, setTranscribeSuccess] = useState('');
   const [timeOffsetSec, setTimeOffsetSec] = useState<number>(0);
   const [audioSeekOffsetSec, setAudioSeekOffsetSec] = useState<number>(0);
@@ -1633,6 +1634,26 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       setTranscriptError(`Failed to trigger transcription: ${(e as Error).message}`);
     } finally {
       setTranscribing(false);
+    }
+  };
+
+  const handleCloudRediarize = async () => {
+    if (!selectedRelease || !hasCredentials) return;
+    setRediarizing(true);
+    setTranscribeSuccess('');
+    setTranscriptError('');
+    try {
+      await dispatchWorkflow(config.githubToken, owner, repo, 'transcribe_episode.yml', {
+        release_tag: selectedRelease.tag_name,
+        mode: 'rediarize',
+        engine: 'whisper',
+      });
+      setTranscribeSuccess(`Cloud SpeechBrain re-diarization dispatched for ${selectedRelease.tag_name}. Speakers will refresh automatically once finished.`);
+      startTranscriptPolling(selectedRelease.id);
+    } catch (e) {
+      setTranscriptError(`Failed to dispatch cloud re-diarization: ${(e as Error).message}`);
+    } finally {
+      setRediarizing(false);
     }
   };
 
@@ -4020,6 +4041,17 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           <Users size={12} /> Rename Speakers
                         </button>
                       )}
+                      {utterances.length > 0 && mp3Asset && (
+                        <button
+                          type="button"
+                          onClick={handleCloudRediarize}
+                          disabled={rediarizing || !hasCredentials}
+                          title={hasCredentials ? 'Re-run SpeechBrain diarization & voiceprint matching in GitHub Cloud (preserves human-verified speakers)' : 'Add GitHub Token in Settings to run cloud re-diarization'}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 disabled:opacity-45 text-purple-200 text-xs font-semibold rounded-lg transition-colors border border-purple-500/40 cursor-pointer">
+                          {rediarizing ? <Loader size={12} className="animate-spin text-purple-300" /> : <Sparkles size={12} className="text-purple-300" />}
+                          <span>{rediarizing ? 'Dispatching…' : 'Re-Diarize Speakers (Cloud)'}</span>
+                        </button>
+                      )}
 
                       {/* Consolidated Export Dropdown */}
                       <div className="relative" ref={exportMenuRef}>
@@ -4091,6 +4123,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div>
                   </div>
 
+                  {transcribeSuccess && utterances.length > 0 && (
+                    <div className="mx-4 md:mx-6 mt-3 flex items-center gap-2 p-3 bg-purple-500/10 border border-purple-500/30 rounded-xl text-purple-200 text-xs">
+                      <Sparkles size={15} className="text-purple-300 flex-shrink-0" /><span>{transcribeSuccess}</span>
+                    </div>
+                  )}
                   {saveGitHubSuccess && (
                     <div className="mx-4 md:mx-6 mt-3 flex items-center gap-2 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-300 text-xs">
                       <CheckCircle2 size={15} className="text-emerald-400 flex-shrink-0" /><span>{saveGitHubSuccess}</span>

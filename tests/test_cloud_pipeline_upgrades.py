@@ -1,0 +1,176 @@
+import datetime
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = BASE_DIR / "scripts"
+SPACES_DIR = BASE_DIR / "spaces" / "zerogpu-transcriber"
+for p in (str(BASE_DIR), str(SCRIPTS_DIR), str(SPACES_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import batch_transcribe_queue as queue_mod
+import cloud_transcribe_client as client_mod
+import spacepipe_transcribe_core as core
+
+
+class TestCloudPipelineUpgrades(unittest.TestCase):
+    def test_music_loop_demotion_preserves_large_real_marathons(self):
+        """Demote 24/7 music streams by title while keeping large real multi-part shows prioritized."""
+        self.assertTrue(queue_mod.is_music_loop_title("24_7_WANT_A_SLOT_DM_US_MUSIC_TILL_NEXT_SHOW_SPACES_TOKEN_LIVE"))
+        self.assertTrue(queue_mod.is_music_loop_title("24/7 Chill Beats Radio Loop"))
+        self.assertFalse(queue_mod.is_music_loop_title("But_why"))
+        self.assertFalse(queue_mod.is_music_loop_title("Interview_w_an_Idiot_Savant._Who_s_the_fool_now"))
+        self.assertFalse(queue_mod.is_music_loop_title("i_wana_know_what_love_is"))
+
+        releases = [
+            {
+                "id": 1,
+                "tag_name": "20261125_1NgyBENnpqyMkz",
+                "name": "24_7_WANT_A_SLOT_DM_US_MUSIC_TILL_NEXT_SHOW_SPACES_TOKEN_LIVE",
+                "published_at": "2026-11-28T12:00:00Z",
+                "assets": [
+                    {"name": "20261125_1NgyBENnpqyMkz_Part1.mp3", "size": 3454000000}
+                ],
+            },
+            {
+                "id": 2,
+                "tag_name": "20261125_1gqMbdPonlbpYV",
+                "name": "But_why",
+                "published_at": "2026-11-28T01:20:00Z",
+                "assets": [
+                    {"name": "20261125_1gqMbdPonlbpYV_But_why_Part1.mp3", "size": 700000000},
+                    {"name": "20261125_1gqMbdPonlbpYV_But_why_Part2.mp3", "size": 656000000},
+                ],
+            },
+            {
+                "id": 3,
+                "tag_name": "20261104_1QnmnMQeNoWkKJ",
+                "name": "i_wana_know_what_love_is",
+                "published_at": "2026-11-04T10:00:00Z",
+                "assets": [
+                    {"name": f"part{i}.mp3", "size": 650000000} for i in range(1, 6)
+                ],
+            },
+        ]
+        analysis = queue_mod.analyze_releases(releases, since_date="2026-10-27")
+        recent_tags = [x["tag"] for x in analysis["recent_untranscribed"]]
+        ordered_tags = [x["tag"] for x in analysis["untranscribed"]]
+
+        self.assertIn("20261125_1gqMbdPonlbpYV", recent_tags)
+        self.assertIn("20261104_1QnmnMQeNoWkKJ", recent_tags)
+        self.assertNotIn("20261125_1NgyBENnpqyMkz", recent_tags)
+        self.assertEqual(ordered_tags[-1], "20261125_1NgyBENnpqyMkz")
+
+    def test_lock_staleness_guard(self):
+        now = datetime.datetime(2026, 11, 28, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        fresh = {"worker_id": "w1", "started_at": "2026-11-28T09:30:00+00:00"}
+        stale = {"worker_id": "w1", "started_at": "2026-11-28T07:59:00+00:00"}
+        self.assertFalse(client_mod.is_lock_stale(fresh, stale_hours=4.0, now_utc=now))
+        self.assertTrue(client_mod.is_lock_stale(stale, stale_hours=4.0, now_utc=now))
+        self.assertTrue(client_mod.is_lock_stale({}, stale_hours=4.0, now_utc=now))
+
+    def test_multipart_asset_sorting_excludes_clips(self):
+        mock_release = {
+            "id": 42,
+            "name": "But_why",
+            "published_at": "2026-11-28T01:20:29Z",
+            "body": "",
+            "assets": [
+                {"name": "0h10m12s_clip.mp3", "browser_download_url": "https://example.com/clip.mp3"},
+                {"name": "20261125_1gqMbdPonlbpYV_But_why_Part2.mp3", "browser_download_url": "https://example.com/part2.mp3"},
+                {"name": "20261125_1gqMbdPonlbpYV_But_why_Part1.mp3", "browser_download_url": "https://example.com/part1.mp3"},
+            ],
+        }
+
+        class _FakeResp:
+            def __init__(self, payload):
+                self._payload = json.dumps(payload).encode("utf-8")
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return self._payload
+
+        with patch("urllib.request.urlopen", return_value=_FakeResp(mock_release)):
+            details = client_mod.fetch_release_details("o/r", "20261125_1gqMbdPonlbpYV")
+        self.assertEqual(
+            details["audio_urls"],
+            ["https://example.com/part1.mp3", "https://example.com/part2.mp3"],
+        )
+
+    def test_pcm_exact_duration_and_word_split(self):
+        samples = np.zeros(16000 * 12 + 8000, dtype=np.float32)
+        self.assertAlmostEqual(core.compute_pcm_duration_sec(samples, 16000), 12.5)
+
+        seg = {
+            "start": 0.0,
+            "end": 14.0,
+            "speaker": "Speaker 1",
+            "text": "Spider -Man is great. What do you think?",
+            "words": [
+                {"word": "Spider", "start": 0.0, "end": 0.8},
+                {"word": "-Man", "start": 0.81, "end": 1.3},
+                {"word": "is", "start": 1.35, "end": 1.6},
+                {"word": "great.", "start": 1.65, "end": 3.2},
+                {"word": "What", "start": 5.0, "end": 5.4},
+                {"word": "do", "start": 5.45, "end": 5.7},
+                {"word": "you", "start": 5.75, "end": 6.0},
+                {"word": "think?", "start": 6.05, "end": 14.0},
+            ],
+        }
+        split = core.split_multi_turn_segments([seg], max_dur=12.0, min_pause=0.35)
+        self.assertEqual(len(split), 2)
+        self.assertEqual(split[0]["text"], "Spider-Man is great.")
+        self.assertEqual(split[1]["text"], "What do you think?")
+
+    def test_micro_cluster_reconciliation_and_iou_preservation(self):
+        # 25 members on axis 0 (major A), 25 members on axis 1 (major B)
+        # + 3-turn tiny fragment near axis 0 (sim ~ 0.90 >= 0.45 -> merge)
+        # + 6-turn fragment with sim ~ 0.47 (< 0.52 strict -> keep isolated!)
+        emb_a = np.tile(np.array([1.0, 0.0, 0.0], dtype=np.float32), (25, 1))
+        emb_b = np.tile(np.array([0.0, 1.0, 0.0], dtype=np.float32), (25, 1))
+        tiny_a = np.tile(np.array([0.9, 0.1, 0.42], dtype=np.float32), (3, 1))
+        med_split = np.tile(np.array([0.47, 0.0, 0.88], dtype=np.float32), (6, 1))
+        mat = np.vstack([emb_a, emb_b, tiny_a, med_split])
+        mat = mat / np.linalg.norm(mat, axis=1, keepdims=True)
+        members = {
+            1: list(range(0, 25)),
+            2: list(range(25, 50)),
+            3: list(range(50, 53)),
+            4: list(range(53, 59)),
+        }
+        merged = core.reconcile_micro_clusters(members, mat)
+        self.assertIn(1, merged)
+        self.assertEqual(len(merged[1]), 28)
+        self.assertNotIn(3, merged)
+        self.assertIn(4, merged)
+
+        orig = [
+            {"start": 10.0, "end": 15.0, "speaker": "Logan", "speaker_verified": True, "attribution": {"method": "human_verified"}},
+            {"start": 16.0, "end": 20.0, "speaker": "Speaker 2"},
+        ]
+        updated = [
+            {"start": 10.2, "end": 14.9, "speaker": "Speaker 9"},
+            {"start": 16.0, "end": 20.0, "speaker": "Alana"},
+        ]
+        preserved = core.preserve_verified_by_iou(orig, updated, iou_threshold=0.80)
+        self.assertEqual(preserved[0]["speaker"], "Logan")
+        self.assertTrue(preserved[0]["speaker_verified"])
+        self.assertEqual(preserved[1]["speaker"], "Alana")
+
+    def test_speechbrain_and_batched_whisper_imports(self):
+        from speechbrain.inference.speaker import EncoderClassifier
+        from faster_whisper import BatchedInferencePipeline
+        self.assertIsNotNone(EncoderClassifier)
+        self.assertIsNotNone(BatchedInferencePipeline)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,6 +13,7 @@ Encapsulates:
 """
 
 import os
+import re
 import sys
 import copy
 import math
@@ -515,3 +516,192 @@ def reconcile_chunk_speakers(turns, embeddings, min_similarity=0.75):
                 centroids[label] = centroid.tolist()
     reconciled = [dict(t, raw_speaker=t["speaker"], speaker=mapping[t["speaker"]]) for t in turns]
     return reconciled, centroids
+
+
+def compute_pcm_duration_sec(samples: Any, sample_rate: int = 16000) -> float:
+    """Computes exact audio duration from decoded PCM sample count, avoiding VBR header drift."""
+    if samples is None or sample_rate <= 0:
+        return 0.0
+    try:
+        return round(float(len(samples)) / float(sample_rate), 3)
+    except Exception:
+        return 0.0
+
+
+def split_multi_turn_segments(
+    segments: List[Dict[str, Any]],
+    max_dur: float = 12.0,
+    min_pause: float = 0.35,
+) -> List[Dict[str, Any]]:
+    """
+    Splits over-long segments (> max_dur) at natural inter-word pauses or sentence boundaries
+    using word-level timestamps before speaker embedding so multi-speaker blocks separate cleanly.
+    """
+    out: List[Dict[str, Any]] = []
+    for s in segments or []:
+        words = s.get("words") or []
+        start = float(s.get("start", 0.0))
+        end = float(s.get("end", start))
+        if (end - start) <= max_dur or len(words) < 4:
+            out.append(dict(s))
+            continue
+
+        chunks: List[List[Dict[str, Any]]] = []
+        cur: List[Dict[str, Any]] = [words[0]]
+        for w in words[1:]:
+            prev = cur[-1]
+            gap = float(w.get("start", 0.0)) - float(prev.get("end", 0.0))
+            cur_dur = float(prev.get("end", 0.0)) - float(cur[0].get("start", 0.0))
+            prev_word = str(prev.get("word", "")).strip()
+            ends_sent = prev_word.endswith((".", "?", "!"))
+            if (
+                (gap >= min_pause and cur_dur >= 2.2)
+                or (ends_sent and cur_dur >= 3.0)
+                or (cur_dur >= 8.0 and gap >= 0.15)
+                or cur_dur >= 10.0
+            ):
+                chunks.append(cur)
+                cur = [w]
+            else:
+                cur.append(w)
+        if cur:
+            chunks.append(cur)
+
+        if len(chunks) <= 1:
+            out.append(dict(s))
+            continue
+
+        for ch in chunks:
+            parts = [str(w.get("word", "")).strip() for w in ch if str(w.get("word", "")).strip()]
+            txt = " ".join(parts)
+            txt = re.sub(r"\s+([.,!?;:])", r"\1", txt)
+            txt = re.sub(r"\s+(['’-]|-[A-Za-z])", r"\1", txt)
+            if not txt:
+                continue
+            seg_copy = dict(s)
+            seg_copy["start"] = round(float(ch[0].get("start", start)), 2)
+            seg_copy["end"] = round(float(ch[-1].get("end", end)), 2)
+            seg_copy["text"] = txt
+            seg_copy["words"] = ch
+            out.append(seg_copy)
+    return out
+
+
+def reconcile_micro_clusters(
+    cluster_members: Dict[int, List[int]],
+    emb_mat: np.ndarray,
+    major_min_turns: int = 20,
+    strict_sim: float = 0.52,
+    tiny_max_turns: int = 4,
+    tiny_sim: float = 0.45,
+    min_margin: float = 0.14,
+) -> Dict[int, List[int]]:
+    """
+    Merges fragmented micro-clusters into major clusters only when both similarity and separation
+    margin over the second-best major cluster pass strict thresholds, keeping distinct cameos isolated.
+    """
+    if len(cluster_members) <= 1 or len(emb_mat) == 0:
+        return cluster_members
+
+    def _centroid(positions: List[int]) -> Optional[np.ndarray]:
+        v = np.mean(emb_mat[positions], axis=0)
+        n = float(np.linalg.norm(v))
+        return (v / n) if n > 1e-6 else None
+
+    major_cids = [cid for cid, mems in cluster_members.items() if len(mems) >= major_min_turns]
+    if not major_cids:
+        major_cids = [cid for cid, mems in cluster_members.items() if len(mems) >= 2]
+    if not major_cids:
+        return cluster_members
+
+    major_centroids = {cid: _centroid(cluster_members[cid]) for cid in major_cids}
+    major_centroids = {cid: vec for cid, vec in major_centroids.items() if vec is not None}
+    if not major_centroids:
+        return cluster_members
+
+    updated: Dict[int, List[int]] = {cid: list(mems) for cid, mems in cluster_members.items()}
+    for cid in list(cluster_members.keys()):
+        if cid in major_centroids:
+            continue
+        mems = updated.get(cid, [])
+        if not mems:
+            continue
+        c_vec = _centroid(mems)
+        if c_vec is None:
+            continue
+        scored = sorted(
+            [(float(np.dot(c_vec, m_vec)), m_cid) for m_cid, m_vec in major_centroids.items()],
+            reverse=True,
+        )
+        best_sim, best_cid = scored[0]
+        second_sim = scored[1][0] if len(scored) > 1 else 0.0
+        margin = best_sim - second_sim
+        needed_sim = tiny_sim if len(mems) <= tiny_max_turns else strict_sim
+        if best_sim >= needed_sim and margin >= min_margin:
+            updated[best_cid].extend(updated.pop(cid))
+        elif len(mems) < 2:
+            # Map unclustered 1-turn noise to best major centroid only if reasonably close
+            if best_sim >= strict_sim:
+                updated[best_cid].extend(updated.pop(cid))
+    return updated
+
+
+def preserve_verified_by_iou(
+    original_segments: List[Dict[str, Any]],
+    updated_segments: List[Dict[str, Any]],
+    iou_threshold: float = 0.80,
+) -> List[Dict[str, Any]]:
+    """
+    Preserves speaker_verified / human_verified labels onto re-clustered segments using
+    start/end timestamp Intersection-over-Union (IoU >= iou_threshold) instead of fragile cluster IDs.
+    """
+    verified_refs = []
+    for seg in original_segments or []:
+        is_verified = bool(seg.get("speaker_verified")) or (
+            isinstance(seg.get("attribution"), dict) and seg["attribution"].get("method") == "human_verified"
+        )
+        if not is_verified:
+            continue
+        s = float(seg.get("start", 0.0))
+        e = float(seg.get("end", s))
+        if e > s and seg.get("speaker"):
+            verified_refs.append((s, e, seg))
+
+    if not verified_refs:
+        return updated_segments
+
+    result: List[Dict[str, Any]] = []
+    for seg in updated_segments or []:
+        new_seg = dict(seg)
+        ns = float(new_seg.get("start", 0.0))
+        ne = float(new_seg.get("end", ns))
+        if ne > ns:
+            best_iou = 0.0
+            best_ref = None
+            for vs, ve, ref in verified_refs:
+                if ve <= ns or vs >= ne:
+                    continue
+                inter = max(0.0, min(ne, ve) - max(ns, vs))
+                union = max(ne, ve) - min(ns, vs)
+                iou = (inter / union) if union > 0 else 0.0
+                if iou > best_iou:
+                    best_iou = iou
+                    best_ref = ref
+            if best_ref is not None and best_iou >= iou_threshold:
+                new_seg["speaker"] = best_ref["speaker"]
+                new_seg["speaker_verified"] = True
+                if isinstance(best_ref.get("attribution"), dict):
+                    new_seg["attribution"] = dict(best_ref["attribution"])
+                else:
+                    new_seg["attribution"] = {"method": "human_verified"}
+        result.append(new_seg)
+    return result
+
+
+def align_raw_speaker_tags(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Aligns raw_speaker with each segment's resolved speaker so UI badges never fragment."""
+    for seg in segments or []:
+        spk = str(seg.get("speaker") or "").strip()
+        if spk:
+            seg["raw_speaker"] = spk
+    return segments

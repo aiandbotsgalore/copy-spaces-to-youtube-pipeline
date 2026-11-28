@@ -1,0 +1,184 @@
+name: Batch Transcribe Queue (Kaggle GPU T4 x2)
+run-name: Kaggle GPU T4 x2 Batch (${{ inputs.tags || format('{0} episodes', inputs.limit || '12') }})
+
+on:
+  schedule:
+    # Unattended GPU queue drain every 3 hours with strict single-run concurrency guard
+    - cron: '47 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Max episodes per T4 GPU shard (default 6 per GPU = 12 total)'
+        required: false
+        default: '6'
+        type: string
+      tags:
+        description: 'Optional comma-separated release tags (e.g. 20261125_1gqMbdPonlbpYV for But_why canary)'
+        required: false
+        default: ''
+        type: string
+      include_music_loops:
+        description: 'Include demoted 24/7 music loop streams'
+        required: false
+        default: false
+        type: boolean
+      skip_finalize:
+        description: 'Skip final search-index rebuild and GitHub Pages deploy'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: batch-transcribe-kaggle
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  kaggle_gpu_batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 660
+    outputs:
+      dispatched: ${{ steps.check_queue.outputs.has_items }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Scoped Release PAT & Kaggle Secret
+        env:
+          RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          if [ -z "$RELEASE_UPLOAD_PAT" ]; then
+            echo "::error::Missing repository secret RELEASE_UPLOAD_PAT (Fine-grained PAT scoped strictly to Contents Read & Write on this repo)."
+            exit 1
+          fi
+          if [ -z "$KAGGLE_API_TOKEN" ]; then
+            echo "::error::Missing repository secret KAGGLE_API_TOKEN."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Light Coordinator Dependencies
+        run: pip install --quiet requests kaggle>=1.6.0
+
+      - name: Check Remaining Queue
+        id: check_queue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "${{ inputs.tags }}" ]; then
+            echo "has_items=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          EXTRA=""
+          if [ "${{ inputs.include_music_loops }}" = "true" ]; then
+            EXTRA="--include-music-loops"
+          fi
+          python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '6' }}" $EXTRA --emit-matrix
+
+      - name: Prepare & Push Private Kaggle GPU T4 x2 Worker
+        if: steps.check_queue.outputs.has_items == 'true'
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
+          TARGET_REPO: ${{ github.repository }}
+          BATCH_LIMIT: ${{ inputs.limit || '6' }}
+          TARGET_TAGS: ${{ inputs.tags || '' }}
+          INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}
+        run: |
+          python3 - << 'PYEOF'
+          import os
+          from pathlib import Path
+
+          pkg_dir = Path("scripts/kaggle_worker/transcribe_pkg")
+          boot_lines = [
+              "import os",
+              f'os.environ["RELEASE_UPLOAD_PAT"] = {os.environ["RELEASE_UPLOAD_PAT"]!r}',
+              f'os.environ["GITHUB_REPOSITORY"] = {os.environ["TARGET_REPO"]!r}',
+              f'os.environ["KAGGLE_BATCH_LIMIT"] = {os.environ["BATCH_LIMIT"]!r}',
+              f'os.environ["KAGGLE_TARGET_TAGS"] = {os.environ["TARGET_TAGS"]!r}',
+              f'os.environ["INCLUDE_MUSIC_LOOPS"] = {os.environ["INCLUDE_LOOPS"]!r}',
+              "",
+          ]
+          entry = pkg_dir / "transcribe_gpu.py"
+          entry.write_text("\n".join(boot_lines) + entry.read_text(encoding="utf-8"), encoding="utf-8")
+          PYEOF
+
+          kaggle kernels push -p scripts/kaggle_worker/transcribe_pkg --accelerator NvidiaTeslaT4
+          echo "[✓] Kaggle GPU T4 x2 kernel dispatched!"
+
+      - name: Monitor Kaggle GPU Execution
+        if: steps.check_queue.outputs.has_items == 'true'
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
+          for i in $(seq 1 1200); do
+            STATUS=$(kaggle kernels status "$KERNEL_ID" | tr -d '\r')
+            echo "[$i] $STATUS"
+            if [[ "$STATUS" == *"COMPLETE"* ]]; then
+              echo "[✓] Kaggle GPU T4 x2 batch finished cleanly!"
+              break
+            elif [[ "$STATUS" == *"ERROR"* ]] || [[ "$STATUS" == *"FAILED"* ]] || [[ "$STATUS" == *"CANCEL"* ]]; then
+              echo "[!] Kaggle kernel execution failed!"
+              kaggle kernels output "$KERNEL_ID" -p ./kaggle_logs || true
+              cat ./kaggle_logs/*.log 2>/dev/null || true
+              exit 1
+            fi
+            sleep 30
+          done
+
+  finalize_index:
+    needs: [kaggle_gpu_batch]
+    if: always() && needs.kaggle_gpu_batch.outputs.dispatched == 'true' && inputs.skip_finalize != true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache .cache/transcripts
+        uses: actions/cache@v4
+        with:
+          path: .cache/transcripts
+          key: transcripts-cache-v1-${{ github.run_id }}
+          restore-keys: |
+            transcripts-cache-v1-
+
+      - name: Install Index Dependencies
+        run: pip install --quiet requests
+
+      - name: Rebuild Transcript Search Index & Refresh Queue Status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/build_transcripts_index.py
+          python scripts/speaker_tool.py scan-candidates || true
+          python scripts/batch_transcribe_queue.py --dry-run --limit 20
+
+      - name: Commit & Push Updated Index
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/transcripts/
+          git commit -m "chore(transcripts): finalize Kaggle GPU batch index and status [skip ci]" || echo "No index changes"
+          git pull --rebase origin master || true
+          git push origin master || true
+
+      - name: Trigger Web App & RSS Deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run update_rss.yml --ref master || echo "[!] Notice: Could not trigger update_rss.yml"

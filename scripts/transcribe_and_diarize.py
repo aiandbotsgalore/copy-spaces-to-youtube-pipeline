@@ -388,14 +388,15 @@ def analyze_conversational_heuristics(
 def resolve_speakers_acoustically(
     segments: List[Dict[str, Any]],
     audio_path: Optional[Path] = None,
-    profiles_file: str = "voice_profiles.json"
+    profiles_file: str = "voice_profiles.json",
+    predecoded_audio: Optional[Any] = None,
 ) -> Dict[str, str]:
     """
     1. Splits any merged speaker cluster where diarization lumped 2 distinct voices together.
     2. Matches speakers against 192-dim SpeechBrain ECAPA-TDNN voiceprints in voice_profiles.json
        using isolated, edge-trimmed turns, outlier rejection, and a clear-winner separation margin.
     """
-    if not segments or not audio_path or not Path(audio_path).exists():
+    if not segments or (predecoded_audio is None and (not audio_path or not Path(audio_path).exists())):
         return {}
     prof_path = None
     for p in [Path(profiles_file), Path(__file__).resolve().parent.parent / "voice_profiles.json", Path(__file__).resolve().parent / "voice_profiles.json", Path("public/voice_profiles.json")]:
@@ -430,7 +431,8 @@ def resolve_speakers_acoustically(
     spk_candidates: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for idx, s in enumerate(segments):
         spk = s.get("speaker", "")
-        if not spk or not spk.lower().startswith("speaker"):
+        spk_low = str(spk or "").strip().lower()
+        if not spk_low or not (spk_low.startswith("speaker") or spk_low in ("multiple speakers", "unknown")):
             continue
         raw_start = float(s.get("start", 0))
         raw_end = float(s.get("end", 0))
@@ -476,10 +478,7 @@ def resolve_speakers_acoustically(
     if not spk_candidates:
         return {}
 
-    tmp_dir = Path(audio_path).parent / "tmp_voice_match"
-    shutil.rmtree(tmp_dir, ignore_errors=True)
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sp_voice_match_"))
     spk_wav_map: Dict[str, List[Dict[str, Any]]] = {}
     for spk, cands in spk_candidates.items():
         cands.sort(key=lambda c: c["quality_score"], reverse=True)
@@ -503,6 +502,17 @@ def resolve_speakers_acoustically(
         wav_entries = []
         for c_idx, clip in enumerate(picked):
             out_w = tmp_dir / f"{safe_spk}_{c_idx}.wav"
+            if predecoded_audio is not None:
+                try:
+                    import soundfile as sf
+                    s_i = max(0, int(clip["start"] * 16000))
+                    e_i = min(len(predecoded_audio), int((clip["start"] + clip["duration"]) * 16000))
+                    if e_i - s_i >= 16000:
+                        sf.write(str(out_w), predecoded_audio[s_i:e_i], 16000)
+                        wav_entries.append({"path": str(out_w), "seg_idx": clip["seg_idx"]})
+                except Exception:
+                    pass
+                continue
             cmd = [
                 FFMPEG_EXE, "-y",
                 "-ss", str(clip["start"]),
@@ -610,7 +620,7 @@ for spk, entries in spk_wavs.items():
         if mn > 1e-6:
             spk_vecs[spk] = mean_v / mn
 
-# Score all pairs and require both >= 0.54 similarity AND >= 0.06 clear-winner separation margin
+# Score all pairs and require >= 0.54 (or >= 0.60 for Unknown/Multiple speakers) and >= 0.06 margin
 pairs = []
 for spk, s_vec in spk_vecs.items():
     scored = []
@@ -622,7 +632,8 @@ for spk, s_vec in spk_vecs.items():
         best_sim, best_name = scored[0]
         runner_up_sim = scored[1][0] if len(scored) > 1 else 0.0
         margin = best_sim - runner_up_sim
-        if best_name not in paused_profiles and best_sim >= 0.54 and margin >= 0.06:
+        min_req_sim = 0.60 if str(spk).strip().lower() in ("multiple speakers", "unknown") else 0.54
+        if best_name not in paused_profiles and best_sim >= min_req_sim and margin >= 0.06:
             pairs.append((best_sim, spk, best_name))
 
 pairs.sort(reverse=True)
@@ -665,7 +676,8 @@ def resolve_speakers_intelligently(
     gemini_key: str = "",
     cohere_key: str = "",
     openrouter_key: str = "",
-    audio_path: Optional[Path] = None
+    audio_path: Optional[Path] = None,
+    predecoded_audio: Optional[Any] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     """Comprehensive multi-tier speaker identification (Acoustic Voiceprints -> LLM with Anchors -> Heuristics)."""
     if not segments:
@@ -690,7 +702,8 @@ def resolve_speakers_intelligently(
     # Tier 0: Neural Acoustic Voiceprint Matching (192-dim ECAPA-TDNN)
     acoustic_mappings = resolve_speakers_acoustically(
         segments=segments,
-        audio_path=audio_path
+        audio_path=audio_path,
+        predecoded_audio=predecoded_audio,
     )
 
     final_mappings = dict(acoustic_mappings)
@@ -751,9 +764,15 @@ def _diarize_segments_speechbrain(
         import torch
         from speechbrain.inference.speaker import EncoderClassifier
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from spacepipe_transcribe_core import cluster_speaker_embeddings
+        from spacepipe_transcribe_core import (
+            align_raw_speaker_tags,
+            reconcile_micro_clusters,
+            split_multi_turn_segments,
+        )
     except Exception:
         return segments
+
+    segments = split_multi_turn_segments(segments, max_dur=12.0, min_pause=0.35)
 
     sr = 16000
     tmp_wav_dir = None
@@ -771,9 +790,8 @@ def _diarize_segments_speechbrain(
             run_opts={"device": device},
         )
 
-        # Build turn windows (>= 1.8s) from Whisper segments for stable voiceprint embeddings
-        emb_vectors: List[np.ndarray] = []
-        emb_seg_indices: List[int] = []
+        # Build normalized turn windows (>= 1.8s) and sort by length for padded GPU/CPU micro-batches
+        pending_chunks: List[Tuple[int, np.ndarray]] = []
         for idx, s in enumerate(segments):
             rel_start = max(0.0, float(s["start"]) - time_offset)
             rel_end = max(rel_start, float(s["end"]) - time_offset)
@@ -786,13 +804,35 @@ def _diarize_segments_speechbrain(
                 continue
             peak = float(np.max(np.abs(chunk)))
             if peak > 1e-6:
-                chunk = chunk / peak
-            with torch.no_grad():
-                vec = classifier.encode_batch(torch.from_numpy(chunk).unsqueeze(0).to(device)).squeeze().cpu().numpy()
-            norm = float(np.linalg.norm(vec))
-            if norm > 1e-6:
-                emb_vectors.append(vec / norm)
-                emb_seg_indices.append(idx)
+                chunk = (chunk / peak).astype(np.float32)
+            pending_chunks.append((idx, chunk))
+
+        if len(pending_chunks) < 2:
+            return segments
+
+        pending_chunks.sort(key=lambda item: len(item[1]))
+        batch_sz = 24 if device.startswith("cuda") else 16
+        vec_by_seg: Dict[int, np.ndarray] = {}
+        with torch.inference_mode():
+            for b_start in range(0, len(pending_chunks), batch_sz):
+                batch_items = pending_chunks[b_start:b_start + batch_sz]
+                max_len = max(len(c) for _, c in batch_items)
+                wav_batch = torch.zeros((len(batch_items), max_len), dtype=torch.float32)
+                lens = torch.zeros(len(batch_items), dtype=torch.float32)
+                for row_i, (_, c) in enumerate(batch_items):
+                    wav_batch[row_i, :len(c)] = torch.from_numpy(c)
+                    lens[row_i] = float(len(c)) / float(max_len)
+                embs = classifier.encode_batch(wav_batch.to(device), wav_lens=lens.to(device)).squeeze(1).cpu().numpy()
+                if embs.ndim == 1:
+                    embs = embs[np.newaxis, :]
+                for row_i, (seg_idx, _) in enumerate(batch_items):
+                    vec = embs[row_i]
+                    norm = float(np.linalg.norm(vec))
+                    if norm > 1e-6:
+                        vec_by_seg[seg_idx] = vec / norm
+
+        emb_seg_indices = sorted(vec_by_seg.keys())
+        emb_vectors = [vec_by_seg[idx] for idx in emb_seg_indices]
 
         if len(emb_vectors) < 2:
             return segments
@@ -833,7 +873,18 @@ def _diarize_segments_speechbrain(
             keep_id, drop_id = best_pair
             cluster_members[keep_id].extend(cluster_members.pop(drop_id))
 
-        # Keep significant clusters (>= 2 turns) and map single-turn micro-clusters to nearest centroid
+        # Reconcile fragmented micro-clusters with strict similarity & margin thresholds
+        cluster_members = reconcile_micro_clusters(
+            cluster_members,
+            emb_mat,
+            major_min_turns=20,
+            strict_sim=0.52,
+            tiny_max_turns=4,
+            tiny_sim=0.45,
+            min_margin=0.14,
+        )
+
+        # Keep remaining significant clusters (>= 2 turns) and map any leftover micro-turns
         major_cids = [cid for cid, members in cluster_members.items() if len(members) >= 2]
         if len(major_cids) < 2:
             return segments
@@ -867,12 +918,12 @@ def _diarize_segments_speechbrain(
             else:
                 spk = last_spk
             s["speaker"] = spk
-            s["raw_speaker"] = spk
             s.pop("diarization_status", None)
             for w in s.get("words") or []:
                 w["speaker"] = spk
 
-        print(f"[✓] CPU SpeechBrain diarization separated {len(remap)} speaker cluster(s) across {len(segments)} segments.")
+        align_raw_speaker_tags(segments)
+        print(f"[✓] SpeechBrain diarization separated {len(remap)} speaker cluster(s) across {len(segments)} segments.")
         return segments
     except Exception as e:
         print(f"[!] Notice: CPU SpeechBrain diarization skipped ({e})")
@@ -882,67 +933,152 @@ def _diarize_segments_speechbrain(
             shutil.rmtree(tmp_wav_dir, ignore_errors=True)
 
 
+def _run_batched_or_seq_whisper(model: Any, transcribe_input: Any, device: str, beam_size: int):
+    """Runs BatchedInferencePipeline on GPU (batch_size 16 -> 8 on OOM) or sequential fallback."""
+    vad_params = {"max_speech_duration_s": 10, "min_silence_duration_ms": 350, "speech_pad_ms": 200}
+    if device == "cuda" or os.environ.get("USE_BATCHED_WHISPER") == "1":
+        try:
+            from faster_whisper import BatchedInferencePipeline
+            batched = BatchedInferencePipeline(model=model)
+            for bs in (16, 8):
+                try:
+                    return batched.transcribe(
+                        transcribe_input,
+                        beam_size=beam_size,
+                        word_timestamps=True,
+                        without_timestamps=False,
+                        vad_filter=True,
+                        vad_parameters=vad_params,
+                        batch_size=bs,
+                    )
+                except RuntimeError as oom_err:
+                    if "out of memory" in str(oom_err).lower() and bs > 8:
+                        print("[!] CUDA OOM at batch_size=16; retrying with batch_size=8...")
+                        try:
+                            import torch
+                            torch.cuda.empty_cache()
+                        except Exception:
+                            pass
+                        continue
+                    raise
+        except ImportError:
+            pass
+    return model.transcribe(
+        transcribe_input,
+        beam_size=beam_size,
+        word_timestamps=True,
+        vad_filter=True,
+        vad_parameters=vad_params,
+    )
+
+
+def transcribe_pcm_array_whisper(
+    decoded_audio: Any,
+    audio_label: str = "audio",
+    time_offset: float = 0.0,
+    audio_path: Optional[Path] = None,
+    cached_model: Optional[Any] = None,
+) -> Tuple[List[Dict[str, Any]], float]:
+    """Transcribes + diarizes an already-decoded 16kHz mono PCM array and returns (segments, exact_pcm_duration)."""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        raise RuntimeError(
+            f"Cannot transcribe {audio_label}: 'faster_whisper' is not installed in the environment."
+        )
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from spacepipe_transcribe_core import compute_pcm_duration_sec
+
+    try:
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        device = "cpu"
+
+    compute_type = os.environ.get("WHISPER_COMPUTE_TYPE") or ("int8_float16" if device == "cuda" else "int8")
+    model_size = os.environ.get("WHISPER_MODEL") or ("large-v3-turbo" if device == "cuda" else "base")
+    beam_size = int(os.environ.get("WHISPER_BEAM_SIZE", "1" if device == "cpu" else "5"))
+
+    if cached_model is not None:
+        model = cached_model
+    else:
+        print(f"[*] Loading faster-whisper {model_size} on {device.upper()} ({compute_type}, beam_size={beam_size})...")
+        try:
+            model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        except Exception as ct_err:
+            if device == "cuda" and compute_type == "int8_float16":
+                print(f"[!] compute_type=int8_float16 unavailable ({ct_err}); falling back to float16...")
+                model = WhisperModel(model_size, device=device, compute_type="float16")
+            else:
+                raise
+
+    exact_dur = compute_pcm_duration_sec(decoded_audio, 16000)
+    segments_gen, _ = _run_batched_or_seq_whisper(model, decoded_audio, device, beam_size)
+    results: List[Dict[str, Any]] = []
+    spk_label = "Speaker 1"
+
+    for s in segments_gen:
+        words = []
+        if getattr(s, "words", None):
+            for w in s.words:
+                words.append({
+                    "word": w.word.strip(),
+                    "start": round(time_offset + float(w.start), 2),
+                    "end": round(time_offset + float(w.end), 2),
+                    "confidence": round(float(getattr(w, "probability", 0.92) or 0.92), 2),
+                    "speaker": spk_label,
+                })
+        txt = (getattr(s, "text", "") or "").strip()
+        if not txt:
+            continue
+        results.append({
+            "start": round(time_offset + float(s.start), 2),
+            "end": round(time_offset + float(s.end), 2),
+            "speaker": spk_label,
+            "diarization_status": "not_performed",
+            "raw_speaker": spk_label,
+            "text": txt,
+            "words": words,
+        })
+    print(f"[✓] faster-whisper finished {len(results)} segment(s) ({exact_dur:.2f}s exact PCM)!")
+    results = _diarize_segments_speechbrain(
+        audio_path or Path(audio_label),
+        results,
+        time_offset=time_offset,
+        predecoded_audio=decoded_audio,
+    )
+    return results, exact_dur
+
+
 def transcribe_audio_chunk_whisper(
     audio_path: Path,
     time_offset: float = 0.0,
     title: str = ""
 ) -> List[Dict[str, Any]]:
-    """Local fallback using faster-whisper when available."""
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError:
-        raise RuntimeError(
-            f"Cannot transcribe {audio_path.name}: local 'faster_whisper' is not installed in the environment."
-        )
-    print(f"[*] Transcribing {audio_path.name} via faster-whisper (GitHub Cloud runner)...")
+    """Decodes an audio file once to 16kHz PCM, runs Whisper + SpeechBrain diarization cleanly."""
+    print(f"[*] Transcribing {audio_path.name} via faster-whisper...")
     tmp_wav_dir = None
+    decoded_audio = None
     try:
-        try:
-            import torch
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        except ImportError:
-            device = "cpu"
-        compute_type = "float16" if device == "cuda" else "int8"
-        model_size = os.environ.get("WHISPER_MODEL", "base")
-        beam_size = int(os.environ.get("WHISPER_BEAM_SIZE", "1" if device == "cpu" else "5"))
-        print(f"[*] Loading faster-whisper {model_size} model on {device.upper()} ({compute_type}, beam_size={beam_size})...")
-        model = WhisperModel(model_size, device=device, compute_type=compute_type)
         decoded_audio, _, tmp_wav_dir = _decode_audio_16k_mono(audio_path)
-        transcribe_input = decoded_audio if decoded_audio is not None else str(audio_path)
-        segments_gen, info = model.transcribe(transcribe_input, beam_size=beam_size, word_timestamps=True, vad_filter=True)
-        results: List[Dict[str, Any]] = []
-
-        spk_label = "Speaker 1"
-
-        for s in segments_gen:
-            words = []
-            if s.words:
-                for w in s.words:
-                    words.append({
-                        "word": w.word.strip(),
-                        "start": round(time_offset + w.start, 2),
-                        "end": round(time_offset + w.end, 2),
-                        "confidence": round(w.probability, 2),
-                        "speaker": spk_label
-                    })
-            results.append({
-                "start": round(time_offset + s.start, 2),
-                "end": round(time_offset + s.end, 2),
-                "speaker": spk_label,
-                "diarization_status": "not_performed",
-                "raw_speaker": spk_label,
-                "text": s.text.strip(),
-                "words": words
-            })
-        print(f"[✓] faster-whisper finished {len(results)} segment(s) successfully!")
-        results = _diarize_segments_speechbrain(audio_path, results, time_offset=time_offset, predecoded_audio=decoded_audio)
+        if decoded_audio is None:
+            raise RuntimeError(f"FFmpeg 16kHz mono decode failed for {audio_path.name}")
+        results, _ = transcribe_pcm_array_whisper(
+            decoded_audio=decoded_audio,
+            audio_label=audio_path.name,
+            time_offset=time_offset,
+            audio_path=audio_path,
+        )
         return results
     except Exception as e:
         print(f"[!] faster-whisper failed: {e}")
         raise
     finally:
+        del decoded_audio
         if tmp_wav_dir is not None:
             shutil.rmtree(tmp_wav_dir, ignore_errors=True)
+        import gc
+        gc.collect()
 
 def process_audio_file(
     input_audio: Path,
@@ -1018,13 +1154,26 @@ def process_audio_file(
                 for idx, c_file in enumerate(chunk_files, 1):
                     c_dur = get_audio_duration(c_file)
                     print(f"\n--- Processing Chunk [{idx}/{len(chunk_files)}]: {c_file.name} ({format_timestamp(c_dur)}) ---")
-                    chunk_segs = transcribe_audio_chunk_whisper(
-                        c_file,
-                        time_offset=current_offset,
-                        title=title
-                    )
+                    decoded_c, _, tmp_c_dir = _decode_audio_16k_mono(c_file)
+                    try:
+                        if decoded_c is not None:
+                            chunk_segs, exact_pcm_dur = transcribe_pcm_array_whisper(
+                                decoded_audio=decoded_c,
+                                audio_label=c_file.name,
+                                time_offset=current_offset,
+                                audio_path=c_file,
+                            )
+                        else:
+                            chunk_segs = transcribe_audio_chunk_whisper(c_file, time_offset=current_offset, title=title)
+                            exact_pcm_dur = c_dur if c_dur > 0 else float(chunk_seconds)
+                    finally:
+                        del decoded_c
+                        if tmp_c_dir is not None:
+                            shutil.rmtree(tmp_c_dir, ignore_errors=True)
+                        import gc
+                        gc.collect()
                     all_segments.extend(chunk_segs)
-                    current_offset += c_dur if c_dur > 0 else chunk_seconds
+                    current_offset += exact_pcm_dur if exact_pcm_dur > 0 else (c_dur if c_dur > 0 else chunk_seconds)
 
                 shutil.rmtree(chunks_dir, ignore_errors=True)
             else:
