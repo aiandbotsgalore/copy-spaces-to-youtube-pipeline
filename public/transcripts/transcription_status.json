@@ -1,135 +1,27 @@
 {
-  "last_updated": "2026-11-29T10:20:58.886301+00:00",
+  "last_updated": "2026-11-29T19:22:32.199740+00:00",
   "total_episodes_with_audio": 922,
-  "transcribed_count": 900,
-  "untranscribed_count": 22,
-  "recent_untranscribed_count": 21,
-  "focus_mode": "recent_only",
+  "transcribed_count": 921,
+  "untranscribed_count": 1,
+  "recent_untranscribed_count": 0,
+  "focus_mode": "backlog",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 97.6,
+  "percent_complete": 99.9,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
-  "failed_episodes": {},
+  "failed_episodes": {
+    "20261125_1NgyBENnpqyMkz": {
+      "attempts": 1,
+      "last_error": "[Error] ZeroGPU transcription failed: 'You have exceeded your free ZeroGPU quota (180s requested vs. 168s left). Try aga",
+      "last_attempt": "2026-11-28T15:54:32.414792+00:00"
+    }
+  },
   "next_in_queue": [
     {
-      "tag": "20261118_1XyPRQvPrPVazQ",
-      "name": "UFOx_-_Barber_Herrera_Coulthart_and_Burlison._The_New_UFO_BROS",
-      "date": "Nov 18, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261109_1kEvBPBZLzkNyy",
-      "name": "Secret_Meeting",
-      "date": "Nov 9, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261108_1WXEvPKKYzonlO",
-      "name": "UFO_NATIONALIST",
-      "date": "Nov 8, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261107_1BlLYyEXPpBdgB",
-      "name": "THE_UFOSHANE_SHOW_-_ANCIENT_Dinosaur_Dog_man_CIVILIsATIONS",
-      "date": "Nov 7, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261105_1OdXmqEpbyRMnQ",
-      "name": "WHO_IS_JONATHAN_GREY",
-      "date": "Nov 5, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261105_1onbMnZkmAjlRB",
-      "name": "Cawffee_Tawk_UFOx_Space_Brew_HaHa",
-      "date": "Nov 5, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261103_1OdmerWoRWqkEo",
-      "name": "PIZZA_IS_KONA_BLUE",
-      "date": "Nov 3, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261103_1ZBKRMZPZJNYXB",
-      "name": "Barber+Burlison=Bam-boozle_Bros",
-      "date": "Nov 3, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261102_1OdmqWLLzajXAy",
-      "name": "UFOx_The_UNbamBOOzLing_continues_Integrating_Experiences",
-      "date": "Nov 2, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261102_1EmWnAVaJKlzOo",
-      "name": "THE_ACTUAL_TUPA_AFTERSPACE",
-      "date": "Nov 2, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261101_1EmWdMLmnYnZnV",
-      "name": "Eggnog_dreams",
-      "date": "Nov 1, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261031_1rJaXYlyoyogXq",
-      "name": "MIDNIGHT_SNACK",
-      "date": "Oct 31, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261030_1ybVvKaWrkpXAr",
-      "name": "KAFKAESQUE",
-      "date": "Oct 30, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261030_1rJaryePBooXEk",
-      "name": "THE_uFO_SHANE_SHOW",
-      "date": "Oct 30, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261029_1qKVmydnWEdxB",
-      "name": "Cawffee_Tawk_Cryptids_Mantids_and_IceHoles",
-      "date": "Oct 29, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261028_1pKdRDqzYqjJW",
-      "name": "UFOx_Talking_Tech",
-      "date": "Oct 28, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261025_1pJkOXBoLNNJj",
-      "name": "Cawffee_Tawk_UFOx_AI_=_Friend_or_Foe",
-      "date": "Oct 25, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261024_1qKDzWZYAZkJV",
-      "name": "UFOx_Facts_over_Fiction_UNbamBOOzLing",
-      "date": "Oct 24, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261023_1PJqrNOnlRPxb",
-      "name": "Is_the_hype_about_Shawn_Ryan_actually_new_The_Unbamboozling_Continues",
-      "date": "Oct 23, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261019_1rGmqpygZqLGy",
-      "name": "UFOTwitter_The_Journey_Continues",
-      "date": "Oct 19, 2026",
+      "tag": "20261125_1NgyBENnpqyMkz",
+      "name": "24_7_WANT_A_SLOT_DM_US_MUSIC_TILL_NEXT_SHOW_SPACES_TOKEN_LIVE",
+      "date": "Nov 25, 2026",
       "is_recent": true
     }
   ]

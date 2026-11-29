@@ -1,38 +1,74 @@
 {
-  "timestamp": "2026-11-23T23:42:01.576259+00:00",
-  "overall_status": "DEGRADED",
+  "timestamp": "2026-11-29T15:07:04.829393+00:00",
+  "overall_status": "CRITICAL",
   "voice_profiles": {
-    "total": 16,
-    "enrolled": 16,
+    "total": 13,
+    "enrolled": 13,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 830,
-    "indexed_transcripts": 830,
+    "on_disk_transcripts": 861,
+    "indexed_transcripts": 861,
     "expected_releases_approx": 793,
     "gap_estimate": 0
   },
-  "recent_failures_count": 2,
+  "recent_failures_count": 11,
   "triaged_failures": [
     {
-      "run_id": 45132388290,
-      "name": "Transcript Workbench Validation",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/45132388290",
-      "root_cause": "Execution Error: Run 45132388290 failed in Transcript Workbench Validation",
+      "run_id": 46237930552,
+      "name": "Approved transcript UI checks",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46237930552",
+      "root_cause": "Execution Error: Run 46237930552 failed in Approved transcript UI checks",
       "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
       "is_transient": false,
       "action": "quarantined"
     },
     {
-      "run_id": 45132388285,
+      "run_id": 46237930547,
+      "name": "Transcript Workbench Validation",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46237930547",
+      "root_cause": "Execution Error: Run 46237930547 failed in Transcript Workbench Validation",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 46222930766,
       "name": "Approved transcript UI checks",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/45132388285",
-      "root_cause": "Execution Error: Run 45132388285 failed in Approved transcript UI checks",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46222930766",
+      "root_cause": "Execution Error: Run 46222930766 failed in Approved transcript UI checks",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 46222930741,
+      "name": "Transcript Workbench Validation",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46222930741",
+      "root_cause": "Execution Error: Run 46222930741 failed in Transcript Workbench Validation",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 46222519346,
+      "name": "Approved transcript UI checks",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46222519346",
+      "root_cause": "Execution Error: Run 46222519346 failed in Approved transcript UI checks",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 46222519323,
+      "name": "Transcript Workbench Validation",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46222519323",
+      "root_cause": "Execution Error: Run 46222519323 failed in Transcript Workbench Validation",
       "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
       "is_transient": false,
       "action": "quarantined"
     }
   ],
   "auto_retried_count": 0,
-  "quarantined_count": 2
+  "quarantined_count": 6
 }
