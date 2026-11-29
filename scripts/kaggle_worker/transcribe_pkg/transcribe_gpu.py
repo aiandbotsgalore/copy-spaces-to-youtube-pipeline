@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-WORK_DIR = Path("/kaggle/working/spacepipe")
+WORK_DIR = Path("/tmp/spacepipe")
 
 
 def run(cmd, check=True):
@@ -29,7 +29,27 @@ def main():
 
     # Install inference packages WITHOUT overwriting Kaggle's CUDA torch/torchaudio
     run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "faster-whisper==1.2.1", "speechbrain==1.1.2"])
-    run([sys.executable, "-m", "pip", "install", "--quiet", "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime", "av>=11", "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy", "joblib", "packaging", "tqdm"])
+    run([
+        sys.executable, "-m", "pip", "install", "--quiet",
+        "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime", "av>=11",
+        "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy",
+        "joblib", "packaging", "tqdm", "nvidia-cublas-cu12", "nvidia-cudnn-cu12",
+    ])
+
+    # Export nvidia/*/lib directories on LD_LIBRARY_PATH so ctranslate2 finds libcublas.so.12 + libcudnn on CUDA 13 images
+    import site
+    nvidia_libs = []
+    for sp in list(site.getsitepackages()) + [site.getusersitepackages()]:
+        nv_root = Path(sp) / "nvidia"
+        if nv_root.is_dir():
+            for lib_dir in sorted(nv_root.glob("*/lib")):
+                if lib_dir.is_dir():
+                    nvidia_libs.append(str(lib_dir))
+    if nvidia_libs:
+        prev_ld = os.environ.get("LD_LIBRARY_PATH", "")
+        merged = ":".join(nvidia_libs + ([prev_ld] if prev_ld else []))
+        os.environ["LD_LIBRARY_PATH"] = merged
+        print(f"[*] Exported {len(nvidia_libs)} NVIDIA cu12 lib dir(s) to LD_LIBRARY_PATH", flush=True)
 
     if not shutil.which("ffmpeg"):
         run(["apt-get", "update", "-qq"], check=False)
@@ -37,9 +57,17 @@ def main():
     assert shutil.which("ffmpeg"), "ffmpeg binary missing on Kaggle worker!"
 
     assert torch.cuda.is_available(), "CUDA torch was unexpectedly replaced during pip install!"
-    from speechbrain.inference.speaker import EncoderClassifier  # noqa: F401
-    from faster_whisper import WhisperModel, BatchedInferencePipeline  # noqa: F401
-    print("[✓] Kaggle GPU runtime + Whisper/SpeechBrain/FFmpeg smoke test passed!", flush=True)
+    # Smoke-test in a fresh child process so updated LD_LIBRARY_PATH is actually resolved by ld.so
+    run([
+        sys.executable, "-c",
+        "import ctypes, torch, ctranslate2; assert torch.cuda.is_available(); "
+        "t = torch.zeros(2, device='cuda'); assert ctranslate2.get_cuda_device_count() >= 1; "
+        "ctypes.CDLL('libcublas.so.12'); ctypes.CDLL('libcublasLt.so.12'); "
+        "from speechbrain.inference.speaker import EncoderClassifier; "
+        "from faster_whisper import WhisperModel, BatchedInferencePipeline; "
+        "print('Child CUDA12 + Whisper + SpeechBrain smoke OK')",
+    ], check=True)
+    print("[✓] Kaggle GPU runtime + CUDA12 cuBLAS/Whisper/SpeechBrain/FFmpeg smoke test passed!", flush=True)
 
     repo = os.environ.get("GITHUB_REPOSITORY", "aiandbotsgalore/copy-spaces-to-youtube-pipeline")
     pat = os.environ.get("RELEASE_UPLOAD_PAT") or os.environ.get("GH_TOKEN") or ""

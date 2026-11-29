@@ -34,16 +34,33 @@ def bootstrap_colab_environment(repo_dir: Optional[Path] = None) -> None:
             sys.executable, "-m", "pip", "install", "--quiet",
             "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime", "av>=11",
             "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy",
-            "joblib", "packaging", "tqdm",
+            "joblib", "packaging", "tqdm", "nvidia-cublas-cu12", "nvidia-cudnn-cu12",
         ],
         check=True,
     )
+    import site
+    nvidia_libs = []
+    for sp in list(site.getsitepackages()) + [site.getusersitepackages()]:
+        nv_root = Path(sp) / "nvidia"
+        if nv_root.is_dir():
+            for lib_dir in sorted(nv_root.glob("*/lib")):
+                if lib_dir.is_dir():
+                    nvidia_libs.append(str(lib_dir))
+    if nvidia_libs:
+        prev_ld = os.environ.get("LD_LIBRARY_PATH", "")
+        os.environ["LD_LIBRARY_PATH"] = ":".join(nvidia_libs + ([prev_ld] if prev_ld else []))
+
     if not shutil.which("ffmpeg"):
         subprocess.run(["apt-get", "install", "-y", "-qq", "ffmpeg"], check=False)
     assert torch.cuda.is_available(), "CUDA PyTorch was unexpectedly clobbered during pip install!"
-    from speechbrain.inference.speaker import EncoderClassifier  # noqa: F401
-    from faster_whisper import WhisperModel, BatchedInferencePipeline  # noqa: F401
-    print("[✓] Colab T4 GPU + Whisper/SpeechBrain smoke test passed!", flush=True)
+    subprocess.run([
+        sys.executable, "-c",
+        "import ctypes, torch; assert torch.cuda.is_available(); "
+        "ctypes.CDLL('libcublas.so.12'); ctypes.CDLL('libcublasLt.so.12'); "
+        "from speechbrain.inference.speaker import EncoderClassifier; "
+        "from faster_whisper import WhisperModel, BatchedInferencePipeline; "
+        "print('Colab T4 + CUDA12 + Whisper + SpeechBrain smoke test passed!')",
+    ], check=True)
     if repo_dir:
         os.chdir(str(repo_dir))
 

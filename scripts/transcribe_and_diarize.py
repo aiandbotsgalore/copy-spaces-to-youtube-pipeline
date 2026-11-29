@@ -736,7 +736,7 @@ def _decode_audio_16k_mono(audio_path: Path) -> Tuple[Optional[Any], Optional[Pa
         [FFMPEG_EXE, "-y", "-i", str(audio_path), "-ac", "1", "-ar", "16000", str(wav_path)],
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=900,
     )
     if conv.returncode != 0 or not wav_path.exists():
         shutil.rmtree(tmp_dir, ignore_errors=True)
