@@ -66,17 +66,18 @@
     "published_at": "2026-11-28T01:26:32Z",
     "episode_date": "2026-10-31",
     "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261031_1brkaoeRvEdVpk/20261031_1brkaoeRvEdVpk_SMALL_FRIENDS_ONLY.mp3",
-    "segment_count": 540,
+    "segment_count": 542,
     "body": "- **Space Title:** SMALL_FRIENDS_ONLY\n- **Duration:** 00:21:09\n- **Processed:** 20261031_1brkaoeRvEdVpk\n- **Source ID:** 1brkaoeRvEdVpk\n\n---\nMETADATA::DURATION::00:21:09\nMETADATA::SOURCE_ID::1brkaoeRvEdVpk\nMETADATA::EPISODE_DATE::20261031\nMETADATA::HOST::TurtleOfTime12\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
     "duration_sec": 1269,
     "host_handle": "TurtleOfTime12",
     "speakers": [
-      "Multiple speakers",
       "Speaker 1",
       "Speaker 10",
       "Speaker 11",
       "Speaker 12",
       "Speaker 13",
+      "Speaker 14",
+      "Speaker 15",
       "Speaker 2",
       "Speaker 3",
       "Speaker 4",
@@ -84,8 +85,7 @@
       "Speaker 6",
       "Speaker 7",
       "Speaker 8",
-      "Speaker 9",
-      "Unknown"
+      "Speaker 9"
     ]
   },
   {
