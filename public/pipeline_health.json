@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-29T05:45:38.115840+00:00",
+  "timestamp": "2026-11-29T15:07:04.829393+00:00",
   "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 13,
@@ -7,13 +7,31 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 839,
-    "indexed_transcripts": 839,
+    "on_disk_transcripts": 861,
+    "indexed_transcripts": 861,
     "expected_releases_approx": 793,
     "gap_estimate": 0
   },
-  "recent_failures_count": 13,
+  "recent_failures_count": 11,
   "triaged_failures": [
+    {
+      "run_id": 46237930552,
+      "name": "Approved transcript UI checks",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46237930552",
+      "root_cause": "Execution Error: Run 46237930552 failed in Approved transcript UI checks",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 46237930547,
+      "name": "Transcript Workbench Validation",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46237930547",
+      "root_cause": "Execution Error: Run 46237930547 failed in Transcript Workbench Validation",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
     {
       "run_id": 46222930766,
       "name": "Approved transcript UI checks",
@@ -46,24 +64,6 @@
       "name": "Transcript Workbench Validation",
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46222519323",
       "root_cause": "Execution Error: Run 46222519323 failed in Transcript Workbench Validation",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46219120874,
-      "name": "Transcribe 20261120_1OdVzZZLabgzqy via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46219120874",
-      "root_cause": "Execution Error: Run 46219120874 failed in Transcribe 20261120_1OdVzZZLabgzqy via zerogpu",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46219002645,
-      "name": "Transcribe 20261128_1zkpZbJravQOqZ via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46219002645",
-      "root_cause": "Execution Error: Run 46219002645 failed in Transcribe 20261128_1zkpZbJravQOqZ via zerogpu",
       "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
       "is_transient": false,
       "action": "quarantined"
