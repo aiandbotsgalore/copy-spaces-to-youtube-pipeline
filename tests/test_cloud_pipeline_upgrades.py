@@ -5,6 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+try:
+    import torch  # Load torch DLLs on Windows before soundfile/numpy extensions
+except Exception:
+    pass
 import numpy as np
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -219,6 +223,123 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
              patch.object(sys, "argv", ["cloud_gpu_worker.py", "--allow-cpu", "--max-hours", "9.0"]):
             worker_mod.main()
             mock_proc.assert_not_called()
+
+    def test_decode_audio_16k_mono_handles_non_utf8_ffmpeg_stderr(self):
+        import tempfile, soundfile as sf
+        import transcribe_and_diarize as diar_mod
+
+        def fake_run(cmd, **kwargs):
+            self.assertEqual(kwargs.get("errors"), "replace")
+            wav_p = Path(cmd[-1])
+            sf.write(str(wav_p), np.zeros(1600, dtype=np.float32), 16000)
+            class _R:
+                returncode = 0
+                stdout = ""
+                stderr = "Title: bad\ufffdtag"
+            return _R()
+
+        with tempfile.TemporaryDirectory() as td:
+            mp3 = Path(td) / "test.mp3"
+            mp3.write_bytes(b"ID3")
+            with patch.object(diar_mod.subprocess, "run", side_effect=fake_run):
+                arr, wav_p, tmp_d = diar_mod._decode_audio_16k_mono(mp3)
+                try:
+                    self.assertIsNotNone(arr)
+                    self.assertEqual(len(arr), 1600)
+                finally:
+                    if tmp_d:
+                        import shutil
+                        shutil.rmtree(tmp_d, ignore_errors=True)
+
+    def test_batched_whisper_oom_retry_catches_lazy_generator_error(self):
+        import types
+        import transcribe_and_diarize as diar_mod
+        calls = []
+
+        class FakeBatched:
+            def __init__(self, model=None):
+                pass
+            def transcribe(self, inp, **kwargs):
+                bs = kwargs.get("batch_size")
+                calls.append(bs)
+                def _gen():
+                    if bs == 12:
+                        raise RuntimeError("CUDA failed with error out of memory")
+                    yield types.SimpleNamespace(start=0.0, end=1.5, text="Hello world", words=[])
+                return _gen(), {"lang": "en"}
+
+        fake_fw = types.SimpleNamespace(BatchedInferencePipeline=FakeBatched)
+        with patch.dict(sys.modules, {"faster_whisper": fake_fw}):
+            segs, info = diar_mod._run_batched_or_seq_whisper(object(), np.zeros(1600, dtype=np.float32), "cuda", 5)
+        self.assertEqual(calls, [12, 8])
+        self.assertEqual(len(segs), 1)
+        self.assertEqual(segs[0].text, "Hello world")
+
+    def test_many_to_one_multi_cluster_biometric_labeling_and_words_sync(self):
+        import tempfile, torch
+        import transcribe_and_diarize as diar_mod
+
+        logan_vec = np.zeros(192, dtype=np.float32)
+        logan_vec[0] = 1.0
+        other_vec = np.zeros(192, dtype=np.float32)
+        other_vec[1] = 1.0
+
+        with tempfile.TemporaryDirectory() as td:
+            prof_path = Path(td) / "voice_profiles.json"
+            prof_path.write_text(json.dumps({
+                "profiles": {
+                    "Logan": {
+                        "identity_verified": True,
+                        "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                        "embedding": logan_vec.tolist(),
+                    },
+                    "Oor": {
+                        "identity_verified": True,
+                        "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                        "embedding": other_vec.tolist(),
+                    },
+                }
+            }), encoding="utf-8")
+
+            class FakeClassifier:
+                def encode_batch(self, wav_batch, wav_lens=None):
+                    # Return Logan-like embedding for every sample
+                    b = wav_batch.shape[0]
+                    out = torch.zeros((b, 1, 192), dtype=torch.float32)
+                    out[:, 0, 0] = 1.0
+                    return out
+
+            pcm = np.ones(16000 * 40, dtype=np.float32) * 0.1
+            segs = [
+                {
+                    "start": 36000.0, "end": 36006.0, "speaker": "Speaker 1",
+                    "text": "One two three four five six seven eight",
+                    "words": [{"word": "One", "start": 36000.0, "end": 36001.0, "confidence": 0.95, "speaker": "Speaker 1"}],
+                },
+                {
+                    "start": 36020.0, "end": 36026.0, "speaker": "Chunk2_Speaker 3",
+                    "text": "Two two three four five six seven eight",
+                    "words": [{"word": "Two", "start": 36020.0, "end": 36021.0, "confidence": 0.95, "speaker": "Chunk2_Speaker 3"}],
+                },
+            ]
+            with patch.object(diar_mod, "_get_speechbrain_encoder", return_value=FakeClassifier()), \
+                 patch.object(torch.cuda, "is_available", return_value=False):
+                # Point default profiles lookup via cwd / monkeypatching Path.exists or call acoustically + resolve
+                orig_cwd = Path.cwd()
+                import os
+                os.chdir(td)
+                try:
+                    resolved, mappings = diar_mod.resolve_speakers_intelligently(
+                        segs, predecoded_audio=pcm, time_offset=36000.0
+                    )
+                finally:
+                    os.chdir(orig_cwd)
+            self.assertEqual(mappings.get("Speaker 1"), "Logan")
+            self.assertEqual(mappings.get("Chunk2_Speaker 3"), "Logan")
+            self.assertEqual(resolved[0]["speaker"], "Logan")
+            self.assertEqual(resolved[1]["speaker"], "Logan")
+            self.assertEqual(resolved[0]["words"][0]["speaker"], "Logan")
+            self.assertEqual(resolved[1]["words"][0]["speaker"], "Logan")
 
 
 if __name__ == "__main__":

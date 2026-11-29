@@ -144,10 +144,13 @@ def _match_part_speakers_in_memory(
         predecoded_audio=pcm_array,
     )
     for orig_s, res_s in zip(segments, resolved_rel):
-        orig_s["speaker"] = res_s.get("speaker", orig_s.get("speaker"))
-        orig_s["raw_speaker"] = res_s.get("raw_speaker", orig_s.get("speaker"))
+        new_spk = res_s.get("speaker", orig_s.get("speaker"))
+        orig_s["speaker"] = new_spk
+        orig_s["raw_speaker"] = res_s.get("raw_speaker", new_spk)
         if res_s.get("attribution"):
             orig_s["attribution"] = res_s["attribution"]
+        for w in (orig_s.get("words") or []):
+            w["speaker"] = new_spk
     return segments
 
 
@@ -270,13 +273,16 @@ def process_episode_gpu(
             print(f"[✓] Uploaded release-first transcript for {tag}: {len(all_segments)} segments, speakers={ordered_spks}", flush=True)
 
         client_mod.release_lock_and_checkpoints(repo, tag, token=token)
+        diar_mod._clear_speechbrain_encoders()
         return True
     except Exception as exc:
         import traceback
+        process_episode_gpu.last_error = str(exc)
         print(f"[!] Episode {tag} failed: {exc}", flush=True)
         traceback.print_exc()
         # Keep part checkpoints for resume; release only lock on clean failure so retry can pick up
         client_mod.delete_release_asset_by_name(repo, tag, ".transcribing.lock", token=token)
+        diar_mod._clear_speechbrain_encoders()
         return False
 
 
@@ -367,9 +373,21 @@ def main():
             )
             break
         attempted += 1
+        process_episode_gpu.last_error = ""
         print(f"\n>>> [Shard {args.shard_index}] ({idx}/{len(target_items)}) {item['tag']} - {item['name']}", flush=True)
+        diar_mod._release_torch_cuda_cache()
         if process_episode_gpu(item["tag"], args.repo, token, whisper_model, worker_id=worker_id):
             succeeded += 1
+        else:
+            last_err = getattr(process_episode_gpu, "last_error", "").lower()
+            if device == "cuda" and ("cuda" in last_err or "out of memory" in last_err):
+                print("[*] Resetting CUDA WhisperModel after GPU error so subsequent episodes run cleanly...", flush=True)
+                try:
+                    del whisper_model
+                except Exception:
+                    pass
+                diar_mod._clear_speechbrain_encoders()
+                whisper_model = load_batched_whisper_model(device=device)
 
     print(f"\n[✓] Shard {args.shard_index} finished: {succeeded}/{attempted} attempted ({len(target_items)} queued).", flush=True)
     if attempted > 0 and succeeded == 0:
