@@ -168,9 +168,9 @@ def is_music_loop_title(title: str) -> bool:
 
 
 def _has_active_release_lock(assets: List[Dict[str, Any]], stale_hours: float = 4.0) -> bool:
-    """Checks if release has an active .transcribing.lock based on updated_at age (< stale_hours)."""
+    """Checks if release has an active lock based on updated_at age (< stale_hours)."""
     for a in assets or []:
-        if a.get("name") == ".transcribing.lock":
+        if a.get("name") in (".transcribing.lock", "default.transcribing.lock", "spacepipe.transcribing.lock"):
             ts = str(a.get("updated_at") or a.get("created_at") or "").strip()
             if not ts:
                 return True
@@ -214,7 +214,11 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
         has_audio = len(mp3_assets) > 0
         transcript_assets = [
             a for a in assets 
-            if (a.get("name", "").endswith(".json") and not a.get("name", "").endswith("_clips.json") and not a.get("name", "").endswith(".embeddings.json") and a.get("name") != "clips_catalog.json") 
+            if (
+                a.get("name", "").endswith(".json")
+                and not a.get("name", "").endswith(("_clips.json", ".embeddings.json", "_voiceprints.json", ".checkpoint.json"))
+                and a.get("name") != "clips_catalog.json"
+            )
             or a.get("name", "").endswith(".txt")
         ]
         has_transcript = any(a.get("size", 0) > 100 for a in transcript_assets)

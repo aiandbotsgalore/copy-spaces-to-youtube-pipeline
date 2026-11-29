@@ -171,6 +171,35 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertIsNotNone(EncoderClassifier)
         self.assertIsNotNone(BatchedInferencePipeline)
 
+    def test_github_release_dot_normalization_and_checkpoint_isolation(self):
+        self.assertTrue(client_mod._is_lock_asset_name(".transcribing.lock"))
+        self.assertTrue(client_mod._is_lock_asset_name("default.transcribing.lock"))
+        self.assertTrue(client_mod._is_lock_asset_name("spacepipe.transcribing.lock"))
+        self.assertFalse(client_mod._is_lock_asset_name("transcript.json"))
+
+        self.assertEqual(client_mod._parse_checkpoint_part_index(".part1.checkpoint.json"), 1)
+        self.assertEqual(client_mod._parse_checkpoint_part_index("default.part2.checkpoint.json"), 2)
+        self.assertEqual(client_mod._parse_checkpoint_part_index("spacepipe.part3.checkpoint.json"), 3)
+        self.assertIsNone(client_mod._parse_checkpoint_part_index("episode.json"))
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        releases = [
+            {
+                "tag_name": "20261125_ep_partial",
+                "name": "Partial_Checkpointed_Episode",
+                "published_at": "2026-11-28T02:00:00Z",
+                "assets": [
+                    {"name": "20261125_ep_partial.mp3", "size": 50_000_000},
+                    {"name": "default.transcribing.lock", "size": 140, "updated_at": now_iso},
+                    {"name": "default.part1.checkpoint.json", "size": 25_000},
+                ],
+            }
+        ]
+        res = queue_mod.analyze_releases(releases, since_date="2026-10-27")
+        self.assertEqual(len(res["untranscribed"]), 1)
+        self.assertTrue(res["untranscribed"][0]["is_locked"])
+        self.assertEqual(len(res["transcribed"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

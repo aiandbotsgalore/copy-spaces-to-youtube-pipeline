@@ -272,7 +272,9 @@ def process_episode_gpu(
         client_mod.release_lock_and_checkpoints(repo, tag, token=token)
         return True
     except Exception as exc:
+        import traceback
         print(f"[!] Episode {tag} failed: {exc}", flush=True)
+        traceback.print_exc()
         # Keep part checkpoints for resume; release only lock on clean failure so retry can pick up
         client_mod.delete_release_asset_by_name(repo, tag, ".transcribing.lock", token=token)
         return False
@@ -356,6 +358,8 @@ def main():
             succeeded += 1
 
     print(f"\n[✓] Shard {args.shard_index} finished: {succeeded}/{len(target_items)} succeeded.", flush=True)
+    if target_items and succeeded == 0:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

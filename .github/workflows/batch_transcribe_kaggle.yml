@@ -27,6 +27,11 @@ on:
         required: false
         default: false
         type: boolean
+      fetch_last_logs_only:
+        description: 'Only fetch and print logs from the latest Kaggle kernel run without pushing a new job'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: batch-transcribe-kaggle
@@ -73,6 +78,7 @@ jobs:
 
       - name: Check Remaining Queue
         id: check_queue
+        if: inputs.fetch_last_logs_only != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -86,9 +92,21 @@ jobs:
           fi
           python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '6' }}" $EXTRA --emit-matrix
 
+      - name: Fetch Latest Kaggle Kernel Logs Only
+        if: inputs.fetch_last_logs_only == true
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
+          kaggle kernels status "$KERNEL_ID" || true
+          kaggle kernels output "$KERNEL_ID" -p ./kaggle_logs || true
+          for f in ./kaggle_logs/*.log; do
+            [ -f "$f" ] && echo "=== $f ===" && tail -n 250 "$f"
+          done
+
       - name: Prepare & Push Private Kaggle GPU T4 x2 Worker
         id: push_kernel
-        if: steps.check_queue.outputs.has_items == 'true'
+        if: inputs.fetch_last_logs_only != true && steps.check_queue.outputs.has_items == 'true'
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
@@ -119,7 +137,7 @@ jobs:
           echo "[✓] Kaggle GPU T4 x2 kernel dispatched!"
 
       - name: Monitor Kaggle GPU Execution
-        if: steps.check_queue.outputs.has_items == 'true'
+        if: inputs.fetch_last_logs_only != true && steps.check_queue.outputs.has_items == 'true'
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
@@ -129,11 +147,17 @@ jobs:
             echo "[$i] $STATUS"
             if [[ "$STATUS" == *"COMPLETE"* ]]; then
               echo "[✓] Kaggle GPU T4 x2 batch finished cleanly!"
+              kaggle kernels output "$KERNEL_ID" -p ./kaggle_logs || true
+              for f in ./kaggle_logs/*.log; do
+                [ -f "$f" ] && echo "=== $f (tail) ===" && tail -n 200 "$f"
+              done
               break
             elif [[ "$STATUS" == *"ERROR"* ]] || [[ "$STATUS" == *"FAILED"* ]] || [[ "$STATUS" == *"CANCEL"* ]]; then
               echo "[!] Kaggle kernel execution failed!"
               kaggle kernels output "$KERNEL_ID" -p ./kaggle_logs || true
-              cat ./kaggle_logs/*.log 2>/dev/null || true
+              for f in ./kaggle_logs/*.log; do
+                [ -f "$f" ] && echo "=== $f ===" && cat "$f"
+              done
               exit 1
             fi
             sleep 30

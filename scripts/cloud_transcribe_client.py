@@ -13,6 +13,7 @@ to transcribe and re-diarize Twitter Spaces audio with:
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -324,8 +325,10 @@ def clobber_upload_to_github_release(repo, tag, file_paths, token=None):
         raise RuntimeError(f"Release {tag} has no upload_url")
     for fp_str in str_paths:
         fp = Path(fp_str)
-        if fp.name in existing and existing[fp.name]:
-            _gh_api_request(f"https://api.github.com/repos/{repo}/releases/assets/{existing[fp.name]}", token=tok, method="DELETE")
+        candidate_names = {fp.name, f"default{fp.name}"} if fp.name.startswith(".") else {fp.name}
+        for cname in candidate_names:
+            if cname in existing and existing[cname]:
+                _gh_api_request(f"https://api.github.com/repos/{repo}/releases/assets/{existing[cname]}", token=tok, method="DELETE")
         q_name = urllib.parse.quote(fp.name)
         _gh_api_request(
             f"{upload_base}?name={q_name}",
@@ -348,14 +351,30 @@ def _gh_api_request(url: str, token: Optional[str] = None, method: str = "GET", 
         return json.loads(raw.decode("utf-8")) if raw else {}
 
 
+def _is_lock_asset_name(name: str) -> bool:
+    return name in (".transcribing.lock", "default.transcribing.lock", "spacepipe.transcribing.lock")
+
+
+def _parse_checkpoint_part_index(name: str) -> Optional[int]:
+    m = re.match(r"^(?:default|spacepipe)?\.part(\d+)\.checkpoint\.json$", str(name or ""))
+    return int(m.group(1)) if m else None
+
+
 def delete_release_asset_by_name(repo: str, tag: str, asset_name: str, token: Optional[str] = None) -> bool:
-    """Deletes a named release asset if present."""
+    """Deletes a named release asset (including GitHub dot-normalized aliases) if present."""
     try:
         rel = _gh_api_request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
+        target_names = {asset_name}
+        if asset_name in (".transcribing.lock", "spacepipe.transcribing.lock"):
+            target_names.update({".transcribing.lock", "default.transcribing.lock", "spacepipe.transcribing.lock"})
+        elif asset_name.startswith("."):
+            target_names.add(f"default{asset_name}")
+        deleted = False
         for asset in rel.get("assets", []):
-            if asset.get("name") == asset_name and asset.get("id"):
+            if asset.get("name") in target_names and asset.get("id"):
                 _gh_api_request(f"https://api.github.com/repos/{repo}/releases/assets/{asset['id']}", token=token, method="DELETE")
-                return True
+                deleted = True
+        return deleted
     except Exception:
         pass
     return False
@@ -377,10 +396,10 @@ def is_lock_stale(lock_payload: Dict[str, Any], stale_hours: float = 4.0, now_ut
 
 
 def acquire_release_lock(repo: str, tag: str, worker_id: str, token: Optional[str] = None, stale_hours: float = 4.0) -> bool:
-    """Claims an episode by uploading .transcribing.lock to the Release; skips if active lock < stale_hours."""
+    """Claims an episode by uploading spacepipe.transcribing.lock to the Release; skips if active lock < stale_hours."""
     details = fetch_release_details(repo, tag, token)
     for asset in details.get("assets", []):
-        if asset.get("name") == ".transcribing.lock":
+        if _is_lock_asset_name(asset.get("name", "")):
             dl_url = asset.get("browser_download_url")
             if dl_url:
                 try:
@@ -393,7 +412,7 @@ def acquire_release_lock(repo: str, tag: str, worker_id: str, token: Optional[st
                     return False
 
     with tempfile.TemporaryDirectory(prefix="sp_lock_") as tmp_dir:
-        lock_file = Path(tmp_dir) / ".transcribing.lock"
+        lock_file = Path(tmp_dir) / "spacepipe.transcribing.lock"
         lock_file.write_text(json.dumps({
             "worker_id": worker_id,
             "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -404,13 +423,12 @@ def acquire_release_lock(repo: str, tag: str, worker_id: str, token: Optional[st
 
 
 def release_lock_and_checkpoints(repo: str, tag: str, token: Optional[str] = None) -> None:
-    """Deletes .transcribing.lock and any temporary .partN.checkpoint.json assets on the Release."""
-    import re
+    """Deletes lock and any temporary checkpoint assets (including GitHub default.* aliases) on the Release."""
     try:
         rel = _gh_api_request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
         for asset in rel.get("assets", []):
             name = asset.get("name", "")
-            if name == ".transcribing.lock" or re.match(r"^\.part\d+\.checkpoint\.json$", name):
+            if _is_lock_asset_name(name) or _parse_checkpoint_part_index(name) is not None:
                 if asset.get("id"):
                     try:
                         _gh_api_request(f"https://api.github.com/repos/{repo}/releases/assets/{asset['id']}", token=token, method="DELETE")
@@ -421,9 +439,9 @@ def release_lock_and_checkpoints(repo: str, tag: str, token: Optional[str] = Non
 
 
 def upload_part_checkpoint(repo: str, tag: str, part_index: int, segments: List[Dict[str, Any]], duration_sec: float, token: Optional[str] = None) -> None:
-    """Uploads .part{N}.checkpoint.json cleanly to the GitHub Release after a part finishes."""
+    """Uploads spacepipe.part{N}.checkpoint.json cleanly to the GitHub Release after a part finishes."""
     with tempfile.TemporaryDirectory(prefix="sp_ckpt_") as tmp_dir:
-        ckpt_path = Path(tmp_dir) / f".part{part_index}.checkpoint.json"
+        ckpt_path = Path(tmp_dir) / f"spacepipe.part{part_index}.checkpoint.json"
         ckpt_path.write_text(json.dumps({
             "part_index": part_index,
             "duration_sec": round(float(duration_sec), 3),
@@ -434,11 +452,10 @@ def upload_part_checkpoint(repo: str, tag: str, part_index: int, segments: List[
 
 
 def load_part_checkpoint(repo: str, tag: str, part_index: int, token: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Loads .part{N}.checkpoint.json from the GitHub Release if it already completed earlier."""
+    """Loads part{N}.checkpoint.json (or dot/default aliases) from the GitHub Release if already completed."""
     details = fetch_release_details(repo, tag, token)
-    target_name = f".part{part_index}.checkpoint.json"
     for asset in details.get("assets", []):
-        if asset.get("name") == target_name and asset.get("browser_download_url"):
+        if _parse_checkpoint_part_index(asset.get("name", "")) == part_index and asset.get("browser_download_url"):
             try:
                 req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "SpacePipe-CloudClient"})
                 with urllib.request.urlopen(req, timeout=30) as resp:
