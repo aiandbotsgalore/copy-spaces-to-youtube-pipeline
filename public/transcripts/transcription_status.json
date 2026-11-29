@@ -1,12 +1,12 @@
 {
-  "last_updated": "2026-11-29T01:58:05.096187+00:00",
+  "last_updated": "2026-11-29T03:01:34.257153+00:00",
   "total_episodes_with_audio": 920,
-  "transcribed_count": 854,
-  "untranscribed_count": 66,
-  "recent_untranscribed_count": 65,
+  "transcribed_count": 857,
+  "untranscribed_count": 63,
+  "recent_untranscribed_count": 62,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 92.8,
+  "percent_complete": 93.2,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -18,24 +18,6 @@
     }
   },
   "next_in_queue": [
-    {
-      "tag": "20261128_1gqMAOvoZjEKAv",
-      "name": "16DAYS_Day_4_-_Digital_Safe_Houses",
-      "date": "Nov 28, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261128_1OdQaQyZmKNaLj",
-      "name": "The_Cypher_01_Beyond_the_Breach_-_Connecting_the_Dots",
-      "date": "Nov 28, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20260730_1dKrPPjLZYVJX",
-      "name": "UFOx_Rogan_Pasulka_Listening_Party",
-      "date": "Jul 30, 2026",
-      "is_recent": true
-    },
     {
       "tag": "20260730_1aJbddgQnBQKX",
       "name": "UFO",
@@ -136,6 +118,24 @@
       "tag": "20261014_1nGeLMRbgpqKX",
       "name": "Cawffee_Tawk_The_UFO_House_of_Cards.",
       "date": "Oct 14, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261126_1mdVyndlnLmBPk",
+      "name": "7am_Sunrise_Space_ThanksGiving",
+      "date": "Nov 26, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261031_1NglygLvnOpVdK",
+      "name": "KELLY_CHASE_IS_HERE_-_TO_CATCH_A_UFOLOGIST",
+      "date": "Oct 31, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261113_1nQJElZrMZoeRR",
+      "name": "ready_continuity_of_gov_88_prepping_sovereign",
+      "date": "Nov 13, 2026",
       "is_recent": true
     }
   ]
