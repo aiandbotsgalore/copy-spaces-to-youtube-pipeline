@@ -327,6 +327,14 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
       });
       if (catHit?.data) {
         combinedClips = normalizeClipCatalogItems(catHit.data);
+        const fastClips = annotateJunkSuspects(combinedClips.map(clip => enrichPlaceholderClipMetadata(clip)));
+        setClips(fastClips);
+        const fastExpanded: Record<string, boolean> = {};
+        const fastEps = Array.from(new Set(fastClips.map(c => c.episode).filter(Boolean)));
+        if (fastEps[0]) fastExpanded[fastEps[0]] = true;
+        if (fastEps[1]) fastExpanded[fastEps[1]] = true;
+        setExpandedEpisodes(fastExpanded);
+        setLoading(false);
       }
 
       if (signal?.aborted) return;
@@ -739,6 +747,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     const url = getAudioUrl(clip);
     if (audioRef.current) {
       audioRef.current.src = url;
+      audioRef.current.load();
       audioRef.current.playbackRate = clipSpeed;
       audioRef.current.volume = isMuted ? 0 : volume;
       audioRef.current.play().catch(err => {

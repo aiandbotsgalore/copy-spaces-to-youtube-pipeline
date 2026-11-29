@@ -1,6 +1,6 @@
 import { getClipRecordedDate } from '../../utils/dates';
 import { ClipItem } from '../../utils/contracts/clipCatalog';
-import { toSliceableUrl } from '../../utils/audioUrl';
+import { toFetchableUrl, toSliceableUrl } from '../../utils/audioUrl';
 
 export const CLOUDFLARE_R2_BASE_URL = 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev';
 
@@ -48,10 +48,32 @@ export const getCategoryColor = (cat: string) => {
   };
 };
 
+const STANDALONE_CLIP_NAME_RE = /^(?:(?:\d+h)?\d+m\d+s_|clip_)/i;
+
+export function isStandaloneClipUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  let decoded = rawUrl;
+  try {
+    decoded = decodeURIComponent(rawUrl);
+  } catch {
+    // ignore malformed URI encoding
+  }
+  const cleanPath = decoded.replace(/\\/g, '/');
+  const fileName = cleanPath.split('/').pop()?.split('?')[0]?.trim() || '';
+  if (!fileName) return false;
+  return (
+    cleanPath.includes('.r2.dev/') ||
+    cleanPath.includes('/clips/') ||
+    cleanPath.includes('best_saved_clips/') ||
+    STANDALONE_CLIP_NAME_RE.test(fileName)
+  );
+}
+
 export const getAudioUrl = (clip: ClipItem): string => {
   const rawUrl = clip.download_url || clip.file_path || '';
   if (
     rawUrl &&
+    !isStandaloneClipUrl(rawUrl) &&
     clip.start_seconds !== undefined &&
     clip.end_seconds !== undefined &&
     clip.end_seconds > clip.start_seconds
@@ -59,11 +81,8 @@ export const getAudioUrl = (clip: ClipItem): string => {
     const sliced = toSliceableUrl(rawUrl, clip.start_seconds, clip.end_seconds, clip.duration);
     if (sliced) return sliced;
   }
-  // Always route through Cloudflare R2 when we can derive an MP3 filename,
-  // regardless of whether the catalog entry points to GitHub Releases or a
-  // local path. GitHub release download URLs lack CORS headers and
-  // Content-Type: audio/mpeg, so the browser <audio> element stalls under
-  // the app's Cross-Origin-Embedder-Policy: require-corp header.
+  // Route standalone clip MP3s through Cloudflare R2 directly so we never seek
+  // past EOF on pre-cut clip files and avoid GitHub COEP/CORS stalls.
   if (rawUrl) {
     let decoded = rawUrl;
     try {
@@ -76,8 +95,7 @@ export const getAudioUrl = (clip: ClipItem): string => {
     if (cleanFn && (cleanFn.toLowerCase().endsWith('.mp3') || cleanFn.toLowerCase().endsWith('.wav'))) {
       return `${CLOUDFLARE_R2_BASE_URL}/${encodeURIComponent(cleanFn)}`;
     }
-    // Non-audio URLs (e.g. fully-qualified external URLs to other hosts).
-    if (rawUrl.startsWith('http')) return rawUrl;
+    if (rawUrl.startsWith('http')) return toFetchableUrl(rawUrl);
   }
   if (clip.file_path && !clip.file_path.startsWith('http')) {
     const base = ((import.meta as any).env?.BASE_URL || '/').replace(/\/$/, '');
