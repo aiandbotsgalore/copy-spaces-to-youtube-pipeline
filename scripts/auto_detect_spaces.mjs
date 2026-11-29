@@ -31,6 +31,7 @@ function loadDefaultHandles() {
   }
   return [
     'AngelaMaggard3',
+    'sweetnsavvvy',
     'txrrxstrxxl',
     'LoganBlack',
     'TurtleOfTime12',
@@ -311,6 +312,7 @@ async function run() {
   const CORE_CREATORS = new Set([
     'loganblack',
     'angelamaggard3',
+    'sweetnsavvvy',
     'txrrxstrxxl',
     'turtleoftime12',
     'ufokimball',
@@ -392,6 +394,8 @@ async function run() {
         combinedText.includes('angela') ||
         combinedText.includes('angelamaggard') ||
         combinedText.includes('@angelamaggard3') ||
+        combinedText.includes('sweetnsavvvy') ||
+        combinedText.includes('@sweetnsavvvy') ||
         combinedText.includes('txrrxstrxxl') ||
         combinedText.includes('yoimsteve') ||
         combinedText.includes('@yoimsteve_') ||

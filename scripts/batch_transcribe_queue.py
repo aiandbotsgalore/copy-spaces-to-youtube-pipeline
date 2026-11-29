@@ -294,10 +294,19 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
     backlog_untranscribed = [item for item in untranscribed if not item.get("is_recent") and not item.get("is_music_loop")]
     music_loop_untranscribed = [item for item in untranscribed if item.get("is_music_loop")]
 
-    # Sort each partition from newest to oldest
-    recent_untranscribed.sort(key=lambda x: max(x["timestamp_ms"], x.get("pub_ts", 0)), reverse=True)
-    backlog_untranscribed.sort(key=lambda x: x["timestamp_ms"], reverse=True)
-    music_loop_untranscribed.sort(key=lambda x: max(x["timestamp_ms"], x.get("pub_ts", 0)), reverse=True)
+    # Sort each partition strictly from most recent recorded Space date -> oldest
+    recent_untranscribed.sort(
+        key=lambda x: (x["timestamp_ms"] if x["timestamp_ms"] > 0 else x.get("pub_ts", 0), x.get("pub_ts", 0)),
+        reverse=True,
+    )
+    backlog_untranscribed.sort(
+        key=lambda x: (x["timestamp_ms"] if x["timestamp_ms"] > 0 else x.get("pub_ts", 0), x.get("pub_ts", 0)),
+        reverse=True,
+    )
+    music_loop_untranscribed.sort(
+        key=lambda x: (x["timestamp_ms"] if x["timestamp_ms"] > 0 else x.get("pub_ts", 0), x.get("pub_ts", 0)),
+        reverse=True,
+    )
     transcribed.sort(key=lambda x: x["timestamp_ms"], reverse=True)
     missing_clips.sort(key=lambda x: x["timestamp_ms"], reverse=True)
 

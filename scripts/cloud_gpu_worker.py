@@ -220,18 +220,14 @@ def balanced_dual_gpu_assignments(
     num_gpus: int = 2,
 ) -> List[List[Dict[str, Any]]]:
     """
-    Applies the global --limit across the queue and distributes episodes across GPUs
-    using LPT (longest-processing-time-first) byte-load balancing so one card does not
-    get stuck with all marathons while the other sits idle.
+    Applies the global --limit across the queue while preserving strict newest-first
+    execution order, assigning each next most-recent episode to the GPU with the
+    lightest cumulative byte load so neither GPU sits idle nor runs old marathons first.
     """
     capped = list(items) if total_limit <= 0 else list(items[:total_limit])
     shards: List[List[Dict[str, Any]]] = [[] for _ in range(max(1, num_gpus))]
     loads = [0 for _ in range(max(1, num_gpus))]
-    ranked = sorted(
-        enumerate(capped),
-        key=lambda iv: (-int(iv[1].get("total_audio_bytes") or iv[1].get("mp3_count") or 1), iv[0]),
-    )
-    for _, item in ranked:
+    for item in capped:
         target_idx = min(range(len(shards)), key=lambda i: (loads[i], len(shards[i]), i))
         shards[target_idx].append(item)
         loads[target_idx] += max(1, int(item.get("total_audio_bytes") or item.get("mp3_count") or 1))

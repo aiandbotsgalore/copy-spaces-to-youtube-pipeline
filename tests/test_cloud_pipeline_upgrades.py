@@ -479,21 +479,33 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
 
     def test_balanced_dual_gpu_assignments_and_authenticated_segment_download(self):
         import cloud_gpu_worker as worker_mod
+        # Ordered strictly newest -> oldest; balancer must keep newest-first order
+        # while routing each next most-recent episode to the lighter-loaded GPU.
         items = [
-            {"tag": "big1", "total_audio_bytes": 1_000_000_000},
-            {"tag": "big2", "total_audio_bytes": 900_000_000},
-            {"tag": "small1", "total_audio_bytes": 100_000_000},
-            {"tag": "small2", "total_audio_bytes": 100_000_000},
-            {"tag": "med1", "total_audio_bytes": 400_000_000},
+            {"tag": "newest_1", "total_audio_bytes": 1_000_000_000},
+            {"tag": "newest_2", "total_audio_bytes": 200_000_000},
+            {"tag": "newest_3", "total_audio_bytes": 300_000_000},
+            {"tag": "newest_4", "total_audio_bytes": 400_000_000},
+            {"tag": "newest_5", "total_audio_bytes": 100_000_000},
             {"tag": "extra_ignored", "total_audio_bytes": 50_000_000},
         ]
         shards = worker_mod.balanced_dual_gpu_assignments(items, total_limit=5, num_gpus=2)
-        assigned_tags = {x["tag"] for shard in shards for x in shard}
+        assigned_tags = [x["tag"] for shard in shards for x in shard]
         self.assertEqual(len(assigned_tags), 5)
         self.assertNotIn("extra_ignored", assigned_tags)
+        self.assertEqual(shards[0][0]["tag"], "newest_1")
+        self.assertEqual(shards[1][0]["tag"], "newest_2")
+        self.assertEqual([x["tag"] for x in shards[1]], ["newest_2", "newest_3", "newest_4", "newest_5"])
         load0 = sum(x["total_audio_bytes"] for x in shards[0])
         load1 = sum(x["total_audio_bytes"] for x in shards[1])
-        self.assertLessEqual(abs(load0 - load1), 300_000_000)
+        self.assertEqual((load0, load1), (1_000_000_000, 1_000_000_000))
+
+        now_rels = [
+            {"tag_name": "20261128_new", "name": "New_Show", "published_at": "2026-11-28T10:00:00Z", "assets": [{"name": "a.mp3", "size": 10000}]},
+            {"tag_name": "20260730_old", "name": "Old_Ingested_Today", "published_at": "2026-11-29T05:00:00Z", "assets": [{"name": "b.mp3", "size": 10000}]},
+        ]
+        ordered = queue_mod.analyze_releases(now_rels, since_date="2026-10-27")
+        self.assertEqual([x["tag"] for x in ordered["recent_untranscribed"]], ["20261128_new", "20260730_old"])
 
         captured_auth = []
 

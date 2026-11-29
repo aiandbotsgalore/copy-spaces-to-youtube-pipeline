@@ -102,6 +102,18 @@ export const BASE_TRACKED_PROFILES: TrackedProfileItem[] = [
     voiceProfileKey: 'Mary',
   },
   {
+    id: 'sav',
+    handle: 'sweetnsavvvy',
+    displayName: 'Sav / sweetnsavvvy',
+    role: 'Core Host / Featured Speaker',
+    avatarEmoji: '🎙️',
+    color: 'pink',
+    isCoreHost: true,
+    watchSources: ['x-timeline'],
+    pollSchedule: 'Every 1 hr (Cron :13)',
+    voiceProfileKey: 'Sav',
+  },
+  {
     id: 'god-sauce',
     handle: 'GodSawUs',
     displayName: 'God Sauce',
