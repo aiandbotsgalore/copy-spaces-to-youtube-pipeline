@@ -97,6 +97,8 @@ def main():
         cmd.extend(["--tags", tags])
     if os.environ.get("INCLUDE_MUSIC_LOOPS", "").lower() in ("1", "true", "yes"):
         cmd.append("--include-music-loops")
+    if os.environ.get("REDIARIZE_ONLY", "").lower() in ("1", "true", "yes"):
+        cmd.append("--rediarize-only")
 
     run(cmd, check=True)
 

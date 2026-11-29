@@ -342,12 +342,22 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
     }
 
 
-def save_status_manifest(analysis: Dict[str, Any], failed_history: Optional[Dict[str, Any]] = None):
+def save_status_manifest(
+    analysis: Dict[str, Any],
+    failed_history: Optional[Dict[str, Any]] = None,
+    include_music_loops: bool = False,
+):
     """Saves live progress summary to public/transcripts/transcription_status.json."""
     status_file = Path("public/transcripts/transcription_status.json")
     status_file.parent.mkdir(parents=True, exist_ok=True)
 
-    total_with_audio = len(analysis["transcribed"]) + len(analysis["untranscribed"])
+    active_untranscribed = (
+        list(analysis["untranscribed"])
+        if include_music_loops
+        else [i for i in analysis["untranscribed"] if not i.get("is_music_loop")]
+    )
+    music_loop_count = len(analysis.get("music_loop_untranscribed", []))
+    total_with_audio = len(analysis["transcribed"]) + len(active_untranscribed)
     pct = round((len(analysis["transcribed"]) / total_with_audio * 100), 1) if total_with_audio else 100.0
 
     history = failed_history if failed_history is not None else analysis.get("failed_history", {})
@@ -358,13 +368,14 @@ def save_status_manifest(analysis: Dict[str, Any], failed_history: Optional[Dict
         "last_updated": datetime.now(timezone.utc).isoformat(),
         "total_episodes_with_audio": total_with_audio,
         "transcribed_count": len(analysis["transcribed"]),
-        "untranscribed_count": len(analysis["untranscribed"]),
+        "untranscribed_count": len(active_untranscribed),
+        "excluded_music_loops_count": music_loop_count,
         "recent_untranscribed_count": len(recent_untranscribed),
         "focus_mode": "recent_only" if recent_untranscribed else "backlog",
         "recent_cutoff": analysis.get("since_date", "2026-10-27"),
         "percent_complete": pct,
-        "auto_chain_active": len(analysis["untranscribed"]) > 0 and not fatal_error,
-        "is_queue_complete": len(analysis["untranscribed"]) == 0,
+        "auto_chain_active": len(active_untranscribed) > 0 and not fatal_error,
+        "is_queue_complete": len(active_untranscribed) == 0,
         "fatal_error": fatal_error,
         "failed_episodes": history,
         "next_in_queue": [
@@ -374,13 +385,13 @@ def save_status_manifest(analysis: Dict[str, Any], failed_history: Optional[Dict
                 "date": item["date_display"],
                 "is_recent": item.get("is_recent", False)
             }
-            for item in analysis["untranscribed"][:20]
+            for item in active_untranscribed[:20]
         ]
     }
     with open(status_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     recent_msg = f", {len(recent_untranscribed)} recent since Oct 27" if recent_untranscribed else " (all recent finished!)"
-    print(f"[✓] Status manifest updated: {status_file} ({pct}% complete, {len(analysis['untranscribed'])} remaining{recent_msg})")
+    print(f"[✓] Status manifest updated: {status_file} ({pct}% complete, {len(active_untranscribed)} remaining{recent_msg})")
 
 
 def main():
@@ -406,10 +417,15 @@ def main():
         sys.exit(1)
 
     analysis = analyze_releases(releases, since_date=args.since)
-    save_status_manifest(analysis)
+    save_status_manifest(analysis, include_music_loops=args.include_music_loops)
 
-    total_with_audio = len(analysis["transcribed"]) + len(analysis["untranscribed"])
-    pct = (len(analysis["transcribed"]) / total_with_audio * 100) if total_with_audio else 0
+    active_pending = (
+        analysis["untranscribed"]
+        if args.include_music_loops
+        else [i for i in analysis["untranscribed"] if not i.get("is_music_loop")]
+    )
+    total_with_audio = len(analysis["transcribed"]) + len(active_pending)
+    pct = (len(analysis["transcribed"]) / total_with_audio * 100) if total_with_audio else 100.0
     recent_pending = analysis.get("recent_untranscribed", [])
     music_count = len(analysis.get("music_loop_untranscribed", []))
 
@@ -419,7 +435,7 @@ def main():
     print(f"  • Total Releases:           {analysis['total_releases']}")
     print(f"  • Episodes with Audio:      {total_with_audio}")
     print(f"  • Already Transcribed:      {len(analysis['transcribed'])} ({pct:.1f}%)")
-    print(f"  • Untranscribed Remaining:  {len(analysis['untranscribed'])} ({music_count} demoted 24/7 loop(s))")
+    print(f"  • Untranscribed Remaining:  {len(active_pending)} ({music_count} excluded 24/7 loop(s))")
     print(f"  • Untranscribed Recent:     {len(recent_pending)} (since {args.since})")
     print(f"  • Transcribed Missing Clips:{len(analysis['missing_clips'])}")
     print("=" * 65)

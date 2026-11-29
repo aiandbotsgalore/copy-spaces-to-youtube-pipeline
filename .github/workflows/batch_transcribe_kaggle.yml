@@ -27,6 +27,11 @@ on:
         required: false
         default: false
         type: boolean
+      rediarize_only:
+        description: 'Re-diarize and re-label existing transcripts on GPU (skips Whisper)'
+        required: false
+        default: false
+        type: boolean
       skip_finalize:
         description: 'Skip final search-index rebuild and GitHub Pages deploy'
         required: false
@@ -120,6 +125,7 @@ jobs:
           MAX_HOURS: ${{ inputs.max_hours || '9.0' }}
           TARGET_TAGS: ${{ inputs.tags || '' }}
           INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}
+          REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
         run: |
           python3 - << 'PYEOF'
           import os
@@ -134,6 +140,7 @@ jobs:
               f'os.environ["KAGGLE_MAX_HOURS"] = {os.environ["MAX_HOURS"]!r}',
               f'os.environ["KAGGLE_TARGET_TAGS"] = {os.environ["TARGET_TAGS"]!r}',
               f'os.environ["INCLUDE_MUSIC_LOOPS"] = {os.environ["INCLUDE_LOOPS"]!r}',
+              f'os.environ["REDIARIZE_ONLY"] = {os.environ["REDIARIZE_ONLY"]!r}',
               "",
           ]
           entry = pkg_dir / "transcribe_gpu.py"

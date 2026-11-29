@@ -577,6 +577,33 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertEqual(attempts["count"], 4)
         self.assertEqual(sent, [("transcripts", 100), ("transcripts", 50)])
 
+    def test_status_manifest_excludes_music_loops_by_default(self):
+        import os, tempfile
+        analysis = {
+            "total_releases": 922,
+            "transcribed": [{"tag": f"ep_{i}"} for i in range(921)],
+            "untranscribed": [{"tag": "20261125_1NgyBENnpqyMkz", "name": "24_7_music", "date_display": "Nov 25, 2026", "is_recent": True, "is_music_loop": True}],
+            "music_loop_untranscribed": [{"tag": "20261125_1NgyBENnpqyMkz"}],
+            "recent_untranscribed": [],
+            "failed_history": {},
+            "since_date": "2026-10-27",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                queue_mod.save_status_manifest(analysis, include_music_loops=False)
+                saved = json.loads(Path("public/transcripts/transcription_status.json").read_text(encoding="utf-8"))
+            finally:
+                os.chdir(old_cwd)
+        self.assertEqual(saved["total_episodes_with_audio"], 921)
+        self.assertEqual(saved["transcribed_count"], 921)
+        self.assertEqual(saved["untranscribed_count"], 0)
+        self.assertEqual(saved["excluded_music_loops_count"], 1)
+        self.assertEqual(saved["percent_complete"], 100.0)
+        self.assertTrue(saved["is_queue_complete"])
+        self.assertEqual(saved["next_in_queue"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

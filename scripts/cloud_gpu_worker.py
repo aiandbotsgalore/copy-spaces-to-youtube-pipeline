@@ -245,6 +245,7 @@ def process_episode_gpu(
     skip_lock: bool = False,
     deadline_monotonic: Optional[float] = None,
     model_name: Optional[str] = None,
+    rediarize_only: bool = False,
 ) -> bool:
     """Claims lock, transcribes/diarizes all parts with 1-ahead prefetch & checkpoints, uploads final assets."""
     process_episode_gpu.stopped_by_cutoff = False
@@ -266,6 +267,11 @@ def process_episode_gpu(
 
     # Preserve any prior human-verified annotations if this release already had transcript JSON
     prior_segments = client_mod._download_existing_release_segments(details, tag, token=token)
+    if rediarize_only and not prior_segments:
+        print(f"[!] --rediarize-only skipped for {tag}: no existing transcript segments found.", flush=True)
+        if not skip_lock:
+            client_mod.release_lock_only(repo, tag, token=token)
+        return False
 
     part_bundles: List[Tuple[int, List[Dict[str, Any]], Dict[str, List[float]]]] = []
     cumulative_offset = 0.0
@@ -320,14 +326,42 @@ def process_episode_gpu(
                     )
 
             try:
-                print(f"  [*] [{tag}] GPU transcribing & diarizing Part {p_idx}/{total_parts} ({exact_sec:.1f}s PCM, offset={cumulative_offset:.1f}s)...", flush=True)
-                part_segs, _ = diar_mod.transcribe_pcm_array_whisper(
-                    decoded_audio=pcm_array,
-                    audio_label=f"{tag}_part{p_idx}",
-                    time_offset=cumulative_offset,
-                    cached_model=whisper_model,
-                    clear_encoder_cache=False,
-                )
+                if rediarize_only:
+                    win_start = float("-inf") if p_idx == 1 else cumulative_offset
+                    win_end = float("inf") if p_idx == total_parts else (cumulative_offset + exact_sec)
+                    part_slice = [
+                        s for s in prior_segments
+                        if win_start <= float(s.get("start", 0.0)) < win_end
+                    ]
+                    print(f"  [*] [{tag}] GPU re-diarizing Part {p_idx}/{total_parts} ({len(part_slice)} segs, {exact_sec:.1f}s PCM, offset={cumulative_offset:.1f}s)...", flush=True)
+                    prep = []
+                    for s in part_slice:
+                        sc = dict(s)
+                        is_v = bool(sc.get("speaker_verified")) or (
+                            isinstance(sc.get("attribution"), dict) and sc["attribution"].get("method") == "human_verified"
+                        )
+                        if not is_v:
+                            sc["speaker"] = "Speaker 1"
+                            sc.pop("raw_speaker", None)
+                            sc.pop("attribution", None)
+                            sc.pop("diarization_status", None)
+                        prep.append(sc)
+                    part_segs = diar_mod._diarize_segments_speechbrain(
+                        Path(f"{tag}_part{p_idx}"),
+                        prep,
+                        time_offset=cumulative_offset,
+                        predecoded_audio=pcm_array,
+                        clear_encoder_cache=False,
+                    )
+                else:
+                    print(f"  [*] [{tag}] GPU transcribing & diarizing Part {p_idx}/{total_parts} ({exact_sec:.1f}s PCM, offset={cumulative_offset:.1f}s)...", flush=True)
+                    part_segs, _ = diar_mod.transcribe_pcm_array_whisper(
+                        decoded_audio=pcm_array,
+                        audio_label=f"{tag}_part{p_idx}",
+                        time_offset=cumulative_offset,
+                        cached_model=whisper_model,
+                        clear_encoder_cache=False,
+                    )
                 part_segs = _match_part_speakers_in_memory(
                     part_segs, pcm_array, cumulative_offset, title, clear_encoder_cache=False
                 )
@@ -433,6 +467,7 @@ def main():
     parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--max-hours", type=float, default=float(os.environ.get("KAGGLE_MAX_HOURS", "9.0")), help="Graceful wall-clock cutoff in hours (0 to disable)")
     parser.add_argument("--dual-gpu", action="store_true", help="Spawn 2 parallel shard workers across CUDA_VISIBLE_DEVICES=0,1")
+    parser.add_argument("--rediarize-only", action="store_true", help="Re-diarize and re-label existing transcripts on GPU without running Whisper")
     parser.add_argument("--allow-cpu", action="store_true", help="Allow CPU mode for unit smoke tests")
     args = parser.parse_args()
 
@@ -482,6 +517,8 @@ def main():
                 ]
                 if args.include_music_loops:
                     cmd.append("--include-music-loops")
+                if args.rediarize_only:
+                    cmd.append("--rediarize-only")
                 procs.append(subprocess.Popen(cmd, env=child_env))
             exit_codes = [p.wait() for p in procs]
             if any(rc != 0 for rc in exit_codes):
@@ -502,7 +539,7 @@ def main():
     import torch
     device = "cuda" if torch.cuda.is_available() else "cpu"
     resolved_model_name = os.environ.get("WHISPER_MODEL") or ("base" if device == "cpu" else "large-v3-turbo")
-    whisper_model = load_batched_whisper_model(device=device)
+    whisper_model = None if args.rediarize_only else load_batched_whisper_model(device=device)
     worker_id = f"{socket.gethostname()}-gpu{os.environ.get('CUDA_VISIBLE_DEVICES', '0')}-pid{os.getpid()}"
 
     succeeded = 0
@@ -532,6 +569,7 @@ def main():
             worker_id=worker_id,
             deadline_monotonic=deadline_monotonic,
             model_name=resolved_model_name,
+            rediarize_only=args.rediarize_only,
         ):
             succeeded += 1
         else:
@@ -540,13 +578,14 @@ def main():
                 break
             last_err = getattr(process_episode_gpu, "last_error", "").lower()
             if device == "cuda" and ("cuda" in last_err or "out of memory" in last_err):
-                print("[*] Resetting CUDA WhisperModel after GPU error so subsequent episodes run cleanly...", flush=True)
+                print("[*] Resetting CUDA SpeechBrain/Whisper after GPU error so subsequent episodes run cleanly...", flush=True)
                 try:
-                    del whisper_model
+                    if whisper_model is not None:
+                        del whisper_model
                 except Exception:
                     pass
                 diar_mod._clear_speechbrain_encoders()
-                whisper_model = load_batched_whisper_model(device=device)
+                whisper_model = None if args.rediarize_only else load_batched_whisper_model(device=device)
 
     print(f"\n[✓] Shard {args.shard_index} finished: {succeeded}/{attempted} attempted ({len(target_items)} queued).", flush=True)
     if attempted > 0 and succeeded == 0 and not stopped_by_cutoff:
