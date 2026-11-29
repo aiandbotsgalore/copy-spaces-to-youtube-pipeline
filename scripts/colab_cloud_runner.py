@@ -9,8 +9,10 @@ runs CUDA + SpeechBrain EncoderClassifier smoke checks, and executes scripts/clo
 
 import os
 import sys
+import shutil
 import subprocess
 from pathlib import Path
+from typing import Optional
 
 
 def bootstrap_colab_environment(repo_dir: Optional[Path] = None) -> None:
@@ -30,14 +32,18 @@ def bootstrap_colab_environment(repo_dir: Optional[Path] = None) -> None:
     subprocess.run(
         [
             sys.executable, "-m", "pip", "install", "--quiet",
-            "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime",
+            "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime", "av>=11",
             "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy",
+            "joblib", "packaging", "tqdm",
         ],
         check=True,
     )
+    if not shutil.which("ffmpeg"):
+        subprocess.run(["apt-get", "install", "-y", "-qq", "ffmpeg"], check=False)
     assert torch.cuda.is_available(), "CUDA PyTorch was unexpectedly clobbered during pip install!"
     from speechbrain.inference.speaker import EncoderClassifier  # noqa: F401
-    print("[✓] Colab T4 GPU + SpeechBrain EncoderClassifier smoke test passed!", flush=True)
+    from faster_whisper import WhisperModel, BatchedInferencePipeline  # noqa: F401
+    print("[✓] Colab T4 GPU + Whisper/SpeechBrain smoke test passed!", flush=True)
     if repo_dir:
         os.chdir(str(repo_dir))
 

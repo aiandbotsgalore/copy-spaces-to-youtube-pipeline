@@ -10,6 +10,7 @@ and spawns dual-T4 workers via scripts/cloud_gpu_worker.py --dual-gpu.
 
 import os
 import sys
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -28,11 +29,17 @@ def main():
 
     # Install inference packages WITHOUT overwriting Kaggle's CUDA torch/torchaudio
     run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "faster-whisper==1.2.1", "speechbrain==1.1.2"])
-    run([sys.executable, "-m", "pip", "install", "--quiet", "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime", "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy"])
+    run([sys.executable, "-m", "pip", "install", "--quiet", "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime", "av>=11", "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy", "joblib", "packaging", "tqdm"])
+
+    if not shutil.which("ffmpeg"):
+        run(["apt-get", "update", "-qq"], check=False)
+        run(["apt-get", "install", "-y", "-qq", "ffmpeg"], check=False)
+    assert shutil.which("ffmpeg"), "ffmpeg binary missing on Kaggle worker!"
 
     assert torch.cuda.is_available(), "CUDA torch was unexpectedly replaced during pip install!"
     from speechbrain.inference.speaker import EncoderClassifier  # noqa: F401
-    print("[✓] Kaggle GPU runtime + SpeechBrain EncoderClassifier smoke test passed!", flush=True)
+    from faster_whisper import WhisperModel, BatchedInferencePipeline  # noqa: F401
+    print("[✓] Kaggle GPU runtime + Whisper/SpeechBrain/FFmpeg smoke test passed!", flush=True)
 
     repo = os.environ.get("GITHUB_REPOSITORY", "aiandbotsgalore/copy-spaces-to-youtube-pipeline")
     pat = os.environ.get("RELEASE_UPLOAD_PAT") or os.environ.get("GH_TOKEN") or ""
