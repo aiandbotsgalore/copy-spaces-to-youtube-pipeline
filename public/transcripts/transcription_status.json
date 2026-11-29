@@ -1,9 +1,9 @@
 {
-  "last_updated": "2026-11-28T16:03:35.695582+00:00",
-  "total_episodes_with_audio": 918,
-  "transcribed_count": 852,
+  "last_updated": "2026-11-29T01:58:05.096187+00:00",
+  "total_episodes_with_audio": 920,
+  "transcribed_count": 854,
   "untranscribed_count": 66,
-  "recent_untranscribed_count": 66,
+  "recent_untranscribed_count": 65,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
   "percent_complete": 92.8,
@@ -15,33 +15,13 @@
       "attempts": 1,
       "last_error": "[Error] ZeroGPU transcription failed: 'You have exceeded your free ZeroGPU quota (180s requested vs. 168s left). Try aga",
       "last_attempt": "2026-11-28T15:54:32.414792+00:00"
-    },
-    "20261128_1OdQaQyZmKNaLj": {
-      "attempts": 1,
-      "last_error": "[Error] ZeroGPU transcription failed: 'You have exceeded your free ZeroGPU quota (180s requested vs. 168s left). Try aga",
-      "last_attempt": "2026-11-28T15:54:32.414810+00:00"
-    },
-    "20260730_1dKrPPjLZYVJX": {
-      "attempts": 1,
-      "last_error": "[Error] ZeroGPU transcription failed: 'You have exceeded your free ZeroGPU quota (180s requested vs. 168s left). Try aga",
-      "last_attempt": "2026-11-28T15:54:32.414813+00:00"
-    },
-    "20260730_1aJbddgQnBQKX": {
-      "attempts": 1,
-      "last_error": "[Error] ZeroGPU transcription failed: 'You have exceeded your free ZeroGPU quota (180s requested vs. 168s left). Try aga",
-      "last_attempt": "2026-11-28T15:54:32.414815+00:00"
-    },
-    "20261128_1YRlLamPPpRZOJ": {
-      "attempts": 1,
-      "last_error": "[Error] ZeroGPU transcription failed: 'You have exceeded your free ZeroGPU quota (180s requested vs. 168s left). Try aga",
-      "last_attempt": "2026-11-28T15:54:32.414816+00:00"
     }
   },
   "next_in_queue": [
     {
-      "tag": "20261125_1NgyBENnpqyMkz",
-      "name": "24_7_WANT_A_SLOT_DM_US_MUSIC_TILL_NEXT_SHOW_SPACES_TOKEN_LIVE",
-      "date": "Nov 25, 2026",
+      "tag": "20261128_1gqMAOvoZjEKAv",
+      "name": "16DAYS_Day_4_-_Digital_Safe_Houses",
+      "date": "Nov 28, 2026",
       "is_recent": true
     },
     {
@@ -84,12 +64,6 @@
       "tag": "20261101_1POJnjZoyyvAge",
       "name": "twitter-spaces_video_1POJnjZoyyvAge",
       "date": "Nov 1, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261125_1gqMbdPonlbpYV",
-      "name": "But_why",
-      "date": "Nov 25, 2026",
       "is_recent": true
     },
     {
@@ -156,6 +130,12 @@
       "tag": "20261124_1evjpmlYaglXam",
       "name": "10am_Coffee_with_Swedish_Death_Cleaning",
       "date": "Nov 24, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261014_1nGeLMRbgpqKX",
+      "name": "Cawffee_Tawk_The_UFO_House_of_Cards.",
+      "date": "Oct 14, 2026",
       "is_recent": true
     }
   ]
