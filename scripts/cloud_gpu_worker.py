@@ -281,6 +281,7 @@ def process_episode_gpu(
 
 
 def main():
+    run_started = time.monotonic()
     parser = argparse.ArgumentParser(description="SpacePipe Unified Cloud GPU Batch Worker (Kaggle T4 x2 / Colab T4)")
     parser.add_argument("--repo", type=str, default="aiandbotsgalore/copy-spaces-to-youtube-pipeline")
     parser.add_argument("--limit", type=int, default=10, help="Max episodes per worker shard (0 for all)")
@@ -289,6 +290,7 @@ def main():
     parser.add_argument("--include-music-loops", action="store_true")
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--num-shards", type=int, default=1)
+    parser.add_argument("--max-hours", type=float, default=float(os.environ.get("KAGGLE_MAX_HOURS", "9.0")), help="Graceful wall-clock cutoff in hours (0 to disable)")
     parser.add_argument("--dual-gpu", action="store_true", help="Spawn 2 parallel shard workers across CUDA_VISIBLE_DEVICES=0,1")
     parser.add_argument("--allow-cpu", action="store_true", help="Allow CPU mode for unit smoke tests")
     args = parser.parse_args()
@@ -308,6 +310,7 @@ def main():
                     "--repo", args.repo,
                     "--limit", str(args.limit),
                     "--since", args.since,
+                    "--max-hours", str(args.max_hours),
                     "--shard-index", str(gpu_idx),
                     "--num-shards", "2",
                 ]
@@ -332,11 +335,11 @@ def main():
         queue = [by_tag[t] for t in explicit_tags if t in by_tag]
     else:
         recent = analysis.get("recent_untranscribed", [])
-        if recent:
-            queue = list(recent)
-        else:
-            queue = [i for i in analysis["untranscribed"] if args.include_music_loops or not i.get("is_music_loop")]
-        queue = [i for i in queue if not i.get("is_locked")]
+        base_queue = list(recent) if recent else list(analysis["untranscribed"])
+        queue = [
+            i for i in base_queue
+            if (args.include_music_loops or not i.get("is_music_loop")) and not i.get("is_locked")
+        ]
 
     if args.num_shards > 1:
         queue = [item for i, item in enumerate(queue) if (i % args.num_shards) == args.shard_index]
@@ -352,13 +355,24 @@ def main():
     worker_id = f"{socket.gethostname()}-gpu{os.environ.get('CUDA_VISIBLE_DEVICES', '0')}-pid{os.getpid()}"
 
     succeeded = 0
+    attempted = 0
+    max_seconds = max(0.0, float(args.max_hours or 0.0) * 3600.0)
     for idx, item in enumerate(target_items, 1):
+        elapsed = time.monotonic() - run_started
+        if max_seconds > 0 and elapsed >= max_seconds:
+            print(
+                f"\n[⏳] [Shard {args.shard_index}] Reached graceful runtime budget "
+                f"({elapsed / 3600.0:.2f}h >= {args.max_hours:.2f}h); exiting cleanly before {item['tag']} so finalize_index can deploy progress.",
+                flush=True,
+            )
+            break
+        attempted += 1
         print(f"\n>>> [Shard {args.shard_index}] ({idx}/{len(target_items)}) {item['tag']} - {item['name']}", flush=True)
         if process_episode_gpu(item["tag"], args.repo, token, whisper_model, worker_id=worker_id):
             succeeded += 1
 
-    print(f"\n[✓] Shard {args.shard_index} finished: {succeeded}/{len(target_items)} succeeded.", flush=True)
-    if target_items and succeeded == 0:
+    print(f"\n[✓] Shard {args.shard_index} finished: {succeeded}/{attempted} attempted ({len(target_items)} queued).", flush=True)
+    if attempted > 0 and succeeded == 0:
         sys.exit(1)
 
 

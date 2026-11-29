@@ -110,5 +110,8 @@ jobs:
         with:
           path: site
 
+      - name: Wait for Artifact Propagation
+        run: sleep 5
+
       - name: Deploy Pages
         uses: actions/deploy-pages@v4

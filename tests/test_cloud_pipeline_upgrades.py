@@ -200,6 +200,26 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertTrue(res["untranscribed"][0]["is_locked"])
         self.assertEqual(len(res["transcribed"]), 0)
 
+    def test_worker_graceful_max_hours_cutoff_exits_cleanly(self):
+        import cloud_gpu_worker as worker_mod
+        releases = [
+            {
+                "id": 101,
+                "tag_name": "20261128_ep1",
+                "name": "Episode_One",
+                "published_at": "2026-11-28T02:00:00Z",
+                "assets": [{"name": "20261128_ep1.mp3", "size": 50_000_000}],
+            }
+        ]
+        with patch.object(queue_mod, "fetch_all_releases", return_value=releases), \
+             patch.object(worker_mod, "run_worker_smoke_test"), \
+             patch.object(worker_mod, "load_batched_whisper_model", return_value=object()), \
+             patch.object(worker_mod, "process_episode_gpu") as mock_proc, \
+             patch.object(worker_mod.time, "monotonic", side_effect=[100.0, 100.0 + 36000.0]), \
+             patch.object(sys, "argv", ["cloud_gpu_worker.py", "--allow-cpu", "--max-hours", "9.0"]):
+            worker_mod.main()
+            mock_proc.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

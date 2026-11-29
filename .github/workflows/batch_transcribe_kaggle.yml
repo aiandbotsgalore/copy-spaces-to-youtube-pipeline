@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Max episodes per T4 GPU shard (default 6 per GPU = 12 total)'
+        description: 'Max episodes per T4 GPU shard (default 11 per GPU = 22 total per wave)'
         required: false
-        default: '6'
+        default: '11'
+        type: string
+      max_hours:
+        description: 'Graceful wall-clock cutoff in hours before stopping cleanly (default 9.0)'
+        required: false
+        default: '9.0'
         type: string
       tags:
         description: 'Optional comma-separated release tags (e.g. 20261125_1gqMbdPonlbpYV for But_why canary)'
@@ -90,7 +95,7 @@ jobs:
           if [ "${{ inputs.include_music_loops }}" = "true" ]; then
             EXTRA="--include-music-loops"
           fi
-          python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '6' }}" $EXTRA --emit-matrix
+          python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '11' }}" $EXTRA --emit-matrix
 
       - name: Fetch Latest Kaggle Kernel Logs Only
         if: inputs.fetch_last_logs_only == true
@@ -111,7 +116,8 @@ jobs:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
           TARGET_REPO: ${{ github.repository }}
-          BATCH_LIMIT: ${{ inputs.limit || '6' }}
+          BATCH_LIMIT: ${{ inputs.limit || '11' }}
+          MAX_HOURS: ${{ inputs.max_hours || '9.0' }}
           TARGET_TAGS: ${{ inputs.tags || '' }}
           INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}
         run: |
@@ -125,6 +131,7 @@ jobs:
               f'os.environ["RELEASE_UPLOAD_PAT"] = {os.environ["RELEASE_UPLOAD_PAT"]!r}',
               f'os.environ["GITHUB_REPOSITORY"] = {os.environ["TARGET_REPO"]!r}',
               f'os.environ["KAGGLE_BATCH_LIMIT"] = {os.environ["BATCH_LIMIT"]!r}',
+              f'os.environ["KAGGLE_MAX_HOURS"] = {os.environ["MAX_HOURS"]!r}',
               f'os.environ["KAGGLE_TARGET_TAGS"] = {os.environ["TARGET_TAGS"]!r}',
               f'os.environ["INCLUDE_MUSIC_LOOPS"] = {os.environ["INCLUDE_LOOPS"]!r}',
               "",

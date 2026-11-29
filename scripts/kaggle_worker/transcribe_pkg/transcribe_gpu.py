@@ -79,9 +79,10 @@ def main():
         run(["git", "clone", "--depth", "1", clone_url, str(WORK_DIR)])
 
     os.chdir(str(WORK_DIR))
-    limit = os.environ.get("KAGGLE_BATCH_LIMIT", "12")
+    limit = os.environ.get("KAGGLE_BATCH_LIMIT", "11")
     tags = os.environ.get("KAGGLE_TARGET_TAGS", "").strip()
     since = os.environ.get("KAGGLE_SINCE", "2026-10-27").strip()
+    max_hours = os.environ.get("KAGGLE_MAX_HOURS", "9.0").strip()
 
     cmd = [
         sys.executable,
@@ -89,6 +90,7 @@ def main():
         "--repo", repo,
         "--limit", str(limit),
         "--since", since,
+        "--max-hours", max_hours,
         "--dual-gpu",
     ]
     if tags:
