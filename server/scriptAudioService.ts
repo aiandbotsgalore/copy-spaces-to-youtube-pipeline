@@ -97,7 +97,7 @@ export function createAudioService(deps: AudioServiceDeps) {
     const env = deps.getEnv();
     const spoken = cleanSpokenText(text);
     try {
-      await synth({ text: spoken, speaker: TAKE_VOICE, outFullPath: tmpFull, env: { VOXCPM_SPACE: env.VOXCPM_SPACE || 'loganblack0/voxcpm-voice-clone', HF_TOKEN: env.HF_TOKEN } });
+      await synth({ text: spoken, speaker: TAKE_VOICE, outFullPath: tmpFull, env: { VOXCPM_API_URL: env.VOXCPM_API_URL, VOXCPM_SPACE: env.VOXCPM_SPACE || 'loganblack0/voxcpm-voice-clone', HF_TOKEN: env.HF_TOKEN } });
     } catch (e: any) {
       fs.rmSync(tmpFull, { force: true });
       throw new StepError('VOX_UNAVAILABLE', synthFailureMessage(e));

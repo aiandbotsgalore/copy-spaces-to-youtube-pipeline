@@ -1,4 +1,4 @@
-# LOGAN BLACK: MASTER NARRATION SCRIPT (ELEVENLABS PRODUCTION EDITION)
+# LOGAN BLACK: MASTER NARRATION SCRIPT (VOXCPM-2 PRODUCTION EDITION)
 ### The Paper Trail: The Angela Maggard Primary Record
 **Voice Track / Host:** Logan Black  
 **Delivery Style:** Conversational, restrained, measured, forensic, natural. No dramatic true-crime copy.  
@@ -9,14 +9,13 @@
 
 ---
 
-## ElevenLabs Generation Guidelines
+## VoxCPM-2 Generation Guidelines
 
-When generating each segment in ElevenLabs:
-1. **Model:** Eleven Multilingual v2 or Eleven English v1.
-2. **Stability:** Set to approximately **0.65 – 0.75** (keeps delivery grounded and steady; avoids erratic vocal inflections).
-3. **Clarity / Similarity:** Set to approximately **0.75 – 0.85** (preserves characteristic timbre).
-4. **Style Exaggeration:** Set to **0.00 – 0.10** (bans theatrical melodrama; maintains sober journalistic posture).
-5. **Output Filename:** Save each audio file exactly as designated below (`LOGAN_001.wav`, `LOGAN_002.wav`, etc.) in 24-bit / 48 kHz or 44.1 kHz WAV format into your designated narration folder (e.g., `narration/`).
+When generating each segment with the VoxCPM-2 client:
+1. **Model:** `openbmb/VoxCPM2` through `loganblack0/voxcpm-voice-clone`.
+2. **Reference:** Always use `public/speaker_samples/Logan/master_reference.mp3` when present, with its matching transcript. Never use another speaker sample.
+3. **Diffusion:** Use `timesteps=15` and `cfg_value=2.0` unless a controlled production adjustment is documented.
+4. **Output:** Normalize the reference to 48 kHz mono, generate at 48 kHz, and save each file exactly as designated below (`LOGAN_001.wav`, `LOGAN_002.wav`, etc.) in the Vox output workflow.
 
 ---
 

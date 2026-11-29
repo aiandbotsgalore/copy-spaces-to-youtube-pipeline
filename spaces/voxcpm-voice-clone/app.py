@@ -2,13 +2,16 @@ import os
 import re
 import gc
 import urllib.request
-import numpy as np
-import soundfile as sf
+import subprocess
+from pathlib import Path
+
+# MUST import spaces before torch for ZeroGPU CUDA virtualization hooks
+import spaces
 import torch
 import torchaudio
+import soundfile as sf
+import numpy as np
 import gradio as gr
-import spaces
-from pathlib import Path
 from voxcpm import VoxCPM
 
 # ================================================================
@@ -21,7 +24,18 @@ import torch._dynamo
 torch._dynamo.config.disable = True
 
 def safe_torchaudio_load(filepath, *args, **kwargs):
-    data, sr = sf.read(filepath)
+    try:
+        data, sr = sf.read(filepath)
+    except Exception:
+        # Fallback to ffmpeg decode if direct read fails
+        tmp_wav = filepath + ".converted.wav"
+        subprocess.run(["ffmpeg", "-y", "-i", str(filepath), "-ar", "48000", "-ac", "1", tmp_wav], check=True, capture_output=True)
+        data, sr = sf.read(tmp_wav)
+        if os.path.exists(tmp_wav):
+            try:
+                os.remove(tmp_wav)
+            except Exception:
+                pass
     if data.ndim > 1:
         data = data.mean(axis=1)
     return torch.from_numpy(data).float().unsqueeze(0), sr
@@ -54,15 +68,22 @@ def get_model():
         print("[*] Model loaded successfully.")
     return model
 
-@spaces.GPU(duration=15)
-def generate_speech(text: str, ref_audio: str = None, ref_text: str = None, timesteps: int = 15) -> str:
+@spaces.GPU(duration=60)
+def generate_speech(
+    text: str,
+    ref_audio: str = None,
+    ref_text: str = None,
+    timesteps: int = 15,
+    cfg_value: float = 2.0
+) -> str:
     """
-    Synthesize speech using VoxCPM-2 with reference voice cloning.
+    Synthesize speech using VoxCPM-2 with the fixed Logan reference voice.
     Args:
         text: Target text to speak
-        ref_audio: Optional path to custom reference audio (defaults to Logan Black master)
-        ref_text: Optional transcript of the reference audio
+        ref_audio: Retained for API compatibility and ignored. Logan is always used.
+        ref_text: Retained for API compatibility and ignored. The Logan transcript is fixed.
         timesteps: Number of diffusion timesteps (10-30, default 15)
+        cfg_value: Classifier-Free Guidance scale (1.0-5.0, default 2.0)
     Returns:
         Path to generated 48kHz WAV audio file
     """
@@ -72,21 +93,25 @@ def generate_speech(text: str, ref_audio: str = None, ref_text: str = None, time
     tts_model = get_model()
     actual_sr = getattr(getattr(tts_model, "tts_model", None), "sample_rate", 48000)
 
-    audio_ref = ref_audio if ref_audio and os.path.exists(ref_audio) else DEFAULT_REF_PATH
-    prompt_transcript = ref_text.strip() if ref_text and ref_text.strip() else DEFAULT_REF_TEXT
+    # Narration is always cloned from the deployed Logan reference. The ref_audio
+    # argument remains for API compatibility, but uploaded or caller-supplied
+    # references are deliberately ignored so another speaker cannot enter this path.
+    is_custom_ref = False
+    audio_ref = DEFAULT_REF_PATH if os.path.exists(DEFAULT_REF_PATH) else None
+    prompt_transcript = DEFAULT_REF_TEXT
 
     gen_kwargs = {
-        'cfg_value': 2.0,
-        'inference_timesteps': int(timesteps) if timesteps else 15
+        'cfg_value': float(cfg_value) if cfg_value is not None else 2.0,
+        'inference_timesteps': int(timesteps) if timesteps is not None else 15
     }
     if audio_ref and os.path.exists(audio_ref):
-        gen_kwargs['prompt_wav_path'] = audio_ref
         gen_kwargs['reference_wav_path'] = audio_ref
         if prompt_transcript:
+            gen_kwargs['prompt_wav_path'] = audio_ref
             gen_kwargs['prompt_text'] = prompt_transcript
 
     clean_text = text.strip() + " "
-    print(f"[*] Synthesizing: {clean_text[:60]}...")
+    print(f"[*] Synthesizing: {clean_text[:60]}... (timesteps={gen_kwargs['inference_timesteps']}, cfg={gen_kwargs['cfg_value']}, ref={'custom' if is_custom_ref else 'default'})")
 
     with torch.inference_mode():
         wav_chunk = tts_model.generate(text=clean_text, **gen_kwargs)
@@ -114,15 +139,18 @@ with gr.Blocks(title="Logan Black VoxCPM-2 Studio") as demo:
                 placeholder="Type any sentence here...",
                 lines=3
             )
-            with gr.Accordion("Voice Reference Settings (Default: Logan Black Master)", open=False):
+            with gr.Accordion("Voice Reference Settings", open=False):
                 ref_audio_input = gr.Audio(
-                    label="Custom Speaker Reference Audio (Optional)",
+                    label="Logan Reference Audio (Fixed)",
                     type="filepath",
-                    value=DEFAULT_REF_PATH if Path(DEFAULT_REF_PATH).exists() else None
+                    value=DEFAULT_REF_PATH if Path(DEFAULT_REF_PATH).exists() else None,
+                    interactive=False
                 )
                 ref_text_input = gr.Textbox(
                     label="Reference Audio Transcript",
-                    value=DEFAULT_REF_TEXT
+                    placeholder="Fixed Logan reference transcript",
+                    value=DEFAULT_REF_TEXT,
+                    interactive=False
                 )
                 steps_slider = gr.Slider(
                     minimum=10,
@@ -131,6 +159,13 @@ with gr.Blocks(title="Logan Black VoxCPM-2 Studio") as demo:
                     step=1,
                     label="Diffusion Steps (Higher = more detail, Lower = faster)"
                 )
+                cfg_slider = gr.Slider(
+                    minimum=1.0,
+                    maximum=5.0,
+                    value=2.0,
+                    step=0.1,
+                    label="CFG / Acoustic Guidance (Higher = stricter adherence)"
+                )
             generate_btn = gr.Button("🚀 Generate Cloned Voice Take", variant="primary")
 
         with gr.Column(scale=2):
@@ -138,7 +173,7 @@ with gr.Blocks(title="Logan Black VoxCPM-2 Studio") as demo:
 
     generate_btn.click(
         fn=generate_speech,
-        inputs=[text_input, ref_audio_input, ref_text_input, steps_slider],
+        inputs=[text_input, ref_audio_input, ref_text_input, steps_slider, cfg_slider],
         outputs=audio_output,
         api_name="generate"
     )

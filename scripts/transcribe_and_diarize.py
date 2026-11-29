@@ -2,14 +2,13 @@
 """
 scripts/transcribe_and_diarize.py - Cloud Audio Transcriber, Speaker Diarizer & Highlight Extractor
 
-Transcribes Twitter Spaces 100% in the cloud via AssemblyAI Universal-3.5 Pro with:
-- Neural speech-to-text with precise millisecond word-level timestamps
-- Automatic multi-speaker diarization (speaker_labels=True)
-- Universal-3.5 Pro flagship with automatic fallback to Universal-2
+Transcribes Twitter Spaces with faster-whisper and SpeechBrain biometric diarization:
+- Speech-to-text with word-level timestamps
+- Automatic multi-speaker diarization & ECAPA-TDNN voiceprint matching
 - Automated Cloud Audio Workarounds:
-  * Auto-compression via FFmpeg (48kbps mono) for high-bitrate audio near 2GB
-  * Lossless 4-hour chunking & timestamp offset stitching for marathon spaces (>10 hours)
-- Multi-tier contextual speaker discovery (identifying Logan, hosts, guests, etc.)
+  * Auto-compression via FFmpeg (24kHz 64kbps mono) for high-bitrate audio near 2GB
+  * Lossless 2-hour chunking & timestamp offset stitching for marathon spaces (>2 hours)
+- Multi-tier contextual & acoustic speaker discovery (identifying Logan, hosts, guests, etc.)
 - AI Highlight Clip extraction & cutting (via scripts/find_and_cut_best_clips.py)
 - Direct upload of .txt, .srt, .json, and clips to GitHub Release assets
 - Zero local PC disk/bandwidth usage (runs in GitHub Actions cloud runners or locally)
@@ -37,6 +36,46 @@ try:
     sys.stderr.reconfigure(line_buffering=True)
 except Exception:
     pass
+
+_SCRIPTS_DIR_STR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR_STR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR_STR)
+
+_CACHED_ENCODERS: Dict[str, Any] = {}
+
+
+def _release_torch_cuda_cache() -> None:
+    """Releases cached PyTorch VRAM so CTranslate2 and SpeechBrain never starve each other."""
+    try:
+        import gc
+        gc.collect()
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def _get_speechbrain_encoder(device: str):
+    """Loads/reuses SpeechBrain ECAPA-TDNN encoder cleanly inside the active process."""
+    cached = _CACHED_ENCODERS.get(device)
+    if cached is not None:
+        return cached
+    from speechbrain.inference.speaker import EncoderClassifier
+    savedir = os.path.join(os.path.expanduser("~"), ".cache", "speechbrain", "spkrec-ecapa-voxceleb")
+    clf = EncoderClassifier.from_hparams(
+        source="speechbrain/spkrec-ecapa-voxceleb",
+        savedir=savedir,
+        run_opts={"device": device},
+    )
+    _CACHED_ENCODERS[device] = clf
+    return clf
+
+
+def _clear_speechbrain_encoders() -> None:
+    """Unloads cached SpeechBrain encoders from VRAM before heavy GPU Whisper batches."""
+    _CACHED_ENCODERS.clear()
+    _release_torch_cuda_cache()
 
 
 def load_env_files():
@@ -321,7 +360,7 @@ def analyze_conversational_heuristics(
     known_speakers: List[str]
 ) -> Dict[str, str]:
     """Deterministic conversational analyzer detecting self-intros and vocatives."""
-    if not segments:
+    if not segments or not known_speakers:
         return {}
 
     name_pattern = "|".join(re.escape(n) for n in known_speakers)
@@ -389,14 +428,16 @@ def analyze_conversational_heuristics(
 def resolve_speakers_acoustically(
     segments: List[Dict[str, Any]],
     audio_path: Optional[Path] = None,
-    profiles_file: str = "voice_profiles.json"
+    profiles_file: str = "voice_profiles.json",
+    predecoded_audio: Optional[Any] = None,
+    time_offset: float = 0.0,
 ) -> Dict[str, str]:
     """
-    1. Splits any merged speaker cluster where AssemblyAI lumped 2 distinct voices together.
+    1. Splits any merged speaker cluster where isolated turns diverge sharply in embedding space.
     2. Matches speakers against 192-dim SpeechBrain ECAPA-TDNN voiceprints in voice_profiles.json
-       using isolated, edge-trimmed turns, outlier rejection, and a clear-winner separation margin.
+       using in-process batched GPU/CPU inference, many-to-one cluster matching, and margin gating.
     """
-    if not segments or not audio_path or not Path(audio_path).exists():
+    if not segments or (predecoded_audio is None and (not audio_path or not Path(audio_path).exists())):
         return {}
     prof_path = None
     for p in [Path(profiles_file), Path(__file__).resolve().parent.parent / "voice_profiles.json", Path(__file__).resolve().parent / "voice_profiles.json", Path("public/voice_profiles.json")]:
@@ -413,25 +454,28 @@ def resolve_speakers_acoustically(
         return {}
 
     enrolled_profiles = {}
-    paused_profiles = []
+    paused_profiles = set()
     for name, p in prof_data.get("profiles", {}).items():
         emb = p.get("embedding")
         if (p.get("identity_verified") is True and p.get("embedding_model") == "speechbrain/spkrec-ecapa-voxceleb"
                 and isinstance(emb, list) and len(emb) == 192
-                and all(isinstance(v, (int, float)) and __import__("math").isfinite(v) for v in emb)
+                and all(isinstance(v, (int, float)) and math.isfinite(v) for v in emb)
                 and any(v != 0 for v in emb)):
             enrolled_profiles[name] = emb
             if p.get("suggestions_paused") is True:
-                paused_profiles.append(name)
+                paused_profiles.add(name)
 
     if not enrolled_profiles:
         return {}
 
-    # Group candidate turns (3.8s - 15s) per generic speaker with crosstalk isolation & 0.4s edge trimming
+    generic_spk_re = re.compile(r"^(?:chunk\d+_)?(?:speaker\b.*|multiple speakers|unknown)$", re.IGNORECASE)
+
+    # Group candidate turns (4.2s - 16.5s) per generic speaker with crosstalk isolation & 0.4s edge trimming
     spk_candidates: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for idx, s in enumerate(segments):
         spk = s.get("speaker", "")
-        if not spk or not spk.lower().startswith("speaker"):
+        spk_low = str(spk or "").strip().lower()
+        if not spk_low or not generic_spk_re.match(spk_low):
             continue
         raw_start = float(s.get("start", 0))
         raw_end = float(s.get("end", 0))
@@ -446,7 +490,6 @@ def resolve_speakers_acoustically(
         gap_after = (float(next_s.get("start", raw_end + 10)) - raw_end) if (next_s and next_s.get("speaker") != spk) else 2.0
         is_isolated = gap_before >= 0.4 and gap_after >= 0.4
 
-        # Trim 0.4s off start and end to avoid boundary crosstalk
         trim_pad = 0.4 if raw_dur >= 5.2 else 0.15
         trimmed_start = round(raw_start + trim_pad, 2)
         trimmed_dur = round(raw_dur - (trim_pad * 2), 2)
@@ -471,191 +514,183 @@ def resolve_speakers_acoustically(
             "start": trimmed_start,
             "duration": trimmed_dur,
             "quality_score": quality_score,
-            "speaker_confidence": spk_conf
+            "speaker_confidence": spk_conf,
         })
 
     if not spk_candidates:
         return {}
 
-    tmp_dir = Path(audio_path).parent / "tmp_voice_match"
-    shutil.rmtree(tmp_dir, ignore_errors=True)
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-
-    spk_wav_map: Dict[str, List[Dict[str, Any]]] = {}
-    for spk, cands in spk_candidates.items():
-        cands.sort(key=lambda c: c["quality_score"], reverse=True)
-        picked = []
-        for c in cands:
-            if all(abs(c["start"] - p["start"]) >= 15.0 for p in picked):
-                picked.append(c)
-            if len(picked) >= 5:
-                break
-        if not picked:
-            picked = cands[:3]
-
-        # Also include up to 3 low-speaker-confidence turns (>= 4.5s) so sub-cluster splitting can catch merged speakers
-        low_spk_conf_cands = [
-            c for c in cands
-            if c not in picked and c.get("speaker_confidence", 1.0) < 0.72 and c["duration"] >= 4.5
-        ][:3]
-        picked.extend(low_spk_conf_cands)
-
-        safe_spk = re.sub(r"[^a-zA-Z0-9_]", "_", spk)
-        wav_entries = []
-        for c_idx, clip in enumerate(picked):
-            out_w = tmp_dir / f"{safe_spk}_{c_idx}.wav"
-            cmd = [
-                FFMPEG_EXE, "-y",
-                "-ss", str(clip["start"]),
-                "-t", str(clip["duration"]),
-                "-i", str(audio_path),
-                "-ac", "1", "-ar", "16000",
-                str(out_w)
-            ]
-            try:
-                r = subprocess.run(cmd, capture_output=True, timeout=30)
-                if r.returncode == 0 and out_w.exists():
-                    wav_entries.append({"path": str(out_w), "seg_idx": clip["seg_idx"]})
-            except Exception:
-                pass
-        if wav_entries:
-            spk_wav_map[spk] = wav_entries
-
-    if not spk_wav_map:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+    try:
+        import numpy as np
+        import soundfile as sf
+        import torch
+    except Exception as imp_err:
+        print(f"[!] Notice: Acoustic voiceprint matching skipped ({imp_err})")
         return {}
 
-    payload_json = json.dumps({"spk_wavs": spk_wav_map, "profiles": enrolled_profiles, "paused_profiles": paused_profiles})
-    payload_file = tmp_dir / "match_input.json"
-    payload_file.write_text(payload_json, encoding="utf-8")
+    tmp_dir: Optional[Path] = None
+    clip_items: List[Tuple[str, int, Any]] = []
+    try:
+        for spk, cands in spk_candidates.items():
+            cands.sort(key=lambda c: c["quality_score"], reverse=True)
+            picked = []
+            for c in cands:
+                if all(abs(c["start"] - p["start"]) >= 15.0 for p in picked):
+                    picked.append(c)
+                if len(picked) >= 5:
+                    break
+            if not picked:
+                picked = cands[:3]
 
-    worker_code = f"""
-import sys, json, os, warnings
-warnings.filterwarnings('ignore')
-import numpy as np
-import soundfile as sf
-import torch
-from speechbrain.inference.speaker import EncoderClassifier
+            low_spk_conf_cands = [
+                c for c in cands
+                if c not in picked and c.get("speaker_confidence", 1.0) < 0.72 and c["duration"] >= 4.5
+            ][:3]
+            picked.extend(low_spk_conf_cands)
 
-with open(r'{str(payload_file)}', 'r', encoding='utf-8') as f:
-    payload = json.load(f)
+            for c_idx, clip in enumerate(picked):
+                if predecoded_audio is not None:
+                    rel_start = max(0.0, float(clip["start"]) - float(time_offset))
+                    s_i = int(rel_start * 16000)
+                    e_i = min(len(predecoded_audio), int((rel_start + float(clip["duration"])) * 16000))
+                    if e_i - s_i < 16000:
+                        continue
+                    sig = np.asarray(predecoded_audio[s_i:e_i], dtype=np.float32)
+                else:
+                    if tmp_dir is None:
+                        tmp_dir = Path(tempfile.mkdtemp(prefix="sp_voice_match_"))
+                    safe_spk = re.sub(r"[^a-zA-Z0-9_]", "_", spk)
+                    out_w = tmp_dir / f"{safe_spk}_{c_idx}.wav"
+                    cmd = [
+                        FFMPEG_EXE, "-y",
+                        "-ss", str(clip["start"]),
+                        "-t", str(clip["duration"]),
+                        "-i", str(audio_path),
+                        "-ac", "1", "-ar", "16000",
+                        str(out_w),
+                    ]
+                    try:
+                        r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=30)
+                        if r.returncode != 0 or not out_w.exists():
+                            continue
+                        sig, sr = sf.read(str(out_w))
+                        if sig.ndim > 1:
+                            sig = np.mean(sig, axis=1)
+                        sig = sig.astype(np.float32)
+                        if len(sig) < sr * 1.0:
+                            continue
+                    except Exception:
+                        continue
+                peak = float(np.max(np.abs(sig)))
+                if peak > 1e-6:
+                    sig = (sig / peak).astype(np.float32)
+                clip_items.append((spk, int(clip["seg_idx"]), sig))
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
-spk_wavs = payload['spk_wavs']
-paused_profiles = set(payload['paused_profiles'])
-profiles = {{k: np.array(v, dtype=np.float32) for k, v in payload['profiles'].items()}}
-for k in profiles:
-    n = np.linalg.norm(profiles[k])
-    if n > 1e-6:
-        profiles[k] = profiles[k] / n
+    if not clip_items:
+        return {}
 
-device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
-classifier = EncoderClassifier.from_hparams(
-    source='speechbrain/spkrec-ecapa-voxceleb',
-    savedir=os.path.join(os.path.expanduser('~'), '.cache', 'speechbrain', 'spkrec-ecapa-voxceleb'),
-    run_opts={{'device': device}}
-)
-
-spk_vecs = {{}}
-split_overrides = {{}}
-for spk, entries in spk_wavs.items():
-    embs = []
-    seg_indices = []
-    for item in entries:
-        w = item['path']
-        try:
-            sig, sr = sf.read(w)
-            if sig.ndim > 1:
-                sig = np.mean(sig, axis=1)
-            sig = sig.astype(np.float32)
-            if len(sig) < sr * 1.0:
-                continue
-            m = np.max(np.abs(sig))
-            if m > 1e-6:
-                sig = sig / m
-            t = torch.from_numpy(sig).unsqueeze(0).to(device)
-            with torch.no_grad():
-                e = classifier.encode_batch(t).squeeze().cpu().numpy()
-            en = np.linalg.norm(e)
-            if en > 1e-6:
-                embs.append(e / en)
-                seg_indices.append(item['seg_idx'])
-        except Exception:
-            pass
-    if embs:
-        # Sub-cluster splitting & Outlier rejection:
-        # If AssemblyAI merged a 2nd distinct voice into this speaker bucket (sim < 0.36 to main voice),
-        # split those turns into a separate speaker cluster (f"{{spk}}_B") and reject outliers.
-        if len(embs) >= 3:
-            mat = np.stack(embs, axis=0)
-            c_vec = np.mean(mat, axis=0)
-            cn = np.linalg.norm(c_vec)
-            if cn > 1e-6:
-                c_vec = c_vec / cn
-            sims = np.dot(mat, c_vec)
-            med = float(np.median(sims))
-            divergent = [i for i in range(len(embs)) if sims[i] < 0.36]
-            if divergent:
-                sub_spk = f"{{spk}}_B"
-                sub_embs = [embs[i] for i in divergent]
-                for i in divergent:
-                    split_overrides[str(seg_indices[i])] = sub_spk
-                sub_mean = np.mean(sub_embs, axis=0)
-                smn = np.linalg.norm(sub_mean)
-                if smn > 1e-6:
-                    spk_vecs[sub_spk] = sub_mean / smn
-            inliers = [embs[i] for i in range(len(embs)) if sims[i] >= max(0.45, med - 0.18)]
-            if inliers:
-                embs = inliers
-        mean_v = np.mean(embs, axis=0)
-        mn = np.linalg.norm(mean_v)
-        if mn > 1e-6:
-            spk_vecs[spk] = mean_v / mn
-
-# Score all pairs and require both >= 0.54 similarity AND >= 0.06 clear-winner separation margin
-pairs = []
-for spk, s_vec in spk_vecs.items():
-    scored = []
-    for p_name, p_vec in profiles.items():
-        sim = float(np.dot(s_vec, p_vec))
-        scored.append((sim, p_name))
-    scored.sort(reverse=True)
-    if scored:
-        best_sim, best_name = scored[0]
-        runner_up_sim = scored[1][0] if len(scored) > 1 else 0.0
-        margin = best_sim - runner_up_sim
-        if best_name not in paused_profiles and best_sim >= 0.54 and margin >= 0.06:
-            pairs.append((best_sim, spk, best_name))
-
-pairs.sort(reverse=True)
-assigned_spks = set()
-assigned_names = set()
-result = {{}}
-for sim, spk, p_name in pairs:
-    if spk not in assigned_spks and p_name not in assigned_names:
-        result[spk] = p_name
-        assigned_spks.add(spk)
-        assigned_names.add(p_name)
-
-print('__ACOUSTIC_MATCH__:' + json.dumps({{'matches': result, 'splits': split_overrides}}))
-"""
     matched_map: Dict[str, str] = {}
     try:
-        res = subprocess.run([sys.executable, "-c", worker_code], capture_output=True, text=True, timeout=180)
-        for line in (res.stdout or "").splitlines():
-            if line.startswith("__ACOUSTIC_MATCH__:"):
-                out_payload = json.loads(line.split("__ACOUSTIC_MATCH__:", 1)[1])
-                matched_map = out_payload.get("matches", {})
-                splits = out_payload.get("splits", {})
-                for s_idx_str, new_spk_tag in splits.items():
-                    s_idx = int(s_idx_str)
-                    if 0 <= s_idx < len(segments):
-                        segments[s_idx]["speaker"] = new_spk_tag
-                if matched_map:
-                    print(f"[*] Acoustic Voiceprint Matching Identified: {matched_map}")
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        classifier = _get_speechbrain_encoder(device)
+
+        profiles_norm = {}
+        for k, v in enrolled_profiles.items():
+            vec = np.asarray(v, dtype=np.float32)
+            n = float(np.linalg.norm(vec))
+            if n > 1e-6:
+                profiles_norm[k] = vec / n
+
+        clip_items.sort(key=lambda item: len(item[2]))
+        spk_embs: Dict[str, List[Tuple[int, np.ndarray]]] = defaultdict(list)
+        batch_sz = 24 if device.startswith("cuda") else 16
+        with torch.inference_mode():
+            for b_start in range(0, len(clip_items), batch_sz):
+                batch = clip_items[b_start:b_start + batch_sz]
+                max_len = max(len(c) for _, _, c in batch)
+                wav_batch = torch.zeros((len(batch), max_len), dtype=torch.float32)
+                lens = torch.zeros(len(batch), dtype=torch.float32)
+                for row_i, (_, _, sig) in enumerate(batch):
+                    wav_batch[row_i, :len(sig)] = torch.from_numpy(sig)
+                    lens[row_i] = float(len(sig)) / float(max_len)
+                embs = classifier.encode_batch(wav_batch.to(device), wav_lens=lens.to(device)).squeeze(1).cpu().numpy()
+                if embs.ndim == 1:
+                    embs = embs[np.newaxis, :]
+                for row_i, (spk, seg_idx, _) in enumerate(batch):
+                    vec = embs[row_i]
+                    en = float(np.linalg.norm(vec))
+                    if en > 1e-6:
+                        spk_embs[spk].append((seg_idx, vec / en))
+
+        spk_vecs: Dict[str, np.ndarray] = {}
+        split_overrides: Dict[int, str] = {}
+        for spk, entries in spk_embs.items():
+            embs_list = [e for _, e in entries]
+            if len(embs_list) >= 3:
+                mat = np.stack(embs_list, axis=0)
+                c_vec = np.mean(mat, axis=0)
+                cn = float(np.linalg.norm(c_vec))
+                if cn > 1e-6:
+                    c_vec = c_vec / cn
+                sims = np.dot(mat, c_vec)
+                med = float(np.median(sims))
+                divergent = [i for i in range(len(embs_list)) if sims[i] < 0.36]
+                if len(divergent) >= 2:
+                    sub_spk = f"{spk}_B"
+                    for i in divergent:
+                        split_overrides[entries[i][0]] = sub_spk
+                    sub_mean = np.mean([embs_list[i] for i in divergent], axis=0)
+                    smn = float(np.linalg.norm(sub_mean))
+                    if smn > 1e-6:
+                        spk_vecs[sub_spk] = sub_mean / smn
+                inliers = [embs_list[i] for i in range(len(embs_list)) if sims[i] >= max(0.45, med - 0.18)]
+                if inliers:
+                    embs_list = inliers
+            mean_v = np.mean(embs_list, axis=0)
+            mn = float(np.linalg.norm(mean_v))
+            if mn > 1e-6:
+                spk_vecs[spk] = mean_v / mn
+
+        # Many-to-one matching: multiple split clusters for the same person all get labeled cleanly.
+        pairs = []
+        for spk, s_vec in spk_vecs.items():
+            scored = []
+            for p_name, p_vec in profiles_norm.items():
+                scored.append((float(np.dot(s_vec, p_vec)), p_name))
+            scored.sort(reverse=True)
+            if scored:
+                best_sim, best_name = scored[0]
+                runner_up_sim = scored[1][0] if len(scored) > 1 else 0.0
+                margin = best_sim - runner_up_sim
+                spk_clean = str(spk).strip().lower()
+                is_ambig = any(spk_clean.endswith(tag) for tag in ("multiple speakers", "unknown"))
+                min_req_sim = 0.60 if is_ambig else 0.54
+                req_margin = 0.03 if (best_sim >= 0.64 and not is_ambig) else 0.06
+                if best_name not in paused_profiles and best_sim >= min_req_sim and margin >= req_margin:
+                    pairs.append((best_sim, spk, best_name))
+
+        pairs.sort(reverse=True)
+        assigned_spks = set()
+        for sim, spk, p_name in pairs:
+            if spk not in assigned_spks:
+                matched_map[spk] = p_name
+                assigned_spks.add(spk)
+
+        for s_idx, new_spk_tag in split_overrides.items():
+            if 0 <= s_idx < len(segments) and new_spk_tag in matched_map:
+                segments[s_idx].setdefault("raw_speaker", segments[s_idx].get("speaker", new_spk_tag))
+                segments[s_idx]["speaker"] = new_spk_tag
+                for w in (segments[s_idx].get("words") or []):
+                    w["speaker"] = new_spk_tag
+        if matched_map:
+            print(f"[*] Acoustic Voiceprint Matching Identified: {matched_map}")
     except Exception as e:
         print(f"[!] Notice: Acoustic voiceprint matching skipped ({e})")
     finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        _clear_speechbrain_encoders()
 
     return matched_map
 
@@ -666,18 +701,14 @@ def resolve_speakers_intelligently(
     gemini_key: str = "",
     cohere_key: str = "",
     openrouter_key: str = "",
-    audio_path: Optional[Path] = None
+    audio_path: Optional[Path] = None,
+    predecoded_audio: Optional[Any] = None,
+    time_offset: float = 0.0,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
-    """Comprehensive multi-tier speaker identification (Acoustic Voiceprints -> LLM with Anchors -> Heuristics)."""
+    """Comprehensive multi-tier speaker identification (Acoustic Voiceprints)."""
     if not segments:
         return segments, {}
 
-    # faster-whisper performs speech recognition, NOT speaker diarization. It
-    # gives every turn the same synthetic Speaker 1 label. Renaming that whole
-    # bucket from a self-introduction, an LLM guess, or a few voice samples
-    # attributes unrelated people's words to one person across the recording.
-    # Preserve the generic label instead; real identity resolution requires
-    # actual per-speaker clusters (or human-verified segment-level labels).
     raw_speakers = {str(s.get("speaker", "")).strip() for s in segments}
     if (len(segments) > 15 and len(raw_speakers) == 1
             and next(iter(raw_speakers)).lower().startswith("speaker")):
@@ -691,7 +722,9 @@ def resolve_speakers_intelligently(
     # Tier 0: Neural Acoustic Voiceprint Matching (192-dim ECAPA-TDNN)
     acoustic_mappings = resolve_speakers_acoustically(
         segments=segments,
-        audio_path=audio_path
+        audio_path=audio_path,
+        predecoded_audio=predecoded_audio,
+        time_offset=time_offset,
     )
 
     final_mappings = dict(acoustic_mappings)
@@ -704,258 +737,344 @@ def resolve_speakers_intelligently(
             if s.get("speaker_verified") or s.get("attribution", {}).get("method") == "human_verified":
                 continue
             if s["speaker"] in final_mappings:
+                resolved_name = final_mappings[s["speaker"]]
                 s.setdefault("raw_speaker", s["speaker"])
-                s["speaker"] = final_mappings[s["speaker"]]
+                s["speaker"] = resolved_name
                 s["attribution"] = {"method": "acoustic", "model": "speechbrain/spkrec-ecapa-voxceleb"}
+                for w in (s.get("words") or []):
+                    w["speaker"] = resolved_name
 
     return segments, final_mappings
 
 
-def _upload_file_to_assemblyai(audio_path: Path, headers: Dict[str, str]) -> str:
-    """Streams a local audio file to AssemblyAI's /v2/upload endpoint in 5MB chunks."""
-    def _read_chunks(file_path: Path, chunk_size: int = 5242880):
-        with open(file_path, "rb") as f:
-            while True:
-                data = f.read(chunk_size)
-                if not data:
-                    break
-                yield data
-
-    resp = requests.post(
-        "https://api.assemblyai.com/v2/upload",
-        headers=headers,
-        data=_read_chunks(audio_path),
-        timeout=600
+def _decode_audio_16k_mono(audio_path: Path) -> Tuple[Optional[Any], Optional[Path], Optional[Path]]:
+    """Decodes audio once to 16kHz mono float32 WAV via FFmpeg, bypassing PyAV version quirks."""
+    try:
+        import numpy as np
+        import soundfile as sf
+    except Exception:
+        return None, None, None
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sp_wav_"))
+    wav_path = tmp_dir / "cond_16k.wav"
+    conv = subprocess.run(
+        [FFMPEG_EXE, "-y", "-i", str(audio_path), "-ac", "1", "-ar", "16000", str(wav_path)],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=900,
     )
-    if resp.status_code != 200:
-        raise RuntimeError(f"AssemblyAI upload failed ({resp.status_code}): {resp.text}")
-    return resp.json()["upload_url"]
+    if conv.returncode != 0 or not wav_path.exists():
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return None, None, None
+    audio_data, _ = sf.read(str(wav_path), dtype="float32")
+    if audio_data.ndim > 1:
+        audio_data = np.mean(audio_data, axis=1)
+    return audio_data, wav_path, tmp_dir
 
 
-def transcribe_audio_chunk_assemblyai(
+def _diarize_segments_speechbrain(
     audio_path: Path,
-    assemblyai_key: str,
+    segments: List[Dict[str, Any]],
     time_offset: float = 0.0,
-    chunk_prefix: str = "",
-    title: str = ""
+    predecoded_audio: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Transcribes a single audio file or chunk via AssemblyAI Universal-3.5 Pro REST API
-    following https://assemblyai.com/docs/llms-full.txt best practices:
-    - speech_models: ["universal-3-5-pro", "universal-2"]
-    - language_detection: True
-    - speaker_labels: True
-    - speaker_options: min_speakers_expected=2, max_speakers_expected=10, include_speaker_confidence=True
-    - prompt & keyterms_prompt: Universal-3.5 Pro contextual and speaker name prompting
+    Diarizes faster-whisper segments using SpeechBrain ECAPA-TDNN embeddings
+    and complete-linkage cosine clustering when multiple distinct speakers exist.
     """
-    file_mb = audio_path.stat().st_size / (1024 * 1024)
-    print(f"[*] Submitting {audio_path.name} ({file_mb:.1f} MB, offset: {time_offset:.1f}s) to AssemblyAI...")
-
-    headers = {"authorization": assemblyai_key}
-    start_t = time.time()
-    upload_url = _upload_file_to_assemblyai(audio_path, headers)
-
-    known_speakers = load_known_speakers()
-    keyterms = []
-    seen_kt = set()
-    for spk in known_speakers:
-        clean_spk = spk.strip()
-        if clean_spk and len(clean_spk.split()) <= 6 and clean_spk.lower() not in seen_kt:
-            seen_kt.add(clean_spk.lower())
-            keyterms.append(clean_spk)
-        if len(keyterms) >= 150:
-            break
-
-    clean_title = re.sub(r"[_\-]+", " ", title or audio_path.stem).strip()
-    context_prompt = (
-        f"Live multi-speaker Twitter Space audio discussion titled '{clean_title}' "
-        f"featuring host Logan and regular community speakers."
-    )
-
-    payload: Dict[str, Any] = {
-        "audio_url": upload_url,
-        "speech_models": ["universal-3-5-pro", "universal-2"],
-        "language_detection": True,
-        "punctuate": True,
-        "format_text": True,
-        "speaker_labels": True,
-        "speaker_options": {
-            "min_speakers_expected": 2,
-            "max_speakers_expected": 10,
-            "include_speaker_confidence": True,
-        },
-        "prompt": context_prompt,
-    }
-    if keyterms:
-        payload["keyterms_prompt"] = keyterms
-
-    submit_resp = requests.post(
-        "https://api.assemblyai.com/v2/transcript",
-        headers=headers,
-        json=payload,
-        timeout=60
-    )
-    if submit_resp.status_code != 200:
-        # Fallback without optional Universal-3.5 Pro prompt/confidence fields if rejected
-        payload.pop("prompt", None)
-        payload.pop("keyterms_prompt", None)
-        if "speaker_options" in payload:
-            payload["speaker_options"].pop("include_speaker_confidence", None)
-        submit_resp = requests.post(
-            "https://api.assemblyai.com/v2/transcript",
-            headers=headers,
-            json=payload,
-            timeout=60
+    if not segments:
+        return segments
+    try:
+        import numpy as np
+        import torch
+        from speechbrain.inference.speaker import EncoderClassifier  # noqa: F401
+        from spacepipe_transcribe_core import (
+            align_raw_speaker_tags,
+            reconcile_micro_clusters,
+            split_multi_turn_segments,
         )
-        if submit_resp.status_code != 200:
-            raise RuntimeError(f"AssemblyAI submit failed ({submit_resp.status_code}): {submit_resp.text}")
+    except Exception as imp_err:
+        print(f"[!] Notice: SpeechBrain diarization unavailable ({imp_err}); keeping un-diarized segments.", flush=True)
+        return segments
 
-    transcript_id = submit_resp.json()["id"]
-    polling_endpoint = f"https://api.assemblyai.com/v2/transcript/{transcript_id}"
+    segments = split_multi_turn_segments(segments, max_dur=12.0, min_pause=0.35)
 
-    while True:
-        poll_resp = requests.get(polling_endpoint, headers=headers, timeout=60)
-        if poll_resp.status_code != 200:
-            time.sleep(3)
-            continue
-        t_data = poll_resp.json()
-        status = t_data.get("status")
-        if status == "completed":
-            break
-        elif status == "error":
-            err_msg = t_data.get("error") or "Unknown error"
-            raise RuntimeError(f"AssemblyAI Transcription Error: {err_msg}")
-        else:
-            time.sleep(3)
+    sr = 16000
+    tmp_wav_dir = None
+    audio_data = predecoded_audio
+    if audio_data is None:
+        audio_data, _, tmp_wav_dir = _decode_audio_16k_mono(audio_path)
+    if audio_data is None:
+        return segments
 
-    elapsed = time.time() - start_t
-    model_used = t_data.get("speech_model_used") or "universal-3-5-pro"
-    print(f"[✓] AssemblyAI transcription ({model_used}) completed in {elapsed:.1f}s!")
+    try:
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        classifier = _get_speechbrain_encoder(device)
 
-    segments: List[Dict[str, Any]] = []
-    utterances = t_data.get("utterances") or []
-    words_top = t_data.get("words") or []
-
-    # 1. Parse speaker utterances with word-level speaker boundary splitting & speaker_confidence
-    if utterances:
-        for u in utterances:
-            raw_u_spk = str(u.get("speaker") or "A").strip()
-            if raw_u_spk.lower().startswith("speaker"):
-                raw_u_spk = raw_u_spk.split()[-1]
-            u_speaker_label = f"Speaker {chunk_prefix}{raw_u_spk}"
-            u_spk_conf = float(u.get("speaker_confidence") or 0.90)
-
-            u_words = u.get("words") or []
-            if not u_words:
-                segments.append({
-                    "start": round((float(u.get("start", 0)) / 1000.0) + time_offset, 2),
-                    "end": round((float(u.get("end", 0)) / 1000.0) + time_offset, 2),
-                    "speaker": u_speaker_label,
-                    "speaker_confidence": round(u_spk_conf, 3),
-                    "text": (u.get("text") or "").strip(),
-                    "words": []
-                })
+        # Build normalized turn windows (>= 1.8s) and sort by length for padded GPU/CPU micro-batches
+        pending_chunks: List[Tuple[int, np.ndarray]] = []
+        for idx, s in enumerate(segments):
+            rel_start = max(0.0, float(s["start"]) - time_offset)
+            rel_end = max(rel_start, float(s["end"]) - time_offset)
+            if (rel_end - rel_start) < 1.8:
                 continue
+            s_i = int(rel_start * sr)
+            e_i = min(len(audio_data), int(min(rel_end, rel_start + 12.0) * sr))
+            chunk = audio_data[s_i:e_i]
+            if len(chunk) < int(1.8 * sr):
+                continue
+            peak = float(np.max(np.abs(chunk)))
+            if peak > 1e-6:
+                chunk = (chunk / peak).astype(np.float32)
+            pending_chunks.append((idx, chunk))
 
-            # Split utterance if word-level speaker changes mid-utterance (for >= 3 consecutive words)
-            runs: List[Tuple[str, List[Dict[str, Any]]]] = []
-            for w in u_words:
-                w_start = round((float(w.get("start", 0)) / 1000.0) + time_offset, 3)
-                w_end = round((float(w.get("end", 0)) / 1000.0) + time_offset, 3)
-                conf = round(float(w.get("confidence", 1.0) or 1.0), 3)
-                w_spk_conf = round(float(w.get("speaker_confidence") or u_spk_conf), 3)
-                w_raw_spk = str(w.get("speaker") or raw_u_spk).strip()
-                if w_raw_spk.lower().startswith("speaker"):
-                    w_raw_spk = w_raw_spk.split()[-1]
-                w_spk_label = f"Speaker {chunk_prefix}{w_raw_spk}"
-                w_obj = {
-                    "word": w.get("text", ""),
-                    "start": w_start,
-                    "end": w_end,
-                    "confidence": conf,
-                    "speaker_confidence": w_spk_conf,
-                }
-                if runs and runs[-1][0] == w_spk_label:
-                    runs[-1][1].append(w_obj)
-                else:
-                    runs.append((w_spk_label, [w_obj]))
+        if len(pending_chunks) < 2:
+            return segments
 
-            # Merge tiny 1-2 word flickers back into neighboring run
-            cleaned_runs: List[Tuple[str, List[Dict[str, Any]]]] = []
-            for spk_lbl, w_list in runs:
-                if cleaned_runs and len(w_list) < 3:
-                    cleaned_runs[-1][1].extend(w_list)
-                else:
-                    cleaned_runs.append((spk_lbl, w_list))
+        pending_chunks.sort(key=lambda item: len(item[1]))
+        batch_sz = 24 if device.startswith("cuda") else 16
+        vec_by_seg: Dict[int, np.ndarray] = {}
+        with torch.inference_mode():
+            for b_start in range(0, len(pending_chunks), batch_sz):
+                batch_items = pending_chunks[b_start:b_start + batch_sz]
+                max_len = max(len(c) for _, c in batch_items)
+                wav_batch = torch.zeros((len(batch_items), max_len), dtype=torch.float32)
+                lens = torch.zeros(len(batch_items), dtype=torch.float32)
+                for row_i, (_, c) in enumerate(batch_items):
+                    wav_batch[row_i, :len(c)] = torch.from_numpy(c)
+                    lens[row_i] = float(len(c)) / float(max_len)
+                embs = classifier.encode_batch(wav_batch.to(device), wav_lens=lens.to(device)).squeeze(1).cpu().numpy()
+                if embs.ndim == 1:
+                    embs = embs[np.newaxis, :]
+                for row_i, (seg_idx, _) in enumerate(batch_items):
+                    vec = embs[row_i]
+                    norm = float(np.linalg.norm(vec))
+                    if norm > 1e-6:
+                        vec_by_seg[seg_idx] = vec / norm
 
-            for spk_lbl, w_list in cleaned_runs:
-                run_spk_conf = sum(x.get("speaker_confidence", 0.90) for x in w_list) / len(w_list)
-                segments.append({
-                    "start": round(w_list[0]["start"], 2),
-                    "end": round(w_list[-1]["end"], 2),
-                    "speaker": spk_lbl,
-                    "speaker_confidence": round(run_spk_conf, 3),
-                    "text": " ".join(x["word"] for x in w_list).strip(),
-                    "words": w_list
+        emb_seg_indices = sorted(vec_by_seg.keys())
+        emb_vectors = [vec_by_seg[idx] for idx in emb_seg_indices]
+
+        if len(emb_vectors) < 2:
+            return segments
+
+        from scipy.cluster.hierarchy import linkage, fcluster
+        from scipy.spatial.distance import squareform
+
+        emb_mat = np.stack(emb_vectors, axis=0)
+        dot_mat = np.clip(np.dot(emb_mat, emb_mat.T), -1.0, 1.0)
+        dist_mat = 1.0 - dot_mat
+        np.fill_diagonal(dist_mat, 0.0)
+        Z = linkage(squareform(dist_mat, checks=False), method="average")
+        clusters = [int(c) for c in fcluster(Z, t=0.58, criterion="distance")]
+
+        # Merge clusters whose normalized centroids share high cosine similarity (>= 0.56)
+        cluster_members: Dict[int, List[int]] = defaultdict(list)
+        for pos, cid in enumerate(clusters):
+            cluster_members[cid].append(pos)
+
+        def _centroid(positions: List[int]) -> np.ndarray:
+            v = np.mean(emb_mat[positions], axis=0)
+            n = float(np.linalg.norm(v))
+            return (v / n) if n > 1e-6 else v
+
+        while len(cluster_members) > 1:
+            cids = sorted(cluster_members.keys())
+            centroids = {cid: _centroid(cluster_members[cid]) for cid in cids}
+            best_pair = None
+            best_sim = 0.56
+            for i in range(len(cids)):
+                for j in range(i + 1, len(cids)):
+                    sim = float(np.dot(centroids[cids[i]], centroids[cids[j]]))
+                    if sim >= best_sim:
+                        best_sim = sim
+                        best_pair = (cids[i], cids[j])
+            if not best_pair:
+                break
+            keep_id, drop_id = best_pair
+            cluster_members[keep_id].extend(cluster_members.pop(drop_id))
+
+        # Reconcile fragmented micro-clusters with strict similarity & margin thresholds
+        cluster_members = reconcile_micro_clusters(
+            cluster_members,
+            emb_mat,
+            major_min_turns=20,
+            strict_sim=0.52,
+            tiny_max_turns=4,
+            tiny_sim=0.45,
+            min_margin=0.14,
+        )
+
+        # Keep remaining significant clusters (>= 2 turns) and map any leftover micro-turns
+        major_cids = [cid for cid, members in cluster_members.items() if len(members) >= 2]
+        if len(major_cids) < 2:
+            return segments
+        major_centroids = {cid: _centroid(cluster_members[cid]) for cid in major_cids}
+
+        pos_to_cid: Dict[int, int] = {}
+        for cid, members in cluster_members.items():
+            if cid in major_centroids:
+                for p in members:
+                    pos_to_cid[p] = cid
+            else:
+                for p in members:
+                    best_cid = max(major_cids, key=lambda m: float(np.dot(emb_mat[p], major_centroids[m])))
+                    pos_to_cid[p] = best_cid
+
+        # Re-number clusters 1..K in chronological order of first appearance
+        remap: Dict[int, str] = {}
+        assigned_idx: Dict[int, str] = {}
+        for pos, seg_idx in enumerate(emb_seg_indices):
+            c_int = pos_to_cid[pos]
+            if c_int not in remap:
+                remap[c_int] = f"Speaker {len(remap) + 1}"
+            assigned_idx[seg_idx] = remap[c_int]
+
+        # Propagate nearest clustered speaker to tiny <1.8s segments and strip not_performed flag
+        last_spk = next(iter(assigned_idx.values()))
+        for idx, s in enumerate(segments):
+            spk = assigned_idx.get(idx)
+            if spk:
+                last_spk = spk
+            else:
+                spk = last_spk
+            s["speaker"] = spk
+            s.pop("diarization_status", None)
+            for w in s.get("words") or []:
+                w["speaker"] = spk
+
+        align_raw_speaker_tags(segments)
+        print(f"[✓] SpeechBrain diarization separated {len(remap)} speaker cluster(s) across {len(segments)} segments.")
+        return segments
+    except Exception as e:
+        print(f"[!] Notice: SpeechBrain diarization skipped ({e})")
+        return segments
+    finally:
+        if tmp_wav_dir is not None:
+            shutil.rmtree(tmp_wav_dir, ignore_errors=True)
+        _clear_speechbrain_encoders()
+
+
+def _run_batched_or_seq_whisper(model: Any, transcribe_input: Any, device: str, beam_size: int):
+    """Runs BatchedInferencePipeline on GPU (batch_size 12 -> 8 -> 4 on OOM) or sequential fallback."""
+    vad_params = {"max_speech_duration_s": 10, "min_silence_duration_ms": 350, "speech_pad_ms": 200}
+    _clear_speechbrain_encoders()
+    if device == "cuda" or os.environ.get("USE_BATCHED_WHISPER") == "1":
+        try:
+            from faster_whisper import BatchedInferencePipeline
+            batched = BatchedInferencePipeline(model=model)
+            for bs in (12, 8, 4):
+                try:
+                    seg_iter, info = batched.transcribe(
+                        transcribe_input,
+                        beam_size=beam_size,
+                        word_timestamps=True,
+                        without_timestamps=False,
+                        vad_filter=True,
+                        vad_parameters=vad_params,
+                        batch_size=bs,
+                    )
+                    # Materialize generator inside retry loop so CUDA OOM during inference is caught!
+                    return list(seg_iter), info
+                except RuntimeError as oom_err:
+                    err_low = str(oom_err).lower()
+                    if ("out of memory" in err_low or "cuda" in err_low) and bs > 4:
+                        print(f"[!] CUDA error/OOM at batch_size={bs} ({oom_err}); retrying cleanly at smaller batch...", flush=True)
+                        _release_torch_cuda_cache()
+                        continue
+                    if "out of memory" in err_low:
+                        print(f"[!] CUDA OOM at batch_size={bs}; falling back to sequential model.transcribe...", flush=True)
+                        _release_torch_cuda_cache()
+                        break
+                    raise
+        except ImportError:
+            pass
+    seg_iter, info = model.transcribe(
+        transcribe_input,
+        beam_size=beam_size,
+        word_timestamps=True,
+        vad_filter=True,
+        vad_parameters=vad_params,
+    )
+    return list(seg_iter), info
+
+
+def transcribe_pcm_array_whisper(
+    decoded_audio: Any,
+    audio_label: str = "audio",
+    time_offset: float = 0.0,
+    audio_path: Optional[Path] = None,
+    cached_model: Optional[Any] = None,
+) -> Tuple[List[Dict[str, Any]], float]:
+    """Transcribes + diarizes an already-decoded 16kHz mono PCM array and returns (segments, exact_pcm_duration)."""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        raise RuntimeError(
+            f"Cannot transcribe {audio_label}: 'faster_whisper' is not installed in the environment."
+        )
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from spacepipe_transcribe_core import compute_pcm_duration_sec
+
+    try:
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        device = "cpu"
+
+    compute_type = os.environ.get("WHISPER_COMPUTE_TYPE") or ("int8_float16" if device == "cuda" else "int8")
+    model_size = os.environ.get("WHISPER_MODEL") or ("large-v3-turbo" if device == "cuda" else "base")
+    beam_size = int(os.environ.get("WHISPER_BEAM_SIZE", "1" if device == "cpu" else "5"))
+
+    if cached_model is not None:
+        model = cached_model
+    else:
+        print(f"[*] Loading faster-whisper {model_size} on {device.upper()} ({compute_type}, beam_size={beam_size})...")
+        try:
+            model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        except Exception as ct_err:
+            if device == "cuda" and compute_type == "int8_float16":
+                print(f"[!] compute_type=int8_float16 unavailable ({ct_err}); falling back to float16...")
+                model = WhisperModel(model_size, device=device, compute_type="float16")
+            else:
+                raise
+
+    exact_dur = compute_pcm_duration_sec(decoded_audio, 16000)
+    segments_gen, _ = _run_batched_or_seq_whisper(model, decoded_audio, device, beam_size)
+    results: List[Dict[str, Any]] = []
+    spk_label = "Speaker 1"
+
+    for s in segments_gen:
+        words = []
+        if getattr(s, "words", None):
+            for w in s.words:
+                words.append({
+                    "word": w.word.strip(),
+                    "start": round(time_offset + float(w.start), 2),
+                    "end": round(time_offset + float(w.end), 2),
+                    "confidence": round(float(getattr(w, "probability", 0.92) or 0.92), 2),
+                    "speaker": spk_label,
                 })
-    elif words_top:
-        # Fallback if utterances is empty but words exist
-        curr_words = []
-        curr_start = 0.0
-        curr_end = 0.0
-        curr_spk = f"Speaker {chunk_prefix}A"
-
-        for w in words_top:
-            w_start = round((float(w.get("start", 0)) / 1000.0) + time_offset, 3)
-            w_end = round((float(w.get("end", 0)) / 1000.0) + time_offset, 3)
-            spk_tag = w.get("speaker")
-            spk_name = f"Speaker {chunk_prefix}{spk_tag}" if spk_tag else f"Speaker {chunk_prefix}A"
-
-            if spk_name != curr_spk and curr_words:
-                segments.append({
-                    "start": curr_start,
-                    "end": curr_end,
-                    "speaker": curr_spk,
-                    "text": " ".join([x["word"] for x in curr_words]),
-                    "words": curr_words
-                })
-                curr_words = []
-                curr_spk = spk_name
-                curr_start = w_start
-
-            if not curr_words:
-                curr_start = w_start
-                curr_spk = spk_name
-
-            curr_end = w_end
-            curr_words.append({
-                "word": w.get("text", ""),
-                "start": w_start,
-                "end": w_end,
-                "confidence": round(float(w.get("confidence", 1.0) or 1.0), 3)
-            })
-
-        if curr_words:
-            segments.append({
-                "start": curr_start,
-                "end": curr_end,
-                "speaker": curr_spk,
-                "text": " ".join([x["word"] for x in curr_words]),
-                "words": curr_words
-            })
-    elif t_data.get("text"):
-        # Monologue fallback
-        dur = float(t_data.get("audio_duration") or 0.0)
-        segments.append({
-            "start": round(time_offset, 2),
-            "end": round(time_offset + dur, 2),
-            "speaker": f"Speaker {chunk_prefix}A",
-            "text": (t_data.get("text") or "").strip(),
-            "words": []
+        txt = (getattr(s, "text", "") or "").strip()
+        if not txt:
+            continue
+        results.append({
+            "start": round(time_offset + float(s.start), 2),
+            "end": round(time_offset + float(s.end), 2),
+            "speaker": spk_label,
+            "diarization_status": "not_performed",
+            "raw_speaker": spk_label,
+            "text": txt,
+            "words": words,
         })
-
-    return segments
-
+    print(f"[✓] faster-whisper finished {len(results)} segment(s) ({exact_dur:.2f}s exact PCM)!")
+    results = _diarize_segments_speechbrain(
+        audio_path or Path(audio_label),
+        results,
+        time_offset=time_offset,
+        predecoded_audio=decoded_audio,
+    )
+    return results, exact_dur
 
 
 def transcribe_audio_chunk_whisper(
@@ -963,59 +1082,33 @@ def transcribe_audio_chunk_whisper(
     time_offset: float = 0.0,
     title: str = ""
 ) -> List[Dict[str, Any]]:
-    """Local fallback using faster-whisper when available."""
+    """Decodes an audio file once to 16kHz PCM, runs Whisper + SpeechBrain diarization cleanly."""
+    print(f"[*] Transcribing {audio_path.name} via faster-whisper...")
+    tmp_wav_dir = None
+    decoded_audio = None
     try:
-        from faster_whisper import WhisperModel
-    except ImportError:
-        raise RuntimeError(
-            f"Cannot transcribe {audio_path.name}: AssemblyAI failed and local 'faster_whisper' is not installed in the environment."
+        decoded_audio, _, tmp_wav_dir = _decode_audio_16k_mono(audio_path)
+        if decoded_audio is None:
+            raise RuntimeError(f"FFmpeg 16kHz mono decode failed for {audio_path.name}")
+        results, _ = transcribe_pcm_array_whisper(
+            decoded_audio=decoded_audio,
+            audio_label=audio_path.name,
+            time_offset=time_offset,
+            audio_path=audio_path,
         )
-    print(f"[*] Transcribing {audio_path.name} via faster-whisper (GitHub Cloud runner)...")
-    try:
-        try:
-            import torch
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        except ImportError:
-            device = "cpu"
-        compute_type = "float16" if device == "cuda" else "int8"
-        model_size = os.environ.get("WHISPER_MODEL", "base")
-        beam_size = int(os.environ.get("WHISPER_BEAM_SIZE", "1" if device == "cpu" else "5"))
-        print(f"[*] Loading faster-whisper {model_size} model on {device.upper()} ({compute_type}, beam_size={beam_size})...")
-        model = WhisperModel(model_size, device=device, compute_type=compute_type)
-        segments_gen, info = model.transcribe(str(audio_path), beam_size=beam_size, word_timestamps=True)
-        results: List[Dict[str, Any]] = []
-
-        spk_label = "Speaker 1"
-
-        for s in segments_gen:
-            words = []
-            if s.words:
-                for w in s.words:
-                    words.append({
-                        "word": w.word.strip(),
-                        "start": round(time_offset + w.start, 2),
-                        "end": round(time_offset + w.end, 2),
-                        "confidence": round(w.probability, 2),
-                        "speaker": spk_label
-                    })
-            results.append({
-                "start": round(time_offset + s.start, 2),
-                "end": round(time_offset + s.end, 2),
-                "speaker": spk_label,
-                "diarization_status": "not_performed",
-                "raw_speaker": spk_label,
-                "text": s.text.strip(),
-                "words": words
-            })
-        print(f"[✓] faster-whisper finished {len(results)} segment(s) successfully!")
         return results
     except Exception as e:
         print(f"[!] faster-whisper failed: {e}")
         raise
+    finally:
+        del decoded_audio
+        if tmp_wav_dir is not None:
+            shutil.rmtree(tmp_wav_dir, ignore_errors=True)
+        import gc
+        gc.collect()
 
 def process_audio_file(
     input_audio: Path,
-    assemblyai_key: str,
     gemini_key: str,
     title: str,
     output_dir: Path,
@@ -1023,7 +1116,7 @@ def process_audio_file(
     openrouter_key: str = "",
     engine: str = "whisper"
 ) -> Tuple[Path, Path, Path, float]:
-    """Processes an audio file through AssemblyAI with compression and marathon chunking if needed."""
+    """Processes an audio file with compression and marathon chunking if needed."""
     file_size = input_audio.stat().st_size
     duration_sec = get_audio_duration(input_audio)
     print(f"\n[*] Audio File Inspection: {input_audio.name}")
@@ -1074,90 +1167,86 @@ def process_audio_file(
             "-i", str(active_audio),
             "-f", "segment",
             "-segment_time", str(chunk_seconds),
+            "-reset_timestamps", "1",
             "-c", "copy",
             chunk_pattern
         ]
         try:
-            subprocess.run(split_cmd, capture_output=True, text=True, errors="replace")
-            chunk_files = sorted(list(chunks_dir.glob("chunk_*.mp3")))
+            shutil.rmtree(chunks_dir, ignore_errors=True)
+            chunks_dir.mkdir(parents=True, exist_ok=True)
+            split_res = subprocess.run(split_cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=900)
+            chunk_files = sorted(list(chunks_dir.glob("chunk_*.mp3"))) if split_res.returncode == 0 else []
 
             if chunk_files:
                 print(f"[✓] Successfully sliced audio into {len(chunk_files)} segment(s).")
                 current_offset = 0.0
+                cached_whisper = None
+                try:
+                    import torch
+                    from faster_whisper import WhisperModel
+                    w_dev = "cuda" if torch.cuda.is_available() else "cpu"
+                    w_ct = os.environ.get("WHISPER_COMPUTE_TYPE") or ("int8_float16" if w_dev == "cuda" else "int8")
+                    w_sz = os.environ.get("WHISPER_MODEL") or ("large-v3-turbo" if w_dev == "cuda" else "base")
+                    try:
+                        cached_whisper = WhisperModel(w_sz, device=w_dev, compute_type=w_ct)
+                    except Exception:
+                        if w_dev == "cuda" and w_ct == "int8_float16":
+                            cached_whisper = WhisperModel(w_sz, device=w_dev, compute_type="float16")
+                except Exception:
+                    cached_whisper = None
 
                 for idx, c_file in enumerate(chunk_files, 1):
                     c_dur = get_audio_duration(c_file)
                     print(f"\n--- Processing Chunk [{idx}/{len(chunk_files)}]: {c_file.name} ({format_timestamp(c_dur)}) ---")
-                    if engine == "assemblyai" and assemblyai_key:
-                        try:
-                            chunk_segs = transcribe_audio_chunk_assemblyai(
+                    decoded_c, _, tmp_c_dir = _decode_audio_16k_mono(c_file)
+                    try:
+                        if decoded_c is not None:
+                            chunk_segs, exact_pcm_dur = transcribe_pcm_array_whisper(
+                                decoded_audio=decoded_c,
+                                audio_label=c_file.name,
+                                time_offset=current_offset,
                                 audio_path=c_file,
-                                assemblyai_key=assemblyai_key,
-                                time_offset=current_offset,
-                                chunk_prefix=f"C{idx}_" if len(chunk_files) > 1 else "",
-                                title=title
+                                cached_model=cached_whisper,
                             )
-                        except Exception as e:
-                            print(f"[!] AssemblyAI failed ({e}); falling back to GitHub Cloud faster-whisper.")
-                            chunk_segs = transcribe_audio_chunk_whisper(
-                                c_file,
-                                time_offset=current_offset,
-                                title=title
-                            )
-                    else:
-                        chunk_segs = transcribe_audio_chunk_whisper(
-                            c_file,
-                            time_offset=current_offset,
-                            title=title
-                        )
+                        else:
+                            chunk_segs = transcribe_audio_chunk_whisper(c_file, time_offset=current_offset, title=title)
+                            exact_pcm_dur = c_dur if c_dur > 0 else float(chunk_seconds)
+                    finally:
+                        del decoded_c
+                        if tmp_c_dir is not None:
+                            shutil.rmtree(tmp_c_dir, ignore_errors=True)
+                        import gc
+                        gc.collect()
+                    # Namespace chunk speaker labels so Chunk 1's Speaker 1 never collides with Chunk 2's Speaker 1
+                    chunk_prefix = f"Chunk{idx}_"
+                    for cs in chunk_segs:
+                        c_spk = str(cs.get("speaker") or "Speaker 1")
+                        if c_spk.lower().startswith("speaker"):
+                            c_spk = f"{chunk_prefix}{c_spk}"
+                            cs["speaker"] = c_spk
+                        c_raw = str(cs.get("raw_speaker") or c_spk)
+                        if c_raw.lower().startswith("speaker"):
+                            cs["raw_speaker"] = f"{chunk_prefix}{c_raw}"
+                        for cw in (cs.get("words") or []):
+                            w_spk = str(cw.get("speaker") or c_spk)
+                            if w_spk.lower().startswith("speaker"):
+                                cw["speaker"] = f"{chunk_prefix}{w_spk}"
                     all_segments.extend(chunk_segs)
-                    current_offset += c_dur if c_dur > 0 else chunk_seconds
+                    current_offset += exact_pcm_dur if exact_pcm_dur > 0 else (c_dur if c_dur > 0 else chunk_seconds)
 
+                if current_offset > 0:
+                    duration_sec = round(current_offset, 2)
+                del cached_whisper
+                _release_torch_cuda_cache()
                 shutil.rmtree(chunks_dir, ignore_errors=True)
             else:
-                if engine == "assemblyai" and assemblyai_key:
-                    try:
-                        all_segments = transcribe_audio_chunk_assemblyai(
-                            audio_path=active_audio,
-                            assemblyai_key=assemblyai_key,
-                            time_offset=0.0,
-                            title=title
-                        )
-                    except Exception as e:
-                        print(f"[!] AssemblyAI failed ({e}); falling back to GitHub Cloud faster-whisper.")
-                        all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
-                else:
-                    all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
+                all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
         except Exception as e:
             print(f"[!] Slicing failed ({e}); submitting as direct audio stream.")
-            if engine == "assemblyai" and assemblyai_key:
-                try:
-                    all_segments = transcribe_audio_chunk_assemblyai(
-                        audio_path=active_audio,
-                        assemblyai_key=assemblyai_key,
-                        time_offset=0.0,
-                        title=title
-                    )
-                except Exception as e2:
-                    print(f"[!] AssemblyAI failed ({e2}); falling back to GitHub Cloud faster-whisper.")
-                    all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
-            else:
-                all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
+            all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
     else:
         # Standard Single-Pass transcription
-        if engine == "assemblyai" and assemblyai_key:
-            try:
-                all_segments = transcribe_audio_chunk_assemblyai(
-                    audio_path=active_audio,
-                    assemblyai_key=assemblyai_key,
-                    time_offset=0.0,
-                    title=title
-                )
-            except Exception as e:
-                print(f"[!] AssemblyAI failed ({e}); falling back to GitHub Cloud faster-whisper.")
-                all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
-        else:
-            all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
+        all_segments = transcribe_audio_chunk_whisper(active_audio, 0.0, title)
 
     # Clean temporary compressed audio if generated
     if active_audio != input_audio and active_audio.exists():
@@ -1178,7 +1267,7 @@ def process_audio_file(
             and (s["start"] - merged[-1]["end"]) < 0.6
             and not any(merged[-1]["text"].endswith(p) for p in [".", "!", "?", ".\"", "!\"", "?\""])
         ):
-            merged[-1]["end"] = s["end"]
+            merged[-1]["end"] = max(merged[-1]["end"], s["end"])
             merged[-1]["text"] += " " + text
             if "words" in s or "words" in merged[-1]:
                 m_words = merged[-1].get("words", [])
@@ -1198,6 +1287,28 @@ def process_audio_file(
         openrouter_key=openrouter_key,
         audio_path=input_audio
     )
+
+    # Renumber any remaining chunk-prefixed generic labels (Chunk2_Speaker 3 -> Speaker N) cleanly
+    chunk_generic_map: Dict[str, str] = {}
+    used_generic_nums = set()
+    for s in all_segments:
+        m_num = re.match(r"^Speaker\s+(\d+)$", str(s.get("speaker") or ""))
+        if m_num:
+            used_generic_nums.add(int(m_num.group(1)))
+    next_generic_num = 1
+    for s in all_segments:
+        spk = str(s.get("speaker") or "")
+        if re.match(r"^Chunk\d+_Speaker\b", spk, re.IGNORECASE):
+            if spk not in chunk_generic_map:
+                while next_generic_num in used_generic_nums:
+                    next_generic_num += 1
+                chunk_generic_map[spk] = f"Speaker {next_generic_num}"
+                used_generic_nums.add(next_generic_num)
+            clean_spk = chunk_generic_map[spk]
+            s["speaker"] = clean_spk
+            s["raw_speaker"] = clean_spk
+            for w in (s.get("words") or []):
+                w["speaker"] = clean_spk
 
     # Compute speaker talk time stats
     speaker_talk_time: Dict[str, float] = {}
@@ -1219,13 +1330,19 @@ def process_audio_file(
     srt_path = output_dir / f"{safe_title}.srt"
     json_path = output_dir / f"{safe_title}.json"
 
+    try:
+        import torch
+        default_w_model = "large-v3-turbo" if torch.cuda.is_available() else "base"
+    except Exception:
+        default_w_model = "base"
+    resolved_model_name = f"faster-whisper-{os.environ.get('WHISPER_MODEL') or default_w_model}"
+
     # 1. Text transcript
     with open(txt_path, "w", encoding="utf-8") as f:
         f.write(f"=== TRANSCRIPT: {title} ===\n")
-        model_name = "assemblyai-universal-3-5-pro" if engine == "assemblyai" else f"faster-whisper-{os.environ.get('WHISPER_MODEL', 'base')}"
         f.write(f"Duration: {format_timestamp(duration_sec)}\n")
         f.write(f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}\n")
-        f.write(f"Engine: {model_name}\n\n")
+        f.write(f"Engine: {resolved_model_name}\n\n")
         for s in all_segments:
             f.write(f"[{format_timestamp(s['start'])} - {format_timestamp(s['end'])}] {s['speaker']}: {s['text']}\n\n")
 
@@ -1243,7 +1360,7 @@ def process_audio_file(
         "source": input_audio.name,
         "duration_seconds": duration_sec,
         "duration_formatted": format_timestamp(duration_sec),
-        "model": "assemblyai-universal-3-5-pro" if engine == "assemblyai" else f"faster-whisper-{os.environ.get('WHISPER_MODEL', 'base')}",
+        "model": resolved_model_name,
         "speakers_detected": list(speaker_talk_time.keys()),
         "speaker_talk_time": speaker_talk_time,
         "segments": all_segments
@@ -1259,16 +1376,12 @@ def main():
     parser.add_argument("--release-tag", type=str, required=True, help="GitHub release tag (e.g. 20260918_1MJgNbdaAPlGL)")
     parser.add_argument("--part", type=int, default=0, help="Specific audio part (0 for all)")
     parser.add_argument("--force", action="store_true", help="Force re-transcribe even if transcript exists")
-    parser.add_argument("--engine", type=str, choices=["whisper", "assemblyai", "auto"], default="whisper", help="Transcription engine (default: whisper)")
+    parser.add_argument("--skip-clips", action="store_true", help="Skip highlight clip extraction")
+    parser.add_argument("--engine", type=str, choices=["whisper", "auto"], default="whisper", help="Transcription engine (default: whisper)")
     parser.add_argument("--repo", type=str, default="aiandbotsgalore/copy-spaces-to-youtube-pipeline", help="GitHub repo")
     args = parser.parse_args()
 
-    assemblyai_key = os.environ.get("ASSEMBLYAI_API_KEY", "").strip()
-    if args.engine == "assemblyai" and not assemblyai_key:
-        print("[!] --engine assemblyai requested but no ASSEMBLYAI_API_KEY detected; defaulting to free GitHub Cloud faster-whisper.")
-        args.engine = "whisper"
-    elif args.engine == "whisper":
-        print("[*] Engine set to 'whisper' (default): running free faster-whisper on GitHub Cloud runner (zero AssemblyAI credits).")
+    print("[*] Engine set to 'whisper': running faster-whisper + SpeechBrain biometric diarization.")
 
     gh_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
     gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
@@ -1277,14 +1390,14 @@ def main():
 
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": "SpacePipe-AssemblyAITranscriber"
+        "User-Agent": "SpacePipe-Transcriber"
     }
     if gh_token:
         headers["Authorization"] = f"token {gh_token}"
 
     rel_url = f"https://api.github.com/repos/{args.repo}/releases/tags/{args.release_tag}"
     print(f"[*] Fetching Release details for {args.release_tag}...")
-    resp = requests.get(rel_url, headers=headers)
+    resp = requests.get(rel_url, headers=headers, timeout=60)
     if resp.status_code != 200:
         print(f"[!] Failed to fetch release {args.release_tag}: status {resp.status_code}")
         sys.exit(1)
@@ -1301,7 +1414,15 @@ def main():
     assets = release_data.get("assets", [])
     upload_url_template = release_data.get("upload_url", "").split("{")[0]
 
-    mp3_assets = [a for a in assets if a["name"].endswith(".mp3") and not a["name"].startswith("clip_")]
+    def _part_sort_key(asset: Dict[str, Any]) -> Tuple[int, str]:
+        nm = asset.get("name", "")
+        pm = re.search(r"part[_\s\-]?(\d+)", nm, re.IGNORECASE)
+        return (int(pm.group(1)) if pm else 0, nm)
+
+    mp3_assets = sorted(
+        [a for a in assets if a["name"].endswith(".mp3") and not a["name"].startswith("clip_")],
+        key=_part_sort_key,
+    )
     if not mp3_assets:
         print(f"[!] No eligible MP3 assets found in release {args.release_tag}.")
         sys.exit(0)
@@ -1309,128 +1430,129 @@ def main():
     if args.part > 0 and args.part <= len(mp3_assets):
         mp3_assets = [mp3_assets[args.part - 1]]
 
-    work_dir = Path(tempfile.gettempdir()) / "spacepipe_assemblyai_work"
-    work_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix=f"spacepipe_{re.sub(r'[^a-zA-Z0-9._-]', '_', args.release_tag)}_"))
     output_dir = work_dir / "output_transcripts"
     output_dir.mkdir(parents=True, exist_ok=True)
-
     processed_count = 0
 
-    for idx, mp3_asset in enumerate(mp3_assets, 1):
-        mp3_name = mp3_asset["name"]
-        stem = Path(mp3_name).stem
-        mp3_url = mp3_asset["browser_download_url"]
+    try:
+        for idx, mp3_asset in enumerate(mp3_assets, 1):
+            mp3_name = mp3_asset["name"]
+            stem = Path(mp3_name).stem
+            mp3_url = mp3_asset["browser_download_url"]
 
-        existing_json_asset = next((a for a in assets if a["name"] == f"{stem}.json"), None)
-        existing_clips_asset = next((a for a in assets if a["name"] == f"{stem}_clips.json"), None)
-
-        if existing_json_asset and existing_clips_asset and not args.force:
-            print(f"[✓] {mp3_name} already has transcript and clips. Skipping.")
-            continue
-
-        local_mp3 = work_dir / mp3_name
-        print(f"\n========================================================")
-        print(f"[*] [{idx}/{len(mp3_assets)}] Processing: {mp3_name}")
-        print(f"[*] Downloading audio stream to runner scratch disk...")
-        dl_resp = requests.get(mp3_url, headers=headers, stream=True)
-        dl_resp.raise_for_status()
-        with open(local_mp3, "wb") as f:
-            for chunk in dl_resp.iter_content(chunk_size=1048576):
-                f.write(chunk)
-        print(f"[✓] Download Complete: {local_mp3.stat().st_size / (1024*1024):.1f} MB")
-
-        json_path = output_dir / f"{stem}.json"
-        txt_path = output_dir / f"{stem}.txt"
-        srt_path = output_dir / f"{stem}.srt"
-
-        if existing_json_asset and not args.force:
-            print(f"[*] Transcript already exists ({existing_json_asset['name']}). Downloading for highlight clips...")
-            j_resp = requests.get(existing_json_asset["browser_download_url"], headers=headers)
-            with open(json_path, "wb") as f:
-                f.write(j_resp.content)
-        else:
             space_title = release_data.get("name") or stem
             if len(mp3_assets) > 1 and "part" in stem.lower() and "part" not in space_title.lower():
                 part_m = re.search(r"part[_\s\-]?(\d+)", stem, re.IGNORECASE)
                 p_suffix = f" (Part {part_m.group(1)})" if part_m else f" ({stem})"
                 space_title = f"{space_title}{p_suffix}"
-            txt_path, srt_path, json_path, _ = process_audio_file(
-                input_audio=local_mp3,
-                assemblyai_key=assemblyai_key,
-                gemini_key=gemini_key,
-                title=space_title,
-                output_dir=output_dir,
-                cohere_key=cohere_key,
-                openrouter_key=openrouter_key,
-                engine=args.engine
-            )
+            safe_title = re.sub(r'[\\/*?:"<>|]', "", space_title).replace(" ", "_").strip(". ") or stem
 
-        # Highlight clip extraction via Gemini Flash
-        clips_dir = work_dir / "best_saved_clips"
-        shutil.rmtree(clips_dir, ignore_errors=True)
-        clips_dir.mkdir(parents=True, exist_ok=True)
+            existing_json_asset = next((a for a in assets if a["name"] in (f"{stem}.json", f"{safe_title}.json")), None)
+            existing_clips_asset = next((a for a in assets if a["name"] in (f"{stem}_clips.json", f"{safe_title}_clips.json")), None)
 
-        if json_path.exists():
-            print(f"\n[*] Extracting AI Highlight Clips via Gemini Flash...")
-            clipper_script = Path("scripts/find_and_cut_best_clips.py")
-            if clipper_script.exists():
-                cmd_clips = [
-                    sys.executable, str(clipper_script),
-                    "--json", str(json_path),
-                    "--audio", str(local_mp3),
-                    "--limit", "5"
-                ]
-                try:
-                    subprocess.run(cmd_clips, timeout=300)
-                except Exception as e:
-                    print(f"[!] Notice: Clip extraction skipped: {e}")
+            if existing_json_asset and existing_clips_asset and not args.force:
+                print(f"[✓] {mp3_name} already has transcript and clips. Skipping.")
+                continue
 
-        # Gather files to upload
-        to_upload = [p for p in [txt_path, srt_path, json_path] if p.exists() and p.stat().st_size > 0]
-        if clips_dir.exists():
-            for c_file in clips_dir.glob("**/*.*"):
-                if c_file.is_file() and c_file.suffix.lower() in [".mp3", ".json", ".md"] and c_file.stat().st_size > 0:
-                    if c_file not in to_upload:
-                        to_upload.append(c_file)
+            local_mp3 = work_dir / mp3_name
+            print(f"\n========================================================")
+            print(f"[*] [{idx}/{len(mp3_assets)}] Processing: {mp3_name}")
+            print(f"[*] Downloading audio stream to runner scratch disk...")
+            dl_resp = requests.get(mp3_url, headers=headers, stream=True, timeout=300)
+            dl_resp.raise_for_status()
+            with open(local_mp3, "wb") as f:
+                for chunk in dl_resp.iter_content(chunk_size=1048576):
+                    f.write(chunk)
+            print(f"[✓] Download Complete: {local_mp3.stat().st_size / (1024*1024):.1f} MB")
 
-        # Upload back to GitHub Release
-        cur_assets_resp = requests.get(rel_url, headers=headers)
-        latest_assets = cur_assets_resp.json().get("assets", []) if cur_assets_resp.status_code == 200 else assets
-        existing_asset_map = {a["name"]: a["id"] for a in latest_assets}
+            json_path = output_dir / f"{safe_title}.json"
+            txt_path = output_dir / f"{safe_title}.txt"
+            srt_path = output_dir / f"{safe_title}.srt"
 
-        print(f"\n[*] Uploading {len(to_upload)} asset(s) to GitHub Release {args.release_tag}...")
-        for f_path in to_upload:
-            f_name = f_path.name
-            if f_name in existing_asset_map:
-                del_id = existing_asset_map[f_name]
-                del_url = f"https://api.github.com/repos/{args.repo}/releases/assets/{del_id}"
-                requests.delete(del_url, headers=headers)
+            if existing_json_asset and not args.force:
+                print(f"[*] Transcript already exists ({existing_json_asset['name']}). Downloading for highlight clips...")
+                j_resp = requests.get(existing_json_asset["browser_download_url"], headers=headers, timeout=60)
+                j_resp.raise_for_status()
+                json_path.write_bytes(j_resp.content)
+            else:
+                txt_path, srt_path, json_path, _ = process_audio_file(
+                    input_audio=local_mp3,
+                    gemini_key=gemini_key,
+                    title=space_title,
+                    output_dir=output_dir,
+                    cohere_key=cohere_key,
+                    openrouter_key=openrouter_key,
+                    engine=args.engine
+                )
 
-            safe_name = urllib.parse.quote(f_name)
-            u_headers = {
-                "Content-Type": "application/octet-stream",
-                "User-Agent": "SpacePipe-AssemblyAITranscriber"
-            }
-            if gh_token:
-                u_headers["Authorization"] = f"token {gh_token}"
+            clips_dir = work_dir / "best_saved_clips"
+            shutil.rmtree(clips_dir, ignore_errors=True)
+            clips_dir.mkdir(parents=True, exist_ok=True)
 
-            with open(f_path, "rb") as f_data:
-                up_resp = requests.post(f"{upload_url_template}?name={safe_name}", headers=u_headers, data=f_data)
-                if up_resp.status_code in [200, 201]:
-                    print(f"  [✓] Uploaded: {f_name}")
-                else:
-                    print(f"  [!] Failed uploading {f_name}: {up_resp.status_code}")
+            skip_clips = args.skip_clips or (os.environ.get("SKIP_CLIPS", "") == "1")
+            if json_path.exists() and not skip_clips:
+                print(f"\n[*] Extracting AI Highlight Clips via Gemini Flash...")
+                clipper_script = Path("scripts/find_and_cut_best_clips.py")
+                if clipper_script.exists():
+                    cmd_clips = [
+                        sys.executable, str(clipper_script),
+                        "--json", str(json_path),
+                        "--audio", str(local_mp3),
+                        "--output-dir", str(clips_dir),
+                        "--limit", "5"
+                    ]
+                    try:
+                        subprocess.run(cmd_clips, timeout=300)
+                    except Exception as e:
+                        print(f"[!] Notice: Clip extraction skipped: {e}")
 
-        # Clean scratch audio & clip files
-        try:
+            to_upload = [p for p in [txt_path, srt_path, json_path] if p.exists() and p.stat().st_size > 0]
+            if clips_dir.exists():
+                for c_file in clips_dir.glob("**/*.*"):
+                    if c_file.is_file() and c_file.suffix.lower() in [".mp3", ".json", ".md"] and c_file.stat().st_size > 0:
+                        if c_file not in to_upload:
+                            to_upload.append(c_file)
+
+            print(f"\n[*] Uploading {len(to_upload)} asset(s) to GitHub Release {args.release_tag}...")
+            if to_upload and shutil.which("gh"):
+                gh_env = os.environ.copy()
+                if gh_token:
+                    gh_env["GH_TOKEN"] = gh_token
+                subprocess.run(
+                    ["gh", "release", "upload", args.release_tag, *[str(p) for p in to_upload], "--repo", args.repo, "--clobber"],
+                    env=gh_env,
+                    check=True,
+                )
+                for p in to_upload:
+                    print(f"  [✓] Uploaded: {p.name}")
+            else:
+                cur_assets_resp = requests.get(rel_url, headers=headers, timeout=60)
+                latest_assets = cur_assets_resp.json().get("assets", []) if cur_assets_resp.status_code == 200 else assets
+                existing_asset_map = {a["name"]: a["id"] for a in latest_assets}
+                for f_path in to_upload:
+                    f_name = f_path.name
+                    if f_name in existing_asset_map:
+                        del_url = f"https://api.github.com/repos/{args.repo}/releases/assets/{existing_asset_map[f_name]}"
+                        requests.delete(del_url, headers=headers, timeout=60)
+                    safe_name = urllib.parse.quote(f_name)
+                    u_headers = {"Content-Type": "application/octet-stream", "User-Agent": "SpacePipe-Transcriber"}
+                    if gh_token:
+                        u_headers["Authorization"] = f"token {gh_token}"
+                    with open(f_path, "rb") as f_data:
+                        up_resp = requests.post(f"{upload_url_template}?name={safe_name}", headers=u_headers, data=f_data, timeout=180)
+                        if up_resp.status_code in [200, 201]:
+                            print(f"  [✓] Uploaded: {f_name}")
+                        else:
+                            print(f"  [!] Failed uploading {f_name}: {up_resp.status_code}")
+
             local_mp3.unlink(missing_ok=True)
             shutil.rmtree(clips_dir, ignore_errors=True)
-        except Exception:
-            pass
+            processed_count += 1
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
-        processed_count += 1
-
-    print(f"\n[🎉] AssemblyAI Transcription Completed for {args.release_tag} ({processed_count} asset(s) processed)!")
+    print(f"\n[🎉] Transcription Completed for {args.release_tag} ({processed_count} asset(s) processed)!")
 
 
 if __name__ == "__main__":

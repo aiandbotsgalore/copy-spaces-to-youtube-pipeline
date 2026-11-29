@@ -1,10 +1,7 @@
-name: Batch Transcribe Episodes (Newest to Oldest)
-run-name: Batch Transcribe ${{ inputs.limit || '5' }} episodes via ${{ inputs.engine || 'GitHub Cloud (whisper)' }}
+name: Batch Transcribe Episodes (ZeroGPU / Clips / Dry Run)
+run-name: Batch ${{ inputs.missing_clips && 'Clips' || (inputs.engine || 'zerogpu') }} (${{ inputs.limit || '5' }} episodes)
 
 on:
-  schedule:
-    # Autonomous queue drain: checks for untranscribed episodes every 3 hours
-    - cron: '47 */3 * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -13,13 +10,12 @@ on:
         default: '5'
         type: string
       engine:
-        description: 'Transcription engine (zerogpu = Hugging Face ZeroGPU, whisper = GitHub Cloud)'
+        description: 'Transcription engine (zerogpu = Hugging Face ZeroGPU; use Kaggle GPU workflow for full queue drain)'
         required: false
         default: 'zerogpu'
         type: choice
         options:
           - zerogpu
-          - whisper
       dry_run:
         description: 'Preview untranscribed queue in order without running transcription'
         required: false
@@ -57,6 +53,19 @@ jobs:
       - name: Install Queue Dependencies
         run: pip install -r requirements-worker.txt
 
+      - name: SpeechBrain & Worker Import Smoke Test
+        run: |
+          python -c "from speechbrain.inference.speaker import EncoderClassifier; print('SpeechBrain EncoderClassifier OK')"
+
+      - name: Cache .cache/transcripts
+        if: inputs.dry_run != true
+        uses: actions/cache@v4
+        with:
+          path: .cache/transcripts
+          key: transcripts-cache-v1-${{ github.run_id }}
+          restore-keys: |
+            transcripts-cache-v1-
+
       - name: Install System Audio Utilities (FFmpeg)
         run: |
           sudo apt-get update
@@ -92,7 +101,8 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_TRANSCRIBE_ENDPOINT: ${{ secrets.HF_TRANSCRIBE_ENDPOINT }}
+          HF_BACKUP_TOKEN: ${{ secrets.HF_BACKUP_TOKEN }}
+          HF_TRANSCRIBE_ENDPOINT: ${{ secrets.HF_TRANSCRIBE_ENDPOINT || 'loganblack0/spacepipe-transcriber' }}
           SPACE_API_KEY: ${{ secrets.SPACE_API_KEY }}
         run: |
           LIMIT="${{ inputs.limit || '5' }}"

@@ -14,7 +14,7 @@ import {
   Loader2,
   AlertCircle
 } from 'lucide-react';
-import { usePlayer } from '../contexts/PlayerContext';
+import { usePlayerControls, usePlayerTime } from '../contexts/PlayerContext';
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -29,14 +29,59 @@ function formatTime(seconds: number): string {
 
 const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
+const PlayerBarClockText: React.FC<{ durationLabel?: string; isBuffering: boolean }> = ({ durationLabel, isBuffering }) => {
+  const { currentTime, duration } = usePlayerTime();
+  return (
+    <p className="text-[11px] text-slate-400 truncate flex items-center gap-1.5 mt-0.5">
+      <span>{formatTime(currentTime)}</span>
+      <span className="text-slate-500">/</span>
+      <span>{formatTime(duration)}</span>
+      {durationLabel && (
+        <>
+          <span className="text-slate-500">•</span>
+          <span className="text-indigo-300/80">{durationLabel}</span>
+        </>
+      )}
+      {isBuffering && (
+        <>
+          <span className="text-slate-500">•</span>
+          <span className="text-amber-400 animate-pulse font-medium">Buffering...</span>
+        </>
+      )}
+    </p>
+  );
+};
+
+const PlayerBarScrubber: React.FC<{ onSeek: (t: number) => void }> = ({ onSeek }) => {
+  const { currentTime, duration } = usePlayerTime();
+  return (
+    <div className="w-full flex items-center gap-2.5">
+      <span className="text-[11px] text-slate-400 w-12 text-right tabular-nums flex-shrink-0">
+        {formatTime(currentTime)}
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={duration || 0}
+        step="any"
+        value={Math.min(currentTime, duration || 0)}
+        onChange={e => onSeek(Number(e.target.value))}
+        className="flex-1 h-1.5 accent-indigo-500 hover:accent-indigo-400 bg-slate-800 rounded-lg cursor-pointer transition-all"
+        aria-label="Seek time"
+      />
+      <span className="text-[11px] text-slate-400 w-12 tabular-nums flex-shrink-0">
+        {formatTime(duration)}
+      </span>
+    </div>
+  );
+};
+
 const PlayerBar: React.FC = () => {
   const {
     current,
     isPlaying,
     playbackState,
     playerError,
-    currentTime,
-    duration,
     playbackRate,
     volume,
     isMuted,
@@ -47,7 +92,7 @@ const PlayerBar: React.FC = () => {
     setVolume,
     toggleMute,
     close
-  } = usePlayer();
+  } = usePlayerControls();
 
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
@@ -77,23 +122,7 @@ const PlayerBar: React.FC = () => {
                 <span>{playerError || 'Playback error. Click play to retry.'}</span>
               </p>
             ) : (
-              <p className="text-[11px] text-slate-400 truncate flex items-center gap-1.5 mt-0.5">
-                <span>{formatTime(currentTime)}</span>
-                <span className="text-slate-500">/</span>
-                <span>{formatTime(duration)}</span>
-                {current.durationLabel && (
-                  <>
-                    <span className="text-slate-500">•</span>
-                    <span className="text-indigo-300/80">{current.durationLabel}</span>
-                  </>
-                )}
-                {playbackState === 'buffering' && (
-                  <>
-                    <span className="text-slate-500">•</span>
-                    <span className="text-amber-400 animate-pulse font-medium">Buffering...</span>
-                  </>
-                )}
-              </p>
+              <PlayerBarClockText durationLabel={current.durationLabel} isBuffering={playbackState === 'buffering'} />
             )}
           </div>
         </div>
@@ -199,24 +228,7 @@ const PlayerBar: React.FC = () => {
           </div>
 
           {/* Time Scrubber */}
-          <div className="w-full flex items-center gap-2.5">
-            <span className="text-[11px] text-slate-400 w-12 text-right tabular-nums flex-shrink-0">
-              {formatTime(currentTime)}
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={duration || 0}
-              step="any"
-              value={Math.min(currentTime, duration || 0)}
-              onChange={e => seek(Number(e.target.value))}
-              className="flex-1 h-1.5 accent-indigo-500 hover:accent-indigo-400 bg-slate-800 rounded-lg cursor-pointer transition-all"
-              aria-label="Seek time"
-            />
-            <span className="text-[11px] text-slate-400 w-12 tabular-nums flex-shrink-0">
-              {formatTime(duration)}
-            </span>
-          </div>
+          <PlayerBarScrubber onSeek={seek} />
         </div>
 
         {/* Right: Volume & Actions */}

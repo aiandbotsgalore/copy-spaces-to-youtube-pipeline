@@ -19,6 +19,7 @@ import path from 'path';
 const POLL_INTERVAL_MS = parseInt(process.env.POLL_INTERVAL_SECS || '60', 10) * 1000;
 const DEFAULT_MONITORED_HANDLES = [
   'AngelaMaggard3',
+  'sweetnsavvvy',
   'txrrxstrxxl',
   'LoganBlack',
   'nooneyoufollow_',
@@ -79,6 +80,7 @@ if (authToken && !existsSync('cookies.txt')) {
 const CORE_CREATORS = new Set([
   'loganblack',
   'angelamaggard3',
+  'sweetnsavvvy',
   'txrrxstrxxl',
   'nooneyoufollow_',
   'turtleoftime12',

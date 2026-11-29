@@ -6,8 +6,9 @@ import {
 import { useMontage } from '../contexts/MontageContext';
 import { audioBufferToWav, sliceAudioBuffer } from '../utils/wavEncoder';
 import { getCachedAudioUrl } from '../utils/audioCache';
-import { toFetchableUrl, toSliceableUrl } from '../utils/audioUrl';
+import { toSliceableUrl, resolveAudioSliceTarget, mapEpisodeRangeToBufferRange } from '../utils/audioUrl';
 import { createMachine } from '../utils/stateMachine';
+import { appDialog } from '../contexts/DialogContext';
 
 export type SlicerStatus = 'idle' | 'decoding' | 'ready' | 'previewing' | 'exporting' | 'exported' | 'error';
 type SlicerEvent =
@@ -145,22 +146,39 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
     setIsDecodingWaveform(true);
     slicerMachineRef.current.send('DECODE_START');
 
+    let activeCtx: AudioContext | null = null;
     (async () => {
       try {
         let fetchUrl = target.audioUrl!;
+        let sliceOriginSec = 0;
         const cached = await getCachedAudioUrl(target.audioUrl!);
-        if (cached) fetchUrl = cached;
-        else fetchUrl = toFetchableUrl(fetchUrl);
+        if (cached) {
+          fetchUrl = cached;
+        } else {
+          const plan = resolveAudioSliceTarget(target.audioUrl!, viewWindow.start, viewWindow.end, {
+            durationSec: target.audioDurationSec ?? undefined,
+          });
+          fetchUrl = plan.url;
+          sliceOriginSec = plan.sliceOriginSec;
+        }
 
         const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+        activeCtx = audioCtx;
         const res = await fetch(fetchUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const arrayBuf = await res.arrayBuffer();
         const fullBuffer = await audioCtx.decodeAudioData(arrayBuf);
         if (cancelled) return;
 
         const sampleRate = fullBuffer.sampleRate;
-        const startSample = Math.max(0, Math.floor(viewWindow.start * sampleRate));
-        const endSample = Math.min(fullBuffer.length, Math.floor(viewWindow.end * sampleRate));
+        const { localStart, localEnd } = mapEpisodeRangeToBufferRange(
+          viewWindow.start,
+          viewWindow.end,
+          sliceOriginSec,
+          fullBuffer.duration
+        );
+        const startSample = Math.max(0, Math.floor(localStart * sampleRate));
+        const endSample = Math.min(fullBuffer.length, Math.max(startSample + 1, Math.floor(localEnd * sampleRate)));
         const channelData = fullBuffer.getChannelData(0);
 
         const BARS = 260;
@@ -183,6 +201,7 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
         console.warn('Could not extract waveform peaks:', err);
         slicerMachineRef.current.send('ERROR');
       } finally {
+        activeCtx?.close().catch(() => {});
         if (!cancelled) setIsDecodingWaveform(false);
       }
     })();
@@ -338,7 +357,10 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
       const clickedSec = viewWindow.start + (x / canvas.width) * winDuration;
       setCurrentPreviewSec(clickedSec);
       if (audioRef.current) {
-        audioRef.current.currentTime = Math.max(0, clickedSec);
+        const previewOffset = audioRef.current.dataset.sliceOriginSec
+          ? parseFloat(audioRef.current.dataset.sliceOriginSec) || 0
+          : 0;
+        audioRef.current.currentTime = Math.max(0, clickedSec - previewOffset);
       }
     }
   };
@@ -370,7 +392,7 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
 
   const togglePlaySlice = async () => {
     if (!target.audioUrl) {
-      alert('No audio stream URL available for this episode.');
+      appDialog.toast('No audio stream URL available for this episode.', 'warning');
       return;
     }
 
@@ -394,7 +416,8 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
       audioRef.current = new Audio();
     }
     const audio = audioRef.current;
-    const isSliced = playUrl !== target.audioUrl && playUrl.includes('/slice?');
+    const isSliced = playUrl !== target.audioUrl && (playUrl.includes('/slice?') || (playUrl.includes('/api/montage/audio') && playUrl.includes('start=')));
+    audio.dataset.sliceOriginSec = isSliced ? String(startSec) : '0';
     audio.src = playUrl;
     audio.currentTime = isSliced ? 0 : Math.max(0, startSec);
     setCurrentPreviewSec(startSec);
@@ -417,7 +440,7 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
         audio.removeEventListener('timeupdate', handleTimeUpdate);
       }
     };
-    audio.addEventListener('timeupdate', handleTimeUpdate);
+    audio.ontimeupdate = handleTimeUpdate;
 
     audio.onended = () => {
       setIsPlayingSlice(false);
@@ -459,24 +482,42 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
 
   const handleDownloadWav = async () => {
     if (!target.audioUrl) {
-      alert('Audio stream URL is not available to export.');
+      appDialog.toast('Audio stream URL is not available to export.', 'warning');
       return;
     }
 
     setIsExporting(true);
     slicerMachineRef.current.send('EXPORT_START');
+    let exportCtx: AudioContext | null = null;
     try {
       let fetchUrl = target.audioUrl;
+      let sliceOriginSec = 0;
       const cached = await getCachedAudioUrl(target.audioUrl);
-      if (cached) fetchUrl = cached;
-      else fetchUrl = toFetchableUrl(fetchUrl);
+      if (cached) {
+        fetchUrl = cached;
+      } else {
+        const plan = resolveAudioSliceTarget(target.audioUrl, startSec, endSec, {
+          durationSec: target.audioDurationSec ?? undefined,
+          requireExact: true,
+        });
+        fetchUrl = plan.url;
+        sliceOriginSec = plan.sliceOriginSec;
+      }
 
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      exportCtx = audioCtx;
       const res = await fetch(fetchUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const arrayBuffer = await res.arrayBuffer();
       const fullBuffer = await audioCtx.decodeAudioData(arrayBuffer);
 
-      const slicedBuffer = sliceAudioBuffer(audioCtx, fullBuffer, startSec, endSec);
+      const { localStart, localEnd } = mapEpisodeRangeToBufferRange(
+        startSec,
+        endSec,
+        sliceOriginSec,
+        fullBuffer.duration
+      );
+      const slicedBuffer = sliceAudioBuffer(audioCtx, fullBuffer, localStart, localEnd);
       const wavBlob = audioBufferToWav(slicedBuffer);
 
       // Create clean filename based on quote
@@ -504,8 +545,9 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
     } catch (err: any) {
       console.error('Failed to export sliced audio:', err);
       slicerMachineRef.current.send('ERROR');
-      alert(`Export error: ${err.message || 'Could not fetch or decode audio. Cross-origin restrictions may apply to this remote stream.'}`);
+      appDialog.toast(`Export error: ${err.message || 'Could not fetch or decode audio.'}`, 'error');
     } finally {
+      exportCtx?.close().catch(() => {});
       setIsExporting(false);
     }
   };

@@ -92,3 +92,9 @@ THE_PAPER_TRAIL_ARGON_REVIEW_CONTEXT_20261112/angela_images/
 Reaper-MCP-main/
 reaper-mcp-main/
 
+# Pretrained models cache
+pretrained_models/
+
+# Test output
+test-results/
+

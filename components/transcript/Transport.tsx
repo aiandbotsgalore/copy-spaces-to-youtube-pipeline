@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Clock, Headphones, Pause, Play } from 'lucide-react';
 import { formatSeconds } from '../../utils/transcriptData';
+import { usePlayerTime } from '../../contexts/PlayerContext';
 
 type NumSetter = (v: number | ((prev: number) => number)) => void;
 
 export interface TransportProps {
   canPlay: boolean;
   isPlaying: boolean;
-  currentTime: number;
+  currentTime?: number;
   duration: number;
   onToggle: () => void;
   onSkip: (seconds: number) => void;
@@ -17,6 +18,11 @@ export interface TransportProps {
   onAudioSeekOffset: NumSetter;
   activeLabel?: string;
 }
+
+const TransportLiveClock: React.FC = () => {
+  const { currentTime } = usePlayerTime();
+  return <span className="font-mono text-xs text-slate-300 tabular-nums">{formatSeconds(currentTime)}</span>;
+};
 
 const skipBtn = 'px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-slate-300 hover:text-white hover:bg-line/60 cursor-pointer';
 const nudge = 'px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-card text-slate-300 hover:text-white cursor-pointer';
@@ -28,7 +34,11 @@ export const Transport: React.FC<TransportProps> = (p) => {
   return (
     <div className="bg-bg border-b border-line flex-shrink-0">
       <div className="px-4 md:px-6 py-2 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-        <span className="font-mono text-xs text-slate-300 tabular-nums">{formatSeconds(p.currentTime)}</span>
+        {p.currentTime !== undefined ? (
+          <span className="font-mono text-xs text-slate-300 tabular-nums">{formatSeconds(p.currentTime)}</span>
+        ) : (
+          <TransportLiveClock />
+        )}
 
         <div className="flex items-center gap-1 bg-row border border-line rounded-xl px-1.5 py-1">
           <button onClick={() => p.onSkip(-15)} disabled={!p.canPlay} className={skipBtn} title="Back 15s">-15s</button>

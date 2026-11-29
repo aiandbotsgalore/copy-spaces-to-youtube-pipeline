@@ -80,12 +80,12 @@ const TranscriptRowBase: React.FC<TranscriptRowProps> = ({
     <div
       id={`utterance-card-${u.id}`}
       data-turn={u.id}
-      className={`group grid grid-cols-[64px_104px_minmax(0,1fr)_auto] gap-x-4 items-start px-4 py-2.5 rounded-lg border transition-colors ${
+      className={`sp-turn group grid grid-cols-[64px_104px_minmax(0,1fr)_auto] gap-x-4 items-start px-4 py-2.5 rounded-lg border transition-colors ${
         active
-          ? 'bg-a1/10 border-a1/60'
+          ? 'sp-turn-active bg-a1/10 border-a1/60'
           : inSelection
             ? 'bg-cyan/10 border-cyan/30'
-            : `border-transparent ${striped ? 'bg-row' : ''} hover:bg-card/60`
+            : `border-transparent ${striped ? 'sp-turn-even bg-row' : ''} hover:bg-card/60`
       }`}
     >
       <button

@@ -22,7 +22,7 @@ Create `papertrail_archival_audio_ordered/` in the repository (unless an existin
 - Number files sequentially in **documentary order**: `001__...`, `002__...`, etc. When one manuscript cue contains several successive excerpts, order the sub-excerpts and name them unambiguously.
 - Produce a CSV or JSON manifest mapping each placement to the manuscript cue, speaker(s), AQ/clip ID, original source recording, approximate and confirmed source time, local source path, output audio path, and status: existing / extracted / missing / needs audition.
 - Produce a short report with found/extracted/missing counts and specific blockers only if something genuinely cannot be located.
-- Keep excerpts as separate audio files that can be inserted between Logan's ElevenLabs narration takes. Do not replace any archival voice with AI and do not auto-build a continuous final episode without the narration.
+- Keep excerpts as separate audio files that can be inserted between Logan's VoxCPM-2 narration takes. Do not replace any archival voice with AI and do not auto-build a continuous final episode without the narration.
 
 ## Specific handling
 - Clip #130: Logan has already saved the correct audio sample. Find and use it as-is. Do not reopen the metadata dispute or change the locked introduction.

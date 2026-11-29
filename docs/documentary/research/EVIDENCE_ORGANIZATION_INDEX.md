@@ -141,4 +141,4 @@
 ---
 
 ## 📁 `ANGELA_SCRIPT_SOURCES/` (Active Documentary Production Workspace)
-This is the curated working folder containing the 10-beat narrative script, ElevenLabs narration manifest (`LOGAN_NARRATION_SCRIPT.md`), audio assembly tooling (`scripts/prepare_assembly.py`), verified quote master database (`angela_quotes_master.json`), and the ChatGPT Codex handoff document (`CHATGPT_CODEX_HANDOFF.md`).
+This is the curated working folder containing the 10-beat narrative script, VoxCPM-2 narration manifest (`LOGAN_NARRATION_SCRIPT.md`), audio assembly tooling (`scripts/prepare_assembly.py`), verified quote master database (`angela_quotes_master.json`), and the ChatGPT Codex handoff document (`CHATGPT_CODEX_HANDOFF.md`).

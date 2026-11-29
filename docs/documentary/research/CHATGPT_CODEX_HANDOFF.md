@@ -31,7 +31,7 @@ The project has transitioned from research, quote mining, and editorial restruct
 2. **Neutral Timeline & Evidentiary Gap Analysis:** Source-backed chronology of all events from February 2026 through late September 2026 (`ANGELA_NEUTRAL_TIMELINE.md`, `ANGELA_EVIDENTIARY_GAP_ANALYSIS.md`).
 3. **Contradiction Matrix:** Detailed cross-referencing of Angela's conflicting public statements over time (`ANGELA_CONTRADICTION_CALLBACK_MATRIX.md`, `angela_contradictions.md`).
 4. **Editorial Charter & Beat Sheet:** Approved 10-chapter spine establishing strict journalistic boundaries (`ANGELA_EDITORIAL_CHARTER.md`, `ANGELA_SPECIAL_BEAT_SHEET.md`).
-5. **Narration Script (ElevenLabs-Ready):** Complete 20-segment narration script written in documentary playback order (`LOGAN_NARRATION_SCRIPT.md`).
+5. **Narration Script (VoxCPM-2-Ready):** Complete 20-segment narration script written in documentary playback order (`LOGAN_NARRATION_SCRIPT.md`).
 6. **Assembly Manifests & Production Scripts:**
    - `narration_manifest.json`: Maps `LOGAN_001.wav` through `LOGAN_020.wav` with word counts, estimated runtimes, and cues.
    - `documentary_assembly_manifest.json`: Master sequence interleaving 41 Angela archival quotes with 20 Logan narration segments and natural transition pauses.
@@ -151,7 +151,7 @@ The presentation is organized into 10 cohesive scenes:
 
 ## 6. Audio Production & Assembly Workflow
 
-The assembly system is designed around ElevenLabs voice generation and automated FFmpeg / Python timeline stitching.
+The assembly system is designed around VoxCPM-2 Logan voice generation and automated FFmpeg / Python timeline stitching.
 
 > [!IMPORTANT]
 > **TOKEN CONSERVATION & MEDIA HANDLING RULE:**  
@@ -189,7 +189,7 @@ When you take over, execute the following steps in sequence:
    Confirm you can read all files in `C:\Users\Logan\Downloads\sav\angela\evidence\ANGELA_SCRIPT_SOURCES`, particularly `LOGAN_NARRATION_SCRIPT.md` and `documentary_assembly_manifest.json`.
 
 2. **Support Narration Generation:**
-   - Assist Logan with generating or importing `LOGAN_001.wav` to `LOGAN_020.wav` from ElevenLabs.
+   - Assist Logan with generating or importing `LOGAN_001.wav` to `LOGAN_020.wav` from VoxCPM-2.
    - If Logan generates them via script or manual download, verify that all 20 segments match the text and IDs in `LOGAN_NARRATION_SCRIPT.md`.
 
 3. **Verify / Cut Required Audio Clips:**

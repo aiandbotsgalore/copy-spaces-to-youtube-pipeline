@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useCopilot } from '../../contexts/CopilotContext';
 import { useMontage } from '../../contexts/MontageContext';
-import { usePlayer } from '../../contexts/PlayerContext';
+import { usePlayerControls } from '../../contexts/PlayerContext';
 
 interface PaletteItem {
   id: string;
@@ -45,7 +45,7 @@ export const CopilotCommandPalette: React.FC = () => {
   } = useCopilot();
 
   const montage = useMontage();
-  const player = usePlayer();
+  const player = usePlayerControls();
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Global keydown listener for Ctrl+K / Cmd+K

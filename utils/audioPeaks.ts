@@ -13,6 +13,53 @@ import { toFetchableUrl } from './audioUrl';
 
 const PEAKS_CACHE = new Map<string, number[]>();
 const MAX_CACHE_SIZE = 100;
+export const MAX_PEAKS_DECODE_BYTES = 20 * 1024 * 1024; // 20 MB hard cap on full-buffer JS decode
+
+/** Reads a Fetch Response into an ArrayBuffer while aborting immediately if bytes exceed `maxBytes`. */
+export async function readResponseWithinByteLimit(
+  res: Response,
+  maxBytes: number,
+  controller: AbortController
+): Promise<ArrayBuffer> {
+  const clHeader = res.headers?.get?.('content-length');
+  const contentLength = clHeader ? Number(clHeader) : 0;
+  if (contentLength > maxBytes) {
+    controller.abort();
+    throw new Error(`Audio size (${contentLength} bytes) exceeds ${maxBytes}-byte decode limit`);
+  }
+
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          controller.abort();
+          try { await reader.cancel(); } catch {}
+          throw new Error(`Streaming audio exceeded ${maxBytes}-byte decode limit`);
+        }
+        chunks.push(value);
+      }
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    return merged.buffer;
+  }
+
+  const arrayBuffer = await res.arrayBuffer();
+  if (arrayBuffer.byteLength > maxBytes) {
+    throw new Error(`Audio buffer (${arrayBuffer.byteLength} bytes) exceeds ${maxBytes}-byte decode limit`);
+  }
+  return arrayBuffer;
+}
 
 /**
  * Computes normalized waveform bar heights (percentage 15-98) from raw PCM audio channel data.
@@ -109,25 +156,28 @@ export async function getAudioPeaks(
     // Proceed to live Web Audio extraction
   }
 
-  // 2. Decode audio via Web Audio API
+  // 2. Decode audio via Web Audio API (capped via AbortController so long Spaces never OOM JS heap)
+  const controller = new AbortController();
+  let audioCtx: AudioContext | null = null;
   try {
     const fetchUrl = toFetchableUrl(audioUrl);
-    const res = await fetch(fetchUrl);
+    const res = await fetch(fetchUrl, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const arrayBuffer = await res.arrayBuffer();
+    const arrayBuffer = await readResponseWithinByteLimit(res, MAX_PEAKS_DECODE_BYTES, controller);
 
     // Decode audio into an AudioBuffer
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
     if (AudioContextClass) {
-      const ctx = new AudioContextClass();
-      const decodedBuffer = await ctx.decodeAudioData(arrayBuffer);
+      audioCtx = new AudioContextClass();
+      const decodedBuffer = await audioCtx.decodeAudioData(arrayBuffer);
       const peaks = extractPeaksFromAudioBuffer(decodedBuffer, numBars);
-      ctx.close().catch(() => {});
       setCachedPeaks(cacheKey, peaks);
       return peaks;
     }
   } catch (err) {
-    console.debug('[audioPeaks] Could not decode live audio for peaks:', err);
+    console.debug('[audioPeaks] Skipping live audio decode (over ceiling or unavailable):', err);
+  } finally {
+    audioCtx?.close().catch(() => {});
   }
 
   // 3. Fallback to deterministic pseudo peaks if offline or undecodable

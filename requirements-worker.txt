@@ -1,5 +1,12 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
 requests>=2.31.0
-faster-whisper>=1.0.0
+faster-whisper==1.2.1
 soundfile>=0.12.1
 scipy>=1.11.0
 gradio-client>=1.0.0
+torch==2.11.0+cpu
+torchaudio==2.11.0+cpu
+speechbrain==1.1.2
+huggingface_hub==2.4.0
+kaggle>=1.6.0
+six>=1.16.0

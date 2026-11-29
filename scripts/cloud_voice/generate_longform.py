@@ -24,6 +24,9 @@ DEFAULT_REF_TEXT = (
     "This is Franklin Roosevelt at Boulder Dam in 1935."
 )
 
+VOX_TIMESTEPS = 15
+VOX_CFG_VALUE = 2.0
+
 def split_into_phrases(text: str):
     """
     Splits text into paragraphs, then sentences, and breaks long compound sentences
@@ -89,9 +92,20 @@ def main():
     args = parser.parse_args()
 
     project_root = Path(__file__).resolve().parent.parent.parent
-    ref_wav = project_root / "public/speaker_samples/Logan/master_reference.wav"
+    speaker_dir = project_root / "public/speaker_samples/Logan"
+    wav_ref = speaker_dir / "master_reference.wav"
+    mp3_ref = speaker_dir / "master_reference.mp3"
+    # Match the short, transcript-backed Logan sample selected by synthesize_hf.py.
+    ref_source = mp3_ref if mp3_ref.exists() and wav_ref.exists() and wav_ref.stat().st_size > 2_000_000 else wav_ref
+    if not ref_source.exists():
+        raise FileNotFoundError(f"Logan reference audio is missing under {speaker_dir}")
     cache_dir = project_root / "work/longform_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
+    ref_upload = cache_dir / "logan_reference_48k_mono.wav"
+    subprocess.run([
+        "ffmpeg", "-y", "-i", str(ref_source), "-t", "15", "-ar", "48000", "-ac", "1",
+        "-c:a", "pcm_s16le", str(ref_upload)
+    ], check=True, capture_output=True)
 
     if args.input:
         with open(args.input, "r", encoding="utf-8") as f:
@@ -131,9 +145,10 @@ def main():
                     t0 = time.time()
                     res_path = client.predict(
                         text=chunk_text,
-                        ref_audio=handle_file(str(ref_wav)),
+                        ref_audio=handle_file(str(ref_upload)),
                         ref_text=DEFAULT_REF_TEXT,
-                        timesteps=15,
+                        timesteps=VOX_TIMESTEPS,
+                        cfg_value=VOX_CFG_VALUE,
                         api_name="/generate"
                     )
                     t_cost = round(time.time() - t0, 2)

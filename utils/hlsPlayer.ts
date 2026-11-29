@@ -19,6 +19,18 @@ export function isHlsUrl(url?: string | null): boolean {
   return /\.m3u8(\?.*)?$/i.test(url);
 }
 
+function releaseAudioElement(audioEl: HTMLAudioElement): void {
+  try {
+    if (typeof audioEl.pause === 'function') audioEl.pause();
+    if (typeof audioEl.removeAttribute === 'function') {
+      audioEl.removeAttribute('src');
+    } else {
+      audioEl.src = '';
+    }
+    if (typeof audioEl.load === 'function') audioEl.load();
+  } catch {}
+}
+
 /**
  * Attaches an audio source URL to an HTMLAudioElement with adaptive HLS handling.
  * Returns a cleanup/destroy callback.
@@ -39,9 +51,7 @@ export function attachAudioSource(
     onReady?.();
     return {
       isHls: false,
-      destroy: () => {
-        audioEl.src = '';
-      },
+      destroy: () => releaseAudioElement(audioEl),
     };
   }
 
@@ -51,9 +61,7 @@ export function attachAudioSource(
     onReady?.();
     return {
       isHls: true,
-      destroy: () => {
-        audioEl.src = '';
-      },
+      destroy: () => releaseAudioElement(audioEl),
     };
   }
 

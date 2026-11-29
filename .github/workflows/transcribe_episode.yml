@@ -1,15 +1,23 @@
-name: Transcribe Episode
-run-name: Transcribe ${{ inputs.release_tag }} via ${{ inputs.engine || 'GitHub Cloud (whisper)' }}
+name: Transcribe or Re-Diarize Episode
+run-name: ${{ inputs.mode == 'rediarize' && 'Re-Diarize' || 'Transcribe' }} ${{ inputs.release_tag }} via ${{ inputs.engine || 'zerogpu' }}
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to transcribe (e.g. 20260902_1AJEmvwnykXJL)'
+        description: 'Release tag to process (e.g. 20261031_1brkaoeRvEdVpk)'
         required: true
         type: string
+      mode:
+        description: 'Operation mode (transcribe = full ASR + diarization, rediarize = SpeechBrain speaker relabeling only)'
+        required: false
+        default: 'transcribe'
+        type: choice
+        options:
+          - transcribe
+          - rediarize
       engine:
-        description: 'Transcription engine (zerogpu = Hugging Face ZeroGPU, whisper = free GitHub Cloud)'
+        description: 'Execution engine (zerogpu = Hugging Face ZeroGPU, whisper = GitHub Cloud CPU)'
         required: false
         default: 'zerogpu'
         type: choice
@@ -20,6 +28,11 @@ on:
         description: 'Force re-transcription even if transcript already exists'
         required: false
         default: true
+        type: boolean
+      skip_index:
+        description: 'Upload directly to release without running full search-index rebuild'
+        required: false
+        default: false
         type: boolean
 
 concurrency:
@@ -47,17 +60,32 @@ jobs:
       - name: Install Dependencies
         run: pip install -r requirements-worker.txt
 
+      - name: SpeechBrain & Core Import Smoke Test
+        run: |
+          python -c "from speechbrain.inference.speaker import EncoderClassifier; import faster_whisper; print('Worker smoke test OK')"
+
+      - name: Cache .cache/transcripts
+        if: inputs.skip_index != true
+        uses: actions/cache@v4
+        with:
+          path: .cache/transcripts
+          key: transcripts-cache-v1-${{ github.run_id }}
+          restore-keys: |
+            transcripts-cache-v1-
+
       - name: Install System Audio Utilities (FFmpeg)
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
-      - name: Transcribe Episode (Cloud Runner)
+      - name: Run Cloud Transcription / Re-Diarization
         env:
           PYTHONUNBUFFERED: "1"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_TRANSCRIBE_ENDPOINT: ${{ secrets.HF_TRANSCRIBE_ENDPOINT }}
+          HF_BACKUP_TOKEN: ${{ secrets.HF_BACKUP_TOKEN }}
+          HF_TRANSCRIBE_ENDPOINT: ${{ secrets.HF_TRANSCRIBE_ENDPOINT || 'loganblack0/spacepipe-transcriber' }}
+          SPACE_API_KEY: ${{ secrets.SPACE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -66,15 +94,23 @@ jobs:
           if [ "${{ inputs.force }}" = "true" ]; then
             FORCE_ARG="--force"
           fi
+          SKIP_IDX_ARG=""
+          if [ "${{ inputs.skip_index }}" = "true" ]; then
+            SKIP_IDX_ARG="--skip-index"
+          fi
+          MODE="${{ inputs.mode || 'transcribe' }}"
           ENGINE="${{ inputs.engine || 'zerogpu' }}"
-          echo "[*] Transcribing ${{ inputs.release_tag }} via engine '$ENGINE'..."
-          if [ "$ENGINE" = "zerogpu" ]; then
-            python scripts/cloud_transcribe_client.py --release-tag "${{ inputs.release_tag }}"
+          echo "[*] Mode='$MODE', Engine='$ENGINE' for ${{ inputs.release_tag }}..."
+          if [ "$MODE" = "rediarize" ]; then
+            python scripts/cloud_transcribe_client.py --release-tag "${{ inputs.release_tag }}" --rediarize-only $SKIP_IDX_ARG
+          elif [ "$ENGINE" = "zerogpu" ]; then
+            python scripts/cloud_transcribe_client.py --release-tag "${{ inputs.release_tag }}" $SKIP_IDX_ARG
           else
             python scripts/transcribe_and_diarize.py --release-tag "${{ inputs.release_tag }}" $FORCE_ARG --engine "$ENGINE"
           fi
 
       - name: Rebuild Transcript Index & Refresh Discovered Speaker Candidates
+        if: inputs.skip_index != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -82,32 +118,48 @@ jobs:
           python scripts/speaker_tool.py scan-candidates
 
       - name: Commit & Push Updated Transcripts
+        if: inputs.skip_index != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add public/transcripts/ public/clips/
           git commit -m "chore(transcripts): update transcript index for ${{ inputs.release_tag }} [skip ci]" || echo "No changes to commit"
-          git stash --include-untracked || true
-          git pull --rebase origin master || true
-          git stash pop || true
-          git push origin master || (git pull --rebase origin master && git push origin master) || echo "Notice: Push skipped or up to date"
+          for attempt in 1 2 3; do
+            if git push origin master; then
+              break
+            fi
+            echo "Push conflict on attempt $attempt; resetting cleanly to origin/master and rebuilding index..."
+            git rebase --abort 2>/dev/null || true
+            git fetch origin master
+            git reset --hard origin/master
+            python scripts/build_transcripts_index.py
+            python scripts/speaker_tool.py scan-candidates || true
+            git add public/transcripts/ public/clips/
+            git commit -m "chore(transcripts): update transcript index for ${{ inputs.release_tag }} [skip ci]" || break
+          done
 
       - name: Set up Node.js
+        if: inputs.skip_index != true && inputs.mode != 'rediarize'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
 
       - name: Install Node Dependencies
+        if: inputs.skip_index != true && inputs.mode != 'rediarize'
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
         run: npm ci
 
       - name: Generate Transcript Embeddings
+        if: inputs.skip_index != true && inputs.mode != 'rediarize'
         run: |
           npm run embeddings:generate -- --tag "${{ inputs.release_tag }}"
 
       - name: Upload Embeddings to Release
+        if: inputs.skip_index != true && inputs.mode != 'rediarize'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -116,6 +168,7 @@ jobs:
           fi
 
       - name: Trigger Web App & RSS Deployment
+        if: inputs.skip_index != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

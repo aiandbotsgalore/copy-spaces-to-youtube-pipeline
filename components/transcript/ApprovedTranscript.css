@@ -49,9 +49,9 @@
 .sp-approved .sp-feed {min-height:0;flex:1;overflow-y:auto;padding:12px 13px;background:#080e1d;scrollbar-width:thin;}
 .sp-approved .sp-turn-list {max-width:100%;width:100%;margin:0 auto;}
 .sp-approved .sp-turn {background:#0d192b;border:1px solid #1c2c45;border-radius:7px;padding:10px 12px;gap:10px;box-shadow:none;}
-.sp-approved .sp-turn:nth-of-type(even) {background:#101b30;}
+.sp-approved .sp-turn.sp-turn-even {background:#101b30;}
 .sp-approved .sp-turn:hover {background:#17243c;border-color:#4c438a;}
-.sp-approved .sp-turn:has(.animate-pulse) {background:#211c4a;border-color:#6654d7;}
+.sp-approved .sp-turn.sp-turn-active {background:#211c4a;border-color:#6654d7;}
 .sp-approved .sp-turn p {font-size:13px;line-height:1.6;}
 .sp-approved .sp-inspector {flex-shrink:0;min-width:0;background:#0c1526;border-left:1px solid #32425e;display:flex;flex-direction:column;}
 .sp-approved .sp-inspector-tabs {display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:9px 7px 0;border-bottom:1px solid #263753;}

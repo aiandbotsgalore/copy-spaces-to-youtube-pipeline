@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { createVoxSynthesizeHandler, type VoxDeps } from '../../server/voxSynthesize';
+import { createVoxSynthesizeHandler, createVoxApiMiddleware, type VoxDeps } from '../../server/voxSynthesize';
 
 let server: http.Server | null = null;
 let root = '';
@@ -21,6 +21,20 @@ async function serve(deps: Partial<VoxDeps>) {
   await new Promise<void>(r => server!.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return (body: unknown) => fetch(base, { method: 'POST', body: JSON.stringify(body) });
+}
+
+async function serveApi(deps: Partial<VoxDeps>) {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'vox-api-test-'));
+  const h = createVoxApiMiddleware({ rootDir: root, getEnv: () => ({}), now: () => 1000, ...deps });
+  server = http.createServer((req, res) => h(req, res));
+  await new Promise<void>(r => server!.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    base,
+    get: (pathname: string) => fetch(`${base}${pathname}`),
+    post: (pathname: string, body: unknown) => fetch(`${base}${pathname}`, { method: 'POST', body: JSON.stringify(body) }),
+    del: (pathname: string) => fetch(`${base}${pathname}`, { method: 'DELETE' }),
+  };
 }
 
 describe('/api/vox/synthesize', () => {
@@ -62,5 +76,71 @@ describe('/api/vox/synthesize', () => {
   it('rejects empty text', async () => {
     const post = await serve({ runHfSynth: () => { throw new Error('should not run'); } });
     expect((await post({ text: '  ' })).status).toBe(400);
+  });
+
+  it('rejects non-Logan narrator references', async () => {
+    const post = await serve({ runHfSynth: () => { throw new Error('must not synthesize'); } });
+    const r = await post({ speaker: 'Angela', text: 'This must remain a placeholder.' });
+    expect(r.status).toBe(400);
+    expect((await r.json()).error).toContain('Logan reference sample');
+  });
+});
+
+describe('createVoxApiMiddleware endpoints', () => {
+  it('handles /health reporting running status from mock fetch', async () => {
+    const api = await serveApi({
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ runtime: { stage: 'RUNNING', hardware: { current: 'zero-a10g' } } }),
+      })) as any,
+    });
+    const res = await api.get('/api/vox/health');
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe('running');
+    expect(data.hardware).toBe('zero-a10g');
+  });
+
+  it('lists and deletes real takes from disk', async () => {
+    const api = await serveApi({
+      runHfSynth: ({ outFullPath }) => fs.writeFileSync(outFullPath, 'fake mp3 content'),
+      probeDuration: () => 5.0,
+    });
+
+    // 1. Synthesize a take
+    const synthRes = await api.post('/api/vox/synthesize', { speaker: 'Logan', text: 'Testing real take ledger' });
+    expect(synthRes.status).toBe(200);
+
+    // 2. GET /api/vox/takes
+    const takesRes = await api.get('/api/vox/takes');
+    expect(takesRes.status).toBe(200);
+    const takesData = await takesRes.json();
+    expect(takesData.takes.length).toBe(1);
+    expect(takesData.takes[0].id).toBe('take_1000');
+
+    // 3. DELETE /api/vox/takes/:id
+    const delRes = await api.del('/api/vox/takes/take_1000');
+    expect(delRes.status).toBe(200);
+
+    // 4. Verify take is gone
+    const afterDel = await api.get('/api/vox/takes');
+    expect((await afterDel.json()).takes.length).toBe(0);
+  });
+
+  it('returns speaker reference status from disk', async () => {
+    const api = await serveApi({});
+    // Create a mock speaker folder
+    const speakerDir = path.join(root, 'public', 'speaker_samples', 'Logan');
+    fs.mkdirSync(speakerDir, { recursive: true });
+    fs.writeFileSync(path.join(speakerDir, 'master_reference.wav'), Buffer.alloc(2000));
+
+    const res = await api.get('/api/vox/speakers');
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    const logan = data.speakers.find((s: any) => s.name === 'Logan');
+    expect(logan).toBeDefined();
+    expect(logan.exists).toBe(true);
+    expect(logan.filename).toBe('master_reference.wav');
   });
 });

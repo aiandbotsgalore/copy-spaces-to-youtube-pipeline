@@ -98,3 +98,76 @@ export function toSliceableUrl(
   }
   return toFetchableUrl(url, pageOrigin);
 }
+
+export const EDGE_SLICER_PREROLL_SEC = 0.8;
+
+export interface SliceFetchPlan {
+  url: string;
+  isSliced: boolean;
+  isApproximateByteRange: boolean;
+  sliceOriginSec: number;
+}
+
+/**
+ * Resolves a time-bounded slice URL together with the exact AudioBuffer origin offset
+ * (`sliceOriginSec`, where buffer sample 0 corresponds to `sliceOriginSec` in episode time).
+ * Uses frame-accurate local FFmpeg `/api/montage/audio` when available (always preferred for `requireExact`).
+ */
+export function resolveAudioSliceTarget(
+  url: string,
+  sliceStartSec: number,
+  sliceEndSec: number,
+  options: { durationSec?: number; requireExact?: boolean; pageOrigin?: string } = {}
+): SliceFetchPlan {
+  if (!url || isPlaceholderAudioUrl(url)) {
+    return { url: url || '', isSliced: false, isApproximateByteRange: false, sliceOriginSec: 0 };
+  }
+  const safeStart = Math.max(0, Number.isFinite(sliceStartSec) ? sliceStartSec : 0);
+  const safeEnd = Math.max(safeStart + 0.1, Number.isFinite(sliceEndSec) ? sliceEndSec : safeStart + 10);
+  const params = new URLSearchParams({
+    url,
+    start: String(safeStart),
+    end: String(safeEnd),
+  });
+  if (options.durationSec && Number.isFinite(options.durationSec) && options.durationSec > 0) {
+    params.set('dur', String(options.durationSec));
+  }
+
+  const edgeBase = getEdgeSlicerBaseUrl();
+  const hostname = options.pageOrigin
+    ? (() => { try { return new URL(options.pageOrigin).hostname; } catch { return ''; } })()
+    : (typeof location !== 'undefined' ? location.hostname : '');
+  const hasLocalProxy = hostname === '' || hostname === 'localhost' || hostname === '127.0.0.1';
+
+  if (edgeBase && !(options.requireExact && hasLocalProxy)) {
+    return {
+      url: `${edgeBase}/slice?${params.toString()}`,
+      isSliced: true,
+      isApproximateByteRange: true,
+      sliceOriginSec: Math.max(0, safeStart - EDGE_SLICER_PREROLL_SEC),
+    };
+  }
+
+  return {
+    url: `${AUDIO_PROXY_PATH}?${params.toString()}`,
+    isSliced: true,
+    isApproximateByteRange: false,
+    sliceOriginSec: safeStart,
+  };
+}
+
+/** Maps episode-relative `[startSec, endSec]` into slice-buffer-relative `[localStart, localEnd]`. */
+export function mapEpisodeRangeToBufferRange(
+  episodeStartSec: number,
+  episodeEndSec: number,
+  sliceOriginSec: number,
+  bufferDurationSec: number
+): { localStart: number; localEnd: number } {
+  const safeDur = Math.max(0, Number.isFinite(bufferDurationSec) ? bufferDurationSec : 0);
+  const rawStart = Math.max(0, Math.min(safeDur, episodeStartSec - sliceOriginSec));
+  const rawEnd = Math.max(rawStart, Math.min(safeDur, episodeEndSec - sliceOriginSec));
+  return {
+    localStart: Math.round(rawStart * 1_000_000) / 1_000_000,
+    localEnd: Math.round(rawEnd * 1_000_000) / 1_000_000,
+  };
+}

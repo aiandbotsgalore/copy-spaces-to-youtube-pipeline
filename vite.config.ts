@@ -6,10 +6,15 @@ import tailwindcss from '@tailwindcss/vite';
 import { createDirectorMiddleware } from './server/directorMiddleware';
 import { AUDIO_PROXY_PATH, createAudioProxy } from './server/audioProxy';
 import { searchTranscriptLexical } from './server/transcriptSearchService';
-import { createVoxSynthesizeHandler } from './server/voxSynthesize';
+import { createVoxApiMiddleware, createVoxSynthesizeHandler } from './server/voxSynthesize';
 import { createScriptStudioMiddleware } from './server/scriptStudioMiddleware';
 import { createOutputStatic, createSpeakerSamplesStatic } from './server/serveFile';
-import { createAvatarRenderHandler } from './server/avatarRender';
+import {
+  createAvatarAssetsMiddleware,
+  createAvatarRenderHandler,
+  createAvatarRendersMiddleware,
+} from './server/avatarRender';
+import { createVastAvatarMiddleware } from './server/vastAvatarManager';
 import { createModalTranscribeHandler } from './server/modalTranscribeHandler';
 import { createAscensionApiMiddleware, createGeneratedMediaMiddleware } from './server/ascensionApi';
 import { createVoiceProfileAutoEnrollHandler } from './server/voiceProfileAutoEnroll';
@@ -119,8 +124,27 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
   });
 
 
-  // VoxCPM-2 Speech Synthesis & Voice Cloning API (server/voxSynthesize.ts). Fails honestly; no substitute voice.
-  middlewares.use('/api/vox/synthesize', createVoxSynthesizeHandler({ rootDir: __dirname, getEnv: () => process.env }));
+  // VoxCPM-2 Speech Synthesis, Health & Take Management API (server/voxSynthesize.ts).
+  middlewares.use(
+    '/api/vox',
+    createVoxApiMiddleware({
+      rootDir: __dirname,
+      getEnv: () => ({ ...process.env, ...loadEnv(mode, process.cwd(), ''), ...(env || {}) }),
+    })
+  );
+
+  // Local disk asset & render history APIs for Avatar Studio
+  middlewares.use('/api/avatar/assets', createAvatarAssetsMiddleware({ rootDir: __dirname }));
+  middlewares.use('/api/avatar/renders', createAvatarRendersMiddleware({ rootDir: __dirname }));
+
+  // Vast.ai GPU Session Manager & Lifecycle API for Avatar Studio
+  middlewares.use(
+    '/api/avatar/vast',
+    createVastAvatarMiddleware({
+      rootDir: __dirname,
+      getEnv: () => ({ ...process.env, ...env }),
+    })
+  );
 
   // Neural Video Avatar & LivePortrait Render API. Request validation and
   // renderer failures live in one async handler so the UI never receives a

@@ -35,6 +35,7 @@ export const DEFAULT_CONFIG: EnhancedConfig = {
   clipMaxLengthSec: 180,
   autoSuggestClips: true,
   watchedHosts: [
+    'sweetnsavvvy',
     'TurtleOfTime12',
     'UFOkimball',
     'Gabe_Trust',

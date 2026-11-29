@@ -3,11 +3,13 @@ import { Users, Clock, Filter } from 'lucide-react';
 import { formatSeconds } from '../../utils/transcriptData';
 import { SpeakerLane, LaneTurn, LaneBand } from './SpeakerLane';
 import { SavedSpeaker } from './useTranscriptSession';
+import { usePlayerTime } from '../../contexts/PlayerContext';
 
 export interface SpeakerLanesViewerProps {
   turns: LaneTurn[];
   duration: number;
-  currentTime: number | null;
+  currentTime?: number | null;
+  isCurrentEpisode?: boolean;
   speakerFilter: string;
   onSelectSpeakerFilter: (speaker: string) => void;
   getDotClass: (speaker: string) => string;
@@ -18,10 +20,21 @@ export interface SpeakerLanesViewerProps {
   audioDurationSec?: number | null;
 }
 
+const LiveLaneTimeReadout: React.FC<{ totalDuration: number }> = ({ totalDuration }) => {
+  const { currentTime } = usePlayerTime();
+  return (
+    <span className="flex items-center gap-1 font-mono text-slate-200">
+      <Clock size={11} className="text-emerald-400" />
+      {formatSeconds(currentTime)} / {formatSeconds(totalDuration)}
+    </span>
+  );
+};
+
 export const SpeakerLanesViewer: React.FC<SpeakerLanesViewerProps> = ({
   turns,
   duration,
   currentTime,
+  isCurrentEpisode,
   speakerFilter,
   onSelectSpeakerFilter,
   getDotClass,
@@ -61,11 +74,15 @@ export const SpeakerLanesViewer: React.FC<SpeakerLanesViewerProps> = ({
         </div>
 
         <div className="flex items-center gap-3 text-[11px] text-slate-400">
-          {currentTime !== null && (
-            <span className="flex items-center gap-1 font-mono text-slate-200">
-              <Clock size={11} className="text-emerald-400" />
-              {formatSeconds(currentTime)} / {formatSeconds(totalDuration)}
-            </span>
+          {currentTime !== undefined ? (
+            currentTime !== null && (
+              <span className="flex items-center gap-1 font-mono text-slate-200">
+                <Clock size={11} className="text-emerald-400" />
+                {formatSeconds(currentTime)} / {formatSeconds(totalDuration)}
+              </span>
+            )
+          ) : (
+            isCurrentEpisode && <LiveLaneTimeReadout totalDuration={totalDuration} />
           )}
           {speakerFilter !== 'ALL' && (
             <button
@@ -84,6 +101,7 @@ export const SpeakerLanesViewer: React.FC<SpeakerLanesViewerProps> = ({
         turns={turns}
         duration={totalDuration}
         currentTime={currentTime}
+        isCurrentEpisode={isCurrentEpisode}
         speakerFilter={speakerFilter}
         getDotClass={getDotClass}
         bands={bands}

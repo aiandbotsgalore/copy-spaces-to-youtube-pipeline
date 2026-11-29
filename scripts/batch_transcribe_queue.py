@@ -158,6 +158,32 @@ def fetch_all_releases(repo: str, github_token: Optional[str] = None) -> List[Di
     return releases
 
 
+def is_music_loop_title(title: str) -> bool:
+    """Identifies 24/7 continuous music loop streams by title pattern (never by raw size/part count)."""
+    t = (title or "").strip().lower()
+    return bool(re.search(
+        r"(?:^|[_\s/\-])24[_/\-\s]?7(?:$|[_\s/\-])|music[_\s-]+till[_\s-]+next|radio[_\s-]+loop|nonstop[_\s-]+music",
+        t,
+    ))
+
+
+def _has_active_release_lock(assets: List[Dict[str, Any]], stale_hours: float = 4.0) -> bool:
+    """Checks if release has an active lock based on updated_at age (< stale_hours)."""
+    for a in assets or []:
+        if a.get("name") in (".transcribing.lock", "default.transcribing.lock", "spacepipe.transcribing.lock"):
+            ts = str(a.get("updated_at") or a.get("created_at") or "").strip()
+            if not ts:
+                return True
+            try:
+                dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return (datetime.now(timezone.utc) - dt).total_seconds() < (stale_hours * 3600.0)
+            except Exception:
+                return True
+    return False
+
+
 def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-27") -> Dict[str, Any]:
     """Identifies transcribed vs untranscribed episodes and prioritizes recent episodes (since Oct 27, 2026) first."""
     transcribed = []
@@ -188,7 +214,11 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
         has_audio = len(mp3_assets) > 0
         transcript_assets = [
             a for a in assets 
-            if (a.get("name", "").endswith(".json") and not a.get("name", "").endswith("_clips.json") and not a.get("name", "").endswith(".embeddings.json") and a.get("name") != "clips_catalog.json") 
+            if (
+                a.get("name", "").endswith(".json")
+                and not a.get("name", "").endswith(("_clips.json", ".embeddings.json", "_voiceprints.json", ".checkpoint.json"))
+                and a.get("name") != "clips_catalog.json"
+            )
             or a.get("name", "").endswith(".txt")
         ]
         has_transcript = any(a.get("size", 0) > 100 for a in transcript_assets)
@@ -218,6 +248,8 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
 
         total_audio_bytes = sum(a.get("size", 0) for a in mp3_assets)
         is_placeholder = tag.startswith("test-placeholder") or "placeholder" in name.lower() or total_audio_bytes < 5000
+        music_loop = is_music_loop_title(name)
+        locked = _has_active_release_lock(assets)
 
         info = {
             "tag": tag,
@@ -226,6 +258,8 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
             "pub_ts": pub_ts,
             "published_at": published_at,
             "is_recent": is_recent,
+            "is_music_loop": music_loop,
+            "is_locked": locked,
             "date_display": date_display,
             "mp3_count": len(mp3_assets),
             "total_audio_bytes": total_audio_bytes,
@@ -255,13 +289,24 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
         except Exception:
             pass
 
-    # Separate recent episodes (since Oct 27, 2026) from older backlog
-    recent_untranscribed = [item for item in untranscribed if item.get("is_recent")]
-    backlog_untranscribed = [item for item in untranscribed if not item.get("is_recent")]
+    # Separate recent episodes (since Oct 27, 2026) from older backlog, moving 24/7 music loops behind all real shows
+    recent_untranscribed = [item for item in untranscribed if item.get("is_recent") and not item.get("is_music_loop")]
+    backlog_untranscribed = [item for item in untranscribed if not item.get("is_recent") and not item.get("is_music_loop")]
+    music_loop_untranscribed = [item for item in untranscribed if item.get("is_music_loop")]
 
-    # Sort each partition from newest to oldest
-    recent_untranscribed.sort(key=lambda x: max(x["timestamp_ms"], x.get("pub_ts", 0)), reverse=True)
-    backlog_untranscribed.sort(key=lambda x: x["timestamp_ms"], reverse=True)
+    # Sort each partition strictly from most recent recorded Space date -> oldest
+    recent_untranscribed.sort(
+        key=lambda x: (x["timestamp_ms"] if x["timestamp_ms"] > 0 else x.get("pub_ts", 0), x.get("pub_ts", 0)),
+        reverse=True,
+    )
+    backlog_untranscribed.sort(
+        key=lambda x: (x["timestamp_ms"] if x["timestamp_ms"] > 0 else x.get("pub_ts", 0), x.get("pub_ts", 0)),
+        reverse=True,
+    )
+    music_loop_untranscribed.sort(
+        key=lambda x: (x["timestamp_ms"] if x["timestamp_ms"] > 0 else x.get("pub_ts", 0), x.get("pub_ts", 0)),
+        reverse=True,
+    )
     transcribed.sort(key=lambda x: x["timestamp_ms"], reverse=True)
     missing_clips.sort(key=lambda x: x["timestamp_ms"], reverse=True)
 
@@ -281,13 +326,14 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
         else:
             healthy_backlog.append(item)
 
-    # Ordered untranscribed: All recent episodes first, followed by backlog
-    ordered_untranscribed = recent_untranscribed + healthy_backlog + deprioritized_backlog
+    # Ordered untranscribed: Recent real shows -> healthy backlog -> deprioritized -> 24/7 music loops
+    ordered_untranscribed = recent_untranscribed + healthy_backlog + deprioritized_backlog + music_loop_untranscribed
 
     return {
         "total_releases": len(releases),
         "transcribed": transcribed,
         "untranscribed": ordered_untranscribed,
+        "music_loop_untranscribed": music_loop_untranscribed,
         "missing_clips": missing_clips,
         "no_audio": no_audio,
         "failed_history": failed_history,
@@ -341,11 +387,16 @@ def main():
     parser = argparse.ArgumentParser(description="Batch Transcribe Episodes in order from newest to oldest")
     parser.add_argument("--repo", type=str, default="aiandbotsgalore/copy-spaces-to-youtube-pipeline", help="GitHub repo")
     parser.add_argument("--limit", type=int, default=10, help="Number of episodes to transcribe (0 for all)")
-    parser.add_argument("--engine", type=str, choices=["modal", "assemblyai", "whisper", "zerogpu"], default="zerogpu" if os.environ.get("HF_TOKEN") else "whisper", help="Transcription engine (default: zerogpu if HF_TOKEN else whisper)")
+    parser.add_argument("--engine", type=str, choices=["modal", "whisper", "zerogpu"], default="zerogpu" if os.environ.get("HF_TOKEN") else "whisper", help="Transcription engine (default: zerogpu if HF_TOKEN else whisper)")
     parser.add_argument("--since", type=str, default="2026-10-27", help="Prioritize episodes since date (YYYY-MM-DD, default: 2026-10-27). Pass 'all' to disable filter.")
     parser.add_argument("--missing-clips", action="store_true", help="Process transcribed episodes that are missing highlight clips")
-    parser.add_argument("--dry-run", action="store_true", help="Preview queue and exit without running Modal")
+    parser.add_argument("--dry-run", action="store_true", help="Preview queue and exit without dispatching jobs")
     parser.add_argument("--emit-matrix", action="store_true", help="Outputs next batch as JSON array to GITHUB_OUTPUT for GitHub Actions matrix jobs")
+    parser.add_argument("--include-music-loops", action="store_true", help="Include demoted 24/7 music loop streams")
+    parser.add_argument("--tags", type=str, default="", help="Comma-separated list of specific release tags to target")
+    parser.add_argument("--shard-index", type=int, default=0, help="0-based shard index for parallel workers")
+    parser.add_argument("--num-shards", type=int, default=1, help="Total number of parallel shards")
+    parser.add_argument("--skip-index-rebuild", action="store_true", help="Skip full build_transcripts_index.py rebuild after batch")
     parser.add_argument("--token", type=str, default=os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
     args = parser.parse_args()
 
@@ -360,6 +411,7 @@ def main():
     total_with_audio = len(analysis["transcribed"]) + len(analysis["untranscribed"])
     pct = (len(analysis["transcribed"]) / total_with_audio * 100) if total_with_audio else 0
     recent_pending = analysis.get("recent_untranscribed", [])
+    music_count = len(analysis.get("music_loop_untranscribed", []))
 
     print("\n" + "=" * 65)
     print("           EPISODE TRANSCRIPTION STATUS & QUEUE               ")
@@ -367,30 +419,41 @@ def main():
     print(f"  • Total Releases:           {analysis['total_releases']}")
     print(f"  • Episodes with Audio:      {total_with_audio}")
     print(f"  • Already Transcribed:      {len(analysis['transcribed'])} ({pct:.1f}%)")
-    print(f"  • Untranscribed Remaining:  {len(analysis['untranscribed'])}")
+    print(f"  • Untranscribed Remaining:  {len(analysis['untranscribed'])} ({music_count} demoted 24/7 loop(s))")
     print(f"  • Untranscribed Recent:     {len(recent_pending)} (since {args.since})")
     print(f"  • Transcribed Missing Clips:{len(analysis['missing_clips'])}")
     print("=" * 65)
 
+    explicit_tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
     if args.missing_clips:
         queue = analysis["missing_clips"]
         if not queue:
             print("\n[🎉] All transcribed episodes already have highlight clips generated!")
             sys.exit(0)
-        to_process = queue if args.limit <= 0 else queue[:args.limit]
+    elif explicit_tags:
+        by_tag = {item["tag"]: item for item in (analysis["untranscribed"] + analysis["transcribed"])}
+        queue = [by_tag[t] for t in explicit_tags if t in by_tag]
+        print(f"\n[🎯] EXPLICIT TAGS MODE: Targeting {len(queue)} requested episode(s).")
     else:
         if recent_pending:
-            print(f"\n[🎯] FOCUS MODE: Prioritizing {len(recent_pending)} episode(s) since {args.since} to today.")
-            print("    Historical backlog will resume once all recent episodes finish.\n")
-            queue = recent_pending
-            to_process = queue if args.limit <= 0 else queue[:args.limit]
+            print(f"\n[🎯] FOCUS MODE: Prioritizing {len(recent_pending)} real episode(s) since {args.since} (demoted {music_count} 24/7 loop(s)).\n")
+            queue = list(recent_pending)
         else:
-            print(f"\n[✓] All recent episodes since {args.since} are transcribed! Processing historical backlog.\n")
-            queue = analysis["untranscribed"]
-            if not queue:
-                print("\n[🎉] All episodes in the repository are already transcribed!")
-                sys.exit(0)
-            to_process = queue if args.limit <= 0 else queue[:args.limit]
+            print(f"\n[✓] All recent real episodes since {args.since} are transcribed! Processing historical backlog.\n")
+            queue = [item for item in analysis["untranscribed"] if args.include_music_loops or not item.get("is_music_loop")]
+        if args.include_music_loops and recent_pending:
+            queue = queue + list(analysis.get("music_loop_untranscribed", []))
+        queue = [item for item in queue if not item.get("is_locked")]
+
+    if not queue:
+        print("\n[🎉] No matching untranscribed episodes in queue!")
+        sys.exit(0)
+
+    if args.num_shards > 1:
+        queue = [item for idx_q, item in enumerate(queue) if (idx_q % args.num_shards) == args.shard_index]
+        print(f"[*] Shard filter ({args.shard_index}/{args.num_shards}): {len(queue)} item(s)")
+
+    to_process = queue if args.limit <= 0 else queue[:args.limit]
 
     print(f"[*] Processing Order: Most Recently Released -> Oldest")
     print(f"[*] Batch size for this run: {len(to_process)} episode(s)\n")
@@ -431,7 +494,7 @@ def main():
         print("\n[✓] Dry-run complete. Exiting without dispatching transcription jobs.")
         sys.exit(0)
 
-    # Execute AssemblyAI transcription for each item in the batch sequentially
+    # Execute transcription for each item in the batch sequentially
     print("\n" + "=" * 65)
     print("          STARTING CLOUD WHISPER TRANSCRIPTION BATCH         ")
     print("=" * 65)
@@ -517,12 +580,13 @@ def main():
         except Exception as e:
             print(f"[!] Notice: sync_clips_catalog.py failed: {e}")
 
-    print("\n[*] Rebuilding transcript search index with all newly uploaded transcripts...")
-    try:
-        subprocess.run([sys.executable, "scripts/build_transcripts_index.py"], check=True)
-        print("[✓] Search index rebuild complete!")
-    except Exception as e:
-        print(f"[!] Notice: build_transcripts_index.py failed: {e}")
+    if not args.skip_index_rebuild:
+        print("\n[*] Rebuilding transcript search index with all newly uploaded transcripts...")
+        try:
+            subprocess.run([sys.executable, "scripts/build_transcripts_index.py"], check=True)
+            print("[✓] Search index rebuild complete!")
+        except Exception as e:
+            print(f"[!] Notice: build_transcripts_index.py failed: {e}")
 
     # Re-analyze to update status file
     fresh_analysis = analysis

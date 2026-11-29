@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useRef, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { attachAudioSource } from '../utils/hlsPlayer';
 import { toFetchableUrl } from '../utils/audioUrl';
 import { createMachine } from '../utils/stateMachine';
@@ -20,16 +20,15 @@ export type AudioPlaybackState =
   | 'ended'
   | 'error';
 
-export interface PlayerContextValue {
+export interface PlayerControlsValue {
   current: NowPlayingEpisode | null;
   isPlaying: boolean;
   playbackState: AudioPlaybackState;
   playerError: string | null;
-  currentTime: number;
-  duration: number;
   playbackRate: number;
   volume: number;
   isMuted: boolean;
+  getTime: () => { currentTime: number; duration: number };
   play: (episode: NowPlayingEpisode, startTime?: number) => void;
   togglePlay: () => void;
   seek: (time: number) => void;
@@ -40,7 +39,40 @@ export interface PlayerContextValue {
   close: () => void;
 }
 
-const PlayerContext = createContext<PlayerContextValue | null>(null);
+export interface PlayerTimeValue {
+  currentTime: number;
+  duration: number;
+}
+
+export interface PlayerContextValue extends PlayerControlsValue, PlayerTimeValue {}
+
+export interface PlayerTimeStore {
+  getSnapshot: () => PlayerTimeValue;
+  subscribe: (listener: () => void) => () => void;
+  set: (currentTime?: number, duration?: number) => void;
+}
+
+export function createPlayerTimeStore(): PlayerTimeStore {
+  let snapshot: PlayerTimeValue = { currentTime: 0, duration: 0 };
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    set: (nextTime, nextDuration) => {
+      const resolvedTime = nextTime !== undefined && Number.isFinite(nextTime) ? nextTime : snapshot.currentTime;
+      const resolvedDur = nextDuration !== undefined && Number.isFinite(nextDuration) ? nextDuration : snapshot.duration;
+      if (resolvedTime === snapshot.currentTime && resolvedDur === snapshot.duration) return;
+      snapshot = { currentTime: resolvedTime, duration: resolvedDur };
+      listeners.forEach(fn => fn());
+    },
+  };
+}
+
+const PlayerControlsContext = createContext<PlayerControlsValue | null>(null);
+const PlayerTimeStoreContext = createContext<PlayerTimeStore | null>(null);
 
 type AudioPlayerEvent =
   | 'ATTACH_SOURCE'
@@ -57,12 +89,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [current, setCurrent] = useState<NowPlayingEpisode | null>(null);
   const [playbackState, setPlaybackState] = useState<AudioPlaybackState>('idle');
   const [playerError, setPlayerError] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRateState] = useState(1);
   const [volume, setVolumeState] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const prevVolumeRef = useRef(1);
+
+  const timeStoreRef = useRef<PlayerTimeStore | null>(null);
+  if (!timeStoreRef.current) {
+    timeStoreRef.current = createPlayerTimeStore();
+  }
+  const timeStore = timeStoreRef.current;
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
@@ -136,6 +172,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   useEffect(() => {
     const audio = new Audio();
+    audio.preload = 'metadata';
     audioRef.current = audio;
     audio.playbackRate = playbackRate;
     audio.volume = volume;
@@ -145,14 +182,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (pendingSeekRef.current !== null && audio.duration) {
         const target = Math.min(pendingSeekRef.current, audio.duration);
         audio.currentTime = target;
-        setCurrentTime(target);
+        timeStore.set(target, Number.isFinite(audio.duration) ? audio.duration : undefined);
         pendingSeekRef.current = null;
       }
     };
 
-    const onTime = () => setCurrentTime(audio.currentTime);
+    const onTime = () => timeStore.set(audio.currentTime);
     const onLoaded = () => {
-      setDuration(audio.duration || 0);
+      timeStore.set(undefined, Number.isFinite(audio.duration) ? audio.duration : 0);
       applyPendingSeek();
       dispatchEvent('METADATA_LOADED');
     };
@@ -195,7 +232,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       hlsCleanupRef.current?.();
       hlsCleanupRef.current = null;
     };
-  }, [dispatchEvent]);
+  }, [dispatchEvent, timeStore]);
 
   const setPlaybackRate = useCallback((rate: number) => {
     setPlaybackRateState(rate);
@@ -234,11 +271,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const skip = useCallback((deltaSeconds: number) => {
     const audio = audioRef.current;
     if (!audio) return;
-    const maxDuration = audio.duration || duration || Infinity;
+    const knownDuration = timeStore.getSnapshot().duration;
+    const maxDuration = (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration) || Infinity;
     const target = Math.max(0, Math.min(audio.currentTime + deltaSeconds, maxDuration));
     audio.currentTime = target;
-    setCurrentTime(target);
-  }, [duration]);
+    timeStore.set(target);
+  }, [timeStore]);
 
   const play = useCallback((episode: NowPlayingEpisode, startTime?: number) => {
     const audio = audioRef.current;
@@ -250,6 +288,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     if (current?.id !== episode.id || current?.audioUrl !== episode.audioUrl) {
       hlsCleanupRef.current?.();
+      audio.preload = 'metadata';
       const streamUrl = toFetchableUrl(episode.audioUrl);
       dispatchEvent('ATTACH_SOURCE');
       const { destroy } = attachAudioSource(audio, streamUrl);
@@ -258,14 +297,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audio.volume = volume;
       audio.muted = isMuted;
       setCurrent(episode);
-      setCurrentTime(startTime || 0);
+      timeStore.set(startTime || 0, 0);
       if (startTime !== undefined && startTime !== null && audio.readyState >= 1) {
         audio.currentTime = startTime;
       }
     } else if (startTime !== undefined && startTime !== null) {
       if (audio.readyState >= 1) {
         audio.currentTime = startTime;
-        setCurrentTime(startTime);
+        timeStore.set(startTime);
         pendingSeekRef.current = null;
       } else {
         pendingSeekRef.current = startTime;
@@ -275,7 +314,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     audio.play().catch((err: Error) => {
       dispatchEvent('ERROR', err.message || 'Playback failed');
     });
-  }, [current, playbackRate, volume, isMuted, dispatchEvent]);
+  }, [current, playbackRate, volume, isMuted, dispatchEvent, timeStore]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
@@ -294,23 +333,34 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!audio) return;
     if (audio.readyState >= 1) {
       audio.currentTime = time;
-      setCurrentTime(time);
+      timeStore.set(time);
       pendingSeekRef.current = null;
     } else {
       pendingSeekRef.current = time;
-      setCurrentTime(time);
+      timeStore.set(time);
     }
-  }, []);
+  }, [timeStore]);
 
   const close = useCallback(() => {
     const audio = audioRef.current;
     if (audio) audio.pause();
+    hlsCleanupRef.current?.();
+    hlsCleanupRef.current = null;
+    if (audio) {
+      if (typeof audio.removeAttribute === 'function') {
+        audio.removeAttribute('src');
+      } else {
+        audio.src = '';
+      }
+      if (typeof audio.load === 'function') {
+        audio.load();
+      }
+    }
     dispatchEvent('CLOSE');
     setCurrent(null);
-    setCurrentTime(0);
-    setDuration(0);
+    timeStore.set(0, 0);
     pendingSeekRef.current = null;
-  }, [dispatchEvent]);
+  }, [dispatchEvent, timeStore]);
 
   // Backward compatible isPlaying boolean
   const isPlaying = playbackState === 'playing' || playbackState === 'buffering';
@@ -321,6 +371,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Don't intercept when user is typing in form fields
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement)?.isContentEditable) {
+        return;
+      }
+
+      // Yield Space / ArrowLeft / ArrowRight when Montage Studio is mounted (it owns transport hotkeys)
+      if (
+        (e.code === 'Space' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') &&
+        document.querySelector('[data-component="montage-studio"]')
+      ) {
         return;
       }
 
@@ -343,35 +401,94 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [current, togglePlay, skip, toggleMute]);
 
+  const getTime = useCallback(() => timeStore.getSnapshot(), [timeStore]);
+
+  const controlsValue = useMemo<PlayerControlsValue>(
+    () => ({
+      current,
+      isPlaying,
+      playbackState,
+      playerError,
+      playbackRate,
+      volume,
+      isMuted,
+      getTime,
+      play,
+      togglePlay,
+      seek,
+      skip,
+      setPlaybackRate,
+      setVolume,
+      toggleMute,
+      close,
+    }),
+    [
+      current,
+      isPlaying,
+      playbackState,
+      playerError,
+      playbackRate,
+      volume,
+      isMuted,
+      getTime,
+      play,
+      togglePlay,
+      seek,
+      skip,
+      setPlaybackRate,
+      setVolume,
+      toggleMute,
+      close,
+    ]
+  );
+
   return (
-    <PlayerContext.Provider
-      value={{
-        current,
-        isPlaying,
-        playbackState,
-        playerError,
-        currentTime,
-        duration,
-        playbackRate,
-        volume,
-        isMuted,
-        play,
-        togglePlay,
-        seek,
-        skip,
-        setPlaybackRate,
-        setVolume,
-        toggleMute,
-        close
-      }}
-    >
-      {children}
-    </PlayerContext.Provider>
+    <PlayerControlsContext.Provider value={controlsValue}>
+      <PlayerTimeStoreContext.Provider value={timeStore}>
+        {children}
+      </PlayerTimeStoreContext.Provider>
+    </PlayerControlsContext.Provider>
   );
 };
 
-export function usePlayer(): PlayerContextValue {
-  const ctx = useContext(PlayerContext);
-  if (!ctx) throw new Error('usePlayer must be used within a PlayerProvider');
+export function usePlayerControls(): PlayerControlsValue {
+  const ctx = useContext(PlayerControlsContext);
+  if (!ctx) throw new Error('usePlayerControls must be used within a PlayerProvider');
   return ctx;
+}
+
+export function usePlayerTimeSelector<T>(
+  selector: (time: PlayerTimeValue) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is
+): T {
+  const store = useContext(PlayerTimeStoreContext);
+  if (!store) throw new Error('usePlayerTimeSelector must be used within a PlayerProvider');
+  const selectorRef = useRef(selector);
+  const isEqualRef = useRef(isEqual);
+  selectorRef.current = selector;
+  isEqualRef.current = isEqual;
+  const cachedRef = useRef<{ has: boolean; value: T }>({ has: false, value: undefined as unknown as T });
+
+  const getSelectedSnapshot = useCallback(() => {
+    const next = selectorRef.current(store.getSnapshot());
+    if (cachedRef.current.has && isEqualRef.current(cachedRef.current.value, next)) {
+      return cachedRef.current.value;
+    }
+    cachedRef.current = { has: true, value: next };
+    return next;
+  }, [store]);
+
+  return useSyncExternalStore(store.subscribe, getSelectedSnapshot, getSelectedSnapshot);
+}
+
+export function usePlayerTime(): PlayerTimeValue {
+  const store = useContext(PlayerTimeStoreContext);
+  if (!store) throw new Error('usePlayerTime must be used within a PlayerProvider');
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+export function usePlayer(): PlayerContextValue {
+  const controls = usePlayerControls();
+  const time = usePlayerTime();
+  return useMemo(() => ({ ...controls, ...time }), [controls, time]);
 }
