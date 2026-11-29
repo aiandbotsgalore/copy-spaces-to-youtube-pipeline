@@ -694,6 +694,8 @@ def preserve_verified_by_iou(
                     new_seg["attribution"] = dict(best_ref["attribution"])
                 else:
                     new_seg["attribution"] = {"method": "human_verified"}
+                if new_seg.get("words"):
+                    new_seg["words"] = [dict(w, speaker=best_ref["speaker"]) for w in new_seg["words"]]
         result.append(new_seg)
     return result
 

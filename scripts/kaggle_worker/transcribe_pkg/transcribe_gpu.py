@@ -79,7 +79,7 @@ def main():
         run(["git", "clone", "--depth", "1", clone_url, str(WORK_DIR)])
 
     os.chdir(str(WORK_DIR))
-    limit = os.environ.get("KAGGLE_BATCH_LIMIT", "11")
+    limit = os.environ.get("KAGGLE_BATCH_LIMIT", "22")
     tags = os.environ.get("KAGGLE_TARGET_TAGS", "").strip()
     since = os.environ.get("KAGGLE_SINCE", "2026-10-27").strip()
     max_hours = os.environ.get("KAGGLE_MAX_HOURS", "9.0").strip()

@@ -1,5 +1,5 @@
 name: Batch Transcribe Queue (Kaggle GPU T4 x2)
-run-name: Kaggle GPU T4 x2 Batch (${{ inputs.tags || format('{0} episodes', inputs.limit || '12') }})
+run-name: Kaggle GPU T4 x2 Batch (${{ inputs.tags || format('{0} episodes', inputs.limit || '22') }})
 
 on:
   schedule:
@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Max episodes per T4 GPU shard (default 11 per GPU = 22 total per wave)'
+        description: 'Total max episodes across both T4 GPUs (default 22 total = ~11 per GPU)'
         required: false
-        default: '11'
+        default: '22'
         type: string
       max_hours:
         description: 'Graceful wall-clock cutoff in hours before stopping cleanly (default 9.0)'
@@ -95,7 +95,7 @@ jobs:
           if [ "${{ inputs.include_music_loops }}" = "true" ]; then
             EXTRA="--include-music-loops"
           fi
-          python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '11' }}" $EXTRA --emit-matrix
+          python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '22' }}" $EXTRA --emit-matrix
 
       - name: Fetch Latest Kaggle Kernel Logs Only
         if: inputs.fetch_last_logs_only == true
@@ -116,7 +116,7 @@ jobs:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
           TARGET_REPO: ${{ github.repository }}
-          BATCH_LIMIT: ${{ inputs.limit || '11' }}
+          BATCH_LIMIT: ${{ inputs.limit || '22' }}
           MAX_HOURS: ${{ inputs.max_hours || '9.0' }}
           TARGET_TAGS: ${{ inputs.tags || '' }}
           INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}

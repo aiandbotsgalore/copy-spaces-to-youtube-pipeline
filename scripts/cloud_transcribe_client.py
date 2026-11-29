@@ -438,6 +438,39 @@ def release_lock_and_checkpoints(repo: str, tag: str, token: Optional[str] = Non
         pass
 
 
+def release_lock_only(repo: str, tag: str, token: Optional[str] = None) -> bool:
+    """Deletes only active lock asset(s) (including dot/default aliases) on the Release."""
+    deleted = False
+    try:
+        rel = _gh_api_request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
+        for asset in rel.get("assets", []):
+            name = asset.get("name", "")
+            if _is_lock_asset_name(name) and asset.get("id"):
+                try:
+                    _gh_api_request(f"https://api.github.com/repos/{repo}/releases/assets/{asset['id']}", token=token, method="DELETE")
+                    deleted = True
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return deleted
+
+
+def release_checkpoints_only(repo: str, tag: str, token: Optional[str] = None) -> None:
+    """Deletes only temporary part checkpoint assets on the Release without touching any lock."""
+    try:
+        rel = _gh_api_request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
+        for asset in rel.get("assets", []):
+            name = asset.get("name", "")
+            if _parse_checkpoint_part_index(name) is not None and asset.get("id"):
+                try:
+                    _gh_api_request(f"https://api.github.com/repos/{repo}/releases/assets/{asset['id']}", token=token, method="DELETE")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
 def upload_part_checkpoint(repo: str, tag: str, part_index: int, segments: List[Dict[str, Any]], duration_sec: float, token: Optional[str] = None) -> None:
     """Uploads spacepipe.part{N}.checkpoint.json cleanly to the GitHub Release after a part finishes."""
     with tempfile.TemporaryDirectory(prefix="sp_ckpt_") as tmp_dir:
@@ -643,9 +676,13 @@ def load_verified_voice_profiles() -> Dict[str, Any]:
     return {}
 
 
-def _download_existing_release_segments(rel_details: Dict[str, Any], tag: str) -> List[Dict[str, Any]]:
+def _download_existing_release_segments(rel_details: Dict[str, Any], tag: str, token: Optional[str] = None) -> List[Dict[str, Any]]:
     """Loads existing segments from local archive or Release JSON/TXT asset for --rediarize-only."""
     local_ep = Path("public/transcripts/episodes") / f"{tag}.json"
+    tok = (token or os.environ.get("RELEASE_UPLOAD_PAT") or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    headers = {"User-Agent": "SpacePipe-CloudClient"}
+    if tok:
+        headers["Authorization"] = f"token {tok}"
     assets = rel_details.get("assets", [])
     for a in assets:
         nm = a.get("name", "")
@@ -656,7 +693,7 @@ def _download_existing_release_segments(rel_details: Dict[str, Any], tag: str) -
             and a.get("browser_download_url")
         ):
             try:
-                req = urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "SpacePipe-CloudClient"})
+                req = urllib.request.Request(a["browser_download_url"], headers=headers)
                 with urllib.request.urlopen(req, timeout=45) as resp:
                     payload = json.loads(resp.read().decode("utf-8"))
                 segs = payload.get("segments", []) if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
