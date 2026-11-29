@@ -23,7 +23,7 @@ import datetime
 import subprocess
 import urllib.request
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 try:
     sys.stdout.reconfigure(line_buffering=True)
@@ -471,17 +471,102 @@ def release_checkpoints_only(repo: str, tag: str, token: Optional[str] = None) -
         pass
 
 
-def upload_part_checkpoint(repo: str, tag: str, part_index: int, segments: List[Dict[str, Any]], duration_sec: float, token: Optional[str] = None) -> None:
+def upload_part_checkpoint(
+    repo: str,
+    tag: str,
+    part_index: int,
+    segments: List[Dict[str, Any]],
+    duration_sec: float,
+    token: Optional[str] = None,
+    speaker_centroids: Optional[Dict[str, List[float]]] = None,
+) -> None:
     """Uploads spacepipe.part{N}.checkpoint.json cleanly to the GitHub Release after a part finishes."""
     with tempfile.TemporaryDirectory(prefix="sp_ckpt_") as tmp_dir:
         ckpt_path = Path(tmp_dir) / f"spacepipe.part{part_index}.checkpoint.json"
-        ckpt_path.write_text(json.dumps({
+        payload: Dict[str, Any] = {
             "part_index": part_index,
             "duration_sec": round(float(duration_sec), 3),
             "segments": segments,
             "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        }, ensure_ascii=False), encoding="utf-8")
+        }
+        if speaker_centroids:
+            payload["speaker_centroids"] = speaker_centroids
+        ckpt_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         clobber_upload_to_github_release(repo, tag, [ckpt_path], token=token)
+
+
+_GENERIC_CLUSTER_RE = re.compile(r"^Speaker\s+\d+$")
+
+
+def reconcile_multipart_speakers(
+    part_bundles: List[Tuple[int, List[Dict[str, Any]], Dict[str, List[float]]]],
+    min_similarity: float = 0.68,
+) -> List[Dict[str, Any]]:
+    """
+    Reconciles unmatched generic 'Speaker N' labels across independently processed parts using
+    complete-linkage acoustic centroid matching (reconcile_chunk_speakers) when centroids exist,
+    while safely keeping un-profiled parts non-colliding via sequential numbering.
+    """
+    from spacepipe_transcribe_core import reconcile_chunk_speakers
+
+    pooled_turns: List[Dict[str, Any]] = []
+    pooled_embeddings: Dict[str, List[float]] = {}
+    turn_locations: List[Tuple[int, int]] = []
+    out_parts: List[List[Dict[str, Any]]] = []
+    next_fallback_num = 1
+
+    for p_list_idx, (part_idx, part_segs, centroids) in enumerate(part_bundles):
+        copied_part = [dict(s) for s in part_segs]
+        out_parts.append(copied_part)
+        prefix = f"chunk{part_idx}"
+        part_generic_labels: Dict[str, int] = {}
+
+        for s_idx, seg in enumerate(copied_part):
+            spk = str(seg.get("speaker") or "").strip()
+            if not _GENERIC_CLUSTER_RE.match(spk):
+                continue
+            if spk in centroids:
+                chunk_key = f"{prefix}_{spk}"
+                pooled_embeddings.setdefault(chunk_key, centroids[spk])
+                pooled_turns.append({
+                    "speaker": chunk_key,
+                    "start": float(seg.get("start", 0.0)),
+                    "end": float(seg.get("end", 0.0)),
+                })
+                turn_locations.append((p_list_idx, s_idx))
+            elif spk not in part_generic_labels:
+                part_generic_labels[spk] = next_fallback_num
+                next_fallback_num += 1
+
+        if part_generic_labels:
+            for seg in copied_part:
+                spk = str(seg.get("speaker") or "").strip()
+                if spk in part_generic_labels:
+                    mapped = f"Speaker {part_generic_labels[spk]}"
+                    seg["speaker"] = mapped
+                    if not seg.get("raw_speaker") or _GENERIC_CLUSTER_RE.match(str(seg.get("raw_speaker"))):
+                        seg["raw_speaker"] = mapped
+                    if seg.get("words"):
+                        seg["words"] = [dict(w, speaker=mapped) for w in seg["words"]]
+
+    if pooled_turns:
+        reconciled_turns, _ = reconcile_chunk_speakers(pooled_turns, pooled_embeddings, min_similarity=min_similarity)
+        offset = next_fallback_num - 1
+        for (p_list_idx, s_idx), r_turn in zip(turn_locations, reconciled_turns):
+            raw_label = str(r_turn["speaker"])
+            if offset > 0:
+                m = _GENERIC_CLUSTER_RE.match(raw_label)
+                final_label = f"Speaker {int(raw_label.split()[-1]) + offset}" if m else raw_label
+            else:
+                final_label = raw_label
+            seg = out_parts[p_list_idx][s_idx]
+            seg["speaker"] = final_label
+            if not seg.get("raw_speaker") or _GENERIC_CLUSTER_RE.match(str(seg.get("raw_speaker"))):
+                seg["raw_speaker"] = final_label
+            if seg.get("words"):
+                seg["words"] = [dict(w, speaker=final_label) for w in seg["words"]]
+
+    return [seg for part in out_parts for seg in part]
 
 
 def load_part_checkpoint(repo: str, tag: str, part_index: int, token: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -789,37 +874,79 @@ def main():
         if len(audio_urls) == 1:
             segments = _ensure_speaker_resolution_cpu(existing_segs, audio_urls[0], title, tag)
         else:
-            # Split multi-part audio cleanly or fall back cleanly on unified downloaded audio
+            # Part-by-part SpeechBrain diarization + cross-part centroid reconciliation (no multi-hour RAM concat)
             sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from transcribe_and_diarize import _decode_audio_16k_mono, _diarize_segments_speechbrain, resolve_speakers_intelligently
-            from spacepipe_transcribe_core import align_raw_speaker_tags, preserve_verified_by_iou
-            import numpy as np, requests as _req
+            from transcribe_and_diarize import (
+                _clear_speechbrain_encoders,
+                _decode_audio_16k_mono,
+                _diarize_segments_speechbrain,
+                extract_generic_speaker_centroids,
+                resolve_speakers_intelligently,
+            )
+            from spacepipe_transcribe_core import align_raw_speaker_tags, compute_pcm_duration_sec, preserve_verified_by_iou
+            import requests as _req
             orig_segments = [dict(s) for s in existing_segs]
-            with tempfile.TemporaryDirectory(prefix="sp_mp_rediar_") as tmp_dir:
-                pcm_parts = []
-                combined_mp3 = Path(tmp_dir) / f"{tag}_part0.mp3"
-                for idx_p, u_p in enumerate(audio_urls):
-                    p_mp3 = Path(tmp_dir) / f"part_{idx_p}.mp3"
-                    with _req.get(u_p, stream=True, timeout=180) as r:
-                        r.raise_for_status()
-                        with open(p_mp3, "wb") as f_out:
-                            for ch in r.iter_content(chunk_size=1048576):
-                                if ch:
-                                    f_out.write(ch)
-                    if idx_p == 0:
-                        shutil.copy2(p_mp3, combined_mp3)
-                    arr, _, wav_d = _decode_audio_16k_mono(p_mp3)
-                    p_mp3.unlink(missing_ok=True)
-                    if arr is not None:
-                        pcm_parts.append(arr)
-                    if wav_d:
-                        shutil.rmtree(wav_d, ignore_errors=True)
-                full_pcm = np.concatenate(pcm_parts) if pcm_parts else None
-                prep = [dict(s, speaker="Speaker 1") for s in existing_segs]
-                diarized = _diarize_segments_speechbrain(combined_mp3, prep, predecoded_audio=full_pcm)
-                resolved, _ = resolve_speakers_intelligently(diarized, title=title, audio_path=combined_mp3)
-                segments = preserve_verified_by_iou(orig_segments, resolved, iou_threshold=0.80)
-                align_raw_speaker_tags(segments)
+            part_bundles: List[Tuple[int, List[Dict[str, Any]], Dict[str, List[float]]]] = []
+            seg_cursor = 0
+            time_offset = 0.0
+            try:
+                with tempfile.TemporaryDirectory(prefix="sp_mp_rediar_") as tmp_dir:
+                    for idx_p, u_p in enumerate(audio_urls, 1):
+                        p_mp3 = Path(tmp_dir) / f"part_{idx_p}.mp3"
+                        with _req.get(u_p, stream=True, timeout=180) as r:
+                            r.raise_for_status()
+                            with open(p_mp3, "wb") as f_out:
+                                for ch in r.iter_content(chunk_size=1048576):
+                                    if ch:
+                                        f_out.write(ch)
+                        arr, _, wav_d = _decode_audio_16k_mono(p_mp3)
+                        p_mp3.unlink(missing_ok=True)
+                        if arr is None:
+                            if wav_d:
+                                shutil.rmtree(wav_d, ignore_errors=True)
+                            continue
+                        part_dur = compute_pcm_duration_sec(arr, 16000)
+                        if idx_p == len(audio_urls):
+                            part_slice = existing_segs[seg_cursor:]
+                        else:
+                            part_end_time = time_offset + part_dur
+                            next_cursor = seg_cursor
+                            while next_cursor < len(existing_segs) and float(existing_segs[next_cursor].get("start", 0.0)) < part_end_time + 1.0:
+                                next_cursor += 1
+                            part_slice = existing_segs[seg_cursor:next_cursor]
+                            seg_cursor = next_cursor
+                        if part_slice:
+                            prep = [dict(s, speaker="Speaker 1") for s in part_slice]
+                            diarized = _diarize_segments_speechbrain(
+                                Path(f"{tag}_part{idx_p}"),
+                                prep,
+                                time_offset=time_offset,
+                                predecoded_audio=arr,
+                                clear_encoder_cache=False,
+                            )
+                            resolved, _ = resolve_speakers_intelligently(
+                                diarized,
+                                title=title,
+                                predecoded_audio=arr,
+                                time_offset=time_offset,
+                                clear_encoder_cache=False,
+                            )
+                            part_centroids = extract_generic_speaker_centroids(
+                                resolved,
+                                predecoded_audio=arr,
+                                time_offset=time_offset,
+                                clear_encoder_cache=False,
+                            )
+                            part_bundles.append((idx_p, resolved, part_centroids))
+                        del arr
+                        if wav_d:
+                            shutil.rmtree(wav_d, ignore_errors=True)
+                        time_offset += part_dur
+            finally:
+                _clear_speechbrain_encoders()
+            reconciled = reconcile_multipart_speakers(part_bundles) if part_bundles else existing_segs
+            segments = preserve_verified_by_iou(orig_segments, reconciled, iou_threshold=0.80)
+            align_raw_speaker_tags(segments)
         turns = []
     else:
         print(f"[*] Calling ZeroGPU Space endpoint for {tag} ({len(audio_urls)} audio part(s))...")

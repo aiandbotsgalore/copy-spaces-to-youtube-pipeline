@@ -15,6 +15,16 @@ on:
         required: false
         default: ''
         type: string
+      tags:
+        description: 'Optional comma-separated release tags to re-diarize'
+        required: false
+        default: ''
+        type: string
+      sort_by_speakers:
+        description: 'Prioritize unresolved/most fragmented speaker episodes first'
+        required: false
+        default: false
+        type: boolean
       upload:
         description: 'Upload updated transcripts, SRT, TXT to GitHub Releases'
         required: false
@@ -66,6 +76,8 @@ jobs:
         run: |
           LIMIT="${{ inputs.limit || '10' }}"
           FILTER_SPK="${{ inputs.filter_speaker || '' }}"
+          TAGS="${{ inputs.tags || '' }}"
+          SORT_FLAG="${{ inputs.sort_by_speakers == true && '--sort-by-speakers' || '' }}"
           UPLOAD_FLAG="${{ inputs.upload != false && '--upload' || '' }}"
           DRY_RUN_FLAG="${{ inputs.dry_run == true && '--dry-run' || '' }}"
 
@@ -73,9 +85,12 @@ jobs:
           if [ -n "$FILTER_SPK" ]; then
             EXTRA_ARGS="$EXTRA_ARGS --filter-speaker $FILTER_SPK"
           fi
+          if [ -n "$TAGS" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --tags $TAGS"
+          fi
 
-          echo "[*] Running re-diarization (limit: $LIMIT $EXTRA_ARGS $UPLOAD_FLAG $DRY_RUN_FLAG)..."
-          python scripts/rediarize_transcripts.py --limit "$LIMIT" $EXTRA_ARGS $UPLOAD_FLAG $DRY_RUN_FLAG
+          echo "[*] Running re-diarization (limit: $LIMIT $EXTRA_ARGS $SORT_FLAG $UPLOAD_FLAG $DRY_RUN_FLAG)..."
+          python scripts/rediarize_transcripts.py --limit "$LIMIT" $EXTRA_ARGS $SORT_FLAG $UPLOAD_FLAG $DRY_RUN_FLAG
 
       - name: Commit & Push Updated Transcripts & Checkpoint
         if: always() && inputs.dry_run != true

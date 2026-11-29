@@ -137,6 +137,7 @@ def _match_part_speakers_in_memory(
     pcm_array: Any,
     time_offset: float,
     title: str,
+    clear_encoder_cache: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Matches generic Speaker N clusters from an in-memory 16kHz float32 array against verified voice profiles,
@@ -158,6 +159,7 @@ def _match_part_speakers_in_memory(
         rel_segs,
         title=title,
         predecoded_audio=pcm_array,
+        clear_encoder_cache=clear_encoder_cache,
     )
     for orig_s, res_s in zip(segments, resolved_rel):
         orig_raw = orig_s.get("raw_speaker") or orig_s.get("speaker") or "Speaker 1"
@@ -265,10 +267,9 @@ def process_episode_gpu(
     # Preserve any prior human-verified annotations if this release already had transcript JSON
     prior_segments = client_mod._download_existing_release_segments(details, tag, token=token)
 
-    all_segments: List[Dict[str, Any]] = []
+    part_bundles: List[Tuple[int, List[Dict[str, Any]], Dict[str, List[float]]]] = []
     cumulative_offset = 0.0
     total_parts = len(audio_urls)
-    next_generic_num = 1
 
     # Identify first un-checkpointed part so prefetch starts cleanly
     part_checkpoints: Dict[int, Optional[Dict[str, Any]]] = {}
@@ -289,10 +290,10 @@ def process_episode_gpu(
         for p_idx in range(1, total_parts + 1):
             ckpt = part_checkpoints.get(p_idx)
             if ckpt and isinstance(ckpt.get("segments"), list):
-                p_segs, next_generic_num = _renumber_part_generic_speakers(ckpt["segments"], next_generic_num)
                 p_dur = float(ckpt.get("duration_sec") or 0.0)
-                print(f"  [↻] Resumed {tag} Part {p_idx}/{total_parts} from cloud checkpoint ({len(p_segs)} segs, {p_dur:.1f}s)", flush=True)
-                all_segments.extend(p_segs)
+                p_centroids = ckpt.get("speaker_centroids") or {}
+                print(f"  [↻] Resumed {tag} Part {p_idx}/{total_parts} from cloud checkpoint ({len(ckpt['segments'])} segs, {p_dur:.1f}s)", flush=True)
+                part_bundles.append((p_idx, ckpt["segments"], p_centroids))
                 cumulative_offset += p_dur
                 continue
 
@@ -325,11 +326,21 @@ def process_episode_gpu(
                     audio_label=f"{tag}_part{p_idx}",
                     time_offset=cumulative_offset,
                     cached_model=whisper_model,
+                    clear_encoder_cache=False,
                 )
-                part_segs = _match_part_speakers_in_memory(part_segs, pcm_array, cumulative_offset, title)
-                client_mod.upload_part_checkpoint(repo, tag, p_idx, part_segs, exact_sec, token=token)
-                renumbered_segs, next_generic_num = _renumber_part_generic_speakers(part_segs, next_generic_num)
-                all_segments.extend(renumbered_segs)
+                part_segs = _match_part_speakers_in_memory(
+                    part_segs, pcm_array, cumulative_offset, title, clear_encoder_cache=False
+                )
+                part_centroids = diar_mod.extract_generic_speaker_centroids(
+                    part_segs,
+                    predecoded_audio=pcm_array,
+                    time_offset=cumulative_offset,
+                    clear_encoder_cache=False,
+                )
+                client_mod.upload_part_checkpoint(
+                    repo, tag, p_idx, part_segs, exact_sec, token=token, speaker_centroids=part_centroids
+                )
+                part_bundles.append((p_idx, part_segs, part_centroids))
                 cumulative_offset += exact_sec
             finally:
                 del pcm_array
@@ -342,6 +353,8 @@ def process_episode_gpu(
                 client_mod.release_lock_only(repo, tag, token=token)
             diar_mod._clear_speechbrain_encoders()
             return False
+
+        all_segments = client_mod.reconcile_multipart_speakers(part_bundles)
 
         if prior_segments:
             all_segments = preserve_verified_by_iou(prior_segments, all_segments, iou_threshold=0.80)

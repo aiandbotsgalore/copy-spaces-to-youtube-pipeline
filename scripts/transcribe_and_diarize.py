@@ -431,6 +431,7 @@ def resolve_speakers_acoustically(
     profiles_file: str = "voice_profiles.json",
     predecoded_audio: Optional[Any] = None,
     time_offset: float = 0.0,
+    clear_encoder_cache: bool = True,
 ) -> Dict[str, str]:
     """
     1. Splits any merged speaker cluster where isolated turns diverge sharply in embedding space.
@@ -690,9 +691,126 @@ def resolve_speakers_acoustically(
     except Exception as e:
         print(f"[!] Notice: Acoustic voiceprint matching skipped ({e})")
     finally:
-        _clear_speechbrain_encoders()
+        if clear_encoder_cache:
+            _clear_speechbrain_encoders()
 
     return matched_map
+
+
+def extract_generic_speaker_centroids(
+    segments: List[Dict[str, Any]],
+    audio_path: Optional[Path] = None,
+    predecoded_audio: Optional[Any] = None,
+    time_offset: float = 0.0,
+    clear_encoder_cache: bool = True,
+) -> Dict[str, List[float]]:
+    """
+    Computes one L2-normalized 192-d ECAPA centroid per unmatched generic 'Speaker N' label
+    so multi-part episodes can reconcile speakers consistently across parts without reloading audio.
+    """
+    if not segments or (predecoded_audio is None and (not audio_path or not Path(audio_path).exists())):
+        return {}
+    generic_re = re.compile(r"^Speaker\s+\d+$", re.IGNORECASE)
+    cands_by_spk: Dict[str, List[Tuple[float, float, float]]] = defaultdict(list)
+    for idx, s in enumerate(segments):
+        spk = str(s.get("speaker") or "").strip()
+        if not generic_re.match(spk):
+            continue
+        start = float(s.get("start", 0.0))
+        end = float(s.get("end", start))
+        dur = end - start
+        if dur < 2.0:
+            continue
+        prev_s = segments[idx - 1] if idx > 0 else None
+        next_s = segments[idx + 1] if idx < len(segments) - 1 else None
+        gap_before = (start - float(prev_s.get("end", 0.0))) if (prev_s and prev_s.get("speaker") != spk) else 2.0
+        gap_after = (float(next_s.get("start", end + 10.0)) - end) if (next_s and next_s.get("speaker") != spk) else 2.0
+        score = (10.0 if (gap_before >= 0.3 and gap_after >= 0.3) else 0.0) + min(dur, 12.0)
+        cands_by_spk[spk].append((score, start, min(dur, 12.0)))
+
+    if not cands_by_spk:
+        return {}
+
+    try:
+        import numpy as np
+        import soundfile as sf
+        import torch
+    except Exception:
+        return {}
+
+    audio_data = predecoded_audio
+    tmp_wav_dir = None
+    if audio_data is None:
+        audio_data, _, tmp_wav_dir = _decode_audio_16k_mono(Path(audio_path))
+    if audio_data is None:
+        return {}
+
+    sr = 16000
+    clip_items: List[Tuple[str, Any]] = []
+    try:
+        for spk, cands in cands_by_spk.items():
+            cands.sort(reverse=True)
+            picked: List[Tuple[float, float, float]] = []
+            for cand in cands:
+                if all(abs(cand[1] - p[1]) >= 12.0 for p in picked):
+                    picked.append(cand)
+                if len(picked) >= 4:
+                    break
+            if not picked:
+                picked = cands[:2]
+            for _, st, dur in picked:
+                rel_st = max(0.0, st - float(time_offset))
+                s_i = int(rel_st * sr)
+                e_i = min(len(audio_data), int((rel_st + dur) * sr))
+                if e_i - s_i < sr:
+                    continue
+                sig = np.asarray(audio_data[s_i:e_i], dtype=np.float32)
+                peak = float(np.max(np.abs(sig)))
+                if peak > 1e-6:
+                    sig = (sig / peak).astype(np.float32)
+                clip_items.append((spk, sig))
+
+        if not clip_items:
+            return {}
+
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        classifier = _get_speechbrain_encoder(device)
+        clip_items.sort(key=lambda item: len(item[1]))
+        embs_by_spk: Dict[str, List[Any]] = defaultdict(list)
+        batch_sz = 24 if device.startswith("cuda") else 16
+        with torch.inference_mode():
+            for b_start in range(0, len(clip_items), batch_sz):
+                batch = clip_items[b_start:b_start + batch_sz]
+                max_len = max(len(c) for _, c in batch)
+                wav_batch = torch.zeros((len(batch), max_len), dtype=torch.float32)
+                lens = torch.zeros(len(batch), dtype=torch.float32)
+                for row_i, (_, sig) in enumerate(batch):
+                    wav_batch[row_i, :len(sig)] = torch.from_numpy(sig)
+                    lens[row_i] = float(len(sig)) / float(max_len)
+                embs = classifier.encode_batch(wav_batch.to(device), wav_lens=lens.to(device)).squeeze(1).cpu().numpy()
+                if embs.ndim == 1:
+                    embs = embs[np.newaxis, :]
+                for row_i, (spk, _) in enumerate(batch):
+                    v = embs[row_i]
+                    n = float(np.linalg.norm(v))
+                    if n > 1e-6:
+                        embs_by_spk[spk].append(v / n)
+
+        centroids: Dict[str, List[float]] = {}
+        for spk, vecs in embs_by_spk.items():
+            mean_v = np.mean(np.stack(vecs, axis=0), axis=0)
+            mn = float(np.linalg.norm(mean_v))
+            if mn > 1e-6:
+                centroids[spk] = [float(x) for x in (mean_v / mn)]
+        return centroids
+    except Exception as exc:
+        print(f"[!] Notice: Generic centroid extraction skipped ({exc})")
+        return {}
+    finally:
+        if tmp_wav_dir is not None:
+            shutil.rmtree(tmp_wav_dir, ignore_errors=True)
+        if clear_encoder_cache:
+            _clear_speechbrain_encoders()
 
 
 def resolve_speakers_intelligently(
@@ -704,6 +822,7 @@ def resolve_speakers_intelligently(
     audio_path: Optional[Path] = None,
     predecoded_audio: Optional[Any] = None,
     time_offset: float = 0.0,
+    clear_encoder_cache: bool = True,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     """Comprehensive multi-tier speaker identification (Acoustic Voiceprints)."""
     if not segments:
@@ -725,6 +844,7 @@ def resolve_speakers_intelligently(
         audio_path=audio_path,
         predecoded_audio=predecoded_audio,
         time_offset=time_offset,
+        clear_encoder_cache=clear_encoder_cache,
     )
 
     final_mappings = dict(acoustic_mappings)
@@ -777,6 +897,7 @@ def _diarize_segments_speechbrain(
     segments: List[Dict[str, Any]],
     time_offset: float = 0.0,
     predecoded_audio: Optional[Any] = None,
+    clear_encoder_cache: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Diarizes faster-whisper segments using SpeechBrain ECAPA-TDNN embeddings
@@ -905,8 +1026,11 @@ def _diarize_segments_speechbrain(
             min_margin=0.14,
         )
 
-        # Keep remaining significant clusters (>= 2 turns) and map any leftover micro-turns
-        major_cids = [cid for cid, members in cluster_members.items() if len(members) >= 2]
+        # Keep remaining significant clusters (scaling gently on multi-hour parts) and map micro-fragments
+        min_major_turns = max(2, min(5, len(emb_seg_indices) // 400))
+        major_cids = [cid for cid, members in cluster_members.items() if len(members) >= min_major_turns]
+        if len(major_cids) < 2 and min_major_turns > 2:
+            major_cids = [cid for cid, members in cluster_members.items() if len(members) >= 2]
         if len(major_cids) < 2:
             return segments
         major_centroids = {cid: _centroid(cluster_members[cid]) for cid in major_cids}
@@ -952,7 +1076,8 @@ def _diarize_segments_speechbrain(
     finally:
         if tmp_wav_dir is not None:
             shutil.rmtree(tmp_wav_dir, ignore_errors=True)
-        _clear_speechbrain_encoders()
+        if clear_encoder_cache:
+            _clear_speechbrain_encoders()
 
 
 def _run_batched_or_seq_whisper(model: Any, transcribe_input: Any, device: str, beam_size: int):
@@ -1005,6 +1130,7 @@ def transcribe_pcm_array_whisper(
     time_offset: float = 0.0,
     audio_path: Optional[Path] = None,
     cached_model: Optional[Any] = None,
+    clear_encoder_cache: bool = True,
 ) -> Tuple[List[Dict[str, Any]], float]:
     """Transcribes + diarizes an already-decoded 16kHz mono PCM array and returns (segments, exact_pcm_duration)."""
     try:
@@ -1073,6 +1199,7 @@ def transcribe_pcm_array_whisper(
         results,
         time_offset=time_offset,
         predecoded_audio=decoded_audio,
+        clear_encoder_cache=clear_encoder_cache,
     )
     return results, exact_dur
 

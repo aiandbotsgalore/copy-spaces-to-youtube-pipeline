@@ -530,6 +530,53 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertEqual(len(segs), 1)
         self.assertEqual(captured_auth, ["token pat_abc"])
 
+    def test_reconcile_multipart_speakers_collapses_matching_centroids(self):
+        v_alice = [1.0] + [0.0] * 191
+        v_bob = [0.0, 1.0] + [0.0] * 190
+        p1 = [
+            {"start": 0.0, "end": 4.0, "speaker": "Speaker 1", "text": "a", "words": [{"word": "a", "speaker": "Speaker 1"}]},
+            {"start": 5.0, "end": 9.0, "speaker": "Logan", "text": "b", "words": [{"word": "b", "speaker": "Logan"}]},
+        ]
+        p2 = [
+            {"start": 100.0, "end": 104.0, "speaker": "Speaker 1", "text": "c", "words": [{"word": "c", "speaker": "Speaker 1"}]},
+            {"start": 105.0, "end": 109.0, "speaker": "Speaker 2", "text": "d", "words": [{"word": "d", "speaker": "Speaker 2"}]},
+        ]
+        merged = client_mod.reconcile_multipart_speakers([
+            (1, p1, {"Speaker 1": v_alice}),
+            (2, p2, {"Speaker 1": v_bob, "Speaker 2": v_alice}),
+        ])
+        # Part 1's Speaker 1 and Part 2's Speaker 2 share v_alice and collapse into ONE speaker,
+        # while Part 2's Speaker 1 (v_bob) stays distinct and Logan stays untouched.
+        self.assertEqual(merged[0]["speaker"], merged[3]["speaker"])
+        self.assertNotEqual(merged[0]["speaker"], merged[2]["speaker"])
+        self.assertEqual(merged[1]["speaker"], "Logan")
+        self.assertEqual(merged[3]["words"][0]["speaker"], merged[3]["speaker"])
+
+    def test_qdrant_upsert_batches_retries_on_connection_reset(self):
+        import sync_qdrant_transcripts as qdrant_mod
+        attempts = {"count": 0}
+        sent = []
+
+        class _FakeClient:
+            def upsert(self, collection_name, points):
+                attempts["count"] += 1
+                if attempts["count"] <= 2:
+                    raise ConnectionResetError("[Errno 104] Connection reset by peer")
+                sent.append((collection_name, len(points)))
+
+        with patch("time.sleep"):
+            uploaded = qdrant_mod.upsert_batches_with_retry(
+                lambda: _FakeClient(),
+                "transcripts",
+                [{"id": i} for i in range(150)],
+                batch_size=100,
+                max_attempts=5,
+                base_delay=0.01,
+            )
+        self.assertEqual(uploaded, 150)
+        self.assertEqual(attempts["count"], 4)
+        self.assertEqual(sent, [("transcripts", 100), ("transcripts", 50)])
+
 
 if __name__ == "__main__":
     unittest.main()

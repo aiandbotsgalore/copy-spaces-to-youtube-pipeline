@@ -11,14 +11,62 @@ import sys
 import json
 import time
 import argparse
+import random
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Callable, List, Dict, Any, Optional
 
 import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 from qdrant_client import QdrantClient
 from qdrant_client.models import PointStruct
+
+
+def upsert_batches_with_retry(
+    client_factory: Callable[[], QdrantClient],
+    collection_name: str,
+    points: List[PointStruct],
+    batch_size: int = 100,
+    max_attempts: int = 5,
+    base_delay: float = 1.5,
+) -> int:
+    """Uploads point batches to Qdrant with exponential backoff and smaller-batch splitting on reset."""
+    if not points:
+        return 0
+
+    client = client_factory()
+    uploaded = 0
+
+    def _send_chunk(chunk: List[PointStruct], attempt: int = 1) -> None:
+        nonlocal client
+        try:
+            client.upsert(collection_name=collection_name, points=chunk)
+        except Exception as exc:
+            is_conn_issue = isinstance(exc, (ConnectionError, TimeoutError, OSError)) or any(
+                marker in f"{type(exc).__name__}: {exc}".lower()
+                for marker in ("connection reset", "errno 104", "timed out", "timeout", "remoteprotocolerror", "eof", "502", "503", "504", "429")
+            )
+            if not is_conn_issue or attempt >= max_attempts:
+                if len(chunk) > 25 and is_conn_issue:
+                    mid = len(chunk) // 2
+                    print(f"    [!] Batch of {len(chunk)} failed ({exc}); splitting into {mid} + {len(chunk) - mid}...")
+                    _send_chunk(chunk[:mid], 1)
+                    _send_chunk(chunk[mid:], 1)
+                    return
+                raise
+            delay = min(20.0, base_delay * (2 ** (attempt - 1))) + random.uniform(0.1, 0.6)
+            print(f"    [!] Transient Qdrant error (attempt {attempt}/{max_attempts}): {exc}; retrying in {delay:.1f}s...")
+            time.sleep(delay)
+            client = client_factory()
+            _send_chunk(chunk, attempt + 1)
+
+    for i in range(0, len(points), batch_size):
+        chunk = points[i:i + batch_size]
+        _send_chunk(chunk)
+        uploaded += len(chunk)
+        print(f"    Uploaded {uploaded} / {len(points)} points...")
+
+    return uploaded
 
 def load_env_file():
     for f in [".env.local", ".env"]:
@@ -92,7 +140,7 @@ def main():
     load_env_file()
     parser = argparse.ArgumentParser(description="Sync Space transcripts to Qdrant Vector DB")
     parser.add_argument("--quotes-only", action="store_true", help="Sync curated quotes from knowledge graph only")
-    parser.add_argument("--limit-episodes", type=int, default=5, help="Number of episode transcripts to sync (0 for all)")
+    parser.add_argument("--limit-episodes", "--max-episodes", dest="limit_episodes", type=int, default=5, help="Number of episode transcripts to sync (0 for all)")
     args = parser.parse_args()
 
     qdrant_url = os.environ.get("QDRANT_URL")
@@ -103,7 +151,7 @@ def main():
         sys.exit(1)
 
     print(f"[*] Connecting to Qdrant Cloud at: {qdrant_url}")
-    client = QdrantClient(url=qdrant_url, api_key=qdrant_key, timeout=60)
+    client_factory = lambda: QdrantClient(url=qdrant_url, api_key=qdrant_key, timeout=60)
 
     repo_root = Path(__file__).resolve().parent.parent
     print("[*] Loading offline ONNX all-MiniLM-L6-v2 embedder (384 dims)...")
@@ -201,11 +249,7 @@ def main():
 
     # 3. Batch Upload to Qdrant
     print(f"[*] Uploading {len(points)} total vectors to Qdrant collection 'transcripts' in batches of 100...")
-    batch_size = 100
-    for i in range(0, len(points), batch_size):
-        chunk = points[i:i+batch_size]
-        client.upsert(collection_name="transcripts", points=chunk)
-        print(f"    Uploaded {i + len(chunk)} / {len(points)} points...")
+    upsert_batches_with_retry(client_factory, "transcripts", points, batch_size=100)
 
     print(f"\n[✓] Successfully synchronized {len(points)} vector embeddings to Qdrant Cloud!")
 

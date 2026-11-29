@@ -298,8 +298,10 @@ def process_single_episode(
 def main():
     parser = argparse.ArgumentParser(description="Batch Historical Re-Diarizer for SpacePipe Transcripts")
     parser.add_argument("--tag", type=str, help="Single release tag to re-diarize")
+    parser.add_argument("--tags", type=str, help="Comma-separated release tags to re-diarize in order")
     parser.add_argument("--all", action="store_true", help="Process all historical transcripts")
     parser.add_argument("--filter-speaker", type=str, help="Only process episodes mentioning this speaker")
+    parser.add_argument("--sort-by-speakers", action="store_true", help="Prioritize episodes with Unknown/Multiple speakers and highest speaker counts first")
     parser.add_argument("--limit", type=int, default=10, help="Max episodes to process per run (default: 10)")
     parser.add_argument("--dry-run", action="store_true", help="Validate without invoking GPU")
     parser.add_argument("--upload", action="store_true", help="Upload updated assets to GitHub Releases")
@@ -324,18 +326,22 @@ def main():
         episodes: List[Dict[str, Any]] = json.load(f)
 
     targets: List[Dict[str, Any]] = []
+    explicit_tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
+    if args.tag and args.tag.strip() not in explicit_tags:
+        explicit_tags.insert(0, args.tag.strip())
 
-    if args.tag:
-        match = next((ep for ep in episodes if ep.get("release_tag") == args.tag), None)
-        if match:
-            targets.append(match)
-        else:
-            # Construct synthetic target
-            targets.append({
-                "release_tag": args.tag,
-                "audio_url": f"https://github.com/{args.repo}/releases/download/{args.tag}/{args.tag}.mp3",
-                "title": args.tag
-            })
+    if explicit_tags:
+        ep_by_tag = {ep.get("release_tag"): ep for ep in episodes if ep.get("release_tag")}
+        for t_tag in explicit_tags:
+            match = ep_by_tag.get(t_tag)
+            if match:
+                targets.append(match)
+            else:
+                targets.append({
+                    "release_tag": t_tag,
+                    "audio_url": f"https://github.com/{args.repo}/releases/download/{t_tag}/{t_tag}.mp3",
+                    "title": t_tag,
+                })
     else:
         for ep in episodes:
             tag = ep.get("release_tag")
@@ -353,6 +359,15 @@ def main():
                     continue
 
             targets.append(ep)
+
+    if args.sort_by_speakers and not explicit_tags:
+        targets.sort(
+            key=lambda ep: (
+                0 if any(str(s) in ("Unknown", "Multiple speakers") for s in ep.get("speakers", [])) else 1,
+                -len(ep.get("speakers", [])),
+                str(ep.get("release_tag") or ""),
+            )
+        )
 
     print(f"[*] Identified {len(targets)} candidate episodes for re-diarization (Limit: {args.limit})")
     targets = targets[:args.limit]

@@ -76,8 +76,11 @@ test('approved inspector modules and panels work against real indexed recordings
   await expect(page.getByText(/diarized speakers/i)).toBeVisible();
   await page.getByRole('tab', { name: 'Details', exact: true }).click();
 
-  page.once('dialog', dialog => dialog.accept('UAP'));
   await page.getByRole('button', { name: 'Add tag', exact: true }).click();
+  const tagDialog = page.getByRole('dialog');
+  await expect(tagDialog).toBeVisible();
+  await tagDialog.getByRole('textbox').fill('UAP');
+  await tagDialog.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(page.getByRole('button', { name: /^UAP/ })).toBeVisible();
 
   const resize = page.getByRole('separator', { name: 'Resize inspector' });
