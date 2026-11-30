@@ -755,6 +755,11 @@ def load_verified_voice_profiles() -> Dict[str, Any]:
                     and p.get("embedding_model") == "speechbrain/spkrec-ecapa-voxceleb"
                     and isinstance(p.get("embedding"), list)
                     and len(p["embedding"]) == 192
+                    and bool(
+                        p.get("sample_audio_url_cdn")
+                        or p.get("sample_audio_path")
+                        or p.get("samples")
+                    )
                 }
             except Exception as e:
                 print(f"[Warning] Could not parse {candidate}: {e}")
@@ -962,11 +967,17 @@ def main():
         fallback_needed = False
 
         for idx_p, p_url in enumerate(audio_urls, 1):
-            res = call_zerogpu_space(action="transcribe", audio_url=p_url, endpoint=args.endpoint)
+            try:
+                res = call_zerogpu_space(action="transcribe", audio_url=p_url, endpoint=args.endpoint)
+            except Exception as exc:
+                res = {"error": f"ZeroGPU call raised {type(exc).__name__}: {exc}"}
             if res.get("error"):
                 err_msg = str(res["error"])
-                if args.fallback_engine != "none" and (is_quota_error(err_msg) or "zerogpu" in err_msg.lower()):
-                    print(f"[!] ZeroGPU quota/error hit ({err_msg[:120]}); falling back cleanly to faster-whisper + SpeechBrain...")
+                if args.fallback_engine != "none":
+                    print(
+                        f"[!] ZeroGPU quota/error hit on part {idx_p}/{len(audio_urls)} "
+                        f"({err_msg[:140]}); activating fallback..."
+                    )
                     fallback_needed = True
                     break
                 print(f"[Error] ZeroGPU transcription failed: {err_msg}")
@@ -984,9 +995,45 @@ def main():
             turns.extend(res.get("turns") or [])
 
         if fallback_needed:
+            if len(audio_urls) > 1:
+                if not tag or args.no_upload or not shutil.which("gh"):
+                    print(
+                        f"[Error] Multi-part episode ({len(audio_urls)} parts) hit ZeroGPU fallback; "
+                        "CPU runner cannot safely finish multi-part marathons within workflow limits."
+                    )
+                    sys.exit(1)
+                gh_env = dict(os.environ)
+                if getattr(args, "gh_token", None):
+                    gh_env["GH_TOKEN"] = args.gh_token
+                print(
+                    f"[!] Multi-part episode ({len(audio_urls)} parts); dispatching Kaggle T4x2 GPU workflow "
+                    f"(batch_transcribe_kaggle.yml) for {tag}..."
+                )
+                dispatch = subprocess.run(
+                    [
+                        "gh", "workflow", "run", "batch_transcribe_kaggle.yml",
+                        "--repo", args.repo, "-f", f"tags={tag}",
+                    ],
+                    env=gh_env,
+                    capture_output=True,
+                    text=True,
+                )
+                if dispatch.returncode != 0:
+                    print(
+                        f"[Error] Failed dispatching Kaggle GPU fallback for {tag}: "
+                        f"{(dispatch.stderr or dispatch.stdout).strip()}"
+                    )
+                    sys.exit(1)
+                print(f"[✓] Dispatched batch_transcribe_kaggle.yml for {tag}.")
+                return
+
+            if not tag:
+                print("[Error] Local CPU Whisper fallback requires --release-tag.")
+                sys.exit(1)
+            print("[*] Running single-part CPU faster-whisper + SpeechBrain fallback...")
             subprocess.run(
                 [sys.executable, str(Path(__file__).resolve().parent / "transcribe_and_diarize.py"),
-                 "--release-tag", tag, "--repo", args.repo, "--engine", "whisper", "--force"],
+                 "--release-tag", tag, "--repo", args.repo, "--engine", "whisper", "--force", "--skip-clips"],
                 env={**os.environ, "SKIP_CLIPS": "1"},
                 check=True,
             )

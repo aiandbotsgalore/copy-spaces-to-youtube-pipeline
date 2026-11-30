@@ -312,8 +312,15 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
                         "identity_verified": True,
                         "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
                         "embedding": logan_vec.tolist(),
+                        "sample_audio_url_cdn": "https://example.com/logan_master.mp3",
                     },
                     "Oor": {
+                        "identity_verified": True,
+                        "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                        "embedding": other_vec.tolist(),
+                        "sample_audio_url_cdn": "https://example.com/oor_master.mp3",
+                    },
+                    "NoAudioRef": {
                         "identity_verified": True,
                         "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
                         "embedding": other_vec.tolist(),
@@ -661,6 +668,130 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             segs = client_mod._download_existing_release_segments(rel, "20261029_1vKpPNMwnXXKE")
         self.assertEqual(requested, ["https://example.com/new.json"])
         self.assertEqual(segs[0]["text"], "Fresh")
+
+    def test_load_verified_voice_profiles_requires_audio_reference(self):
+        import tempfile, os
+
+        emb = [0.05] * 192
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "voice_profiles.json").write_text(json.dumps({
+                "profiles": {
+                    "ValidCdn": {
+                        "identity_verified": True,
+                        "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                        "embedding": emb,
+                        "sample_audio_url_cdn": "https://example.com/valid.mp3",
+                    },
+                    "ValidSamples": {
+                        "identity_verified": True,
+                        "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                        "embedding": emb,
+                        "samples": [{"url": "https://example.com/s1.mp3"}],
+                    },
+                    "MissingAudioRef": {
+                        "identity_verified": True,
+                        "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                        "embedding": emb,
+                    },
+                    "Paused": {
+                        "identity_verified": True,
+                        "suggestions_paused": True,
+                        "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                        "embedding": emb,
+                        "sample_audio_url_cdn": "https://example.com/paused.mp3",
+                    },
+                }
+            }), encoding="utf-8")
+
+            orig_cwd = Path.cwd()
+            os.chdir(td)
+            try:
+                loaded = client_mod.load_verified_voice_profiles()
+            finally:
+                os.chdir(orig_cwd)
+
+        self.assertIn("ValidCdn", loaded)
+        self.assertIn("ValidSamples", loaded)
+        self.assertNotIn("MissingAudioRef", loaded)
+        self.assertNotIn("Paused", loaded)
+
+    def test_zerogpu_exception_triggers_single_part_whisper_fallback(self):
+        mock_details = {
+            "title": "Single Test",
+            "published_at": "2026-11-30T00:00:00Z",
+            "body": "",
+            "audio_url": "https://example.com/single.mp3",
+            "audio_urls": ["https://example.com/single.mp3"],
+            "assets": [
+                {"name": "20261130_testsingle.mp3", "browser_download_url": "https://example.com/single.mp3"},
+            ],
+        }
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            class _R:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return _R()
+
+        with patch.object(sys, "argv", [
+                "cloud_transcribe_client.py",
+                "--release-tag", "20261130_testsingle",
+                "--fallback-engine", "whisper",
+             ]), \
+             patch.object(client_mod, "fetch_release_details", return_value=mock_details), \
+             patch.object(client_mod, "load_verified_voice_profiles", return_value={}), \
+             patch.object(client_mod, "call_zerogpu_space", side_effect=RuntimeError("Upstream ZeroGPU AppError")), \
+             patch("subprocess.run", side_effect=fake_run):
+            client_mod.main()
+
+        self.assertEqual(len(calls), 1)
+        cmd = calls[0][0]
+        self.assertIn("--engine", cmd)
+        self.assertIn("whisper", cmd)
+        self.assertIn("--skip-clips", cmd)
+        self.assertIn("20261130_testsingle", cmd)
+
+    def test_zerogpu_quota_multipart_dispatches_kaggle(self):
+        mock_details = {
+            "title": "Multi Test",
+            "published_at": "2026-11-28T00:00:00Z",
+            "body": "",
+            "audio_url": "https://example.com/p1.mp3",
+            "audio_urls": ["https://example.com/p1.mp3", "https://example.com/p2.mp3"],
+            "assets": [
+                {"name": "20261128_testmulti_Part1.mp3", "browser_download_url": "https://example.com/p1.mp3"},
+                {"name": "20261128_testmulti_Part2.mp3", "browser_download_url": "https://example.com/p2.mp3"},
+            ],
+        }
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            class _R:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return _R()
+
+        with patch.object(sys, "argv", [
+                "cloud_transcribe_client.py",
+                "--release-tag", "20261128_testmulti",
+                "--fallback-engine", "whisper",
+             ]), \
+             patch.object(client_mod, "fetch_release_details", return_value=mock_details), \
+             patch.object(client_mod, "load_verified_voice_profiles", return_value={}), \
+             patch.object(client_mod, "call_zerogpu_space", return_value={"error": "You have exceeded your free ZeroGPU quota"}), \
+             patch("shutil.which", return_value="/usr/bin/gh"), \
+             patch("subprocess.run", side_effect=fake_run):
+            client_mod.main()
+
+        self.assertEqual(len(calls), 1)
+        cmd = calls[0][0]
+        self.assertEqual(cmd[:5], ["gh", "workflow", "run", "batch_transcribe_kaggle.yml", "--repo"])
+        self.assertIn("tags=20261128_testmulti", cmd)
 
 
 if __name__ == "__main__":

@@ -57,7 +57,15 @@ def load_profile_embedding(speaker_name: str) -> Optional[List[float]]:
         with open(PROFILES_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         profile = data.get("profiles", {}).get(speaker_name)
-        if (profile and profile.get("identity_verified") is True
+        has_audio_ref = bool(
+            isinstance(profile, dict)
+            and (
+                profile.get("sample_audio_url_cdn")
+                or profile.get("sample_audio_path")
+                or profile.get("samples")
+            )
+        )
+        if (has_audio_ref and profile.get("identity_verified") is True
                 and profile.get("embedding_model") == "speechbrain/spkrec-ecapa-voxceleb"
                 and isinstance(profile.get("embedding"), list) and len(profile["embedding"]) == 192
                 and valid_embedding(profile["embedding"]) is not None):

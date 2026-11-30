@@ -91,16 +91,19 @@ jobs:
         if: inputs.fetch_last_logs_only != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAGS: ${{ inputs.tags }}
+          INPUT_INCLUDE_MUSIC_LOOPS: ${{ inputs.include_music_loops }}
+          INPUT_LIMIT: ${{ inputs.limit || '22' }}
         run: |
-          if [ -n "${{ inputs.tags }}" ]; then
+          if [ -n "$INPUT_TAGS" ]; then
             echo "has_items=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           EXTRA=""
-          if [ "${{ inputs.include_music_loops }}" = "true" ]; then
+          if [ "$INPUT_INCLUDE_MUSIC_LOOPS" = "true" ]; then
             EXTRA="--include-music-loops"
           fi
-          python scripts/batch_transcribe_queue.py --limit "${{ inputs.limit || '22' }}" $EXTRA --emit-matrix
+          python scripts/batch_transcribe_queue.py --limit "$INPUT_LIMIT" $EXTRA --emit-matrix
 
       - name: Fetch Latest Kaggle Kernel Logs Only
         if: inputs.fetch_last_logs_only == true
@@ -181,6 +184,7 @@ jobs:
     needs: [kaggle_gpu_batch]
     if: always() && needs.kaggle_gpu_batch.outputs.dispatched == 'true' && inputs.skip_finalize != true
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -194,7 +198,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/transcripts
-          key: transcripts-cache-v1-${{ github.run_id }}
+          key: transcripts-cache-v1-${{ hashFiles('public/transcripts/transcription_status.json') }}
+          restore-keys: |
+            transcripts-cache-v1-
           restore-keys: |
             transcripts-cache-v1-
 

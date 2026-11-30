@@ -457,8 +457,16 @@ def resolve_speakers_acoustically(
     enrolled_profiles = {}
     paused_profiles = set()
     for name, p in prof_data.get("profiles", {}).items():
+        if not isinstance(p, dict):
+            continue
         emb = p.get("embedding")
-        if (p.get("identity_verified") is True and p.get("embedding_model") == "speechbrain/spkrec-ecapa-voxceleb"
+        has_audio_ref = bool(
+            p.get("sample_audio_url_cdn")
+            or p.get("sample_audio_path")
+            or p.get("samples")
+        )
+        if (has_audio_ref and p.get("identity_verified") is True
+                and p.get("embedding_model") == "speechbrain/spkrec-ecapa-voxceleb"
                 and isinstance(emb, list) and len(emb) == 192
                 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in emb)
                 and any(v != 0 for v in emb)):
