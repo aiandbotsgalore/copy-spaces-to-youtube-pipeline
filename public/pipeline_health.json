@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-29T23:44:00.377600+00:00",
+  "timestamp": "2026-11-30T06:22:26.475943+00:00",
   "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 14,
@@ -7,13 +7,40 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 902,
-    "indexed_transcripts": 902,
+    "on_disk_transcripts": 904,
+    "indexed_transcripts": 904,
     "expected_releases_approx": 793,
     "gap_estimate": 0
   },
   "recent_failures_count": 5,
   "triaged_failures": [
+    {
+      "run_id": 46352332994,
+      "name": "Transcribe 20240203_1LyxBnlvwnMxN via zerogpu",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46352332994",
+      "root_cause": "Execution Error: Run 46352332994 failed in Transcribe 20240203_1LyxBnlvwnMxN via zerogpu",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 46352168146,
+      "name": "Transcribe 20261129_1vyMmnVgNBVjbk via zerogpu",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46352168146",
+      "root_cause": "Execution Error: Run 46352168146 failed in Transcribe 20261129_1vyMmnVgNBVjbk via zerogpu",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 46352117225,
+      "name": "Transcribe 20261129_1qVBPkJOWnkZKE via zerogpu",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46352117225",
+      "root_cause": "Execution Error: Run 46352117225 failed in Transcribe 20261129_1qVBPkJOWnkZKE via zerogpu",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
     {
       "run_id": 46323229518,
       "name": "Transcribe 20261129_1brQvLrKeMqEEK via zerogpu",
@@ -28,33 +55,6 @@
       "name": "Transcribe 20261129_1zkpJYBEomXOqq via zerogpu",
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46322385714",
       "root_cause": "Execution Error: Run 46322385714 failed in Transcribe 20261129_1zkpJYBEomXOqq via zerogpu",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46311218955,
-      "name": "Sync Investigative Knowledge Graph & Qdrant Cloud",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46311218955",
-      "root_cause": "Execution Error: Run 46311218955 failed in Sync Investigative Knowledge Graph & Qdrant Cloud",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46308187934,
-      "name": "Transcript Workbench Validation",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46308187934",
-      "root_cause": "Execution Error: Run 46308187934 failed in Transcript Workbench Validation",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46304359345,
-      "name": "Transcript Workbench Validation",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46304359345",
-      "root_cause": "Execution Error: Run 46304359345 failed in Transcript Workbench Validation",
       "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
       "is_transient": false,
       "action": "quarantined"
