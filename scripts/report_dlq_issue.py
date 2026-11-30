@@ -50,10 +50,20 @@ def diagnose_root_cause(log_path: str, fallback_error: str) -> tuple[str, str]:
             "Worker Credit Limit Exhausted",
             "A cloud compute provider reported zero balance or reached its limit. Switch to Kaggle WhisperX worker or local CPU SpeechBrain/Whisper."
         )
-    if "Model initialization failed" in combined or "SpeechBrain unreachable" in combined or "429 Client Error" in combined:
+    if any(t in combined.lower() for t in ("zerogpu", "gpu quota", "quota exceeded", "quota_exceeded")):
         return (
-            "Transient HuggingFace/SpeechBrain Rate Limit or Timeout",
-            "Hugging Face hub returned 429 Too Many Requests or network timeout. Auto-remediation with cache or exponential backoff will resolve this on retry."
+            "Transient ZeroGPU Quota Exhausted",
+            "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets."
+        )
+    if (
+        "Model initialization failed" in combined
+        or "SpeechBrain unreachable" in combined
+        or "429" in combined
+        or any(t in combined.lower() for t in ("errno 104", "connection reset", "timed out", "timeout", "502", "503", "504"))
+    ):
+        return (
+            "Transient Network / Rate Limit or Timeout",
+            "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry."
         )
     if "Twitter Space ended and replay is disabled" in combined or "replay is disabled" in combined:
         return (

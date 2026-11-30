@@ -9,8 +9,12 @@ to configured Discord and Slack webhooks.
 """
 
 import os
+import re
+import io
 import sys
 import json
+import zipfile
+import tempfile
 import argparse
 import subprocess
 from datetime import datetime, timezone
@@ -23,9 +27,16 @@ try:
     from report_dlq_issue import diagnose_root_cause
 except ImportError:
     def diagnose_root_cause(log_path: str, fallback_error: str) -> tuple[str, str]:
-        if "429" in fallback_error or "timeout" in fallback_error.lower():
-            return ("Transient Network / Rate Limit Timeout", "Auto-retry with exponential backoff.")
-        if "not found" in fallback_error.lower() or "deleted" in fallback_error.lower():
+        content = ""
+        if log_path and os.path.exists(log_path):
+            try:
+                content = Path(log_path).read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                pass
+        combined = f"{content}\n{fallback_error}".lower()
+        if any(t in combined for t in ("429", "timeout", "errno 104", "connection reset", "zerogpu", "quota")):
+            return ("Transient Network / Rate Limit / Quota Failure", "Auto-retry with exponential backoff.")
+        if "replay is disabled" in combined or "space not found" in combined or "deleted" in combined:
             return ("Resource Not Found (Permanent)", "Quarantine resource; cannot be recovered.")
         return ("Unclassified Execution Failure", fallback_error[:100])
 
@@ -36,7 +47,24 @@ PROFILES_PATH = Path("voice_profiles.json")
 
 def is_transient_failure(root_cause: str) -> bool:
     low = root_cause.lower()
-    return any(term in low for term in ["transient", "rate limit", "timeout", "network", "429", "connection reset"])
+    return any(
+        term in low
+        for term in [
+            "transient",
+            "rate limit",
+            "timeout",
+            "timed out",
+            "network",
+            "429",
+            "502",
+            "503",
+            "504",
+            "errno 104",
+            "connection reset",
+            "zerogpu",
+            "quota",
+        ]
+    )
 
 
 def audit_voice_profiles() -> Dict[str, Any]:
@@ -57,7 +85,34 @@ def audit_voice_profiles() -> Dict[str, Any]:
         return {"total": 0, "enrolled": 0, "status": "error", "error": str(e)}
 
 
-def audit_transcript_coverage() -> Dict[str, Any]:
+def fetch_live_release_count(repo: str, headers: Dict[str, str]) -> Optional[int]:
+    """Determines exact release count using GitHub Releases API Link pagination (2 requests)."""
+    if not repo:
+        return None
+    try:
+        url = f"https://api.github.com/repos/{repo}/releases?per_page=100"
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            first_page = json.loads(resp.read().decode("utf-8"))
+            link_header = resp.headers.get("Link", "")
+        if not isinstance(first_page, list):
+            return None
+        last_match = re.search(r'<([^>]*[?&]page=(\d+)[^>]*)>;\s*rel="last"', link_header)
+        if not last_match:
+            return len(first_page)
+        last_url = last_match.group(1)
+        last_page_num = int(last_match.group(2))
+        req_last = urllib.request.Request(last_url, headers=headers)
+        with urllib.request.urlopen(req_last, timeout=15.0) as resp_last:
+            last_page = json.loads(resp_last.read().decode("utf-8"))
+        if isinstance(last_page, list):
+            return (last_page_num - 1) * 100 + len(last_page)
+    except Exception as e:
+        print(f"[!] Notice: Could not query live release count: {e}")
+    return None
+
+
+def audit_transcript_coverage(live_release_count: Optional[int] = None) -> Dict[str, Any]:
     local_count = 0
     if EPISODES_DIR.exists():
         local_count = len(list(EPISODES_DIR.glob("*.json")))
@@ -68,15 +123,20 @@ def audit_transcript_coverage() -> Dict[str, Any]:
         try:
             with open(summary_file, "r", encoding="utf-8") as f:
                 s_data = json.load(f)
-                summary_count = len(s_data) if isinstance(s_data, dict) else len(s_data)
+                if isinstance(s_data, dict):
+                    eps = s_data.get("episodes", s_data)
+                    summary_count = len(eps)
+                elif isinstance(s_data, list):
+                    summary_count = len(s_data)
         except Exception:
             pass
 
+    expected = live_release_count if live_release_count is not None else max(local_count, summary_count)
     return {
         "on_disk_transcripts": local_count,
         "indexed_transcripts": summary_count,
-        "expected_releases_approx": 793,
-        "gap_estimate": max(0, 793 - max(local_count, summary_count)),
+        "expected_releases_live": expected,
+        "gap_estimate": max(0, expected - max(local_count, summary_count)),
     }
 
 
@@ -111,6 +171,53 @@ def send_discord_alert(webhook_url: str, title: str, description: str, fields: L
         return False
 
 
+def fetch_run_failure_context(repo: str, run_id: int, headers: Dict[str, str]) -> tuple[str, str]:
+    """Fetches failed job/step names and extracts real log tail for diagnose_root_cause."""
+    step_summary = ""
+    failed_job_names: List[str] = []
+    try:
+        jobs_url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs"
+        req = urllib.request.Request(jobs_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            jobs_data = json.loads(resp.read().decode("utf-8"))
+        for job in jobs_data.get("jobs", []):
+            if job.get("conclusion") == "failure":
+                failed_job_names.append(job.get("name", ""))
+                failed_steps = [s.get("name", "") for s in job.get("steps", []) if s.get("conclusion") == "failure"]
+                if failed_steps:
+                    step_summary += f"Job '{job.get('name')}' failed at step(s): {', '.join(failed_steps)}. "
+    except Exception:
+        pass
+
+    tmp_log_path = ""
+    try:
+        logs_url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/logs"
+        req = urllib.request.Request(logs_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=25.0) as resp:
+            zip_bytes = resp.read()
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            collected_chunks: List[str] = []
+            for zname in zf.namelist():
+                if not zname.endswith(".txt"):
+                    continue
+                if failed_job_names and not any(jn.lower()[:12] in zname.lower() for jn in failed_job_names if jn):
+                    continue
+                raw_txt = zf.read(zname).decode("utf-8", errors="ignore")
+                collected_chunks.append(raw_txt[-16000:])
+            if not collected_chunks:
+                for zname in zf.namelist():
+                    if zname.endswith(".txt"):
+                        collected_chunks.append(zf.read(zname).decode("utf-8", errors="ignore")[-8000:])
+            if collected_chunks:
+                fd, tmp_log_path = tempfile.mkstemp(prefix=f"sentinel_run_{run_id}_", suffix=".log")
+                with os.fdopen(fd, "w", encoding="utf-8") as lf:
+                    lf.write("\n".join(collected_chunks))
+    except Exception:
+        pass
+
+    return tmp_log_path, step_summary
+
+
 def run_sentinel(
     repo: str = "aiandbotsgalore/copy-spaces-to-youtube-pipeline",
     github_token: Optional[str] = None,
@@ -120,37 +227,59 @@ def run_sentinel(
     token = github_token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     discord_url = discord_webhook or os.environ.get("DISCORD_WEBHOOK_URL")
 
-    voice_audit = audit_voice_profiles()
-    transcript_audit = audit_transcript_coverage()
-
-    # Query recent runs
-    runs_failed: List[Dict[str, Any]] = []
     headers = {"Accept": "application/vnd.github.v3+json", "User-Agent": "SpacePipe-Sentinel"}
     if token:
         headers["Authorization"] = f"token {token}"
 
-    url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=30"
+    voice_audit = audit_voice_profiles()
+    live_release_count = fetch_live_release_count(repo, headers)
+    transcript_audit = audit_transcript_coverage(live_release_count)
+
+    # Query recent runs and group by workflow to judge latest status per workflow
+    runs_failed: List[Dict[str, Any]] = []
+    latest_by_workflow: Dict[str, Dict[str, Any]] = {}
+
+    url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=40"
     try:
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=15.0) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             all_runs = data.get("workflow_runs", [])
             for r in all_runs:
+                if r.get("status") != "completed":
+                    continue
+                wf_key = str(r.get("workflow_id") or r.get("name") or "unknown")
+                if wf_key not in latest_by_workflow:
+                    latest_by_workflow[wf_key] = r
                 if r.get("conclusion") == "failure":
                     runs_failed.append(r)
     except Exception as e:
         print(f"[!] Warning: Unable to fetch live workflow runs: {e}")
 
-    # Triage failures
+    unresolved_failures = [
+        r for r in latest_by_workflow.values() if r.get("conclusion") == "failure"
+    ]
+
+    # Triage active (unresolved) workflow failures with real log inspection
     triaged_failures = []
     retried_count = 0
     quarantined_count = 0
 
-    for r in runs_failed[:6]:
+    for r in unresolved_failures[:6]:
         run_id = r.get("id")
         name = r.get("name", "Workflow")
         html_url = r.get("html_url", "")
-        root_cause, advice = diagnose_root_cause("", f"Run {run_id} failed in {name}")
+        tmp_log_path, step_summary = fetch_run_failure_context(repo, run_id, headers)
+        try:
+            fallback_msg = f"{step_summary}Run {run_id} failed in {name}".strip()
+            root_cause, advice = diagnose_root_cause(tmp_log_path, fallback_msg)
+        finally:
+            if tmp_log_path and os.path.exists(tmp_log_path):
+                try:
+                    os.unlink(tmp_log_path)
+                except OSError:
+                    pass
+
         transient = is_transient_failure(root_cause)
 
         status_action = "quarantined"

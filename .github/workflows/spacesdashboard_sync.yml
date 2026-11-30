@@ -26,6 +26,7 @@ permissions:
 jobs:
   sync_spaces:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -47,6 +48,7 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
 
       - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: |
           # --with-deps needs apt fonts; GitHub runners sometimes fail DNS to
           # azure.archive.ubuntu.com. Fall back to the browser binary alone.
@@ -54,6 +56,10 @@ jobs:
             echo "::warning::Playwright OS deps failed; installing Chromium binary only"
             npx playwright install chromium
           }
+
+      - name: Ensure Playwright OS Dependencies (on cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium || true
 
       - name: Set up Python
         uses: actions/setup-python@v5

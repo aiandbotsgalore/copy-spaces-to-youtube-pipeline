@@ -52,23 +52,41 @@ jobs:
         run: |
           python scripts/build_investigative_graph.py
 
-      - name: Sync Vectors to Qdrant Cloud
-        env:
-          QDRANT_URL: ${{ secrets.QDRANT_URL }}
-          QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
-        run: |
-          if [ "${{ inputs.quotes_only }}" = "false" ] && [ "${{ inputs.max_episodes }}" != "0" ]; then
-            python scripts/sync_qdrant_transcripts.py --max-episodes ${{ inputs.max_episodes }}
-          else
-            python scripts/sync_qdrant_transcripts.py --quotes-only
-          fi
-
       - name: Commit Updated Knowledge Graph
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add public/transcripts/investigative_knowledge_graph.json
-          git diff --staged --quiet || git commit -m "chore(graph): update investigative knowledge graph [skip ci]" || echo "No changes to commit"
-          git fetch origin master
-          git merge -X ours origin/master --no-edit || git pull --rebase -X ours origin master || true
-          git push origin master || echo "Push skipped"
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(graph): update investigative knowledge graph [skip ci]"
+            for attempt in 1 2 3; do
+              if git push origin master; then
+                break
+              fi
+              git rebase --abort 2>/dev/null || true
+              git fetch origin master
+              git pull --rebase -X ours origin master || git rebase --abort 2>/dev/null || true
+              sleep $((attempt * 2))
+            done
+          else
+            echo "No knowledge graph changes to commit"
+          fi
+
+      - name: Sync Vectors to Qdrant Cloud
+        env:
+          QDRANT_URL: ${{ secrets.QDRANT_URL }}
+          QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
+          INPUT_QUOTES_ONLY: ${{ inputs.quotes_only }}
+          INPUT_MAX_EPISODES: ${{ inputs.max_episodes || '0' }}
+        run: |
+          set +e
+          if [ "$INPUT_QUOTES_ONLY" = "false" ] && [ "$INPUT_MAX_EPISODES" != "0" ]; then
+            python scripts/sync_qdrant_transcripts.py --max-episodes "$INPUT_MAX_EPISODES"
+          else
+            python scripts/sync_qdrant_transcripts.py --quotes-only
+          fi
+          Q_EXIT=$?
+          set -e
+          if [ $Q_EXIT -ne 0 ]; then
+            echo "::warning::Qdrant Cloud sync exited with $Q_EXIT (cluster may be sleeping or connection reset). Local knowledge graph commit succeeded."
+          fi

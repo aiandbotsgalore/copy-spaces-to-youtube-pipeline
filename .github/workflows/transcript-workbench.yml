@@ -5,6 +5,14 @@ on:
     branches:
       - master
       - design/transcripts-approved-modular-20261028
+    paths:
+      - 'App.tsx'
+      - 'components/TranscriptPanel.tsx'
+      - 'components/transcript/**'
+      - 'e2e/**'
+      - 'playwright.transcripts.config.ts'
+      - 'vitest.config.ts'
+      - '.github/workflows/transcript-workbench.yml'
   pull_request:
     paths:
       - 'App.tsx'
@@ -14,6 +22,10 @@ on:
       - 'playwright.transcripts.config.ts'
       - 'vitest.config.ts'
       - '.github/workflows/transcript-workbench.yml'
+
+concurrency:
+  group: transcript-workbench-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -35,7 +47,17 @@ jobs:
         run: npm run build
       - name: Transcript layout tests
         run: npx vitest run components/transcript/__tests__/transcriptLayout.test.ts
+      - name: Cache Playwright Browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
       - name: Install Chromium for browser acceptance
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
+      - name: Ensure Playwright OS Dependencies (on cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium || true
       - name: Browser acceptance tests
         run: npx playwright test --config playwright.transcripts.config.ts

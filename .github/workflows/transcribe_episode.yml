@@ -46,6 +46,7 @@ permissions:
 jobs:
   transcribe:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -69,7 +70,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/transcripts
-          key: transcripts-cache-v1-${{ github.run_id }}
+          key: transcripts-cache-v1-${{ hashFiles('public/transcripts/transcription_status.json') }}
           restore-keys: |
             transcripts-cache-v1-
 
@@ -89,24 +90,29 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_MODE: ${{ inputs.mode || 'transcribe' }}
+          INPUT_ENGINE: ${{ inputs.engine || 'zerogpu' }}
+          INPUT_FORCE: ${{ inputs.force }}
+          INPUT_SKIP_INDEX: ${{ inputs.skip_index }}
         run: |
           FORCE_ARG=""
-          if [ "${{ inputs.force }}" = "true" ]; then
+          if [ "$INPUT_FORCE" = "true" ]; then
             FORCE_ARG="--force"
           fi
           SKIP_IDX_ARG=""
-          if [ "${{ inputs.skip_index }}" = "true" ]; then
+          if [ "$INPUT_SKIP_INDEX" = "true" ]; then
             SKIP_IDX_ARG="--skip-index"
           fi
-          MODE="${{ inputs.mode || 'transcribe' }}"
-          ENGINE="${{ inputs.engine || 'zerogpu' }}"
-          echo "[*] Mode='$MODE', Engine='$ENGINE' for ${{ inputs.release_tag }}..."
+          MODE="$INPUT_MODE"
+          ENGINE="$INPUT_ENGINE"
+          echo "[*] Mode='$MODE', Engine='$ENGINE' for $INPUT_RELEASE_TAG..."
           if [ "$MODE" = "rediarize" ]; then
-            python scripts/cloud_transcribe_client.py --release-tag "${{ inputs.release_tag }}" --rediarize-only $SKIP_IDX_ARG
+            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --rediarize-only $SKIP_IDX_ARG
           elif [ "$ENGINE" = "zerogpu" ]; then
-            python scripts/cloud_transcribe_client.py --release-tag "${{ inputs.release_tag }}" $SKIP_IDX_ARG
+            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --fallback-engine whisper $SKIP_IDX_ARG
           else
-            python scripts/transcribe_and_diarize.py --release-tag "${{ inputs.release_tag }}" $FORCE_ARG --engine "$ENGINE"
+            python scripts/transcribe_and_diarize.py --release-tag "$INPUT_RELEASE_TAG" $FORCE_ARG --engine "$ENGINE"
           fi
 
       - name: Rebuild Transcript Index & Refresh Discovered Speaker Candidates
@@ -121,30 +127,45 @@ jobs:
         if: inputs.skip_index != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add public/transcripts/ public/clips/
-          git commit -m "chore(transcripts): update transcript index for ${{ inputs.release_tag }} [skip ci]" || echo "No changes to commit"
+          git diff --staged --quiet || git commit -m "chore(transcripts): update transcript index for $INPUT_RELEASE_TAG [skip ci]"
+
+          PUSH_OK=false
           for attempt in 1 2 3; do
             if git push origin master; then
+              PUSH_OK=true
               break
             fi
-            echo "Push conflict on attempt $attempt; resetting cleanly to origin/master and rebuilding index..."
+            echo "Push conflict on attempt $attempt; pulling with rebase and rebuilding index..."
             git rebase --abort 2>/dev/null || true
             git fetch origin master
-            git reset --hard origin/master
+            if ! git pull --rebase -X ours origin master; then
+              git rebase --abort 2>/dev/null || true
+              git stash push -u -m "transcribe_episode_preserve" || true
+              git merge -X theirs origin/master --no-edit || true
+              git stash pop || true
+            fi
             python scripts/build_transcripts_index.py
             python scripts/speaker_tool.py scan-candidates || true
             git add public/transcripts/ public/clips/
-            git commit -m "chore(transcripts): update transcript index for ${{ inputs.release_tag }} [skip ci]" || break
+            git diff --staged --quiet || git commit -m "chore(transcripts): update transcript index for $INPUT_RELEASE_TAG [skip ci]"
+            sleep $((attempt * 2))
           done
+
+          if [ "$PUSH_OK" != "true" ]; then
+            echo "::error::Failed to push updated transcripts after 3 attempts"
+            exit 1
+          fi
 
       - name: Set up Node.js
         if: inputs.skip_index != true && inputs.mode != 'rediarize'
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install Node Dependencies
@@ -155,16 +176,21 @@ jobs:
 
       - name: Generate Transcript Embeddings
         if: inputs.skip_index != true && inputs.mode != 'rediarize'
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          npm run embeddings:generate -- --tag "${{ inputs.release_tag }}"
+          npm run embeddings:generate -- --tag "$INPUT_RELEASE_TAG"
 
       - name: Upload Embeddings to Release
         if: inputs.skip_index != true && inputs.mode != 'rediarize'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if ls .cache/transcripts/${{ inputs.release_tag }}.embeddings.* 1> /dev/null 2>&1; then
-            gh release upload "${{ inputs.release_tag }}" .cache/transcripts/${{ inputs.release_tag }}.embeddings.* --clobber || echo "Notice: Embeddings upload to release skipped or failed"
+          shopt -s nullglob
+          EMB_FILES=( ".cache/transcripts/${INPUT_RELEASE_TAG}.embeddings."* )
+          if [ ${#EMB_FILES[@]} -gt 0 ]; then
+            gh release upload "$INPUT_RELEASE_TAG" "${EMB_FILES[@]}" --clobber || echo "Notice: Embeddings upload to release skipped or failed"
           fi
 
       - name: Trigger Web App & RSS Deployment

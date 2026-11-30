@@ -9,6 +9,7 @@ on:
       - 'Ingest Space'
       - 'Batch Transcribe Episodes (Newest to Oldest)'
       - 'Cloud GPU Transcribe (Kaggle)'
+      - 'Transcribe or Re-Diarize Episode'
       - 'Transcribe Episode'
     types: [completed]
 
@@ -19,7 +20,7 @@ permissions:
 
 jobs:
   # -------------------------------------------------------------
-  # Job 1: Re-dispatch failed job when user comments /retry
+  # Job 1: Re-dispatch failed job when authorized user comments /retry
   # -------------------------------------------------------------
   handle-retry-comment:
     if: |
@@ -27,8 +28,10 @@ jobs:
       !github.event.issue.pull_request &&
       contains(github.event.comment.body, '/retry') &&
       contains(github.event.issue.labels.*.name, 'dlq-quarantine') &&
-      github.event.comment.user.type != 'Bot'
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Parse DLQ Metadata and Trigger Re-dispatch
         env:
@@ -61,16 +64,32 @@ jobs:
           # Parse embedded metadata block
           wf_match = re.search(r"workflow=(.+)", issue_body)
           tg_match = re.search(r"target=(.+)", issue_body)
+          au_match = re.search(r"audio_url=(.+)", issue_body)
 
           workflow_name = wf_match.group(1).strip() if wf_match else ""
           target = tg_match.group(1).strip() if tg_match else ""
+          audio_url = au_match.group(1).strip() if au_match else ""
 
           print(f"[*] Dispatching retry for workflow: '{workflow_name}', target: '{target}' requested by @{user}")
+
+          ALLOWED_FALLBACK_WORKFLOWS = {
+              "Auto-Detect & Ingest Spaces": "auto_detect_spaces.yml",
+              "Sync SpacesDashboard Speaker Queue": "spacesdashboard_sync.yml",
+              "Sync Knowledge Graph & Qdrant Cloud": "sync_knowledge_base.yml",
+              "SpacePipe Health Sentinel": "health_sentinel.yml",
+          }
 
           repo_args = ["-R", repo] if repo else []
           cmd = []
           if "Enroll Voice Profile" in workflow_name:
-              cmd = ["gh", "workflow", "run", "enroll_voice.yml"] + repo_args + ["-f", f"speaker_name={target}"]
+              if not audio_url:
+                  url_in_target = re.search(r"https?://\S+", f"{target} {issue_body}")
+                  audio_url = url_in_target.group(0) if url_in_target else ""
+              if not audio_url:
+                  msg = f"⚠️ **Retry Aborted**: Cannot re-run **`{workflow_name}`** for `{target}` because required `audio_url` is missing from the DLQ metadata."
+                  subprocess.run(["gh", "issue", "comment", str(issue_number)] + repo_args + ["-b", msg])
+                  sys.exit(0)
+              cmd = ["gh", "workflow", "run", "enroll_voice.yml"] + repo_args + ["-f", f"speaker_name={target}", "-f", f"audio_url={audio_url}"]
           elif "Ingest Space" in workflow_name:
               if target.startswith("http"):
                   cmd = ["gh", "workflow", "run", "ingest.yml"] + repo_args + ["-f", f"space_url={target}"]
@@ -78,11 +97,14 @@ jobs:
                   cmd = ["gh", "workflow", "run", "ingest.yml"] + repo_args + ["-f", f"release_tag={target}"]
           elif "Batch Transcribe" in workflow_name:
               cmd = ["gh", "workflow", "run", "batch_transcribe.yml"] + repo_args + ["-f", "limit=5"]
-          elif "Transcribe Episode" in workflow_name or "Kaggle" in workflow_name:
+          elif "Transcribe or Re-Diarize Episode" in workflow_name or "Transcribe Episode" in workflow_name or "Kaggle" in workflow_name:
               cmd = ["gh", "workflow", "run", "transcribe_episode.yml"] + repo_args + ["-f", f"release_tag={target}"]
+          elif workflow_name in ALLOWED_FALLBACK_WORKFLOWS:
+              cmd = ["gh", "workflow", "run", ALLOWED_FALLBACK_WORKFLOWS[workflow_name]] + repo_args
           else:
-              # Fallback match by lowercase
-              cmd = ["gh", "workflow", "run", f"{workflow_name.lower().replace(' ', '_')}.yml"] + repo_args
+              msg = f"⚠️ **Retry Aborted**: Workflow **`{workflow_name}`** is not in the explicit DLQ retry allowlist."
+              subprocess.run(["gh", "issue", "comment", str(issue_number)] + repo_args + ["-b", msg])
+              sys.exit(0)
 
           try:
               res = subprocess.run(cmd, capture_output=True, text=True, check=True)
@@ -100,6 +122,7 @@ jobs:
   auto-close-resolved-dlq:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Scan & Close Matching DLQ Issues
         env:
@@ -139,9 +162,9 @@ jobs:
               tg_match = re.search(r"target=(.+)", body)
               target = tg_match.group(1).strip() if tg_match else ""
 
-              # Extract space ID or release tag
+              # Extract space ID or release tag (full 13-16 chars, preserving 14-char Space IDs)
               space_id = ""
-              sid_match = re.search(r"([a-zA-Z0-9]{13})", f"{title} {target}")
+              sid_match = re.search(r"(?<![a-zA-Z0-9])(1[a-zA-Z0-9]{12,15})(?![a-zA-Z0-9])", f"{title} {target}")
               if sid_match:
                   space_id = sid_match.group(1)
 

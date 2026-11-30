@@ -1,266 +1,54 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Radio,
-  CheckCircle2,
   AlertTriangle,
   Clock,
   RefreshCw,
   ExternalLink,
   Search,
-  UserCheck,
   ShieldCheck,
-  Sparkles,
-  Filter,
   Plus,
-  Volume2,
-  Mic,
   Eye,
-  Check,
-  Info,
+  X,
 } from 'lucide-react';
-import { EnhancedConfig, WorkflowRun } from '../types';
+import { EnhancedConfig } from '../types';
 import { dispatchWorkflow } from '../utils/github';
 import { friendlyGitHubError } from '../utils/submitSpace';
 import { useWorkflowRuns, isActiveRun } from '../hooks/useWorkflowRuns';
 import { useVoiceProfilesQuery } from '../hooks/useStudioQueries';
 import { useConfig } from '../contexts/ConfigContext';
+import watchedHostsJson from '../config/watched_hosts.json';
+
+const VALID_X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 
 export interface TrackedProfileItem {
   id: string;
   handle: string;
   displayName: string;
   role: string;
-  avatarEmoji: string;
-  color: string;
+  avatarEmoji?: string;
+  color?: string;
   isCoreHost?: boolean;
+  priority?: boolean;
   watchSources: Array<'x-timeline' | 'spacesdashboard'>;
   pollSchedule: string;
   voiceProfileKey?: string;
   custom?: boolean;
 }
 
-// Authoritative tracked accounts for SpacePipe auto-detection & SpacesDashboard sync
-export const BASE_TRACKED_PROFILES: TrackedProfileItem[] = [
-  {
-    id: 'angela',
-    handle: 'AngelaMaggard3',
-    displayName: 'Angela Maggard',
-    role: 'Primary Subject / Space Host',
-    avatarEmoji: '🌸',
-    color: 'pink',
-    isCoreHost: true,
-    watchSources: ['x-timeline', 'spacesdashboard'],
-    pollSchedule: 'Every 2 hrs (Cron :13) + SpacesDashboard (Every 6 hrs)',
-    voiceProfileKey: 'Angela',
-  },
-  {
-    id: 'logan',
-    handle: 'LoganBlack',
-    displayName: 'Logan Black',
-    role: 'First-Person Narrator / Host',
-    avatarEmoji: '🎙️',
-    color: 'indigo',
-    isCoreHost: true,
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'Logan',
-  },
-  {
-    id: 'shane',
-    handle: 'TurtleOfTime12',
-    displayName: 'Shane / Turtle of Time',
-    role: 'Co-Host / Space Participant',
-    avatarEmoji: '🔥',
-    color: 'amber',
-    isCoreHost: true,
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'Shane',
-  },
-  {
-    id: 'oor',
-    handle: 'Oor',
-    displayName: 'Oor',
-    role: 'Featured Speaker / Space Host',
-    avatarEmoji: '⚡',
-    color: 'sky',
-    isCoreHost: true,
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'Oor',
-  },
-  {
-    id: 'mary',
-    handle: 'txrrxstrxxl',
-    displayName: 'Mary / txrrxstrxxl',
-    role: 'Co-Host / Space Host',
-    avatarEmoji: '👩‍🎨',
-    color: 'purple',
-    isCoreHost: true,
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'Mary',
-  },
-  {
-    id: 'sav',
-    handle: 'sweetnsavvvy',
-    displayName: 'Sav / sweetnsavvvy',
-    role: 'Core Host / Featured Speaker',
-    avatarEmoji: '🎙️',
-    color: 'pink',
-    isCoreHost: true,
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 1 hr (Cron :13)',
-    voiceProfileKey: 'Sav',
-  },
-  {
-    id: 'god-sauce',
-    handle: 'GodSawUs',
-    displayName: 'God Sauce',
-    role: 'Special Guest / Broadcaster',
-    avatarEmoji: '✨',
-    color: 'amber',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'God Sauce',
-  },
-  {
-    id: 'eric-hecker',
-    handle: 'erichecker',
-    displayName: 'Eric Hecker',
-    role: 'Special Guest',
-    avatarEmoji: '🛸',
-    color: 'emerald',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'Eric Hecker',
-  },
-  {
-    id: 'rick-doty',
-    handle: 'rickdoty',
-    displayName: 'Rick Doty',
-    role: 'Special Guest / Researcher',
-    avatarEmoji: '🛸',
-    color: 'emerald',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'Rick Doty',
-  },
-  {
-    id: 'rose',
-    handle: 'Rose',
-    displayName: 'Rose',
-    role: 'Speaker / Recurring Participant',
-    avatarEmoji: '🌹',
-    color: 'rose',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-    voiceProfileKey: 'Rose',
-  },
-  {
-    id: 'kimball',
-    handle: 'UFOkimball',
-    displayName: 'Kimball',
-    role: 'UFO X Researcher / Host',
-    avatarEmoji: '🔭',
-    color: 'cyan',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'gabe',
-    handle: 'Gabe_Trust',
-    displayName: 'Gabe',
-    role: 'Space Host / Participant',
-    avatarEmoji: '🛡️',
-    color: 'teal',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'kaalos',
-    handle: 'Kaalos_',
-    displayName: 'Kaalos',
-    role: 'Space Host / Participant',
-    avatarEmoji: '🪐',
-    color: 'blue',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'shadow-nexus',
-    handle: 'shdw_nxs',
-    displayName: 'Shadow Nexus',
-    role: 'Space Host / Broadcaster',
-    avatarEmoji: '🌑',
-    color: 'violet',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'deciphering-tv',
-    handle: 'DecipheringTV',
-    displayName: 'Deciphering TV',
-    role: 'Media Producer / Broadcaster',
-    avatarEmoji: '📡',
-    color: 'emerald',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'red-panda-koala',
-    handle: 'RedPandaKoala',
-    displayName: 'Red Panda Koala',
-    role: 'Documentary Filmmaker',
-    avatarEmoji: '🐨',
-    color: 'rose',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'tupacabra',
-    handle: 'tupacabra',
-    displayName: 'Tupacabra',
-    role: 'Space Host / Broadcaster',
-    avatarEmoji: '🐺',
-    color: 'violet',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'stop-the-madness',
-    handle: 'StopTehMadness',
-    displayName: 'Stop The Madness',
-    role: 'Space Host / Broadcaster',
-    avatarEmoji: '🛑',
-    color: 'rose',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-  {
-    id: 'steve',
-    handle: 'YOIMSTEVE_',
-    displayName: 'Steve',
-    role: 'Space Participant',
-    avatarEmoji: '🧢',
-    color: 'sky',
-    watchSources: ['x-timeline'],
-    pollSchedule: 'Every 2 hrs (Cron :13)',
-  },
-];
+// Single source of truth imported from config/watched_hosts.json
+export const BASE_TRACKED_PROFILES: TrackedProfileItem[] = (
+  watchedHostsJson.profiles || []
+) as TrackedProfileItem[];
 
 interface VoiceProfileData {
   name: string;
   role?: string;
   identity_verified?: boolean;
   sample_audio_url?: string;
+  sample_audio_url_cdn?: string;
   embedding?: number[];
   notes?: string;
-}
-
-interface VoiceProfilesCatalogJson {
-  version?: string;
-  profiles: Record<string, VoiceProfileData>;
 }
 
 interface Props {
@@ -310,7 +98,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
   const hasCredentials = !!(config.githubToken && owner && repo);
 
   // Load voice_profiles.json via shared React Query cache
-  const { data: voiceCatalogData, isFetched: catalogLoaded } = useVoiceProfilesQuery(owner, repo);
+  const { data: voiceCatalogData } = useVoiceProfilesQuery(owner, repo);
   const voiceCatalog: Record<string, VoiceProfileData> = voiceCatalogData?.profiles || {};
 
   // Merge base profiles with any custom watchedHosts in config
@@ -321,17 +109,17 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     if (config.watchedHosts && Array.isArray(config.watchedHosts)) {
       config.watchedHosts.forEach(h => {
         const clean = h.trim().replace(/^@/, '');
-        if (clean && !existingHandles.has(clean.toLowerCase())) {
+        if (clean && VALID_X_HANDLE_RE.test(clean) && !existingHandles.has(clean.toLowerCase())) {
           existingHandles.add(clean.toLowerCase());
           list.push({
             id: `custom-${clean.toLowerCase()}`,
             handle: clean,
             displayName: `@${clean}`,
-            role: 'Custom Tracked Account',
+            role: 'Custom Tracked Account (Manual Scan)',
             avatarEmoji: '🛰️',
             color: 'indigo',
             watchSources: ['x-timeline'],
-            pollSchedule: 'Every 2 hrs (Cron :13)',
+            pollSchedule: 'Manual Scan Only',
             custom: true,
           });
         }
@@ -358,7 +146,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     );
   }, [runs]);
 
-  const isScanningNow = autoDetectRun ? isActiveRun(autoDetectRun) : scanning;
+  const isScanningNow = scanning || Boolean(autoDetectRun && isActiveRun(autoDetectRun));
 
   // Determine App & Voice presence for each profile
   const profileDetails = useMemo(() => {
@@ -379,7 +167,9 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
 
       const hasEmbedding =
         Array.isArray(voiceData?.embedding) && voiceData.embedding.length === 192;
-      const hasSampleAudio = Boolean(voiceData?.sample_audio_url?.trim());
+      const hasSampleAudio = Boolean(
+        voiceData?.sample_audio_url_cdn?.trim() || voiceData?.sample_audio_url?.trim()
+      );
       const isVerified = voiceData?.identity_verified === true;
 
       let inAppStatus: 'verified' | 'needs_audio' | 'watched_only' = 'watched_only';
@@ -468,10 +258,17 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     }
   };
 
-  // Add custom handle
+  // Add custom handle (browser-local, included on manual Scan All Now runs)
   const handleAddHandle = () => {
     const clean = newHandle.trim().replace(/^@/, '');
     if (!clean) return;
+    if (!VALID_X_HANDLE_RE.test(clean)) {
+      setNotice({
+        kind: 'error',
+        message: `Invalid X handle "@${clean}". Handles must be 1-15 letters, digits, or underscores.`,
+      });
+      return;
+    }
 
     const currentWatched = config.watchedHosts || [];
     if (!currentWatched.some(h => h.toLowerCase() === clean.toLowerCase())) {
@@ -486,7 +283,22 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     setShowAddForm(false);
     setNotice({
       kind: 'success',
-      message: `Added @${clean} to watched hosts watchlist.`,
+      message: `Added @${clean} to browser watchlist. It will be included when you click "Scan Now".`,
+    });
+  };
+
+  const handleRemoveCustomHandle = (handle: string) => {
+    const updated = (config.watchedHosts || []).filter(
+      h => h.trim().replace(/^@/, '').toLowerCase() !== handle.toLowerCase()
+    );
+    if (onUpdateWatchedHosts) {
+      onUpdateWatchedHosts(updated);
+    } else {
+      updateConfig({ watchedHosts: updated });
+    }
+    setNotice({
+      kind: 'success',
+      message: `Removed custom handle @${handle} from browser watchlist.`,
     });
   };
 
@@ -545,7 +357,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
               {isScanningNow ? 'Active Auto-Detection Scan in Progress' : 'Continuous Cron Active'}
             </span>
             <span className="text-slate-400">·</span>
-            <span className="text-slate-400 font-mono">Every 2h (:13)</span>
+            <span className="text-slate-400 font-mono">Hourly (:13)</span>
           </div>
 
           <div className="flex items-center gap-1.5 text-slate-400">
@@ -760,6 +572,18 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
                         Ingest Space →
                       </button>
                     )}
+                    {p.custom && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCustomHandle(p.handle)}
+                        className="text-rose-400 hover:text-rose-300 cursor-pointer text-[10px] inline-flex items-center gap-0.5"
+                        title={`Remove @${p.handle}`}
+                        aria-label={`Remove @${p.handle}`}
+                      >
+                        <X size={10} />
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -810,7 +634,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
               </button>
             </div>
             <p className="text-[10px] text-slate-400">
-              Handle will be saved to watched hosts and scanned on subsequent auto-detect runs.
+              Saved to this browser config and included on manual "Scan Now" runs (for permanent hourly cron, add to config/watched_hosts.json).
             </p>
           </div>
         )}

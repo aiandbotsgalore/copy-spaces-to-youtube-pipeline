@@ -893,6 +893,7 @@ def process_staged_release(cfg: Config, gh: GitHubClient) -> int:
             "host_handle": host_handle,
             "episode_date": ep_date,
             "already_exists": "false",
+            "deferred": "false",
             "needs_release_upload": "true" if needs_release_upload else "false",
             "delete_asset_id": delete_asset_id,
             "ingest_status": "staged_ready",
@@ -1110,6 +1111,52 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
     log_info(f"Processing URL: {target_url}")
     log_info(f"Platform detected: {detect_platform(target_url)}")
 
+    # Pre-probe Quarantine & Duplicate Checks via URL-extracted ID (avoids yt-dlp calls on known duplicates)
+    pre_space_id = extract_id_from_url(target_url)
+    if pre_space_id:
+        log_info("--- Pre-probe quarantine & duplicate check ---")
+        log_info(f"Extracted Source ID from URL: {pre_space_id}")
+        q_reason = get_quarantine_reason(cfg.quarantine_file, pre_space_id)
+        if q_reason:
+            log_warning(f"Source {pre_space_id} is quarantined ({q_reason}) — skipping ingest.")
+            write_github_outputs(
+                {
+                    "already_exists": "true",
+                    "deferred": "false",
+                    "space_id": pre_space_id,
+                    "quarantined": "true",
+                    "ingest_status": "quarantined",
+                    "should_dequeue": dequeue_flag,
+                }
+            )
+            return 0
+
+        if git_tag_exists(pre_space_id):
+            log_warning(f"Source {pre_space_id} is already tagged in git — skipping to avoid duplicate.")
+            write_github_outputs(
+                {
+                    "already_exists": "true",
+                    "deferred": "false",
+                    "space_id": pre_space_id,
+                    "ingest_status": "duplicate",
+                    "should_dequeue": dequeue_flag,
+                }
+            )
+            return 0
+
+        if gh.configured and gh.release_exists_for_source_id(pre_space_id):
+            log_warning(f"Source {pre_space_id} is already in GitHub Releases — skipping to avoid duplicate.")
+            write_github_outputs(
+                {
+                    "already_exists": "true",
+                    "deferred": "false",
+                    "space_id": pre_space_id,
+                    "ingest_status": "duplicate",
+                    "should_dequeue": dequeue_flag,
+                }
+            )
+            return 0
+
     with build_cookie_args() as cookie_args:
         fd, info_tmp_name = tempfile.mkstemp(prefix="spacepipe_info_", suffix=".json")
         os.close(fd)
@@ -1122,12 +1169,12 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
             if meta is None:
                 info_json_path.unlink(missing_ok=True)
 
-            space_id = str((meta or {}).get("id") or "").strip() or extract_id_from_url(target_url)
+            space_id = str((meta or {}).get("id") or "").strip() or pre_space_id
             host_handle = sanitize_single_line(str((meta or {}).get("uploader_id") or "")).lstrip("@")
             live_status = str((meta or {}).get("live_status") or "unknown").strip()
 
-            # 3. Quarantine & Duplicate Checks
-            if space_id:
+            # 3. Post-probe Quarantine & Duplicate Checks (if URL didn't reveal ID pre-probe)
+            if space_id and space_id != pre_space_id:
                 log_info(f"Source ID: {space_id}")
 
                 q_reason = get_quarantine_reason(cfg.quarantine_file, space_id)
@@ -1136,6 +1183,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     write_github_outputs(
                         {
                             "already_exists": "true",
+                            "deferred": "false",
                             "space_id": space_id,
                             "quarantined": "true",
                             "ingest_status": "quarantined",
@@ -1149,6 +1197,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     write_github_outputs(
                         {
                             "already_exists": "true",
+                            "deferred": "false",
                             "space_id": space_id,
                             "ingest_status": "duplicate",
                             "should_dequeue": dequeue_flag,
@@ -1162,6 +1211,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                         write_github_outputs(
                             {
                                 "already_exists": "true",
+                                "deferred": "false",
                                 "space_id": space_id,
                                 "ingest_status": "duplicate",
                                 "should_dequeue": dequeue_flag,
@@ -1171,7 +1221,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     log_info("No duplicate found — proceeding.")
                 else:
                     log_notice("No GitHub context — skipping Releases API duplicate check.")
-            else:
+            elif not space_id:
                 log_notice("Could not extract source ID — skipping duplicate check.")
             log_info("--- End duplicate check ---")
 
@@ -1182,7 +1232,8 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 log_notice("Ingestion deferred until broadcast concludes.")
                 write_github_outputs(
                     {
-                        "already_exists": "true",
+                        "already_exists": "false",
+                        "deferred": "true",
                         "space_id": space_id,
                         "ingest_status": "deferred_live",
                         "should_dequeue": "false",
@@ -1194,7 +1245,8 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 log_warning("Space is scheduled/upcoming. Ingestion deferred until broadcast completes.")
                 write_github_outputs(
                     {
-                        "already_exists": "true",
+                        "already_exists": "false",
+                        "deferred": "true",
                         "space_id": space_id,
                         "ingest_status": "deferred_upcoming",
                         "should_dequeue": "false",
@@ -1319,6 +1371,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     "host_handle": host_handle,
                     "episode_date": episode_date,
                     "already_exists": "false",
+                    "deferred": "false",
                     "needs_release_upload": "true",
                     "delete_asset_id": "",
                     "ingest_status": "ingested",

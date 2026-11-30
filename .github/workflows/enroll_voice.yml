@@ -45,6 +45,7 @@ permissions:
 jobs:
   enroll:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container:
       image: ghcr.io/${{ github.repository_owner }}/spacepipe-runner:latest
       options: --user root
@@ -66,25 +67,35 @@ jobs:
         run: |
           mkdir -p speaker_samples/downloaded/clips
           python -c "
-          import os, json, subprocess, shutil
+          import os, json, math, subprocess, shutil
           src = os.environ.get('AUDIO_SRC', '').strip()
           segs_raw = os.environ.get('SEGMENTS_JSON', '').strip()
           clips_dir = 'speaker_samples/downloaded/clips'
-          sample_id = os.environ.get('VOICE_SAMPLE_ID', '')
-          if sample_id:
+          sample_id = os.environ.get('VOICE_SAMPLE_ID', '').strip()
+          if sample_id and os.path.exists('voice_profiles.json'):
               with open('voice_profiles.json', encoding='utf-8') as handle:
-                  profile = json.load(handle)['profiles'][os.environ['SPK_NAME']]
-              samples = profile.get('samples') if 'samples' in profile else [
-                  {'id': 'legacy', 'audio_url': profile.get('sample_audio_url')}
-              ]
-              sample = next((entry for entry in samples if entry.get('id') == sample_id), None)
-              if not sample or sample.get('audio_url') != src:
-                  raise ValueError('Saved sample source changed')
-              start = sample.get('start_sec', 0)
-              end = sample.get('end_sec')
-              expected = [{'start': start, 'duration': end - start}] if end is not None else []
-              if (json.loads(segs_raw) if segs_raw else []) != expected:
-                  raise ValueError('Saved sample selection changed')
+                  profiles = json.load(handle).get('profiles', {})
+              profile = profiles.get(os.environ['SPK_NAME'])
+              if profile is not None:
+                  samples = profile.get('samples') if 'samples' in profile else [
+                      {'id': 'legacy', 'audio_url': profile.get('sample_audio_url')}
+                  ]
+                  sample = next((entry for entry in samples if entry.get('id') == sample_id), None)
+                  if sample is not None:
+                      if sample.get('audio_url') != src:
+                          raise ValueError('Saved sample source changed')
+                      start = float(sample.get('start_sec') or 0)
+                      end = sample.get('end_sec')
+                      parsed_segs = json.loads(segs_raw) if segs_raw else []
+                      if end is not None:
+                          expected_dur = float(end) - start
+                          if len(parsed_segs) != 1 or not (
+                              math.isclose(float(parsed_segs[0].get('start', -1)), start, abs_tol=1e-3)
+                              and math.isclose(float(parsed_segs[0].get('duration', -1)), expected_dur, abs_tol=1e-3)
+                          ):
+                              raise ValueError('Saved sample selection changed')
+                      elif parsed_segs:
+                          raise ValueError('Saved sample selection changed')
           extracted = 0
 
           # 1. Fast Path: Stream only the exact 5 clip byte-ranges directly via FFmpeg HTTP Range Requests
@@ -110,7 +121,7 @@ jobs:
           if extracted == 0:
               raw_in = 'speaker_samples/downloaded/input_raw'
               if src.startswith('http'):
-                  subprocess.run(['curl', '-L', src, '-o', raw_in], check=True)
+                  subprocess.run(['curl', '-fsSL', '--max-time', '120', src, '-o', raw_in], check=True)
               elif os.path.exists(src):
                   shutil.copyfile(src, raw_in)
               else:
@@ -157,7 +168,7 @@ jobs:
               echo "[*] Downloading input_raw for remediation pass..."
               SRC="$AUDIO_SOURCE"
               if [[ "$SRC" =~ ^http ]]; then
-                curl -L "$SRC" -o speaker_samples/downloaded/input_raw || true
+                curl -fsSL --max-time 120 "$SRC" -o speaker_samples/downloaded/input_raw || true
               elif [ -f "$SRC" ]; then
                 cp "$SRC" speaker_samples/downloaded/input_raw || true
               fi
@@ -233,9 +244,11 @@ jobs:
                       if os.path.exists(sum_path):
                           with open(sum_path, 'r', encoding='utf-8') as f:
                               sum_data = json.load(f)
-                          for item in sum_data:
-                              if item.get('release_tag') == rel_tag:
-                                  item['speakers'] = spks
+                          items = sum_data.get('episodes', []) if isinstance(sum_data, dict) else sum_data
+                          if isinstance(items, list):
+                              for item in items:
+                                  if isinstance(item, dict) and item.get('release_tag') == rel_tag:
+                                      item['speakers'] = spks
                           with open(sum_path, 'w', encoding='utf-8') as f:
                               json.dump(sum_data, f, ensure_ascii=False, indent=2)
           "

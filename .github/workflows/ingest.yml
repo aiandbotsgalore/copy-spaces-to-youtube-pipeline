@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     concurrency:
-      group: ingest-${{ inputs.release_tag || inputs.space_url || github.run_id }}
+      group: ingest-${{ inputs.release_tag || inputs.space_url || github.event.client_payload.release_tag || github.event.client_payload.space_url || github.run_id }}
       cancel-in-progress: false
     outputs:
       mp3_path: ${{ steps.process.outputs.mp3_path }}
@@ -49,9 +49,12 @@ jobs:
       episode_date: ${{ steps.process.outputs.episode_date }}
       duration: ${{ steps.duration.outputs.duration }}
       already_exists: ${{ steps.process.outputs.already_exists }}
+      deferred: ${{ steps.process.outputs.deferred }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-tags: true
 
       - name: Install ffmpeg
         run: |
@@ -90,15 +93,17 @@ jobs:
 
       - name: Extract MP3 Duration
         id: duration
-        if: success() && steps.process.outputs.already_exists != 'true'
+        if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
+        env:
+          MP3_PATH: ${{ steps.process.outputs.mp3_path }}
         run: |
           DURATION=$(ffprobe -v error -show_entries format=duration \
-            -of default=noprint_wrappers=1:nokey=1 "${{ steps.process.outputs.mp3_path }}" \
+            -of default=noprint_wrappers=1:nokey=1 "$MP3_PATH" \
             | awk '{printf "%02d:%02d:%02d", ($1/3600), ($1%3600/60), ($1%60)}')
           echo "duration=$DURATION" >> $GITHUB_OUTPUT
 
       - name: Dequeue Processed Item
-        if: success() && inputs.space_url == '' && inputs.release_tag == '' && steps.process.outputs.should_dequeue == 'true'
+        if: success() && inputs.space_url == '' && inputs.release_tag == '' && github.event.client_payload.space_url == '' && github.event.client_payload.release_tag == '' && steps.process.outputs.should_dequeue == 'true'
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
@@ -115,7 +120,7 @@ jobs:
           git push || echo "Notice: Push skipped or no changes"
 
       - name: Quarantine Poison Pill from Queue
-        if: failure() && steps.process.outcome == 'failure' && inputs.space_url == '' && inputs.release_tag == ''
+        if: failure() && steps.process.outcome == 'failure' && inputs.space_url == '' && inputs.release_tag == '' && github.event.client_payload.space_url == '' && github.event.client_payload.release_tag == ''
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
@@ -140,16 +145,18 @@ jobs:
         if: failure() && steps.process.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_ITEM: ${{ inputs.release_tag || inputs.space_url || github.event.client_payload.release_tag || github.event.client_payload.space_url || 'Queue Item' }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           python3 scripts/report_dlq_issue.py \
             --workflow "Ingest Space" \
-            --run-id "${{ github.run_id }}" \
-            --target "${{ inputs.release_tag || inputs.space_url || 'Queue Item' }}" \
+            --run-id "$RUN_ID" \
+            --target "$TARGET_ITEM" \
             --log-file "ingest.log" || true
 
 
       - name: Create Release
-        if: success() && steps.process.outputs.already_exists != 'true' && inputs.release_tag == ''
+        if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true' && inputs.release_tag == '' && github.event.client_payload.release_tag == ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.process.outputs.release_tag }}
@@ -178,7 +185,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Finalize Staged Local Upload Release
-        if: success() && steps.process.outputs.already_exists != 'true' && inputs.release_tag != ''
+        if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true' && (inputs.release_tag != '' || github.event.client_payload.release_tag != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -236,7 +243,7 @@ jobs:
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}"
 
       - name: Sync Highlight Clips to Cloudflare R2 CDN
-        if: success() && steps.process.outputs.already_exists != 'true'
+        if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -248,17 +255,18 @@ jobs:
           python3 scripts/sync_clips_to_r2.py || echo "[!] Notice: R2 clips sync completed with warnings"
 
       - name: Trigger Cloud Audio Transcription (ZeroGPU / Whisper)
-        if: success() && steps.process.outputs.already_exists != 'true'
+        if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.process.outputs.release_tag }}
         run: |
-          echo "Dispatching transcribe_episode.yml for release: ${{ steps.process.outputs.release_tag }}"
-          gh workflow run transcribe_episode.yml -f release_tag="${{ steps.process.outputs.release_tag }}" -f engine="zerogpu" || echo "Workflow dispatch failed or runner offline"
+          echo "Dispatching transcribe_episode.yml for release: $REL_TAG"
+          gh workflow run transcribe_episode.yml -f release_tag="$REL_TAG" -f engine="zerogpu" || echo "Workflow dispatch failed or runner offline"
 
 
   rss:
     needs: ingest
-    if: needs.ingest.result == 'success' && needs.ingest.outputs.already_exists != 'true'
+    if: needs.ingest.result == 'success' && needs.ingest.outputs.already_exists != 'true' && needs.ingest.outputs.deferred != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Trigger RSS Update and Deployment
