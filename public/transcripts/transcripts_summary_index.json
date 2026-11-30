@@ -1,5 +1,23 @@
 [
   {
+    "release_id": 463559890,
+    "release_tag": "20261130_1vyMKAYZeqBrJa",
+    "title": "Sunday_UFO_Stories_-_John_Keel",
+    "published_at": "2026-11-30T15:25:36Z",
+    "episode_date": "2026-11-30",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261130_1vyMKAYZeqBrJa/20261130_1vyMKAYZeqBrJa_Sunday_UFO_Stories_-_John_Keel.mp3",
+    "segment_count": 1005,
+    "body": "- **Space Title:** Sunday_UFO_Stories_-_John_Keel\n- **Duration:** 01:50:28\n- **Processed:** 20261130_1vyMKAYZeqBrJa\n- **Source ID:** 1vyMKAYZeqBrJa\n\n---\nMETADATA::DURATION::01:50:28\nMETADATA::SOURCE_ID::1vyMKAYZeqBrJa\nMETADATA::EPISODE_DATE::20261130\nMETADATA::HOST::UFOComebackKid\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 6628,
+    "host_handle": "UFOComebackKid",
+    "speakers": [
+      "Speaker 1",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4"
+    ]
+  },
+  {
     "release_id": 462908683,
     "release_tag": "20261129_1vyMmnVgNBVjbk",
     "title": "US_gvt_sends_Starlink_units_to_Iran_starlink_used_to_track_US_troops",
