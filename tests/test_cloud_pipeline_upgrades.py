@@ -755,6 +755,8 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertIn("20261130_testsingle", cmd)
 
     def test_zerogpu_quota_multipart_dispatches_kaggle(self):
+        import os, tempfile
+
         mock_details = {
             "title": "Multi Test",
             "published_at": "2026-11-28T00:00:00Z",
@@ -776,17 +778,22 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
                 stderr = ""
             return _R()
 
-        with patch.object(sys, "argv", [
-                "cloud_transcribe_client.py",
-                "--release-tag", "20261128_testmulti",
-                "--fallback-engine", "whisper",
-             ]), \
-             patch.object(client_mod, "fetch_release_details", return_value=mock_details), \
-             patch.object(client_mod, "load_verified_voice_profiles", return_value={}), \
-             patch.object(client_mod, "call_zerogpu_space", return_value={"error": "You have exceeded your free ZeroGPU quota"}), \
-             patch("shutil.which", return_value="/usr/bin/gh"), \
-             patch("subprocess.run", side_effect=fake_run):
-            client_mod.main()
+        with tempfile.TemporaryDirectory() as td:
+            gh_out = Path(td) / "github_output.txt"
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}), \
+                 patch.object(sys, "argv", [
+                    "cloud_transcribe_client.py",
+                    "--release-tag", "20261128_testmulti",
+                    "--fallback-engine", "whisper",
+                 ]), \
+                 patch.object(client_mod, "fetch_release_details", return_value=mock_details), \
+                 patch.object(client_mod, "load_verified_voice_profiles", return_value={}), \
+                 patch.object(client_mod, "call_zerogpu_space", return_value={"error": "You have exceeded your free ZeroGPU quota"}), \
+                 patch("shutil.which", return_value="/usr/bin/gh"), \
+                 patch("subprocess.run", side_effect=fake_run):
+                client_mod.main()
+
+            self.assertEqual(gh_out.read_text(encoding="utf-8").strip(), "delegated_to_kaggle=true")
 
         self.assertEqual(len(calls), 1)
         cmd = calls[0][0]

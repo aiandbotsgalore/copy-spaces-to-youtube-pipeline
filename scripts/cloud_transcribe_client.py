@@ -1024,6 +1024,10 @@ def main():
                         f"{(dispatch.stderr or dispatch.stdout).strip()}"
                     )
                     sys.exit(1)
+                gh_out = os.environ.get("GITHUB_OUTPUT")
+                if gh_out:
+                    with open(gh_out, "a", encoding="utf-8") as gf:
+                        gf.write("delegated_to_kaggle=true\n")
                 print(f"[✓] Dispatched batch_transcribe_kaggle.yml for {tag}.")
                 return
 

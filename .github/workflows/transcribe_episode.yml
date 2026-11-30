@@ -80,6 +80,7 @@ jobs:
           sudo apt-get install -y ffmpeg
 
       - name: Run Cloud Transcription / Re-Diarization
+        id: transcribe_step
         env:
           PYTHONUNBUFFERED: "1"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -116,7 +117,7 @@ jobs:
           fi
 
       - name: Rebuild Transcript Index & Refresh Discovered Speaker Candidates
-        if: inputs.skip_index != true
+        if: inputs.skip_index != true && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -124,7 +125,7 @@ jobs:
           python scripts/speaker_tool.py scan-candidates
 
       - name: Commit & Push Updated Transcripts
-        if: inputs.skip_index != true
+        if: inputs.skip_index != true && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -162,27 +163,27 @@ jobs:
           fi
 
       - name: Set up Node.js
-        if: inputs.skip_index != true && inputs.mode != 'rediarize'
+        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install Node Dependencies
-        if: inputs.skip_index != true && inputs.mode != 'rediarize'
+        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
         run: npm ci
 
       - name: Generate Transcript Embeddings
-        if: inputs.skip_index != true && inputs.mode != 'rediarize'
+        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           npm run embeddings:generate -- --tag "$INPUT_RELEASE_TAG"
 
       - name: Upload Embeddings to Release
-        if: inputs.skip_index != true && inputs.mode != 'rediarize'
+        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -194,7 +195,7 @@ jobs:
           fi
 
       - name: Trigger Web App & RSS Deployment
-        if: inputs.skip_index != true
+        if: inputs.skip_index != true && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
