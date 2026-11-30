@@ -71,6 +71,10 @@ jobs:
       - name: Run Ingest Script
         id: process
         env:
+          PYTHONUNBUFFERED: "1"
+          CONCURRENT_FRAGMENTS: "24"
+          AUDIO_BITRATE: "128k"
+          LAME_QUALITY: "5"
           MANUAL_URL: ${{ inputs.space_url || github.event.client_payload.space_url }}
           MANUAL_RELEASE_TAG: ${{ inputs.release_tag || github.event.client_payload.release_tag }}
           # Live recording is strictly manual via workflow_dispatch; automated dispatch never records live.
@@ -94,7 +98,7 @@ jobs:
           echo "duration=$DURATION" >> $GITHUB_OUTPUT
 
       - name: Dequeue Processed Item
-        if: success() && inputs.space_url == '' && inputs.release_tag == ''
+        if: success() && inputs.space_url == '' && inputs.release_tag == '' && steps.process.outputs.should_dequeue == 'true'
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
@@ -218,6 +222,18 @@ jobs:
             echo "Uploading normalized/split MP3 assets to release $REL_TAG..."
             gh release upload "$REL_TAG" work/*.mp3 --clobber
           fi
+
+      - name: Clean up replaced staged asset
+        if: success() && steps.process.outputs.delete_asset_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_ID: ${{ steps.process.outputs.delete_asset_id }}
+        run: |
+          curl -fsSL -X DELETE \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}"
 
       - name: Sync Highlight Clips to Cloudflare R2 CDN
         if: success() && steps.process.outputs.already_exists != 'true'
