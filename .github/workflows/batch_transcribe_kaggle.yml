@@ -201,8 +201,6 @@ jobs:
           key: transcripts-cache-v1-${{ hashFiles('public/transcripts/transcription_status.json') }}
           restore-keys: |
             transcripts-cache-v1-
-          restore-keys: |
-            transcripts-cache-v1-
 
       - name: Install Index Dependencies
         run: pip install --quiet requests
