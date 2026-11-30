@@ -869,11 +869,20 @@ def process_release(
         print(f"[✓] Release {release_tag} already has highlight clips. Skipping.")
         return []
 
-    # 2. Find transcript JSON
-    json_asset = next(
-        (a for a in assets if a.get("name", "").endswith(".json") and not a.get("name", "").endswith("_clips.json") and a.get("name") != "clips_catalog.json"),
-        None
+    # 2. Find newest non-clip transcript JSON
+    clip_json_re = re.compile(r"^(?:\d+h)?\d{1,3}m\d{2}s_", re.IGNORECASE)
+    json_candidates = [
+        a for a in assets
+        if a.get("name", "").endswith(".json")
+        and not a.get("name", "").endswith(("_clips.json", ".embeddings.json", "_voiceprints.json", ".checkpoint.json"))
+        and a.get("name") != "clips_catalog.json"
+        and not clip_json_re.match(a.get("name", ""))
+    ]
+    json_candidates.sort(
+        key=lambda a: (a.get("updated_at") or a.get("created_at") or "", int(a.get("size") or 0)),
+        reverse=True,
     )
+    json_asset = json_candidates[0] if json_candidates else None
     if not json_asset:
         print(f"[!] No transcript JSON found in release {release_tag}. Skipping.")
         return []

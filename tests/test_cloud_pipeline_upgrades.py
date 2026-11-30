@@ -604,6 +604,64 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertTrue(saved["is_queue_complete"])
         self.assertEqual(saved["next_in_queue"], [])
 
+    def test_select_best_transcript_asset_picks_newest_and_avoids_m_s_false_positive(self):
+        import build_transcripts_index as idx_mod
+
+        # Old AssemblyAI asset sorts alphabetically before newer Kaggle re-diarized asset
+        assets = [
+            {"id": 100, "name": "20261029_1vKpPNMwnXXKE_BLESSED_BE_ALL_WHO_PASS_HERE.json", "updated_at": "2026-10-30T00:46:18Z", "size": 804636},
+            {"id": 101, "name": "03h05m09s_highlight_clip_stub.json", "updated_at": "2026-11-30T01:00:00Z", "size": 1516},
+            {"id": 102, "name": "BLESSED_BE_ALL_WHO_PASS_HERE.json", "updated_at": "2026-11-29T22:23:17Z", "size": 1036322},
+            {"id": 103, "name": "20261029.embeddings.json", "updated_at": "2026-11-30T02:00:00Z", "size": 9999999},
+        ]
+        chosen, is_txt = idx_mod.select_best_transcript_asset(assets, rel_tag="20261029_1vKpPNMwnXXKE")
+        self.assertFalse(is_txt)
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen["id"], 102)
+
+        # Episodes whose title happens to contain 'm' and 's' in first 7 chars must NOT be skipped
+        for valid_name in ("Drama_space.json", "boom.json", "Times.json", "Dimensional.json", "music_kinda.json"):
+            c, txt = idx_mod.select_best_transcript_asset(
+                [{"id": 200, "name": valid_name, "updated_at": "2026-02-18T00:00:00Z", "size": 50000}],
+                rel_tag="20260218_test",
+            )
+            self.assertFalse(txt)
+            self.assertIsNotNone(c, f"{valid_name} was wrongly excluded")
+            self.assertEqual(c["name"], valid_name)
+
+        # Clip prefixes with hours/minutes/seconds must still be recognized as clip files
+        self.assertTrue(idx_mod._is_clip_prefixed_asset("03h05m09s_Atlantis.json"))
+        self.assertTrue(idx_mod._is_clip_prefixed_asset("05m12s_Snippet.mp3"))
+
+    def test_download_existing_release_segments_prefers_newest_non_clip_json(self):
+        rel = {
+            "assets": [
+                {"name": "20261029_OLD.json", "updated_at": "2026-10-30T00:00:00Z", "size": 1000, "browser_download_url": "https://example.com/old.json"},
+                {"name": "01h02m03s_clip.json", "updated_at": "2026-11-30T00:00:00Z", "size": 500, "browser_download_url": "https://example.com/clip.json"},
+                {"name": "NEW_REDIARIZED.json", "updated_at": "2026-11-29T22:23:17Z", "size": 1200, "browser_download_url": "https://example.com/new.json"},
+            ]
+        }
+        requested = []
+
+        class _Resp:
+            def __init__(self, payload):
+                self._payload = payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps(self._payload).encode("utf-8")
+
+        def fake_urlopen(req, timeout=45):
+            requested.append(req.full_url)
+            return _Resp({"segments": [{"start": 0.0, "end": 2.0, "speaker": "Oor", "text": "Fresh"}]})
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            segs = client_mod._download_existing_release_segments(rel, "20261029_1vKpPNMwnXXKE")
+        self.assertEqual(requested, ["https://example.com/new.json"])
+        self.assertEqual(segs[0]["text"], "Fresh")
+
 
 if __name__ == "__main__":
     unittest.main()

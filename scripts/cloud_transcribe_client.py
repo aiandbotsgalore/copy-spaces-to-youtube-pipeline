@@ -769,23 +769,29 @@ def _download_existing_release_segments(rel_details: Dict[str, Any], tag: str, t
     if tok:
         headers["Authorization"] = f"token {tok}"
     assets = rel_details.get("assets", [])
-    for a in assets:
-        nm = a.get("name", "")
-        if (
-            nm.endswith(".json")
-            and not nm.endswith(("_clips.json", ".embeddings.json", "_voiceprints.json", ".checkpoint.json"))
-            and nm != "clips_catalog.json"
-            and a.get("browser_download_url")
-        ):
-            try:
-                req = urllib.request.Request(a["browser_download_url"], headers=headers)
-                with urllib.request.urlopen(req, timeout=45) as resp:
-                    payload = json.loads(resp.read().decode("utf-8"))
-                segs = payload.get("segments", []) if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
-                if segs:
-                    return segs
-            except Exception:
-                pass
+    clip_re = re.compile(r"^(?:\d+h)?\d{1,3}m\d{2}s_", re.IGNORECASE)
+    json_assets = [
+        a for a in assets
+        if a.get("name", "").endswith(".json")
+        and not a.get("name", "").endswith(("_clips.json", ".embeddings.json", "_voiceprints.json", ".checkpoint.json"))
+        and a.get("name") != "clips_catalog.json"
+        and not clip_re.match(a.get("name", ""))
+        and a.get("browser_download_url")
+    ]
+    json_assets.sort(
+        key=lambda a: (a.get("updated_at") or a.get("created_at") or "", int(a.get("size") or 0)),
+        reverse=True,
+    )
+    for a in json_assets:
+        try:
+            req = urllib.request.Request(a["browser_download_url"], headers=headers)
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            segs = payload.get("segments", []) if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
+            if segs:
+                return segs
+        except Exception:
+            pass
     if local_ep.exists():
         try:
             d = json.loads(local_ep.read_text(encoding="utf-8"))

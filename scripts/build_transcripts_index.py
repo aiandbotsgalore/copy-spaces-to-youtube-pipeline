@@ -32,6 +32,53 @@ CACHE_DIR = Path(".cache/transcripts")
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 EPISODES_DIR.mkdir(parents=True, exist_ok=True)
 
+CLIP_PREFIX_RE = re.compile(r"^(?:\d+h)?\d{1,3}m\d{2}s_", re.IGNORECASE)
+_AUX_JSON_SUFFIXES = ("_clips.json", ".embeddings.json", "_voiceprints.json", ".checkpoint.json")
+
+
+def _is_clip_prefixed_asset(name: str) -> bool:
+    """Returns True only for timestamped highlight clip filenames (e.g. 05m12s_..., 03h05m09s_...)."""
+    return bool(CLIP_PREFIX_RE.match(name or ""))
+
+
+def select_best_transcript_asset(assets: list, rel_tag: str = ""):
+    """Selects the newest non-clip transcript asset (.json preferred over .txt) by updated_at then size."""
+    def _recency_key(asset: dict):
+        return (
+            asset.get("updated_at") or asset.get("created_at") or "",
+            int(asset.get("size") or 0),
+        )
+
+    json_candidates = []
+    for a in assets:
+        name = a.get("name", "")
+        if (
+            name.endswith(".json")
+            and not name.endswith(_AUX_JSON_SUFFIXES)
+            and name != "clips_catalog.json"
+            and not _is_clip_prefixed_asset(name)
+            and a.get("size", 0) > 100
+        ):
+            if "20260826_1AxRnZYBVdrxl" in name and rel_tag != "20260826_1AxRnZYBVdrxl":
+                continue
+            json_candidates.append(a)
+
+    if json_candidates:
+        json_candidates.sort(key=_recency_key, reverse=True)
+        return json_candidates[0], False
+
+    txt_candidates = [
+        a for a in assets
+        if a.get("name", "").endswith(".txt")
+        and not _is_clip_prefixed_asset(a.get("name", ""))
+        and a.get("size", 0) > 100
+    ]
+    if txt_candidates:
+        txt_candidates.sort(key=_recency_key, reverse=True)
+        return txt_candidates[0], True
+
+    return None, False
+
 
 def _duration_sec(body):
     """Seconds from the release body's METADATA::DURATION::HH:MM:SS (or MM:SS) line; None when absent."""
@@ -159,42 +206,13 @@ def main():
         eligible_mp3_assets = [
             a for a in assets
             if a.get("name", "").endswith(".mp3")
-            and not ("m" in a.get("name")[:7] and "s" in a.get("name")[:7])
+            and not _is_clip_prefixed_asset(a.get("name", ""))
         ]
         mp3_asset = eligible_mp3_assets[0] if eligible_mp3_assets else None
         if not mp3_asset:
             mp3_asset = next((a for a in assets if a.get("name", "").endswith(".mp3")), None)
 
-        # 1. Prefer JSON transcript asset
-        transcript_asset = None
-        is_txt_format = False
-
-        for a in assets:
-            name = a.get("name", "")
-            if (
-                name.endswith(".json")
-                and not name.endswith("_clips.json")
-                and not name.endswith(".embeddings.json")
-                and not name.endswith("_voiceprints.json")
-                and not name.endswith(".checkpoint.json")
-                and name != "clips_catalog.json"
-                and not ("m" in name[:7] and "s" in name[:7])
-            ):
-                if "20260826_1AxRnZYBVdrxl" in name and rel_tag != "20260826_1AxRnZYBVdrxl":
-                    continue
-                if a.get("size", 0) > 100:
-                    transcript_asset = a
-                    is_txt_format = False
-                    break
-
-        # 2. Fallback to TXT transcript asset if no valid JSON transcript
-        if not transcript_asset:
-            for a in assets:
-                name = a.get("name", "")
-                if name.endswith(".txt") and a.get("size", 0) > 100:
-                    transcript_asset = a
-                    is_txt_format = True
-                    break
+        transcript_asset, is_txt_format = select_best_transcript_asset(assets, rel_tag=rel_tag)
 
         if not transcript_asset:
             continue
