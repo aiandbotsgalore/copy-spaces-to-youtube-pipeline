@@ -123,6 +123,7 @@ jobs:
         run: |
           python scripts/build_transcripts_index.py
           python scripts/speaker_tool.py scan-candidates
+          python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
 
       - name: Commit & Push Updated Transcripts
         if: inputs.skip_index != true && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
@@ -152,6 +153,7 @@ jobs:
             fi
             python scripts/build_transcripts_index.py
             python scripts/speaker_tool.py scan-candidates || true
+            python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
             git add public/transcripts/ public/clips/
             git diff --staged --quiet || git commit -m "chore(transcripts): update transcript index for $INPUT_RELEASE_TAG [skip ci]"
             sleep $((attempt * 2))
