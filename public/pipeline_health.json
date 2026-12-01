@@ -1,65 +1,29 @@
 {
-  "timestamp": "2026-11-30T06:22:26.475943+00:00",
-  "overall_status": "CRITICAL",
+  "timestamp": "2026-12-01T01:09:55.743773+00:00",
+  "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 14,
     "enrolled": 14,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 904,
-    "indexed_transcripts": 904,
-    "expected_releases_approx": 793,
-    "gap_estimate": 0
+    "on_disk_transcripts": 908,
+    "indexed_transcripts": 907,
+    "expected_releases_live": 976,
+    "gap_estimate": 68
   },
-  "recent_failures_count": 5,
+  "recent_failures_count": 9,
   "triaged_failures": [
     {
-      "run_id": 46352332994,
-      "name": "Transcribe 20240203_1LyxBnlvwnMxN via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46352332994",
-      "root_cause": "Execution Error: Run 46352332994 failed in Transcribe 20240203_1LyxBnlvwnMxN via zerogpu",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46352168146,
-      "name": "Transcribe 20261129_1vyMmnVgNBVjbk via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46352168146",
-      "root_cause": "Execution Error: Run 46352168146 failed in Transcribe 20261129_1vyMmnVgNBVjbk via zerogpu",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46352117225,
-      "name": "Transcribe 20261129_1qVBPkJOWnkZKE via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46352117225",
-      "root_cause": "Execution Error: Run 46352117225 failed in Transcribe 20261129_1qVBPkJOWnkZKE via zerogpu",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46323229518,
-      "name": "Transcribe 20261129_1brQvLrKeMqEEK via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46323229518",
-      "root_cause": "Execution Error: Run 46323229518 failed in Transcribe 20261129_1brQvLrKeMqEEK via zerogpu",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 46322385714,
-      "name": "Transcribe 20261129_1zkpJYBEomXOqq via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46322385714",
-      "root_cause": "Execution Error: Run 46322385714 failed in Transcribe 20261129_1zkpJYBEomXOqq via zerogpu",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
+      "run_id": 46511590467,
+      "name": "Transcribe 20261128_1lgdQpMkyKEZXp via zerogpu",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46511590467",
+      "root_cause": "Transient ZeroGPU Quota Exhausted",
+      "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
+      "is_transient": true,
+      "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 0,
-  "quarantined_count": 5
+  "auto_retried_count": 1,
+  "quarantined_count": 0
 }
