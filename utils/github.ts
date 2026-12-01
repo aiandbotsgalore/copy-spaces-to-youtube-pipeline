@@ -1,5 +1,6 @@
 import { GitHubUser, WorkflowRun, Release, ReleaseAsset, EpisodePart } from '../types';
 import { sortReleasesByRecordedDate } from './dates';
+import { estimatePartDurationSec, isLikelyTranscriptAsset, transcriptAssetScore } from './transcriptData';
 
 const BASE = 'https://api.github.com';
 
@@ -567,13 +568,18 @@ interface ReleasesCacheEntry {
   timestamp: number;
 }
 const RELEASES_CACHE = new Map<string, ReleasesCacheEntry>();
+const RELEASES_INFLIGHT = new Map<string, Promise<Release[]>>();
+const RELEASES_RATE_LIMITED_UNTIL = new Map<string, number>();
 const RELEASES_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 export function clearReleasesCache(owner?: string, repo?: string): void {
   if (owner && repo) {
     RELEASES_CACHE.delete(`${owner}/${repo}`);
+    RELEASES_RATE_LIMITED_UNTIL.delete(`anon:${owner}/${repo}`);
   } else {
     RELEASES_CACHE.clear();
+    RELEASES_INFLIGHT.clear();
+    RELEASES_RATE_LIMITED_UNTIL.clear();
   }
 }
 
@@ -587,57 +593,76 @@ function parseLastPageFromLinkHeader(linkHeader: string | null): number | null {
 
 export async function getReleases(token: string, owner: string, repo: string, forceRefresh = false): Promise<Release[]> {
   const cacheKey = `${owner}/${repo}`;
+  const authKey = `${token ? 'auth' : 'anon'}:${cacheKey}`;
   const now = Date.now();
   if (!forceRefresh) {
     const cached = RELEASES_CACHE.get(cacheKey);
     if (cached && (now - cached.timestamp < RELEASES_CACHE_TTL_MS)) {
       return cached.data;
     }
+    const rateLimitedUntil = RELEASES_RATE_LIMITED_UNTIL.get(authKey) || 0;
+    if (rateLimitedUntil > now) {
+      throw new GitHubApiError('GitHub API rate limit reached; using local transcript archive.', 403);
+    }
+    const pending = RELEASES_INFLIGHT.get(authKey);
+    if (pending) return pending;
   }
 
-  const fetchPage = async (pageNum: number) => {
-    const res = await ghFetch(token, `/repos/${owner}/${repo}/releases?per_page=100&page=${pageNum}`);
-    assertNotRateLimited(res);
-    if (!res.ok) {
-      if (res.status === 404) return { batch: [] as Release[], lastPage: 1, notFound: true };
-      throw new Error('Could not fetch releases.');
-    }
-    const batch: Release[] = await res.json();
-    const lastPage = parseLastPageFromLinkHeader(res.headers?.get?.('Link') ?? null);
-    return { batch, lastPage, notFound: false };
-  };
+  const run = (async (): Promise<Release[]> => {
+    const fetchPage = async (pageNum: number) => {
+      const res = await ghFetch(token, `/repos/${owner}/${repo}/releases?per_page=100&page=${pageNum}`);
+      if (res.status === 403 || res.status === 429) {
+        const resetSec = Number.parseInt(res.headers.get('x-ratelimit-reset') || '', 10);
+        const untilMs = Number.isFinite(resetSec) && resetSec > 0 ? resetSec * 1000 : Date.now() + 5 * 60 * 1000;
+        RELEASES_RATE_LIMITED_UNTIL.set(authKey, untilMs);
+      }
+      assertNotRateLimited(res);
+      if (!res.ok) {
+        if (res.status === 404) return { batch: [] as Release[], lastPage: 1, notFound: true };
+        throw new Error('Could not fetch releases.');
+      }
+      const batch: Release[] = await res.json();
+      const lastPage = parseLastPageFromLinkHeader(res.headers?.get?.('Link') ?? null);
+      return { batch, lastPage, notFound: false };
+    };
 
-  const first = await fetchPage(1);
-  if (first.notFound) return [];
+    const first = await fetchPage(1);
+    if (first.notFound) return [];
 
-  const all: Release[] = [...first.batch];
-  if (first.batch.length === 100) {
-    if (first.lastPage && first.lastPage > 1) {
-      const remainingPages = Array.from({ length: first.lastPage - 1 }, (_, i) => i + 2);
-      const CONCURRENCY = 4;
-      for (let i = 0; i < remainingPages.length; i += CONCURRENCY) {
-        const chunk = remainingPages.slice(i, i + CONCURRENCY);
-        const results = await Promise.all(chunk.map(p => fetchPage(p)));
-        for (const r of results) {
-          if (r.batch.length) all.push(...r.batch);
+    const all: Release[] = [...first.batch];
+    if (first.batch.length === 100) {
+      if (first.lastPage && first.lastPage > 1) {
+        const remainingPages = Array.from({ length: first.lastPage - 1 }, (_, i) => i + 2);
+        const CONCURRENCY = 4;
+        for (let i = 0; i < remainingPages.length; i += CONCURRENCY) {
+          const chunk = remainingPages.slice(i, i + CONCURRENCY);
+          const results = await Promise.all(chunk.map(p => fetchPage(p)));
+          for (const r of results) {
+            if (r.batch.length) all.push(...r.batch);
+          }
+        }
+      } else {
+        let page = 2;
+        while (true) {
+          const next = await fetchPage(page);
+          if (!next.batch.length) break;
+          all.push(...next.batch);
+          if (next.batch.length < 100) break;
+          page++;
         }
       }
-    } else {
-      let page = 2;
-      while (true) {
-        const next = await fetchPage(page);
-        if (!next.batch.length) break;
-        all.push(...next.batch);
-        if (next.batch.length < 100) break;
-        page++;
-      }
     }
-  }
 
-  const filtered = all.filter(r => !r.draft && !r.prerelease);
-  const sorted = sortReleasesByRecordedDate(filtered, 'desc');
-  RELEASES_CACHE.set(cacheKey, { data: sorted, timestamp: Date.now() });
-  return sorted;
+    const filtered = all.filter(r => !r.draft && !r.prerelease);
+    const sorted = sortReleasesByRecordedDate(filtered, 'desc');
+    RELEASES_CACHE.set(cacheKey, { data: sorted, timestamp: Date.now() });
+    return sorted;
+  })().finally(() => {
+    RELEASES_INFLIGHT.delete(authKey);
+  });
+
+  RELEASES_INFLIGHT.set(authKey, run);
+  return run;
 }
 
 export async function dispatchWorkflow(
@@ -1024,13 +1049,8 @@ export function getReleaseParts(release: Release): EpisodePart[] {
     a => a.name.endsWith('.mp3') && !/^\d+(?:h\d+)?m\d+s_/i.test(a.name)
   );
 
-  // Find all transcript text/json assets (excluding clip catalogs and metadata JSONs)
-  const textAssets = release.assets.filter(a => {
-    const name = a.name.toLowerCase();
-    if (name.endsWith('.mp3') || name.endsWith('.m4a') || name.endsWith('.wav') || name.endsWith('.jpg') || name.endsWith('.png') || name.endsWith('.jpeg')) return false;
-    if (name.endsWith('_clips.json') || name === 'clips_catalog.json' || name === 'clips_catalog.md') return false;
-    return /\.(json|txt)$/i.test(name);
-  });
+  // Find all valid transcript text/json assets (excluding clip catalogs, embeddings, word sidecars, checkpoints)
+  const textAssets = release.assets.filter(a => isLikelyTranscriptAsset(a));
 
   const partRegex = /(?:[_-]|\b)part\s*(\d+)/i;
   const partNumbers = new Set<number>();
@@ -1046,12 +1066,17 @@ export function getReleaseParts(release: Release): EpisodePart[] {
 
   if (partNumbers.size <= 1 && fullMp3s.length <= 1) {
     const singleMp3 = fullMp3s[0] || release.assets.find(a => a.name.endsWith('.mp3')) || null;
-    const singleTranscript = textAssets.sort((a, b) => (b.name.endsWith('.json') ? 1 : 0) - (a.name.endsWith('.json') ? 1 : 0))[0] || null;
+    const singleTranscript = [...textAssets].sort((a, b) => transcriptAssetScore(b, release.tag_name) - transcriptAssetScore(a, release.tag_name))[0] || null;
+    const dur = estimatePartDurationSec(singleMp3?.size, 0);
     return [{
       partNumber: 1,
       label: 'Full Episode',
       mp3Asset: singleMp3,
       transcriptAsset: singleTranscript,
+      isCombinedTranscript: false,
+      partStartSec: 0,
+      partEndSec: dur > 0 ? dur : null,
+      durationSec: dur > 0 ? dur : undefined,
     }];
   }
 
@@ -1060,22 +1085,36 @@ export function getReleaseParts(release: Release): EpisodePart[] {
     fullMp3s.sort((a, b) => a.name.localeCompare(b.name)).forEach((_, idx) => sortedPartNums.push(idx + 1));
   }
 
-  return sortedPartNums.map(num => {
+  const combinedTranscript = [...textAssets.filter(a => !partRegex.test(a.name))]
+    .sort((a, b) => transcriptAssetScore(b, release.tag_name) - transcriptAssetScore(a, release.tag_name))[0] || null;
+
+  let cursorSec = 0;
+  return sortedPartNums.map((num, idx) => {
     const numRegex = new RegExp(`(?:[_-]|\\b)part\\s*${num}(?:[._-]|$)`, 'i');
     const mp3 = fullMp3s.find(a => numRegex.test(a.name)) || fullMp3s[num - 1] || null;
-    
+
     const matchingTranscripts = textAssets.filter(a => numRegex.test(a.name));
-    const transcript = matchingTranscripts.sort((a, b) => {
-      const aJson = a.name.endsWith('.json') ? 1 : 0;
-      const bJson = b.name.endsWith('.json') ? 1 : 0;
-      return bJson - aJson;
-    })[0] || null;
+    const perPartTranscript = [...matchingTranscripts].sort(
+      (a, b) => transcriptAssetScore(b, release.tag_name) - transcriptAssetScore(a, release.tag_name)
+    )[0] || null;
+    const transcript = perPartTranscript || combinedTranscript;
+    const isCombinedTranscript = !perPartTranscript && Boolean(combinedTranscript);
+
+    const dur = estimatePartDurationSec(mp3?.size, 36000);
+    const partStartSec = cursorSec;
+    const isLast = idx === sortedPartNums.length - 1;
+    const partEndSec = isLast ? (mp3?.size ? cursorSec + dur : null) : cursorSec + dur;
+    cursorSec += dur;
 
     return {
       partNumber: num,
       label: `Part ${num}`,
       mp3Asset: mp3,
       transcriptAsset: transcript,
+      isCombinedTranscript,
+      partStartSec,
+      partEndSec,
+      durationSec: dur,
     };
   });
 }

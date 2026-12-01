@@ -41,6 +41,17 @@ export const TranscriptSegmentSchema = z.object({
 
 export type TranscriptSegment = z.infer<typeof TranscriptSegmentSchema>;
 
+export const AudioPartSchema = z.object({
+  part: z.number(),
+  label: z.string(),
+  audio_url: z.string(),
+  name: z.string().optional(),
+  size: z.number().optional(),
+  start_sec: z.number(),
+  end_sec: z.number().nullable(),
+  duration_sec: z.number(),
+});
+
 export const EpisodeSummarySchema = z.object({
   release_id: z.preprocess(v => Number(v) || 0, z.number()),
   release_tag: z.preprocess(v => String(v || '').trim(), z.string()),
@@ -53,6 +64,7 @@ export const EpisodeSummarySchema = z.object({
   duration_sec: z.preprocess(v => (v !== undefined ? Number(v) : undefined), z.number().optional()),
   host_handle: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
   speakers: z.preprocess(v => (Array.isArray(v) ? v.map(String) : []), z.array(z.string())),
+  audio_parts: z.array(AudioPartSchema).optional(),
 });
 
 export type EpisodeSummary = z.infer<typeof EpisodeSummarySchema>;

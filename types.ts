@@ -96,6 +96,10 @@ export interface EpisodePart {
   label: string;
   mp3Asset: ReleaseAsset | null;
   transcriptAsset: ReleaseAsset | null;
+  isCombinedTranscript?: boolean;
+  partStartSec?: number;
+  partEndSec?: number | null;
+  durationSec?: number;
 }
 
 export interface DeployStep {

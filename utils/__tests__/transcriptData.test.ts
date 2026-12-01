@@ -4,7 +4,13 @@ import {
   parseTranscriptPayload,
   fetchSummaryIndex,
   clearSummaryIndexCache,
+  computePartSliceBounds,
+  resolvePartForGlobalSec,
+  isLikelyTranscriptAsset,
+  type ParsedUtterance,
 } from '../transcriptData';
+import { getReleaseParts } from '../github';
+import type { Release } from '../../types';
 import { yieldToMain } from '../yieldToMain';
 
 describe('normalizeSpeakerLabel', () => {
@@ -95,5 +101,60 @@ describe('parseTranscriptPayload & caching', () => {
 
   it('yieldToMain resolves cleanly with setTimeout fallback', async () => {
     await expect(yieldToMain()).resolves.toBeUndefined();
+  });
+
+  it('binds combined marathon transcript across Part 1..5 and rebases part time windows accurately', () => {
+    const release: Release = {
+      id: 123,
+      tag_name: '20261128_1lgdQpMkyKEZXp',
+      name: 'While_the_Cat_s_Away....',
+      body: '',
+      published_at: '2026-11-30T14:48:12Z',
+      html_url: '',
+      draft: false,
+      prerelease: false,
+      assets: [
+        { id: 1, name: '20261128_1lgdQpMkyKEZXp.embeddings.json', size: 5194714, browser_download_url: 'https://example.com/emb.json', content_type: 'application/json' },
+        { id: 2, name: '20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3', size: 720056688, browser_download_url: 'https://example.com/p1.mp3', content_type: 'audio/mpeg' },
+        { id: 3, name: '20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part2.mp3', size: 720056688, browser_download_url: 'https://example.com/p2.mp3', content_type: 'audio/mpeg' },
+        { id: 4, name: '20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part3.mp3', size: 720056688, browser_download_url: 'https://example.com/p3.mp3', content_type: 'audio/mpeg' },
+        { id: 5, name: '20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part4.mp3', size: 720056688, browser_download_url: 'https://example.com/p4.mp3', content_type: 'audio/mpeg' },
+        { id: 6, name: '20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part5.mp3', size: 257038128, browser_download_url: 'https://example.com/p5.mp3', content_type: 'audio/mpeg' },
+        { id: 7, name: 'While_the_Cat_s_Away.json', size: 60337386, browser_download_url: 'https://example.com/cat.json', content_type: 'application/json' },
+      ],
+    };
+
+    expect(isLikelyTranscriptAsset({ name: '20261128_1lgdQpMkyKEZXp.embeddings.json' })).toBe(false);
+    expect(isLikelyTranscriptAsset({ name: '20261128_1lgdQpMkyKEZXp.words.json' })).toBe(false);
+
+    const parts = getReleaseParts(release);
+    expect(parts).toHaveLength(5);
+    expect(parts.every(p => p.transcriptAsset?.name === 'While_the_Cat_s_Away.json' && p.isCombinedTranscript)).toBe(true);
+    expect(parts.map(p => [p.partNumber, p.partStartSec, p.partEndSec])).toEqual([
+      [1, 0, 36000],
+      [2, 36000, 72000],
+      [3, 72000, 108000],
+      [4, 108000, 144000],
+      [5, 144000, 156852],
+    ]);
+
+    const payload = parseTranscriptPayload({
+      duration_seconds: 156849,
+      segments: [
+        { start: 188.76, end: 197.63, speaker: 'Logan', text: 'check this out' },
+        { start: 36005.12, end: 36010.84, speaker: 'Speaker 46', text: 'Part 2 UAPs' },
+        { start: 144003.33, end: 144008.26, speaker: 'Speaker 55', text: 'skydiving track' },
+      ],
+    });
+    expect(payload.metadata.audioDurationSec).toBe(156849);
+
+    const boundsP2 = computePartSliceBounds(parts, 2, payload.utterances as ParsedUtterance[]);
+    expect(boundsP2).toMatchObject({ sliced: true, partNumber: 2, offsetSec: 36000, startSec: 36000, endSec: 72000, durationSec: 36000 });
+
+    const boundsP5 = computePartSliceBounds(parts, 5, payload.utterances as ParsedUtterance[]);
+    expect(boundsP5).toMatchObject({ sliced: true, partNumber: 5, offsetSec: 144000, startSec: 144000, endSec: null });
+
+    expect(resolvePartForGlobalSec(parts, 36005.12)?.partNumber).toBe(2);
+    expect(resolvePartForGlobalSec(parts, 144003.33)?.partNumber).toBe(5);
   });
 });

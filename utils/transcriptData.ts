@@ -81,6 +81,17 @@ export interface SearchIndexEpisode {
   segments: SearchIndexSegment[];
 }
 
+export interface AudioPartMeta {
+  part: number;
+  label: string;
+  audio_url: string;
+  name?: string;
+  size?: number;
+  start_sec: number;
+  end_sec: number | null;
+  duration_sec: number;
+}
+
 export interface EpisodeSummary {
   release_id: number;
   release_tag: string;
@@ -93,6 +104,7 @@ export interface EpisodeSummary {
   speakers?: string[];
   duration_sec?: number | null;
   host_handle?: string | null;
+  audio_parts?: AudioPartMeta[];
 }
 
 export interface GlobalSearchResult {
@@ -240,15 +252,109 @@ export function normalizeSpeakerLabel(value: unknown): string {
   return /^(?:\d+|[A-Z])$/.test(raw) ? `Speaker ${raw}` : raw;
 }
 
+const AUXILIARY_JSON_SUFFIXES = [
+  '_clips.json',
+  '.embeddings.json',
+  '_voiceprints.json',
+  '.checkpoint.json',
+  '.words.json',
+  '_catalog.json',
+];
+
+export function isAuxiliaryTranscriptFile(filename: string): boolean {
+  const name = (filename || '').toLowerCase();
+  if (name === 'clips_catalog.json' || name === 'clips_catalog.md') return true;
+  return AUXILIARY_JSON_SUFFIXES.some(suffix => name.endsWith(suffix));
+}
+
 export function isLikelyTranscriptAsset(asset: ReleaseAssetLike): boolean {
   const name = asset.name.toLowerCase();
   if (name.endsWith('.mp3') || name.endsWith('.m4a') || name.endsWith('.wav') || name.endsWith('.jpg') || name.endsWith('.png') || name.endsWith('.jpeg') || name.endsWith('.md')) {
     return false;
   }
-  if (name.endsWith('_clips.json') || name === 'clips_catalog.json' || name.endsWith('_catalog.json')) {
+  if (isAuxiliaryTranscriptFile(name)) {
     return false;
   }
   return /\.(json|txt)$/i.test(name);
+}
+
+/**
+ * Estimates part duration in seconds from MP3 file byte size (160 kbps CBR = 20,000 bytes/sec).
+ * Standard SpacePipe 10h split chunks (~720.00–720.25 MB including ID3/Xing framing) snap to exact 36,000s.
+ */
+export function estimatePartDurationSec(sizeBytes?: number, fallbackSec = 36000): number {
+  if (!sizeBytes || sizeBytes <= 0) return fallbackSec;
+  if (sizeBytes >= 719_500_000 && sizeBytes <= 720_250_000) return 36000;
+  return Math.max(1, Math.round(sizeBytes / 20000));
+}
+
+export function resolvePartForGlobalSec<T extends { partNumber: number; partStartSec?: number; partEndSec?: number | null }>(
+  parts: T[],
+  globalSec: number
+): T | undefined {
+  if (!parts.length) return undefined;
+  const sec = Math.max(0, globalSec);
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const start = p.partStartSec ?? 0;
+    const isLast = i === parts.length - 1;
+    const end = isLast ? Number.POSITIVE_INFINITY : (p.partEndSec ?? Number.POSITIVE_INFINITY);
+    if (sec >= start && sec < end) return p;
+  }
+  return parts[0];
+}
+
+export interface PartSliceBounds {
+  sliced: boolean;
+  partNumber: number;
+  offsetSec: number;
+  startSec: number;
+  endSec: number | null;
+  durationSec: number | null;
+}
+
+export function computePartSliceBounds(
+  parts: Array<{ partNumber: number; partStartSec?: number; partEndSec?: number | null; durationSec?: number }>,
+  activePartNum: number,
+  parsedUtterances: ParsedUtterance[]
+): PartSliceBounds {
+  if (parts.length <= 1 || !parsedUtterances.length) {
+    return { sliced: false, partNumber: activePartNum, offsetSec: 0, startSec: 0, endSec: null, durationSec: null };
+  }
+  const active = parts.find(p => p.partNumber === activePartNum) || parts[0];
+  if (!active) {
+    return { sliced: false, partNumber: activePartNum, offsetSec: 0, startSec: 0, endSec: null, durationSec: null };
+  }
+  let maxRawSec = 0;
+  for (let i = 0; i < parsedUtterances.length; i++) {
+    const u = parsedUtterances[i];
+    const v = u.rawEndSec !== null && u.rawEndSec > u.rawStartSec ? u.rawEndSec : u.rawStartSec;
+    if (v > maxRawSec) maxRawSec = v;
+  }
+  const firstEnd = parts[0].partEndSec ?? parts[0].durationSec ?? 36000;
+  const spansMultipleParts = maxRawSec > firstEnd + 120;
+  if (!spansMultipleParts) {
+    return {
+      sliced: false,
+      partNumber: active.partNumber,
+      offsetSec: 0,
+      startSec: 0,
+      endSec: null,
+      durationSec: active.durationSec ?? null,
+    };
+  }
+  const isLast = active.partNumber === parts[parts.length - 1].partNumber;
+  const startSec = active.partStartSec ?? 0;
+  const endSec = isLast ? null : (active.partEndSec ?? (startSec + (active.durationSec || 36000)));
+  const durationSec = endSec !== null ? Math.max(0, endSec - startSec) : (active.durationSec ?? null);
+  return {
+    sliced: true,
+    partNumber: active.partNumber,
+    offsetSec: startSec,
+    startSec,
+    endSec,
+    durationSec,
+  };
 }
 
 export function transcriptAssetScore(asset: ReleaseAssetLike, releaseTag?: string): number {
@@ -785,11 +891,11 @@ export async function fetchSearchIndex(owner?: string, repo?: string): Promise<S
   }));
 }
 
-export function extractTranscriptMetadata(json: any): TranscriptMetadata {
+export function extractTranscriptMetadata(json: any, scale?: 1 | 1000): TranscriptMetadata {
   if (!json || typeof json !== 'object') return {};
-  const durationRaw = json.audio_duration ?? json.audio_duration_seconds ?? json.duration;
+  const durationRaw = json.audio_duration ?? json.audio_duration_seconds ?? json.duration_seconds ?? json.duration;
   const duration = typeof durationRaw === 'number' && Number.isFinite(durationRaw)
-    ? (durationRaw > 100_000 ? durationRaw / 1000 : durationRaw)
+    ? (scale === 1000 || (scale === undefined && durationRaw > 500_000) ? durationRaw / 1000 : durationRaw)
     : null;
   return {
     model: json.speech_model ?? json.model ?? json.model_id,
@@ -820,7 +926,6 @@ export function parseTranscriptPayload(rawOrObject: string | unknown): ParsedTra
   }
 
   if (json !== null && typeof json === 'object') {
-    const metadata = extractTranscriptMetadata(json);
     const wordsSidecar = typeof json.words_sidecar === 'string' && json.words_sidecar.trim()
       ? json.words_sidecar.trim()
       : undefined;
@@ -851,6 +956,7 @@ export function parseTranscriptPayload(rawOrObject: string | unknown): ParsedTra
       }, 0);
       const rawSegments = [...candidates].sort((a, b) => score(b) - score(a))[0];
       const scale = inferNumericTimestampScale(rawSegments);
+      const metadata = extractTranscriptMetadata(json, scale);
 
       const parsed = rawSegments
         .map((seg: any, idx: number): ParsedUtterance | null => {
@@ -906,7 +1012,7 @@ export function parseTranscriptPayload(rawOrObject: string | unknown): ParsedTra
       });
       return { utterances: filled, metadata, wordsSidecar, hasWords };
     }
-    return { utterances: [], metadata, wordsSidecar, hasWords };
+    return { utterances: [], metadata: extractTranscriptMetadata(json), wordsSidecar, hasWords };
   }
 
   if (typeof rawOrObject !== 'string' || /^\s*[\[{]/.test(rawOrObject)) {

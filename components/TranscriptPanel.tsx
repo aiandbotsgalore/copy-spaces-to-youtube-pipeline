@@ -37,6 +37,9 @@ import {
   prefetchEpisodeTranscript,
   fetchEpisodeWordsSidecar,
   parseTranscriptPayload,
+  isAuxiliaryTranscriptFile,
+  resolvePartForGlobalSec,
+  computePartSliceBounds,
   EPISODE_SEGMENTS_CACHE,
 } from '../utils/transcriptData';
 import type {
@@ -183,7 +186,7 @@ function isLikelyTranscriptAsset(asset: ReleaseAssetLike): boolean {
   if (name.endsWith('.mp3') || name.endsWith('.m4a') || name.endsWith('.wav') || name.endsWith('.jpg') || name.endsWith('.png') || name.endsWith('.jpeg') || name.endsWith('.md')) {
     return false;
   }
-  if (name.endsWith('_clips.json') || name === 'clips_catalog.json' || name.endsWith('_catalog.json')) {
+  if (isAuxiliaryTranscriptFile(name)) {
     return false;
   }
   return /\.(json|txt)$/i.test(name);
@@ -995,24 +998,35 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     if (releases.length > 0) {
       list = releases;
     } else if (summaryIndex && summaryIndex.length > 0) {
-      list = summaryIndex.map(ep => ({
-        id: ep.release_id,
-        tag_name: ep.release_tag,
-        name: ep.title,
-        body: ep.body || null,
-        published_at: ep.published_at,
-        html_url: '',
-        assets: ep.audio_url ? [{
+      list = summaryIndex.map(ep => {
+        const synthAssets = ep.audio_parts && ep.audio_parts.length > 1
+          ? ep.audio_parts.map(p => ({
+              id: ep.release_id * 100 + p.part,
+              name: p.name || `${ep.release_tag}_Part${p.part}.mp3`,
+              browser_download_url: p.audio_url,
+              size: p.size || 0,
+              content_type: 'audio/mpeg',
+            }))
+          : (ep.audio_url ? [{
+              id: ep.release_id,
+              name: `${ep.release_tag}.mp3`,
+              browser_download_url: ep.audio_url,
+              size: 0,
+              content_type: 'audio/mpeg',
+            }] : []);
+        return {
           id: ep.release_id,
-          name: `${ep.release_tag}.mp3`,
-          browser_download_url: ep.audio_url,
-          size: 0,
-          content_type: 'audio/mpeg'
-        }] : [],
-        draft: false,
-        prerelease: false,
-        episode_date: ep.episode_date,
-      }));
+          tag_name: ep.release_tag,
+          name: ep.title,
+          body: ep.body || null,
+          published_at: ep.published_at,
+          html_url: '',
+          assets: synthAssets,
+          draft: false,
+          prerelease: false,
+          episode_date: ep.episode_date,
+        };
+      });
     } else if (globalIndex && globalIndex.length > 0) {
       list = globalIndex.map(ep => ({
         id: ep.release_id,
@@ -1117,7 +1131,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const activePart = useMemo(() => episodeParts.find(p => p.partNumber === selectedPartNum) || episodeParts[0] || null, [episodeParts, selectedPartNum]);
   const transcriptMetadata = transcriptPayload?.metadata ?? {};
   const mp3Asset = useMemo(() => activePart?.mp3Asset ?? selectedRelease?.assets.find(a => a.name.endsWith('.mp3')) ?? null, [activePart, selectedRelease]);
-  const isCurrentEpisodePlaying = current?.id === selectedRelease?.id && (activePart?.mp3Asset ? current?.audioUrl === activePart.mp3Asset.browser_download_url : true) && isPlaying;
+  const isSelectedPartAudioActive = Boolean(
+    selectedRelease &&
+    current?.id === selectedRelease.id &&
+    (!mp3Asset?.browser_download_url || current?.audioUrl === mp3Asset.browser_download_url)
+  );
+  const playingPart = useMemo(() => {
+    if (!selectedRelease || current?.id !== selectedRelease.id || !current?.audioUrl) return null;
+    return episodeParts.find(p => p.mp3Asset?.browser_download_url === current.audioUrl) || null;
+  }, [selectedRelease, current?.id, current?.audioUrl, episodeParts]);
+  const isCurrentEpisodePlaying = isSelectedPartAudioActive && isPlaying;
 
   useEffect(() => {
     const url = mp3Asset?.browser_download_url;
@@ -1662,20 +1685,50 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   // Host, dialogue and roster ordering are not identity evidence.
   const effectiveSpeakerMap = useMemo(() => ({ ...speakerMap }), [speakerMap]);
 
-  const utterances = useMemo(() => parsedUtterances.map(u => {
-    const adjustedStart = Math.max(0, u.rawStartSec + timeOffsetSec);
-    const adjustedEnd = u.rawEndSec !== null ? Math.max(0, u.rawEndSec + timeOffsetSec) : null;
-    return {
-      ...u,
-      startSec: adjustedStart,
-      endSec: adjustedEnd,
-      startLabel: formatSeconds(adjustedStart),
-      endLabel: adjustedEnd !== null ? formatSeconds(adjustedEnd) : '',
-      speaker: effectiveSpeakerMap[u.rawSpeaker] || resolveSpeakerName(
-        voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
-      ),
-    };
-  }), [parsedUtterances, effectiveSpeakerMap, timeOffsetSec, voiceProfiles]);
+  const partSlice = useMemo(
+    () => computePartSliceBounds(episodeParts, activePart?.partNumber || selectedPartNum, parsedUtterances),
+    [episodeParts, activePart?.partNumber, selectedPartNum, parsedUtterances]
+  );
+
+  const partTurnCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (episodeParts.length <= 1 || !parsedUtterances.length) return counts;
+    const probeBounds = computePartSliceBounds(episodeParts, episodeParts[0].partNumber, parsedUtterances);
+    if (!probeBounds.sliced) {
+      if (activePart) counts.set(activePart.partNumber, parsedUtterances.length);
+      return counts;
+    }
+    for (let i = 0; i < parsedUtterances.length; i++) {
+      const p = resolvePartForGlobalSec(episodeParts, parsedUtterances[i].rawStartSec);
+      if (p) counts.set(p.partNumber, (counts.get(p.partNumber) || 0) + 1);
+    }
+    return counts;
+  }, [episodeParts, parsedUtterances, activePart]);
+
+  const utterances = useMemo(() => {
+    const firstPartNum = episodeParts[0]?.partNumber;
+    const sliceOffset = partSlice.sliced ? partSlice.offsetSec : 0;
+    const source = partSlice.sliced
+      ? parsedUtterances.filter(u =>
+          (partSlice.partNumber === firstPartNum || u.rawStartSec >= partSlice.startSec) &&
+          (partSlice.endSec === null || u.rawStartSec < partSlice.endSec)
+        )
+      : parsedUtterances;
+    return source.map(u => {
+      const adjustedStart = Math.max(0, (u.rawStartSec - sliceOffset) + timeOffsetSec);
+      const adjustedEnd = u.rawEndSec !== null ? Math.max(0, (u.rawEndSec - sliceOffset) + timeOffsetSec) : null;
+      return {
+        ...u,
+        startSec: adjustedStart,
+        endSec: adjustedEnd,
+        startLabel: formatSeconds(adjustedStart),
+        endLabel: adjustedEnd !== null ? formatSeconds(adjustedEnd) : '',
+        speaker: effectiveSpeakerMap[u.rawSpeaker] || resolveSpeakerName(
+          voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
+        ),
+      };
+    });
+  }, [parsedUtterances, episodeParts, partSlice, effectiveSpeakerMap, timeOffsetSec, voiceProfiles]);
 
   // Lazy-load compact .words.json sidecar only once playback begins for an episode with split word timings
   useEffect(() => {
@@ -1717,6 +1770,24 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   const searchAst = useMemo(() => parseGoogleQuery(search), [search]);
   const hasActiveSearch = useMemo(() => hasActiveQuery(searchAst), [searchAst]);
+
+  const partSearchHitCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (episodeParts.length <= 1 || !hasActiveSearch || !parsedUtterances.length) return counts;
+    const probeBounds = computePartSliceBounds(episodeParts, episodeParts[0].partNumber, parsedUtterances);
+    if (!probeBounds.sliced) return counts;
+    for (let i = 0; i < parsedUtterances.length; i++) {
+      const u = parsedUtterances[i];
+      const p = resolvePartForGlobalSec(episodeParts, u.rawStartSec);
+      if (!p) continue;
+      const localStart = Math.max(0, u.rawStartSec - (p.partStartSec ?? 0) + timeOffsetSec);
+      const localEnd = u.rawEndSec !== null ? Math.max(0, u.rawEndSec - (p.partStartSec ?? 0) + timeOffsetSec) : undefined;
+      if (evaluateTurnMatch(`${u.speaker}: ${u.text}`, searchAst, { startSec: localStart, endSec: localEnd })) {
+        counts.set(p.partNumber, (counts.get(p.partNumber) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [episodeParts, hasActiveSearch, parsedUtterances, searchAst, timeOffsetSec]);
 
   const filteredUtterances = useMemo(() => utterances.filter(u => {
     if (speakerFilter !== 'ALL' && !isNormalizedSpeakerMatch(u.speaker, speakerFilter)) return false;
@@ -2328,11 +2399,17 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   }, [globalResultEpisodeCounts, selectedGlobalTag]);
 
   const handlePlayGlobalResult = (res: GlobalSearchResult) => {
-    if (!res.audio_url) return;
-    const startSec = Math.max(0, res.segment.start);
-    const endSec = res.segment.end !== null && res.segment.end > startSec ? res.segment.end : startSec + 12;
-    const sliceId = `slice_${res.release_tag}_${startSec.toFixed(1)}_${endSec.toFixed(1)}`;
-    const sliceUrl = toSliceableUrl(res.audio_url, startSec, endSec);
+    const rel = effectiveReleases.find(r => r.id === res.release_id || r.tag_name === res.release_tag);
+    const parts = rel ? getReleaseParts(rel) : [];
+    const hitPart = parts.length > 1 ? resolvePartForGlobalSec(parts, res.segment.start) : undefined;
+    const baseAudioUrl = hitPart?.mp3Asset?.browser_download_url || res.audio_url;
+    if (!baseAudioUrl) return;
+    const partOffset = hitPart?.partStartSec ?? 0;
+    const startSec = Math.max(0, res.segment.start - partOffset);
+    const rawEnd = res.segment.end !== null ? Math.max(0, res.segment.end - partOffset) : startSec + 12;
+    const endSec = rawEnd > startSec ? rawEnd : startSec + 12;
+    const sliceId = `slice_${res.release_tag}_p${hitPart?.partNumber || 1}_${startSec.toFixed(1)}_${endSec.toFixed(1)}`;
+    const sliceUrl = toSliceableUrl(baseAudioUrl, startSec, endSec);
 
     const isCurrentSlice = current?.id === sliceId || current?.audioUrl === sliceUrl;
     if (isCurrentSlice) {
@@ -2350,23 +2427,31 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   };
 
   const handleOpenInFullTranscript = (res: GlobalSearchResult) => {
-    targetScrollRef.current = { releaseId: res.release_id, tag: res.release_tag, sec: res.segment.start };
-    targetScrollSecRef.current = res.segment.start;
     const rel = effectiveReleases.find(r => r.id === res.release_id || r.tag_name === res.release_tag);
+    const parts = rel ? getReleaseParts(rel) : [];
+    const hitPart = parts.length > 1 ? resolvePartForGlobalSec(parts, res.segment.start) : undefined;
+    const localStartSec = Math.max(0, res.segment.start - (hitPart?.partStartSec ?? 0));
+    const targetAudioUrl = hitPart?.mp3Asset?.browser_download_url || res.audio_url;
+
+    targetScrollRef.current = { releaseId: res.release_id, tag: res.release_tag, sec: localStartSec };
+    targetScrollSecRef.current = localStartSec;
     if (rel) {
       currentLoadedIdRef.current = rel.id;
       setSelectedId(rel.id);
-      loadTranscript(rel);
+      loadTranscript(rel, hitPart?.transcriptAsset, hitPart?.partNumber);
     }
     setSearchScope('current');
-    if (res.audio_url) {
+    if (targetAudioUrl) {
+      const titleWithPart = parts.length > 1 && hitPart
+        ? `${res.title} (${hitPart.label})`
+        : res.title;
       const nowPlaying: NowPlayingEpisode = {
         id: res.release_id,
-        title: res.title,
-        audioUrl: res.audio_url,
+        title: titleWithPart,
+        audioUrl: targetAudioUrl,
       };
-      const targetSeekSec = Math.max(0, res.segment.start + audioSeekOffsetSec);
-      if (current?.id !== res.release_id) {
+      const targetSeekSec = Math.max(0, localStartSec + audioSeekOffsetSec);
+      if (current?.id !== res.release_id || current?.audioUrl !== targetAudioUrl) {
         play(nowPlaying, targetSeekSec);
       } else {
         seek(targetSeekSec);
@@ -2377,7 +2462,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   // Binary search — O(log n) active utterance lookup isolated via selector so React only updates on turn change
   const activeUtteranceIndex = usePlayerTimeSelector((t) => {
-    if (current?.id !== selectedRelease?.id || !utterances.length) return -1;
+    if (!isSelectedPartAudioActive || !utterances.length) return -1;
     return findUtteranceIndexAtTime(utterances, t.currentTime - audioSeekOffsetSec);
   });
 
@@ -2782,17 +2867,34 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   }, [extractedAudioClips]);
 
   const handleSaveToGitHub = async () => {
-    if (!selectedRelease || !hasCredentials || !utterances.length) return;
+    const saveSource = partSlice.sliced ? parsedUtterances : utterances;
+    if (!selectedRelease || !hasCredentials || !saveSource.length) return;
     setSavingGitHub(true);
     setSaveGitHubSuccess('');
     setSaveGitHubError('');
     try {
-      const text = utterances.map(u => `[${u.startLabel}${u.endLabel ? ` - ${u.endLabel}` : ''}] ${u.speaker}: ${u.text}`).join('\n\n');
+      const saveList = partSlice.sliced
+        ? parsedUtterances.map(u => {
+            const adjStart = Math.max(0, u.rawStartSec + timeOffsetSec);
+            const adjEnd = u.rawEndSec !== null ? Math.max(0, u.rawEndSec + timeOffsetSec) : null;
+            return {
+              ...u,
+              startSec: adjStart,
+              endSec: adjEnd,
+              startLabel: formatSeconds(adjStart),
+              endLabel: adjEnd !== null ? formatSeconds(adjEnd) : '',
+              speaker: effectiveSpeakerMap[u.rawSpeaker] || resolveSpeakerName(
+                voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
+              ),
+            };
+          })
+        : utterances;
+      const text = saveList.map(u => `[${u.startLabel}${u.endLabel ? ` - ${u.endLabel}` : ''}] ${u.speaker}: ${u.text}`).join('\n\n');
       const jsonData = JSON.stringify({
         episode: selectedRelease.name || selectedRelease.tag_name,
         tag: selectedRelease.tag_name,
         published_at: selectedRelease.published_at,
-        segments: utterances.map(u => ({ start: u.startSec, end: u.endSec, speaker: u.speaker, raw_speaker: u.rawSpeaker, text: u.text, ...(u.attribution ? { attribution: u.attribution } : {}), ...(speakerMap[u.rawSpeaker] ? {
+        segments: saveList.map(u => ({ start: u.startSec, end: u.endSec, speaker: u.speaker, raw_speaker: u.rawSpeaker, text: u.text, ...(u.attribution ? { attribution: u.attribution } : {}), ...(speakerMap[u.rawSpeaker] ? {
           attribution: { method: 'human_verified', ...(speakerAssignments[u.rawSpeaker]?.profileId
             ? { profile_id: speakerAssignments[u.rawSpeaker].profileId } : {}) },
           speaker_verified: true,
@@ -2811,9 +2913,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     }
   };
 
-  const episodeDuration = transcriptMetadata.audioDurationSec ||
-    utterances[utterances.length - 1]?.endSec ||
-    utterances[utterances.length - 1]?.startSec || 0;
+  const episodeDuration = partSlice.sliced
+    ? (partSlice.durationSec || utterances[utterances.length - 1]?.endSec || utterances[utterances.length - 1]?.startSec || 0)
+    : (transcriptMetadata.audioDurationSec ||
+        utterances[utterances.length - 1]?.endSec ||
+        utterances[utterances.length - 1]?.startSec || 0);
   const episodeTags = selectedRelease ? (customTags[selectedRelease.tag_name] || []) : [];
   const addTag = async () => {
     if (!selectedRelease) return;
@@ -4116,9 +4220,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                       </div>
                       <div className="sp-transport">
                         <button type="button" className="primary" onClick={handlePlayEpisodeToggle}>{isCurrentEpisodePlaying?<Pause size={14}/>:<Play size={14}/>}</button>
-                        <button type="button" disabled={current?.id!==selectedRelease.id} onClick={() => seek(Math.max(0, getTime().currentTime - 15))}>−15s</button>
-                        <button type="button" disabled={current?.id!==selectedRelease.id} onClick={() => seek(getTime().currentTime + 15)}>+15s</button>
-                        <EpisodeTransportTime isSelectedEpisode={current?.id === selectedRelease.id} episodeDuration={episodeDuration} />
+                        <button type="button" disabled={!isSelectedPartAudioActive} onClick={() => seek(Math.max(0, getTime().currentTime - 15))}>−15s</button>
+                        <button type="button" disabled={!isSelectedPartAudioActive} onClick={() => seek(getTime().currentTime + 15)}>+15s</button>
+                        <EpisodeTransportTime isSelectedEpisode={isSelectedPartAudioActive} episodeDuration={episodeDuration} />
                         <span className="sp-inspector-note hidden sm:inline" title="Click any transcript turn below to jump audio playback to that moment">Click turn to seek</span>
                       </div>
                     </div>
@@ -4227,23 +4331,38 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
                   {/* Multi-Part Episode Tabs */}
                   {episodeParts.length > 1 && (
-                    <div className="px-4 md:px-6 py-2.5 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Episode Parts:</span>
-                        <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    <div className="px-4 md:px-6 py-2 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2 overflow-x-auto">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Parts:</span>
+                        <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 overflow-x-auto">
                           {episodeParts.map(part => {
                             const isSelected = selectedPartNum === part.partNumber;
-                            const hasTranscript = !!part.transcriptAsset;
+                            const isThisPartPlaying = Boolean(part.mp3Asset && current?.id === selectedRelease.id && current?.audioUrl === part.mp3Asset.browser_download_url && isPlaying);
+                            const sliceCount = partTurnCounts.get(part.partNumber);
+                            const hitCount = partSearchHitCounts.get(part.partNumber) || 0;
+                            const hasTranscript = (sliceCount !== undefined && sliceCount > 0) || !!part.transcriptAsset || hasLoadedTranscript;
                             return (
                               <button
                                 key={part.partNumber}
                                 onClick={() => {
                                   setSelectedPartNum(part.partNumber);
+                                  const loadedViaLocalOrCombined = hasLoadedTranscript && (part.isCombinedTranscript || part.transcriptAsset?.id === activePart?.transcriptAsset?.id || !part.transcriptAsset);
+                                  if (loadedViaLocalOrCombined) {
+                                    try {
+                                      const savedOffset = localStorage.getItem(`spk_offset_${selectedRelease.id}_p${part.partNumber}`) || localStorage.getItem(`spk_offset_${selectedRelease.id}`);
+                                      setTimeOffsetSec(savedOffset ? parseFloat(savedOffset) : 0);
+                                      const savedSeek = localStorage.getItem(`spk_seek_offset_${selectedRelease.id}_p${part.partNumber}`) || localStorage.getItem(`spk_seek_offset_${selectedRelease.id}`);
+                                      setAudioSeekOffsetSec(savedSeek !== null ? parseFloat(savedSeek) : 0);
+                                    } catch {
+                                      setTimeOffsetSec(0);
+                                      setAudioSeekOffsetSec(0);
+                                    }
+                                    return;
+                                  }
                                   if (part.transcriptAsset) {
                                     loadTranscript(selectedRelease, part.transcriptAsset, part.partNumber);
                                   } else {
-                                    setTranscript({ payload: null, releaseId: null });
-                                    setTranscriptError('');
+                                    loadTranscript(selectedRelease, undefined, part.partNumber);
                                   }
                                 }}
                                 className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
@@ -4251,11 +4370,22 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                     ? 'bg-indigo-600 text-white shadow-md'
                                     : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
                                 }`}
+                                title={part.durationSec ? `${part.label} · ${formatSeconds(part.durationSec)}` : part.label}
                               >
+                                {isThisPartPlaying && <Volume2 size={11} className="text-emerald-300 animate-pulse" />}
                                 <span>{part.label}</span>
-                                {hasTranscript ? (
+                                {part.durationSec ? (
+                                  <span className={`text-[10px] font-mono ${isSelected ? 'text-indigo-200' : 'text-slate-500'}`}>
+                                    {formatSeconds(part.durationSec)}
+                                  </span>
+                                ) : null}
+                                {hasActiveSearch && hitCount > 0 ? (
+                                  <span className="text-[11px] px-1.5 py-0.5 rounded font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                    {hitCount} hit{hitCount !== 1 ? 's' : ''}
+                                  </span>
+                                ) : hasTranscript ? (
                                   <span className={`text-[11px] px-1.5 py-0.5 rounded font-mono ${isSelected ? 'bg-indigo-700/80 text-white' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'}`}>
-                                    Transcript
+                                    {sliceCount !== undefined ? `${sliceCount.toLocaleString()} turns` : 'Transcript'}
                                   </span>
                                 ) : (
                                   <span className={`text-[11px] px-1.5 py-0.5 rounded font-mono ${isSelected ? 'bg-indigo-700/80 text-white' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
@@ -4267,13 +4397,28 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           })}
                         </div>
                       </div>
-                      {activePart?.mp3Asset && (
-                        <div className="flex items-center gap-2 text-xs text-slate-400">
-                          <span>Active Audio: <span className="font-mono text-slate-300">{activePart.label}</span></span>
-                          <span className="text-slate-500">·</span>
-                          <span className="font-mono text-slate-400">{formatSize(activePart.mp3Asset.size)}</span>
-                        </div>
-                      )}
+                      <div className="flex items-center gap-2 text-xs text-slate-400">
+                        {playingPart && playingPart.partNumber !== activePart?.partNumber && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPartNum(playingPart.partNumber)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer text-[11px] font-semibold"
+                          >
+                            <Volume2 size={11} /> Jump to playing {playingPart.label}
+                          </button>
+                        )}
+                        {activePart?.mp3Asset && (
+                          <>
+                            <span>Active Audio: <span className="font-mono text-slate-300">{activePart.label}</span></span>
+                            {activePart.mp3Asset.size > 0 && (
+                              <>
+                                <span className="text-slate-500">·</span>
+                                <span className="font-mono text-slate-400">{formatSize(activePart.mp3Asset.size)}</span>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -4539,7 +4684,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                   <ActiveUtteranceWordParagraph
                                     utterance={utterance}
                                     lazyWords={utterance.sourceIndex !== undefined && sidecarWords.releaseId === selectedRelease?.id ? sidecarWords.words?.[utterance.sourceIndex] : undefined}
-                                    timeOffsetSec={timeOffsetSec}
+                                    timeOffsetSec={timeOffsetSec - (partSlice.sliced ? partSlice.offsetSec : 0)}
                                     audioSeekOffsetSec={audioSeekOffsetSec}
                                     search={search}
                                     onPlayWord={handlePlayUtterance}

@@ -103,6 +103,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const hlsCleanupRef = useRef<(() => void) | null>(null);
+  const isHlsActiveRef = useRef<boolean>(false);
+  const playGenRef = useRef<number>(0);
 
   // Initialize Audio Player State Machine for Agent Introspection (AX)
   const playerMachineRef = useRef(
@@ -136,6 +138,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             PLAYING: 'playing',
             PAUSE: 'paused',
             ERROR: 'error',
+            ATTACH_SOURCE: 'loading',
             CLOSE: 'idle',
           },
           paused: {
@@ -187,7 +190,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     };
 
-    const onTime = () => timeStore.set(audio.currentTime);
+    const onTime = () => {
+      if (pendingSeekRef.current === null) {
+        timeStore.set(audio.currentTime);
+      }
+    };
     const onLoaded = () => {
       timeStore.set(undefined, Number.isFinite(audio.duration) ? audio.duration : 0);
       applyPendingSeek();
@@ -206,6 +213,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     const onEnded = () => dispatchEvent('ENDED');
     const onError = () => {
+      if (!audio.getAttribute('src') && !audio.src) return;
       const msg = audio.error?.message || 'Error occurred during audio playback';
       dispatchEvent('ERROR', msg);
     };
@@ -281,17 +289,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const play = useCallback((episode: NowPlayingEpisode, startTime?: number) => {
     const audio = audioRef.current;
     if (!audio) return;
+    const gen = ++playGenRef.current;
 
     if (startTime !== undefined && startTime !== null) {
       pendingSeekRef.current = startTime;
     }
 
     if (current?.id !== episode.id || current?.audioUrl !== episode.audioUrl) {
-      hlsCleanupRef.current?.();
+      if (isHlsActiveRef.current) {
+        hlsCleanupRef.current?.();
+      }
       audio.preload = 'metadata';
       const streamUrl = toFetchableUrl(episode.audioUrl);
       dispatchEvent('ATTACH_SOURCE');
-      const { destroy } = attachAudioSource(audio, streamUrl);
+      const { isHls, destroy } = attachAudioSource(audio, streamUrl);
+      isHlsActiveRef.current = isHls;
       hlsCleanupRef.current = destroy;
       audio.playbackRate = playbackRate;
       audio.volume = volume;
@@ -312,7 +324,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     audio.play().catch((err: Error) => {
-      dispatchEvent('ERROR', err.message || 'Playback failed');
+      if (gen !== playGenRef.current) return;
+      const msg = err?.message || '';
+      if (err?.name === 'AbortError' || /interrupted by a new load request/i.test(msg)) return;
+      dispatchEvent('ERROR', msg || 'Playback failed');
     });
   }, [current, playbackRate, volume, isMuted, dispatchEvent, timeStore]);
 
@@ -322,8 +337,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (playbackState === 'playing' || playbackState === 'buffering') {
       audio.pause();
     } else {
+      const gen = ++playGenRef.current;
       audio.play().catch((err: Error) => {
-        dispatchEvent('ERROR', err.message || 'Playback failed');
+        if (gen !== playGenRef.current) return;
+        const msg = err?.message || '';
+        if (err?.name === 'AbortError' || /interrupted by a new load request/i.test(msg)) return;
+        dispatchEvent('ERROR', msg || 'Playback failed');
       });
     }
   }, [current, playbackState, dispatchEvent]);

@@ -177,6 +177,58 @@
       "Speaker 97",
       "Speaker 98",
       "Speaker 99"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
+        "name": "20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
+        "size": 720056688,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part2.mp3",
+        "name": "20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part2.mp3",
+        "size": 720056688,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part3.mp3",
+        "name": "20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part3.mp3",
+        "size": 720056688,
+        "start_sec": 72000,
+        "end_sec": 108000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 4,
+        "label": "Part 4",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part4.mp3",
+        "name": "20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part4.mp3",
+        "size": 720056688,
+        "start_sec": 108000,
+        "end_sec": 144000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 5,
+        "label": "Part 5",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part5.mp3",
+        "name": "20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part5.mp3",
+        "size": 257038128,
+        "start_sec": 144000,
+        "end_sec": 156852,
+        "duration_sec": 12852
+      }
     ]
   },
   {
@@ -715,6 +767,58 @@
       "Speaker 97",
       "Speaker 98",
       "Speaker 99"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261104_1QnmnMQeNoWkKJ/20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part1.mp3",
+        "name": "20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part1.mp3",
+        "size": 720056315,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261104_1QnmnMQeNoWkKJ/20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part2.mp3",
+        "name": "20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part2.mp3",
+        "size": 720056315,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261104_1QnmnMQeNoWkKJ/20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part3.mp3",
+        "name": "20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part3.mp3",
+        "size": 720056315,
+        "start_sec": 72000,
+        "end_sec": 108000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 4,
+        "label": "Part 4",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261104_1QnmnMQeNoWkKJ/20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part4.mp3",
+        "name": "20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part4.mp3",
+        "size": 720056315,
+        "start_sec": 108000,
+        "end_sec": 144000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 5,
+        "label": "Part 5",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261104_1QnmnMQeNoWkKJ/20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part5.mp3",
+        "name": "20261104_1QnmnMQeNoWkKJ_i_wana_know_what_love_is_Part5.mp3",
+        "size": 346131995,
+        "start_sec": 144000,
+        "end_sec": 161307,
+        "duration_sec": 17307
+      }
     ]
   },
   {
@@ -810,6 +914,28 @@
       "Speaker 74",
       "Speaker 8",
       "Speaker 9"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261101_1POJnjZoyyvAge/20261101_1POJnjZoyyvAge_twitter-spaces_video_1POJnjZoyyvAge_Part1.mp3",
+        "name": "20261101_1POJnjZoyyvAge_twitter-spaces_video_1POJnjZoyyvAge_Part1.mp3",
+        "size": 720056576,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261101_1POJnjZoyyvAge/20261101_1POJnjZoyyvAge_twitter-spaces_video_1POJnjZoyyvAge_Part2.mp3",
+        "name": "20261101_1POJnjZoyyvAge_twitter-spaces_video_1POJnjZoyyvAge_Part2.mp3",
+        "size": 604497056,
+        "start_sec": 36000,
+        "end_sec": 66225,
+        "duration_sec": 30225
+      }
     ]
   },
   {
@@ -893,6 +1019,28 @@
       "Speaker 7",
       "Speaker 8",
       "Speaker 9"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261125_1gqMbdPonlbpYV/20261125_1gqMbdPonlbpYV_But_why_Part1.mp3",
+        "name": "20261125_1gqMbdPonlbpYV_But_why_Part1.mp3",
+        "size": 720056972,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261125_1gqMbdPonlbpYV/20261125_1gqMbdPonlbpYV_But_why_Part2.mp3",
+        "name": "20261125_1gqMbdPonlbpYV_But_why_Part2.mp3",
+        "size": 635979212,
+        "start_sec": 36000,
+        "end_sec": 67799,
+        "duration_sec": 31799
+      }
     ]
   },
   {
@@ -989,6 +1137,38 @@
       "Speaker 74",
       "Speaker 8",
       "Speaker 9"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261106_1rJqboeezyXgAQ/20261106_1rJqboeezyXgAQ_Interview_w_an_Idiot_Savant._Who_s_the_fool_now_Part1.mp3",
+        "name": "20261106_1rJqboeezyXgAQ_Interview_w_an_Idiot_Savant._Who_s_the_fool_now_Part1.mp3",
+        "size": 720056774,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261106_1rJqboeezyXgAQ/20261106_1rJqboeezyXgAQ_Interview_w_an_Idiot_Savant._Who_s_the_fool_now_Part2.mp3",
+        "name": "20261106_1rJqboeezyXgAQ_Interview_w_an_Idiot_Savant._Who_s_the_fool_now_Part2.mp3",
+        "size": 720056774,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261106_1rJqboeezyXgAQ/20261106_1rJqboeezyXgAQ_Interview_w_an_Idiot_Savant._Who_s_the_fool_now_Part3.mp3",
+        "name": "20261106_1rJqboeezyXgAQ_Interview_w_an_Idiot_Savant._Who_s_the_fool_now_Part3.mp3",
+        "size": 247168934,
+        "start_sec": 72000,
+        "end_sec": 84358,
+        "duration_sec": 12358
+      }
     ]
   },
   {
@@ -3040,6 +3220,38 @@
       "Speaker G",
       "Speaker H",
       "Speaker I"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261005_1qxvvegyagBxB/20261005_1qxvvegyagBxB_Orb_People_Persons_Part1.mp3",
+        "name": "20261005_1qxvvegyagBxB_Orb_People_Persons_Part1.mp3",
+        "size": 720057779,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261005_1qxvvegyagBxB/20261005_1qxvvegyagBxB_Orb_People_Persons_Part2.mp3",
+        "name": "20261005_1qxvvegyagBxB_Orb_People_Persons_Part2.mp3",
+        "size": 720057779,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261005_1qxvvegyagBxB/20261005_1qxvvegyagBxB_Orb_People_Persons_Part3.mp3",
+        "name": "20261005_1qxvvegyagBxB_Orb_People_Persons_Part3.mp3",
+        "size": 442869299,
+        "start_sec": 72000,
+        "end_sec": 94143,
+        "duration_sec": 22143
+      }
     ]
   },
   {
@@ -3345,6 +3557,48 @@
     "host_handle": "LoganBlack",
     "speakers": [
       "Speaker A"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260929_1qxvvenlWzWxB/20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part1.mp3",
+        "name": "20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part1.mp3",
+        "size": 720057511,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260929_1qxvvenlWzWxB/20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part2.mp3",
+        "name": "20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part2.mp3",
+        "size": 720057511,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260929_1qxvvenlWzWxB/20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part3.mp3",
+        "name": "20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part3.mp3",
+        "size": 720057511,
+        "start_sec": 72000,
+        "end_sec": 108000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 4,
+        "label": "Part 4",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260929_1qxvvenlWzWxB/20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part4.mp3",
+        "name": "20260929_1qxvvenlWzWxB_Mutants_at_Table_9_Part4.mp3",
+        "size": 291979591,
+        "start_sec": 108000,
+        "end_sec": 122599,
+        "duration_sec": 14599
+      }
     ]
   },
   {
@@ -3390,6 +3644,28 @@
     "host_handle": "RealCashpig",
     "speakers": [
       "Speaker A"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261022_1yxBePgOWAkJN/20261022_1yxBePgOWAkJN_StreetHood_Media_24_7_Robinhood_NFTS_MEMES_NEWS_Part1.mp3",
+        "name": "20261022_1yxBePgOWAkJN_StreetHood_Media_24_7_Robinhood_NFTS_MEMES_NEWS_Part1.mp3",
+        "size": 720044674,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261022_1yxBePgOWAkJN/20261022_1yxBePgOWAkJN_StreetHood_Media_24_7_Robinhood_NFTS_MEMES_NEWS_Part2.mp3",
+        "name": "20261022_1yxBePgOWAkJN_StreetHood_Media_24_7_Robinhood_NFTS_MEMES_NEWS_Part2.mp3",
+        "size": 568339234,
+        "start_sec": 36000,
+        "end_sec": 64417,
+        "duration_sec": 28417
+      }
     ]
   },
   {
@@ -3496,6 +3772,28 @@
     "host_handle": "LoganBlack",
     "speakers": [
       "Speaker A"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261020_1qJDzWgqVjDKV/20261020_1qJDzWgqVjDKV_Today_Part1.mp3",
+        "name": "20261020_1qJDzWgqVjDKV_Today_Part1.mp3",
+        "size": 720056726,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261020_1qJDzWgqVjDKV/20261020_1qJDzWgqVjDKV_Today_Part2.mp3",
+        "name": "20261020_1qJDzWgqVjDKV_Today_Part2.mp3",
+        "size": 605699606,
+        "start_sec": 36000,
+        "end_sec": 66285,
+        "duration_sec": 30285
+      }
     ]
   },
   {
@@ -3589,6 +3887,38 @@
       "Speaker 75",
       "Speaker 8",
       "Speaker 9"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261018_1RJjpbPMOmwKw/20261018_1RJjpbPMOmwKw_5_to_boot_anyone_from_speaker_including_the_host_Part1.mp3",
+        "name": "20261018_1RJjpbPMOmwKw_5_to_boot_anyone_from_speaker_including_the_host_Part1.mp3",
+        "size": 720057652,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261018_1RJjpbPMOmwKw/20261018_1RJjpbPMOmwKw_5_to_boot_anyone_from_speaker_including_the_host_Part2.mp3",
+        "name": "20261018_1RJjpbPMOmwKw_5_to_boot_anyone_from_speaker_including_the_host_Part2.mp3",
+        "size": 720057652,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261018_1RJjpbPMOmwKw/20261018_1RJjpbPMOmwKw_5_to_boot_anyone_from_speaker_including_the_host_Part3.mp3",
+        "name": "20261018_1RJjpbPMOmwKw_5_to_boot_anyone_from_speaker_including_the_host_Part3.mp3",
+        "size": 38163412,
+        "start_sec": 72000,
+        "end_sec": 73908,
+        "duration_sec": 1908
+      }
     ]
   },
   {
@@ -3947,6 +4277,58 @@
       "Speaker D",
       "Speaker E",
       "Speaker F"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1qxoNYanYYbJv/20260918_1qxoNYanYYbJv_Potpourri_Part1.mp3",
+        "name": "20260918_1qxoNYanYYbJv_Potpourri_Part1.mp3",
+        "size": 720056874,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1qxoNYanYYbJv/20260918_1qxoNYanYYbJv_Potpourri_Part2.mp3",
+        "name": "20260918_1qxoNYanYYbJv_Potpourri_Part2.mp3",
+        "size": 720056874,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1qxoNYanYYbJv/20260918_1qxoNYanYYbJv_Potpourri_Part3.mp3",
+        "name": "20260918_1qxoNYanYYbJv_Potpourri_Part3.mp3",
+        "size": 720056874,
+        "start_sec": 72000,
+        "end_sec": 108000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 4,
+        "label": "Part 4",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1qxoNYanYYbJv/20260918_1qxoNYanYYbJv_Potpourri_Part4.mp3",
+        "name": "20260918_1qxoNYanYYbJv_Potpourri_Part4.mp3",
+        "size": 720056874,
+        "start_sec": 108000,
+        "end_sec": 144000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 5,
+        "label": "Part 5",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1qxoNYanYYbJv/20260918_1qxoNYanYYbJv_Potpourri_Part5.mp3",
+        "name": "20260918_1qxoNYanYYbJv_Potpourri_Part5.mp3",
+        "size": 68761674,
+        "start_sec": 144000,
+        "end_sec": 147438,
+        "duration_sec": 3438
+      }
     ]
   },
   {
@@ -4108,6 +4490,28 @@
       "Speaker C",
       "Speaker D",
       "Speaker E"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260929_1pJdRDOYAwqKW/20260929_1pJdRDOYAwqKW_The_stargate_is_YOU._Part1.mp3",
+        "name": "20260929_1pJdRDOYAwqKW_The_stargate_is_YOU._Part1.mp3",
+        "size": 720041620,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260929_1pJdRDOYAwqKW/20260929_1pJdRDOYAwqKW_The_stargate_is_YOU._Part2.mp3",
+        "name": "20260929_1pJdRDOYAwqKW_The_stargate_is_YOU._Part2.mp3",
+        "size": 133485460,
+        "start_sec": 36000,
+        "end_sec": 42674,
+        "duration_sec": 6674
+      }
     ]
   },
   {
@@ -4202,6 +4606,68 @@
       "Speaker 8",
       "Speaker 9",
       "teejay"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part1.mp3",
+        "name": "20260911_1pKkOXdbeRNKj_Being_positive_+_Part1.mp3",
+        "size": 720058055,
+        "start_sec": 0,
+        "end_sec": 36000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part2.mp3",
+        "name": "20260911_1pKkOXdbeRNKj_Being_positive_+_Part2.mp3",
+        "size": 720058055,
+        "start_sec": 36000,
+        "end_sec": 72000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 3,
+        "label": "Part 3",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part3.mp3",
+        "name": "20260911_1pKkOXdbeRNKj_Being_positive_+_Part3.mp3",
+        "size": 720058055,
+        "start_sec": 72000,
+        "end_sec": 108000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 4,
+        "label": "Part 4",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part4.mp3",
+        "name": "20260911_1pKkOXdbeRNKj_Being_positive_+_Part4.mp3",
+        "size": 720058055,
+        "start_sec": 108000,
+        "end_sec": 144000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 5,
+        "label": "Part 5",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part5.mp3",
+        "name": "20260911_1pKkOXdbeRNKj_Being_positive_+_Part5.mp3",
+        "size": 720058055,
+        "start_sec": 144000,
+        "end_sec": 180000,
+        "duration_sec": 36000
+      },
+      {
+        "part": 6,
+        "label": "Part 6",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part6.mp3",
+        "name": "20260911_1pKkOXdbeRNKj_Being_positive_+_Part6.mp3",
+        "size": 276564935,
+        "start_sec": 180000,
+        "end_sec": 193828,
+        "duration_sec": 13828
+      }
     ]
   },
   {
@@ -4764,6 +5230,28 @@
       "Speaker 7",
       "Speaker 8",
       "Speaker 9"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260910_1vJpPNdrvgbJE/20260910_1vJpPNdrvgbJE_God_Sauce_Gathers_Shut_Up_Material_Part1.mp3",
+        "name": "20260910_1vJpPNdrvgbJE_God_Sauce_Gathers_Shut_Up_Material_Part1.mp3",
+        "size": 723509390,
+        "start_sec": 0,
+        "end_sec": 36175,
+        "duration_sec": 36175
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260910_1vJpPNdrvgbJE/20260910_1vJpPNdrvgbJE_God_Sauce_Gathers_Shut_Up_Material_Part2.mp3",
+        "name": "20260910_1vJpPNdrvgbJE_God_Sauce_Gathers_Shut_Up_Material_Part2.mp3",
+        "size": 672823454,
+        "start_sec": 36175,
+        "end_sec": 69816,
+        "duration_sec": 33641
+      }
     ]
   },
   {
@@ -4789,6 +5277,28 @@
       "Speaker 7",
       "Speaker 8",
       "Speaker 9"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260909_1dxYlaawPAXJX/20260909_1dxYlaawPAXJX_MK_Ultra_True_Stories_Part1.mp3",
+        "name": "20260909_1dxYlaawPAXJX_MK_Ultra_True_Stories_Part1.mp3",
+        "size": 734621163,
+        "start_sec": 0,
+        "end_sec": 36731,
+        "duration_sec": 36731
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260909_1dxYlaawPAXJX/20260909_1dxYlaawPAXJX_MK_Ultra_True_Stories_Part2.mp3",
+        "name": "20260909_1dxYlaawPAXJX_MK_Ultra_True_Stories_Part2.mp3",
+        "size": 244771491,
+        "start_sec": 36731,
+        "end_sec": 48970,
+        "duration_sec": 12239
+      }
     ]
   },
   {
@@ -4815,6 +5325,28 @@
       "Speaker 7",
       "Speaker 8",
       "Speaker 9"
+    ],
+    "audio_parts": [
+      {
+        "part": 1,
+        "label": "Part 1",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260909_1pKkOXAZPMZKj/20260909_1pKkOXAZPMZKj_Clearing_the_air_Part1.mp3",
+        "name": "20260909_1pKkOXAZPMZKj_Clearing_the_air_Part1.mp3",
+        "size": 732482644,
+        "start_sec": 0,
+        "end_sec": 36624,
+        "duration_sec": 36624
+      },
+      {
+        "part": 2,
+        "label": "Part 2",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260909_1pKkOXAZPMZKj/20260909_1pKkOXAZPMZKj_Clearing_the_air_Part2.mp3",
+        "name": "20260909_1pKkOXAZPMZKj_Clearing_the_air_Part2.mp3",
+        "size": 159569164,
+        "start_sec": 36624,
+        "end_sec": 44602,
+        "duration_sec": 7978
+      }
     ]
   },
   {

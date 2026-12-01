@@ -369,9 +369,71 @@ def _build_episode_record(r: dict, raw_str: str, transcript_asset: dict, is_txt_
                     return abs(est_dur - trans_dur)
                 mp3_asset = min(eligible_mp3_assets, key=_mp3_dur_diff)
 
+def _estimate_part_duration_sec(size_bytes: int, fallback_sec: int = 36000) -> int:
+    if not size_bytes or size_bytes <= 0:
+        return fallback_sec
+    if 719_500_000 <= size_bytes <= 720_250_000:
+        return 36000
+    return max(1, round(size_bytes / 20000.0))
+
+
+def _build_audio_parts(eligible_mp3_assets: list) -> list:
+    if len(eligible_mp3_assets) <= 1:
+        return []
+    part_re = re.compile(r"(?:[_\-]|\b)part\s*(\d+)(?:[._\-]|$)", re.IGNORECASE)
+    numbered = []
+    for idx, asset in enumerate(eligible_mp3_assets):
+        name = asset.get("name", "")
+        m = part_re.search(name)
+        num = int(m.group(1)) if m else (idx + 1)
+        numbered.append((num, name, asset))
+    numbered.sort(key=lambda item: (item[0], item[1]))
+    parts = []
+    cursor_sec = 0
+    for i, (num, name, asset) in enumerate(numbered):
+        size_bytes = int(asset.get("size") or 0)
+        dur = _estimate_part_duration_sec(size_bytes, 36000)
+        is_last = i == len(numbered) - 1
+        end_sec = (cursor_sec + dur) if (not is_last or size_bytes > 0) else None
+        parts.append({
+            "part": num,
+            "label": f"Part {num}",
+            "audio_url": asset.get("browser_download_url", ""),
+            "name": name,
+            "size": size_bytes,
+            "start_sec": cursor_sec,
+            "end_sec": end_sec,
+            "duration_sec": dur,
+        })
+        cursor_sec += dur
+    return parts
+
+
+def _fetch_all_releases(env: dict) -> list:
+    cmd = ["gh", "api", "repos/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases?per_page=100", "--paginate"]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True, env=env)
+    releases = []
+    decoder = json.JSONDecoder()
+    pos = 0
+    raw = res.stdout
+    while pos < len(raw.strip()):
+        while pos < len(raw) and raw[pos].isspace():
+            pos += 1
+        if pos >= len(raw):
+            break
+        obj, idx = decoder.raw_decode(raw[pos:])
+        pos += idx
+        if isinstance(obj, list):
+            releases.extend(obj)
+        elif isinstance(obj, dict):
+            releases.append(obj)
+    return releases
+
+
     date_m = re.search(r"METADATA::(?:EPISODE_DATE|DATE)::(\d{4})[-/]?(\d{2})[-/]?(\d{2})", body)
     ep_date = f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}" if date_m else None
-    return {
+    audio_parts = _build_audio_parts(eligible_mp3_assets)
+    record = {
         "release_id": r.get("id"),
         "release_tag": rel_tag,
         "title": rel_name,
@@ -382,6 +444,9 @@ def _build_episode_record(r: dict, raw_str: str, transcript_asset: dict, is_txt_
         "segment_count": len(cleaned_segments),
         "segments": cleaned_segments,
     }
+    if audio_parts:
+        record["audio_parts"] = audio_parts
+    return record
 
 
 def _build_summary_entry(ep: dict, existing_meta: dict | None = None) -> dict:
@@ -397,7 +462,8 @@ def _build_summary_entry(ep: dict, existing_meta: dict | None = None) -> dict:
     if trans_max > 0 and (not body_dur or abs(body_dur - trans_max) > 1800):
         final_dur = round(trans_max)
 
-    return {
+    audio_parts = ep.get("audio_parts") or existing_meta.get("audio_parts")
+    entry = {
         "release_id": ep.get("release_id") or existing_meta.get("release_id"),
         "release_tag": ep["release_tag"],
         "title": ep.get("title") or existing_meta.get("title") or ep["release_tag"],
@@ -410,6 +476,9 @@ def _build_summary_entry(ep: dict, existing_meta: dict | None = None) -> dict:
         "host_handle": _host_handle(body) or existing_meta.get("host_handle"),
         "speakers": spks,
     }
+    if audio_parts:
+        entry["audio_parts"] = audio_parts
+    return entry
 
 
 def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | None = None) -> tuple[int, int]:
@@ -454,7 +523,7 @@ def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | 
     return len(episodes), total_segments
 
 
-def run_local_split(include_tags: list[str] | None = None):
+def run_local_split(include_tags: list[str] | None = None, sync_parts: bool = False):
     """Fast offline split of existing episode JSONs plus optional cached/GH single-tag ingestion."""
     existing_summary_by_tag = {}
     if SUMMARY_INDEX_PATH.exists():
@@ -464,6 +533,21 @@ def run_local_split(include_tags: list[str] | None = None):
                     existing_summary_by_tag[item["release_tag"]] = item
         except Exception as exc:
             print(f"[!] Could not read existing summary index: {exc}")
+
+    env = _gh_env()
+    if sync_parts:
+        print("[*] Syncing multi-part MP3 metadata from GitHub Releases...")
+        for rel in _fetch_all_releases(env):
+            r_tag = rel.get("tag_name", "")
+            if not r_tag:
+                continue
+            mp3s = [
+                a for a in rel.get("assets", [])
+                if a.get("name", "").endswith(".mp3") and not _is_clip_prefixed_asset(a.get("name", ""))
+            ]
+            audio_parts = _build_audio_parts(mp3s)
+            if audio_parts and r_tag in existing_summary_by_tag:
+                existing_summary_by_tag[r_tag]["audio_parts"] = audio_parts
 
     episodes_by_tag = {}
     for ep_path in sorted(EPISODES_DIR.glob("*.json")):
@@ -479,7 +563,6 @@ def run_local_split(include_tags: list[str] | None = None):
             ep_data.setdefault("release_tag", tag)
             episodes_by_tag[tag] = ep_data
 
-    env = _gh_env()
     for tag in (include_tags or []):
         res = subprocess.run(
             ["gh", "api", f"repos/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tags/{tag}"],
@@ -519,35 +602,50 @@ def run_local_split(include_tags: list[str] | None = None):
     print(f"Summary index size: {SUMMARY_INDEX_PATH.stat().st_size / 1024:.1f} KB")
 
 
+def sync_summary_audio_parts():
+    """Fast 4s sync of multi-part MP3 metadata into transcripts_summary_index.json without rewriting episode files."""
+    if not SUMMARY_INDEX_PATH.exists():
+        raise FileNotFoundError(f"Missing summary index: {SUMMARY_INDEX_PATH}")
+    summary = json.loads(SUMMARY_INDEX_PATH.read_text(encoding="utf-8"))
+    by_tag = {item.get("release_tag"): item for item in summary if isinstance(item, dict) and item.get("release_tag")}
+    env = _gh_env()
+    print("[*] Fetching release metadata to populate multi-part audio_parts...")
+    updated = 0
+    for rel in _fetch_all_releases(env):
+        r_tag = rel.get("tag_name", "")
+        if r_tag not in by_tag:
+            continue
+        mp3s = [
+            a for a in rel.get("assets", [])
+            if a.get("name", "").endswith(".mp3") and not _is_clip_prefixed_asset(a.get("name", ""))
+        ]
+        audio_parts = _build_audio_parts(mp3s)
+        if audio_parts:
+            by_tag[r_tag]["audio_parts"] = audio_parts
+            updated += 1
+    SUMMARY_INDEX_PATH.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    if DIST_SUMMARY_INDEX_PATH.parent.exists():
+        shutil.copyfile(SUMMARY_INDEX_PATH, DIST_SUMMARY_INDEX_PATH)
+    print(f"[✓] Populated audio_parts for {updated} multi-part episodes in {SUMMARY_INDEX_PATH}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build SpacePipe transcript indexes and split episode sidecars.")
     parser.add_argument("--local-split", action="store_true", help="Split existing local episode JSONs without scanning all GitHub releases.")
+    parser.add_argument("--sync-parts", action="store_true", help="Populate multi-part audio_parts metadata from GitHub Releases.")
     parser.add_argument("--include-tag", action="append", default=[], help="Fetch/sync a specific release tag during --local-split.")
     args = parser.parse_args()
 
     if args.local_split:
-        run_local_split(args.include_tag)
+        run_local_split(args.include_tag, sync_parts=args.sync_parts)
+        return
+    if args.sync_parts:
+        sync_summary_audio_parts()
         return
 
     print("[*] Fetching all releases from GitHub API with pagination...")
     env = _gh_env()
-    cmd = ["gh", "api", "repos/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases?per_page=100", "--paginate"]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True, env=env)
-    releases = []
-    decoder = json.JSONDecoder()
-    pos = 0
-    raw = res.stdout
-    while pos < len(raw.strip()):
-        while pos < len(raw) and raw[pos].isspace():
-            pos += 1
-        if pos >= len(raw):
-            break
-        obj, idx = decoder.raw_decode(raw[pos:])
-        pos += idx
-        if isinstance(obj, list):
-            releases.extend(obj)
-        elif isinstance(obj, dict):
-            releases.append(obj)
+    releases = _fetch_all_releases(env)
     print(f"[*] Found {len(releases)} total releases across repository.")
 
     tasks = []
