@@ -1614,34 +1614,34 @@
     {
       "id": "cand_717264",
       "suggested_name": "Unidentified Speaker",
-      "raw_speaker": "Speaker 78",
+      "raw_speaker": "Speaker 55",
       "episode_count": 1,
       "episodes": [
-        "20260217_1OyJAVogXlyxb"
+        "20261128_1lgdQpMkyKEZXp"
       ],
-      "total_turns": 1887,
-      "total_duration_sec": 3779.3,
+      "total_turns": 1981,
+      "total_duration_sec": 7869.5,
       "sample_clips": [
         {
-          "episode_tag": "20260217_1OyJAVogXlyxb",
-          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1OyJAVogXlyxb/20260217_1OyJAVogXlyxb_TUPACABRA_BDAY_Radio_-_Taking_Song_Requests.mp3",
-          "start": 25386.22,
-          "end": 25414.45,
-          "snippet": "yeah hey this good morning hi um i'm an alien and i just wanted to give you guys a couple minutes of my time and answer "
+          "episode_tag": "20261128_1lgdQpMkyKEZXp",
+          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
+          "start": 42528.93,
+          "end": 42536.5,
+          "snippet": "allow me to be the welcome wagon hi sorry i just i had to cut i had to cut off that guy with the"
         },
         {
-          "episode_tag": "20260217_1OyJAVogXlyxb",
-          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1OyJAVogXlyxb/20260217_1OyJAVogXlyxb_TUPACABRA_BDAY_Radio_-_Taking_Song_Requests.mp3",
-          "start": 25819.09,
-          "end": 25828.79,
-          "snippet": "If I was actually trying to hook up with somebody, do you think I'd be randomly on a Twitter space because that's so cha"
+          "episode_tag": "20261128_1lgdQpMkyKEZXp",
+          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
+          "start": 42537.08,
+          "end": 42544.71,
+          "snippet": "coyote mustache i'm following him new follower but also douchey i don't know"
         },
         {
-          "episode_tag": "20260217_1OyJAVogXlyxb",
-          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1OyJAVogXlyxb/20260217_1OyJAVogXlyxb_TUPACABRA_BDAY_Radio_-_Taking_Song_Requests.mp3",
-          "start": 25957.82,
-          "end": 25966.48,
-          "snippet": "It's so good, and I have really good taste, and I'm joking kind of, but I'm also serious, and I'm trying to help you out"
+          "episode_tag": "20261128_1lgdQpMkyKEZXp",
+          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
+          "start": 42545.72,
+          "end": 42553.48,
+          "snippet": "damn is he new to the space is he new kind of not really is he not new is he new is he with us"
         }
       ]
     }
