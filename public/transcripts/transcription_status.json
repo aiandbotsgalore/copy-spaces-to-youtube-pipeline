@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-01T07:14:20.437816+00:00",
+  "last_updated": "2026-12-01T07:16:48.512754+00:00",
   "total_episodes_with_audio": 945,
-  "transcribed_count": 942,
-  "untranscribed_count": 3,
+  "transcribed_count": 943,
+  "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 3,
+  "recent_untranscribed_count": 2,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.7,
+  "percent_complete": 99.8,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -23,12 +23,6 @@
       "tag": "20261129_1peRjRLBRnlOLj",
       "name": "7pm_TEMPLE_GRID_Love",
       "date": "Nov 29, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261120_1JQXedaRjYqEpY",
-      "name": "Ep.6\ud83c\udf99Unbiased AIs Pod | Human-AI hybrid living & semantic understanding | Nov19",
-      "date": "Nov 20, 2026",
       "is_recent": true
     },
     {
