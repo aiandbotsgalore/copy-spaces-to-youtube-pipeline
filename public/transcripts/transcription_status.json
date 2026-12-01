@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-01T02:45:19.042151+00:00",
-  "total_episodes_with_audio": 929,
-  "transcribed_count": 928,
-  "untranscribed_count": 1,
+  "last_updated": "2026-12-01T07:01:51.620855+00:00",
+  "total_episodes_with_audio": 945,
+  "transcribed_count": 938,
+  "untranscribed_count": 7,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 1,
+  "recent_untranscribed_count": 7,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.9,
+  "percent_complete": 99.3,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -20,9 +20,45 @@
   },
   "next_in_queue": [
     {
+      "tag": "20261201_1peRqRJLqgLPqd",
+      "name": "\ud83c\udd83\ud83c\udd71\ud83c\udd7f\ud83d\udde3\ufe0f\ud83c\udf99\ufe0f Cats out The Bag \ud83d\udcbc",
+      "date": "Dec 1, 2026",
+      "is_recent": true
+    },
+    {
       "tag": "20261129_1peRjRLBRnlOLj",
       "name": "7pm_TEMPLE_GRID_Love",
       "date": "Nov 29, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261120_1JQXedaRjYqEpY",
+      "name": "Ep.6\ud83c\udf99Unbiased AIs Pod | Human-AI hybrid living & semantic understanding | Nov19",
+      "date": "Nov 20, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261113_1YRkZdyzVokZWz",
+      "name": "Ep.5\ud83c\udf99Unbiased AIs Pod | Human-AI hybrid living & semantic understanding | Nov12",
+      "date": "Nov 13, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261110_1JQPMzqOopNOaQ",
+      "name": "TUPABLAHBLAH",
+      "date": "Nov 10, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261109_1ZBXPNPMboZXqn",
+      "name": "\ud83d\udc94\u274c\ud83c\udf77\u2757\ufe0f\ud83d\udea8 RED TEAM: FUCKING #UFOX IN THE ASS \ud83d\udc7d\ud83d\udef8\ud83c\udf0f\ud83d\udc41\ufe0f",
+      "date": "Nov 9, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261029_1RJjpbgarmjKw",
+      "name": "LARPING Lynda Thompson- UFO \ud83d\udef8 Edition",
+      "date": "Oct 29, 2026",
       "is_recent": true
     }
   ]
