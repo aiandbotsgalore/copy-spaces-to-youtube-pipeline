@@ -10,6 +10,7 @@ import {
   type ParsedUtterance,
 } from '../transcriptData';
 import { getReleaseParts } from '../github';
+import { resolveStitchedPartIndex } from '../../contexts/PlayerContext';
 import type { Release } from '../../types';
 import { yieldToMain } from '../yieldToMain';
 
@@ -156,5 +157,22 @@ describe('parseTranscriptPayload & caching', () => {
 
     expect(resolvePartForGlobalSec(parts, 36005.12)?.partNumber).toBe(2);
     expect(resolvePartForGlobalSec(parts, 144003.33)?.partNumber).toBe(5);
+
+    const stitched = parts.map(p => ({
+      partNumber: p.partNumber,
+      label: p.label,
+      audioUrl: p.mp3Asset!.browser_download_url,
+      startSec: p.partStartSec ?? 0,
+      endSec: p.partEndSec ?? null,
+      durationSec: p.durationSec,
+    }));
+    expect(resolveStitchedPartIndex(stitched, 188.76)).toMatchObject({ index: 0, localSec: 188.76 });
+    expect(resolveStitchedPartIndex(stitched, 36000)).toMatchObject({ index: 1, localSec: 0 });
+    const s2 = resolveStitchedPartIndex(stitched, 36005.12);
+    expect(s2.index).toBe(1);
+    expect(s2.localSec).toBeCloseTo(5.12, 5);
+    const s5 = resolveStitchedPartIndex(stitched, 144003.33);
+    expect(s5.index).toBe(4);
+    expect(s5.localSec).toBeCloseTo(3.33, 5);
   });
 });

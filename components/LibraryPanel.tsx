@@ -740,15 +740,27 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                               <span className="text-[11px] uppercase font-bold text-slate-400 tracking-wider">Parts:</span>
                               {parts.map(p => {
                                 const isThisPartPlaying = current?.id === release.id && current?.audioUrl === p.mp3Asset?.browser_download_url && isPlaying;
+                                const stitchedParts = parts
+                                  .filter(item => Boolean(item.mp3Asset?.browser_download_url))
+                                  .map(item => ({
+                                    partNumber: item.partNumber,
+                                    label: item.label,
+                                    audioUrl: item.mp3Asset!.browser_download_url,
+                                    startSec: item.partStartSec ?? 0,
+                                    endSec: item.partEndSec ?? null,
+                                    durationSec: item.durationSec,
+                                  }));
                                 return (
                                   <button
                                     key={p.partNumber}
                                     disabled={!p.mp3Asset}
                                     onClick={() => p.mp3Asset && play({
                                       id: release.id,
+                                      baseTitle: release.name || release.tag_name,
                                       title: `${release.name || release.tag_name} (${p.label})`,
-                                      audioUrl: p.mp3Asset.browser_download_url
-                                    })}
+                                      audioUrl: p.mp3Asset.browser_download_url,
+                                      parts: stitchedParts.length > 1 ? stitchedParts : undefined,
+                                    }, p.partStartSec ?? 0)}
                                     className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg transition-all border cursor-pointer ${
                                       isThisPartPlaying
                                         ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'

@@ -3,11 +3,39 @@ import { attachAudioSource } from '../utils/hlsPlayer';
 import { toFetchableUrl } from '../utils/audioUrl';
 import { createMachine } from '../utils/stateMachine';
 
+export interface StitchedAudioPart {
+  partNumber: number;
+  label: string;
+  audioUrl: string;
+  startSec: number;
+  endSec: number | null;
+  durationSec?: number;
+}
+
 export interface NowPlayingEpisode {
   id: number | string;
   title: string;
   audioUrl: string;
   durationLabel?: string;
+  baseTitle?: string;
+  parts?: StitchedAudioPart[];
+}
+
+export function resolveStitchedPartIndex(
+  parts: StitchedAudioPart[],
+  globalSec: number
+): { index: number; localSec: number; part: StitchedAudioPart } {
+  const sec = Math.max(0, Number.isFinite(globalSec) ? globalSec : 0);
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const isLast = i === parts.length - 1;
+    const end = isLast ? Number.POSITIVE_INFINITY : (p.endSec ?? Number.POSITIVE_INFINITY);
+    if (sec >= p.startSec && sec < end) {
+      return { index: i, localSec: Math.max(0, sec - p.startSec), part: p };
+    }
+  }
+  const first = parts[0];
+  return { index: 0, localSec: Math.max(0, sec - first.startSec), part: first };
 }
 
 export type AudioPlaybackState =
@@ -105,6 +133,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const hlsCleanupRef = useRef<(() => void) | null>(null);
   const isHlsActiveRef = useRef<boolean>(false);
   const playGenRef = useRef<number>(0);
+  const activePartsRef = useRef<StitchedAudioPart[] | null>(null);
+  const activePartIndexRef = useRef<number>(0);
+  const partDurationsRef = useRef<number[]>([]);
+  const activeBaseEpisodeRef = useRef<NowPlayingEpisode | null>(null);
+  const playbackStateRef = useRef<AudioPlaybackState>('idle');
+  const playbackRateRef = useRef<number>(1);
+  const volumeRef = useRef<number>(1);
+  const isMutedRef = useRef<boolean>(false);
+  playbackStateRef.current = playbackState;
+  playbackRateRef.current = playbackRate;
+  volumeRef.current = volume;
+  isMutedRef.current = isMuted;
 
   // Initialize Audio Player State Machine for Agent Introspection (AX)
   const playerMachineRef = useRef(
@@ -181,22 +221,52 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     audio.volume = volume;
     audio.muted = isMuted;
 
+    const computeTotalStitchedDuration = () => {
+      const parts = activePartsRef.current;
+      if (!parts || !parts.length) return 0;
+      let total = 0;
+      for (let i = 0; i < parts.length; i++) {
+        const measured = partDurationsRef.current[i];
+        if (Number.isFinite(measured) && measured > 0) {
+          total += measured;
+        } else if (parts[i].durationSec && parts[i].durationSec! > 0) {
+          total += parts[i].durationSec!;
+        } else if (parts[i].endSec !== null && parts[i].endSec! > parts[i].startSec) {
+          total += parts[i].endSec! - parts[i].startSec;
+        }
+      }
+      return total;
+    };
+
     const applyPendingSeek = () => {
       if (pendingSeekRef.current !== null && audio.duration) {
-        const target = Math.min(pendingSeekRef.current, audio.duration);
-        audio.currentTime = target;
-        timeStore.set(target, Number.isFinite(audio.duration) ? audio.duration : undefined);
+        const targetLocal = Math.max(0, Math.min(pendingSeekRef.current, audio.duration));
+        audio.currentTime = targetLocal;
+        const parts = activePartsRef.current;
+        const partStart = parts ? (parts[activePartIndexRef.current]?.startSec || 0) : 0;
+        const totalDur = parts ? computeTotalStitchedDuration() : (Number.isFinite(audio.duration) ? audio.duration : undefined);
+        timeStore.set(partStart + targetLocal, totalDur);
         pendingSeekRef.current = null;
       }
     };
 
     const onTime = () => {
       if (pendingSeekRef.current === null) {
-        timeStore.set(audio.currentTime);
+        const parts = activePartsRef.current;
+        const partStart = parts ? (parts[activePartIndexRef.current]?.startSec || 0) : 0;
+        const totalDur = parts ? computeTotalStitchedDuration() : undefined;
+        timeStore.set(partStart + audio.currentTime, totalDur && totalDur > 0 ? totalDur : undefined);
       }
     };
     const onLoaded = () => {
-      timeStore.set(undefined, Number.isFinite(audio.duration) ? audio.duration : 0);
+      const parts = activePartsRef.current;
+      if (parts && Number.isFinite(audio.duration) && audio.duration > 0) {
+        partDurationsRef.current[activePartIndexRef.current] = audio.duration;
+        const totalDur = computeTotalStitchedDuration();
+        timeStore.set(undefined, totalDur > 0 ? totalDur : audio.duration);
+      } else {
+        timeStore.set(undefined, Number.isFinite(audio.duration) ? audio.duration : 0);
+      }
       applyPendingSeek();
       dispatchEvent('METADATA_LOADED');
     };
@@ -211,7 +281,45 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         dispatchEvent('PAUSE');
       }
     };
-    const onEnded = () => dispatchEvent('ENDED');
+    const onEnded = () => {
+      const parts = activePartsRef.current;
+      const baseEp = activeBaseEpisodeRef.current;
+      const nextIdx = activePartIndexRef.current + 1;
+      if (parts && baseEp && nextIdx < parts.length) {
+        const nextPart = parts[nextIdx];
+        const gen = ++playGenRef.current;
+        activePartIndexRef.current = nextIdx;
+        pendingSeekRef.current = 0;
+        if (isHlsActiveRef.current) {
+          hlsCleanupRef.current?.();
+        }
+        audio.preload = 'metadata';
+        const streamUrl = toFetchableUrl(nextPart.audioUrl);
+        dispatchEvent('ATTACH_SOURCE');
+        const { isHls, destroy } = attachAudioSource(audio, streamUrl);
+        isHlsActiveRef.current = isHls;
+        hlsCleanupRef.current = destroy;
+        audio.playbackRate = playbackRateRef.current;
+        audio.volume = volumeRef.current;
+        audio.muted = isMutedRef.current;
+        const baseName = baseEp.baseTitle || baseEp.title;
+        setCurrent({
+          ...baseEp,
+          title: `${baseName} (${nextPart.label})`,
+          audioUrl: nextPart.audioUrl,
+        });
+        const totalDur = computeTotalStitchedDuration();
+        timeStore.set(nextPart.startSec, totalDur > 0 ? totalDur : undefined);
+        audio.play().catch((err: Error) => {
+          if (gen !== playGenRef.current) return;
+          const msg = err?.message || '';
+          if (err?.name === 'AbortError' || /interrupted by a new load request/i.test(msg)) return;
+          dispatchEvent('ERROR', msg || 'Playback failed');
+        });
+        return;
+      }
+      dispatchEvent('ENDED');
+    };
     const onError = () => {
       if (!audio.getAttribute('src') && !audio.src) return;
       const msg = audio.error?.message || 'Error occurred during audio playback';
@@ -276,20 +384,145 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [isMuted, volume, setVolume]);
 
+  const switchStitchedPart = useCallback((targetIdx: number, localSec: number, shouldPlay: boolean) => {
+    const audio = audioRef.current;
+    const parts = activePartsRef.current;
+    const baseEp = activeBaseEpisodeRef.current;
+    if (!audio || !parts || !baseEp || targetIdx < 0 || targetIdx >= parts.length) return;
+    const targetPart = parts[targetIdx];
+    const gen = ++playGenRef.current;
+    activePartIndexRef.current = targetIdx;
+    pendingSeekRef.current = localSec;
+    if (isHlsActiveRef.current) {
+      hlsCleanupRef.current?.();
+    }
+    audio.preload = 'metadata';
+    const streamUrl = toFetchableUrl(targetPart.audioUrl);
+    dispatchEvent('ATTACH_SOURCE');
+    const { isHls, destroy } = attachAudioSource(audio, streamUrl);
+    isHlsActiveRef.current = isHls;
+    hlsCleanupRef.current = destroy;
+    audio.playbackRate = playbackRateRef.current;
+    audio.volume = volumeRef.current;
+    audio.muted = isMutedRef.current;
+    const baseName = baseEp.baseTitle || baseEp.title;
+    setCurrent({
+      ...baseEp,
+      title: parts.length > 1 ? `${baseName} (${targetPart.label})` : baseName,
+      audioUrl: targetPart.audioUrl,
+    });
+    const totalDur = partDurationsRef.current.reduce((sum, d, i) => {
+      if (Number.isFinite(d) && d > 0) return sum + d;
+      const p = parts[i];
+      if (p.durationSec && p.durationSec > 0) return sum + p.durationSec;
+      if (p.endSec !== null && p.endSec > p.startSec) return sum + (p.endSec - p.startSec);
+      return sum;
+    }, 0);
+    timeStore.set(targetPart.startSec + localSec, totalDur > 0 ? totalDur : 0);
+    if (shouldPlay) {
+      audio.play().catch((err: Error) => {
+        if (gen !== playGenRef.current) return;
+        const msg = err?.message || '';
+        if (err?.name === 'AbortError' || /interrupted by a new load request/i.test(msg)) return;
+        dispatchEvent('ERROR', msg || 'Playback failed');
+      });
+    }
+  }, [dispatchEvent, timeStore]);
+
+  const seek = useCallback((time: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const parts = activePartsRef.current;
+    if (parts && parts.length > 1) {
+      const { index, localSec, part } = resolveStitchedPartIndex(parts, time);
+      if (index !== activePartIndexRef.current) {
+        const shouldResume = playbackStateRef.current === 'playing' || playbackStateRef.current === 'buffering' || !audio.paused;
+        switchStitchedPart(index, localSec, shouldResume);
+        return;
+      }
+      if (audio.readyState >= 1) {
+        audio.currentTime = localSec;
+        timeStore.set(part.startSec + localSec);
+        pendingSeekRef.current = null;
+      } else {
+        pendingSeekRef.current = localSec;
+        timeStore.set(part.startSec + localSec);
+      }
+      return;
+    }
+    if (audio.readyState >= 1) {
+      audio.currentTime = time;
+      timeStore.set(time);
+      pendingSeekRef.current = null;
+    } else {
+      pendingSeekRef.current = time;
+      timeStore.set(time);
+    }
+  }, [timeStore, switchStitchedPart]);
+
   const skip = useCallback((deltaSeconds: number) => {
     const audio = audioRef.current;
     if (!audio) return;
-    const knownDuration = timeStore.getSnapshot().duration;
-    const maxDuration = (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration) || Infinity;
-    const target = Math.max(0, Math.min(audio.currentTime + deltaSeconds, maxDuration));
-    audio.currentTime = target;
-    timeStore.set(target);
-  }, [timeStore]);
+    const parts = activePartsRef.current;
+    const snap = timeStore.getSnapshot();
+    const knownDuration = snap.duration;
+    const maxDuration = (parts && parts.length > 1
+      ? knownDuration
+      : (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration)) || Infinity;
+    const currentGlobal = parts && parts.length > 1
+      ? ((parts[activePartIndexRef.current]?.startSec || 0) + audio.currentTime)
+      : audio.currentTime;
+    const target = Math.max(0, Math.min(currentGlobal + deltaSeconds, maxDuration));
+    seek(target);
+  }, [timeStore, seek]);
 
   const play = useCallback((episode: NowPlayingEpisode, startTime?: number) => {
     const audio = audioRef.current;
     if (!audio) return;
     const gen = ++playGenRef.current;
+    const parts = episode.parts && episode.parts.length > 1 ? episode.parts : null;
+
+    if (parts) {
+      const globalTarget = startTime !== undefined && startTime !== null ? Math.max(0, startTime) : 0;
+      const { index, localSec, part } = resolveStitchedPartIndex(parts, globalTarget);
+      const isSameStitchedEpisode =
+        current?.id === episode.id &&
+        activePartsRef.current?.length === parts.length &&
+        activePartsRef.current.every((p, i) => p.audioUrl === parts[i].audioUrl);
+
+      if (isSameStitchedEpisode && index === activePartIndexRef.current) {
+        if (startTime !== undefined && startTime !== null) {
+          if (audio.readyState >= 1) {
+            audio.currentTime = localSec;
+            timeStore.set(part.startSec + localSec);
+            pendingSeekRef.current = null;
+          } else {
+            pendingSeekRef.current = localSec;
+            timeStore.set(part.startSec + localSec);
+          }
+        }
+        audio.play().catch((err: Error) => {
+          if (gen !== playGenRef.current) return;
+          const msg = err?.message || '';
+          if (err?.name === 'AbortError' || /interrupted by a new load request/i.test(msg)) return;
+          dispatchEvent('ERROR', msg || 'Playback failed');
+        });
+        return;
+      }
+
+      if (!isSameStitchedEpisode) {
+        activePartsRef.current = parts;
+        partDurationsRef.current = parts.map(p => p.durationSec || 0);
+      }
+      activeBaseEpisodeRef.current = episode;
+      switchStitchedPart(index, localSec, true);
+      return;
+    }
+
+    activePartsRef.current = null;
+    activePartIndexRef.current = 0;
+    partDurationsRef.current = [];
+    activeBaseEpisodeRef.current = null;
 
     if (startTime !== undefined && startTime !== null) {
       pendingSeekRef.current = startTime;
@@ -329,7 +562,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (err?.name === 'AbortError' || /interrupted by a new load request/i.test(msg)) return;
       dispatchEvent('ERROR', msg || 'Playback failed');
     });
-  }, [current, playbackRate, volume, isMuted, dispatchEvent, timeStore]);
+  }, [current, playbackRate, volume, isMuted, dispatchEvent, timeStore, switchStitchedPart]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
@@ -347,24 +580,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [current, playbackState, dispatchEvent]);
 
-  const seek = useCallback((time: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.readyState >= 1) {
-      audio.currentTime = time;
-      timeStore.set(time);
-      pendingSeekRef.current = null;
-    } else {
-      pendingSeekRef.current = time;
-      timeStore.set(time);
-    }
-  }, [timeStore]);
-
   const close = useCallback(() => {
     const audio = audioRef.current;
     if (audio) audio.pause();
     hlsCleanupRef.current?.();
     hlsCleanupRef.current = null;
+    isHlsActiveRef.current = false;
+    activePartsRef.current = null;
+    activePartIndexRef.current = 0;
+    partDurationsRef.current = [];
+    activeBaseEpisodeRef.current = null;
     if (audio) {
       if (typeof audio.removeAttribute === 'function') {
         audio.removeAttribute('src');
