@@ -100,6 +100,8 @@ def main():
         episodes_dir = ROOT_DIR / "public" / "transcripts" / "episodes"
         if episodes_dir.exists():
             for p in episodes_dir.glob("*.json"):
+                if p.name.endswith(".words.json"):
+                    continue
                 try:
                     with open(p, "r", encoding="utf-8") as f:
                         episodes.append(json.load(f))

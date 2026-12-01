@@ -577,6 +577,14 @@ export function clearReleasesCache(owner?: string, repo?: string): void {
   }
 }
 
+function parseLastPageFromLinkHeader(linkHeader: string | null): number | null {
+  if (!linkHeader) return null;
+  const match = linkHeader.match(/<[^>]*[?&]page=(\d+)[^>]*>\s*;\s*rel="last"/i);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 1 ? parsed : null;
+}
+
 export async function getReleases(token: string, owner: string, repo: string, forceRefresh = false): Promise<Release[]> {
   const cacheKey = `${owner}/${repo}`;
   const now = Date.now();
@@ -587,21 +595,45 @@ export async function getReleases(token: string, owner: string, repo: string, fo
     }
   }
 
-  const all: Release[] = [];
-  let page = 1;
-  while (true) {
-    const res = await ghFetch(token, `/repos/${owner}/${repo}/releases?per_page=100&page=${page}`);
+  const fetchPage = async (pageNum: number) => {
+    const res = await ghFetch(token, `/repos/${owner}/${repo}/releases?per_page=100&page=${pageNum}`);
     assertNotRateLimited(res);
     if (!res.ok) {
-      if (res.status === 404) return [];
+      if (res.status === 404) return { batch: [] as Release[], lastPage: 1, notFound: true };
       throw new Error('Could not fetch releases.');
     }
     const batch: Release[] = await res.json();
-    if (!batch.length) break;
-    all.push(...batch);
-    if (batch.length < 100) break;
-    page++;
+    const lastPage = parseLastPageFromLinkHeader(res.headers?.get?.('Link') ?? null);
+    return { batch, lastPage, notFound: false };
+  };
+
+  const first = await fetchPage(1);
+  if (first.notFound) return [];
+
+  const all: Release[] = [...first.batch];
+  if (first.batch.length === 100) {
+    if (first.lastPage && first.lastPage > 1) {
+      const remainingPages = Array.from({ length: first.lastPage - 1 }, (_, i) => i + 2);
+      const CONCURRENCY = 4;
+      for (let i = 0; i < remainingPages.length; i += CONCURRENCY) {
+        const chunk = remainingPages.slice(i, i + CONCURRENCY);
+        const results = await Promise.all(chunk.map(p => fetchPage(p)));
+        for (const r of results) {
+          if (r.batch.length) all.push(...r.batch);
+        }
+      }
+    } else {
+      let page = 2;
+      while (true) {
+        const next = await fetchPage(page);
+        if (!next.batch.length) break;
+        all.push(...next.batch);
+        if (next.batch.length < 100) break;
+        page++;
+      }
+    }
   }
+
   const filtered = all.filter(r => !r.draft && !r.prerelease);
   const sorted = sortReleasesByRecordedDate(filtered, 'desc');
   RELEASES_CACHE.set(cacheKey, { data: sorted, timestamp: Date.now() });

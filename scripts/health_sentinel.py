@@ -115,7 +115,7 @@ def fetch_live_release_count(repo: str, headers: Dict[str, str]) -> Optional[int
 def audit_transcript_coverage(live_release_count: Optional[int] = None) -> Dict[str, Any]:
     local_count = 0
     if EPISODES_DIR.exists():
-        local_count = len(list(EPISODES_DIR.glob("*.json")))
+        local_count = len([p for p in EPISODES_DIR.glob("*.json") if not p.name.endswith(".words.json")])
 
     summary_file = Path("public/transcripts/transcripts_summary_index.json")
     summary_count = 0

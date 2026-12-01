@@ -55,7 +55,7 @@ export function listEpisodes(root: string): { releaseTag: string; title: string 
     const list: any[] = Array.isArray(idx) ? idx : Array.isArray(idx?.episodes) ? idx.episodes : [];
     for (const e of list) if (e?.release_tag) titles[e.release_tag] = String(e.title || e.release_tag);
   } catch { titles = {}; }
-  return fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.embeddings.json')).map(f => f.slice(0, -5))
+  return fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json')).map(f => f.slice(0, -5))
     .map(tag => ({ releaseTag: tag, title: titles[tag] || tag })).sort((a, b) => b.releaseTag.localeCompare(a.releaseTag));
 }
 

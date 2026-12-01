@@ -204,7 +204,7 @@ export function getTagToFileMap(): Map<string, string> {
 
     const episodesDir = resolvePath('public', 'transcripts', 'episodes');
     if (fs.existsSync(episodesDir)) {
-      const epFiles = fs.readdirSync(episodesDir).filter(f => f.endsWith('.json'));
+      const epFiles = fs.readdirSync(episodesDir).filter(f => f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json'));
       for (const f of epFiles) {
         const fullPath = path.join(episodesDir, f);
         const nameWithoutExt = f.replace('.json', '');
@@ -258,7 +258,7 @@ export function getArchiveStats(): {
 
   const episodesDir = resolvePath('public', 'transcripts', 'episodes');
   const epFilesCount = fs.existsSync(episodesDir)
-    ? fs.readdirSync(episodesDir).filter(f => f.endsWith('.json')).length
+    ? fs.readdirSync(episodesDir).filter(f => f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json')).length
     : summaries.length;
 
   return {

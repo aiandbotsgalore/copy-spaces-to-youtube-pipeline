@@ -54,7 +54,7 @@ export function searchRecordings(root: string, query: string, opts: { exclude?: 
   const dir = path.join(root, 'public', 'transcripts', 'episodes');
   if (!terms.length || !fs.existsSync(dir)) return { terms, hits: [], scanned: 0 };
   const exclude = new Set(opts.exclude || []);
-  const files = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.embeddings.json'));
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json'));
   const docs: { tag: string; len: number; tf: Record<string, number> }[] = [];
   for (const f of files) {
     const tag = f.slice(0, -5);

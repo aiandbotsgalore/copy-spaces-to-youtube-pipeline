@@ -199,7 +199,10 @@ def main():
     if not args.quotes_only:
         episodes_dir = repo_root / "public" / "transcripts" / "episodes"
         if episodes_dir.exists():
-            ep_files = sorted(list(episodes_dir.glob("*.json")))
+            ep_files = sorted(
+                p for p in episodes_dir.glob("*.json")
+                if not p.name.endswith(".words.json")
+            )
             if args.limit_episodes > 0:
                 ep_files = ep_files[:args.limit_episodes]
             

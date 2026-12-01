@@ -37,8 +37,84 @@ export interface SearchResultItem {
 }
 
 let db: any = null;
+let poolUtil: any = null;
+let storageMode: 'opfs-sahpool' | 'memory-fallback' = 'memory-fallback';
 let initPromise: Promise<any> | null = null;
 export const FTS_INDEX_VERSION = 2;
+const FTS_DB_PATH = '/spacepipe-fts.db';
+
+let releaseOpfsPoolLock: (() => void) | null = null;
+
+async function acquireOpfsPoolLock(): Promise<(() => void) | null> {
+  const locks = (globalThis as { navigator?: { locks?: { request?: (name: string, options: { ifAvailable: boolean }, cb: (lock: unknown) => Promise<void> | void) => Promise<void> } } }).navigator?.locks;
+  const requestLock = locks?.request;
+  if (typeof requestLock !== 'function') {
+    return () => {};
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    try {
+      requestLock.call(
+        locks,
+        'spacepipe-fts-opfs-pool-lock',
+        { ifAvailable: true },
+        (lock: unknown) => {
+          if (!lock) {
+            if (!settled) {
+              settled = true;
+              resolve(null);
+            }
+            return;
+          }
+          return new Promise<void>((releaseLock) => {
+            if (!settled) {
+              settled = true;
+              resolve(() => releaseLock());
+            } else {
+              releaseLock();
+            }
+          });
+        }
+      ).catch(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      });
+    } catch {
+      if (!settled) {
+        settled = true;
+        resolve(() => {});
+      }
+    }
+  });
+}
+
+export async function openFtsDatabase(sqlite3: any) {
+  if (typeof sqlite3?.installOpfsSAHPoolVfs === 'function') {
+    const releaseLock = await acquireOpfsPoolLock();
+    if (releaseLock) {
+      try {
+        const util = await sqlite3.installOpfsSAHPoolVfs({
+          name: 'spacepipe-fts-pool',
+          initialCapacity: 6,
+          clearOnInit: false,
+        });
+        const opened = new util.OpfsSAHPoolDb(FTS_DB_PATH);
+        releaseOpfsPoolLock = releaseLock;
+        return { db: opened, poolUtil: util, storageMode: 'opfs-sahpool' as const };
+      } catch (err) {
+        releaseLock();
+        // Multi-tab exclusive lock (NoModificationAllowedError / SQLITE_BUSY) or private browsing
+        console.warn('[fts-worker] OPFS SAHPool unavailable, using :memory: fallback:', err);
+      }
+    } else {
+      console.info('[fts-worker] Another tab holds the OPFS SAHPool lock; using :memory: fallback cleanly.');
+    }
+  }
+  const memDb = new sqlite3.oo1.DB(':memory:', 'c');
+  return { db: memDb, poolUtil: null, storageMode: 'memory-fallback' as const };
+}
 
 export async function initDB() {
   if (db) return db;
@@ -50,17 +126,10 @@ export async function initDB() {
       printErr: console.error,
     });
 
-    // Prefer OPFS persistence, fallback gracefully to in-memory if unsupported
-    try {
-      if ('opfs' in sqlite3) {
-        db = new sqlite3.oo1.OpfsDb('/spacepipe_vault.db');
-      } else {
-        db = new sqlite3.oo1.DB('/spacepipe_vault.db', 'c');
-      }
-    } catch (err) {
-      console.warn('OPFS initialization failed, falling back to in-memory DB:', err);
-      db = new sqlite3.oo1.DB(':memory:', 'c');
-    }
+    const opened = await openFtsDatabase(sqlite3);
+    db = opened.db;
+    poolUtil = opened.poolUtil;
+    storageMode = opened.storageMode;
 
     db.exec(`
       CREATE VIRTUAL TABLE IF NOT EXISTS turns_fts USING fts5(
@@ -266,7 +335,7 @@ if (typeof self !== 'undefined') {
       case 'INIT': {
         try {
           await initDB();
-          self.postMessage({ type: 'READY' });
+          self.postMessage({ type: 'READY', storageMode, hasPoolUtil: Boolean(poolUtil) });
         } catch (err: any) {
           self.postMessage({ type: 'ERROR', error: err?.message || String(err) });
         }

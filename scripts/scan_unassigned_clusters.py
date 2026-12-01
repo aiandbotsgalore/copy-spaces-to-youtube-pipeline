@@ -123,7 +123,10 @@ def scan_clusters(limit_episodes: int = 0, use_mercury: bool = True) -> Dict[str
     if api_key and use_mercury:
         print("[*] Mercury-3 semantic speaker identification active.")
 
-    ep_files = sorted(list(EPISODES_DIR.glob("*.json")))
+    ep_files = sorted(
+        p for p in EPISODES_DIR.glob("*.json")
+        if not p.name.endswith(".words.json") and not p.name.endswith(".embeddings.json")
+    )
     if limit_episodes > 0:
         ep_files = ep_files[:limit_episodes]
 
@@ -136,6 +139,8 @@ def scan_clusters(limit_episodes: int = 0, use_mercury: bool = True) -> Dict[str
             with open(ep_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except Exception:
+            continue
+        if not isinstance(data, dict):
             continue
 
         tag = ep_file.stem

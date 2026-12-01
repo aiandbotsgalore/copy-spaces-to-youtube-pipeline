@@ -50,7 +50,10 @@ def main():
     if args.episode:
         ep_files = [episodes_dir / f"{args.episode}.json"]
     else:
-        ep_files = sorted(episodes_dir.glob("*.json"), reverse=True)
+        ep_files = sorted(
+            (p for p in episodes_dir.glob("*.json") if not p.name.endswith(".words.json")),
+            reverse=True,
+        )
 
     processed = 0
     updated = 0

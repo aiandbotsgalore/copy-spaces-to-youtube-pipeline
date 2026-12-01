@@ -75,7 +75,7 @@ const PHRASE_CANDIDATES = 300;
 
 function transcriptFiles(root: string): { dir: string; files: string[] } {
   const dir = path.join(root, 'public', 'transcripts', 'episodes');
-  return { dir, files: fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.embeddings.json')).sort() : [] };
+  return { dir, files: fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json')).sort() : [] };
 }
 function readSegs(file: string): any[] | null {
   try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(j) ? j : Array.isArray(j?.segments) ? j.segments : []; } catch { return null; }

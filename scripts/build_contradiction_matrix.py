@@ -470,7 +470,7 @@ def build_matrix(
 
     CLAIMS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-    ep_files = sorted(list(EPISODES_DIR.glob("*.json")))
+    ep_files = sorted(p for p in EPISODES_DIR.glob("*.json") if not p.name.endswith(".words.json"))
     if episode_ids:
         target_ids = set(episode_ids)
         ep_files = [f for f in ep_files if f.stem in target_ids]

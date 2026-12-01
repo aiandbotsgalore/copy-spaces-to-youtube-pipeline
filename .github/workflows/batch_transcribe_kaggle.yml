@@ -217,10 +217,36 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/transcripts/
-          git commit -m "chore(transcripts): finalize Kaggle GPU batch index and status [skip ci]" || echo "No index changes"
-          git pull --rebase origin master || true
-          git push origin master || true
+          git add public/transcripts/ public/clips/
+          git diff --staged --quiet || git commit -m "chore(transcripts): finalize Kaggle GPU batch index and status [skip ci]"
+
+          PUSH_OK=false
+          for attempt in 1 2 3; do
+            if git push origin master; then
+              PUSH_OK=true
+              break
+            fi
+            echo "Push conflict on attempt $attempt; aborting rebase, syncing origin/master, and rebuilding index..."
+            git rebase --abort 2>/dev/null || true
+            git fetch origin master
+            if ! git pull --rebase -X ours origin master; then
+              git rebase --abort 2>/dev/null || true
+              git stash push -u -m "kaggle_finalize_preserve" || true
+              git merge -X theirs origin/master --no-edit || true
+              git stash pop || true
+            fi
+            python scripts/build_transcripts_index.py
+            python scripts/speaker_tool.py scan-candidates || true
+            python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
+            git add public/transcripts/ public/clips/
+            git diff --staged --quiet || git commit -m "chore(transcripts): finalize Kaggle GPU batch index and status [skip ci]"
+            sleep $((attempt * 2))
+          done
+
+          if [ "$PUSH_OK" != "true" ]; then
+            echo "::error::Failed to push updated Kaggle index after 3 attempts"
+            exit 1
+          fi
 
       - name: Trigger Web App & RSS Deployment
         env:

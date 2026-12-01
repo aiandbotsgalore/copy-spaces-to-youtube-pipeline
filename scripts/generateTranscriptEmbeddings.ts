@@ -68,7 +68,7 @@ export function discoverCanonicalEpisodes(options?: {
 
   // 1. Collect canonical tags from public/transcripts/episodes
   if (fs.existsSync(episodesDir)) {
-    const epFiles = fs.readdirSync(episodesDir).filter(f => f.endsWith('.json'));
+    const epFiles = fs.readdirSync(episodesDir).filter(f => f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json'));
     for (const f of epFiles) {
       canonicalTags.add(f.replace('.json', ''));
     }

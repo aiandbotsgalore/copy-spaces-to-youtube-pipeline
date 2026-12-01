@@ -73,7 +73,7 @@ export function diffTranscriptGaps(
     try {
       const files = fs.readdirSync(episodesDir);
       for (const f of files) {
-        if (f.endsWith('.json')) {
+        if (f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json')) {
           localTags.add(f.replace(/\.json$/, ''));
         }
       }

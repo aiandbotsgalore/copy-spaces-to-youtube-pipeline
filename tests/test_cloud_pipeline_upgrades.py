@@ -800,6 +800,58 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertEqual(cmd[:5], ["gh", "workflow", "run", "batch_transcribe_kaggle.yml", "--repo"])
         self.assertIn("tags=20261128_testmulti", cmd)
 
+    def test_write_split_episode_strips_words_and_preserves_provenance(self):
+        import hashlib, tempfile
+        import build_transcripts_index as idx_mod
+
+        segments = [
+            {
+                "start": 1.25,
+                "end": 4.75,
+                "speaker": "Logan",
+                "raw_speaker": "Speaker 1",
+                "attribution": {"method": "acoustic", "model": "speechbrain/spkrec-ecapa-voxceleb"},
+                "speaker_verified": True,
+                "text": "Exact immutable transcript line one.",
+                "words": [
+                    {"start": 1.25, "end": 1.65, "word": "Exact"},
+                    {"start": 1.70, "end": 2.30, "word": "immutable"},
+                    {"start": 2.35, "end": 3.00, "word": "transcript"},
+                    {"start": 3.05, "end": 3.80, "word": "line"},
+                    {"start": 3.85, "end": 4.75, "word": "one."},
+                ] * 40,
+            }
+        ]
+        orig_text_hash = hashlib.sha256(segments[0]["text"].encode("utf-8")).hexdigest()
+
+        with tempfile.TemporaryDirectory() as td:
+            ep_dir = Path(td)
+            res = idx_mod.write_split_episode(ep_dir, "20261128_testsplit", {
+                "release_id": 999,
+                "release_tag": "20261128_testsplit",
+                "title": "Split Test",
+                "published_at": "2026-11-28T00:00:00Z",
+                "audio_url": "https://example.com/test.mp3",
+                "speakers": ["Logan"],
+                "segments": segments,
+            })
+
+            slim = json.loads(res["episode_file"].read_text(encoding="utf-8"))
+            sidecar = json.loads(res["sidecar_file"].read_text(encoding="utf-8"))
+
+            self.assertTrue(slim["has_words"])
+            self.assertEqual(slim["words_sidecar"], "20261128_testsplit.words.json")
+            self.assertEqual(len(slim["segments"]), 1)
+            self.assertNotIn("words", slim["segments"][0])
+            self.assertEqual(slim["segments"][0]["speaker"], "Logan")
+            self.assertEqual(slim["segments"][0]["raw_speaker"], "Speaker 1")
+            self.assertEqual(slim["segments"][0]["attribution"]["method"], "acoustic")
+            self.assertEqual(hashlib.sha256(slim["segments"][0]["text"].encode("utf-8")).hexdigest(), orig_text_hash)
+            self.assertEqual(len(sidecar), 1)
+            self.assertEqual(len(sidecar[0]), 200)
+            self.assertEqual(sidecar[0][0], [1.25, 1.65, "Exact"])
+            self.assertLess(res["episode_file"].stat().st_size, 500)
+
 
 if __name__ == "__main__":
     unittest.main()

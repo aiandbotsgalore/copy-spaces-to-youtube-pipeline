@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, Menu, Volume2, X } from 'lucide-react';
 import { Release } from '../../types';
 import { getEpisodeRecordedDate } from '../../utils/dates';
@@ -16,6 +16,7 @@ export interface EpisodeListProps {
   getHandle?: (release: Release) => string | undefined;
   playingId?: number | string | null;
   onSelect: (release: Release) => void;
+  onPrefetch?: (release: Release, signal: AbortSignal) => void;
   onOpenGlobal: () => void;
   className?: string;
 }
@@ -34,9 +35,36 @@ const STATUS_TITLE: Record<EpisodeStatus, string> = {
 
 export const EpisodeList: React.FC<EpisodeListProps> = ({
   releases, selectedId, globalActive, totalLabel, getStatus, getRuntimeLabel, getHandle,
-  playingId, onSelect, onOpenGlobal, className = '',
+  playingId, onSelect, onPrefetch, onOpenGlobal, className = '',
 }) => {
   const [filter, setFilter] = useState<Filter>('all');
+  const prefetchTimerRef = useRef<number | null>(null);
+  const prefetchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    if (prefetchTimerRef.current !== null) window.clearTimeout(prefetchTimerRef.current);
+    prefetchAbortRef.current?.abort();
+  }, []);
+
+  const schedulePrefetch = (release: Release) => {
+    if (!onPrefetch) return;
+    if (prefetchTimerRef.current !== null) window.clearTimeout(prefetchTimerRef.current);
+    prefetchAbortRef.current?.abort();
+    prefetchTimerRef.current = window.setTimeout(() => {
+      const controller = new AbortController();
+      prefetchAbortRef.current = controller;
+      onPrefetch(release, controller.signal);
+    }, 80);
+  };
+
+  const cancelPrefetch = () => {
+    if (prefetchTimerRef.current !== null) {
+      window.clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+    prefetchAbortRef.current?.abort();
+    prefetchAbortRef.current = null;
+  };
 
   const rows = useMemo(
     () => releases.map(r => ({ release: r, status: getStatus(r) })),
@@ -101,6 +129,9 @@ export const EpisodeList: React.FC<EpisodeListProps> = ({
             <button
               key={release.id}
               onClick={() => onSelect(release)}
+              onPointerEnter={() => schedulePrefetch(release)}
+              onFocus={() => schedulePrefetch(release)}
+              onPointerLeave={cancelPrefetch}
               className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
                 selected ? 'border-a1 bg-a1/10' : 'border-line bg-row hover:border-slate-600'
               }`}

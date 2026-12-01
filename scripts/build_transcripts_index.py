@@ -11,8 +11,10 @@ import os
 import sys
 import re
 import json
+import argparse
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -168,14 +170,367 @@ def parse_txt_transcript(raw_text: str):
     return segments
 
 
-def main():
-    print("[*] Fetching all releases from GitHub API with pagination...")
+def write_split_episode(episodes_dir: Path, tag: str, payload: dict) -> dict:
+    """Write lightweight turn JSON + lazy compact [start, end, word] .words.json sidecar."""
+    segments = payload.get("segments", [])
+    slim_segments = []
+    words_by_turn = []
+    has_any_words = False
+
+    for seg in segments:
+        words = seg.get("words")
+        if isinstance(words, list) and len(words) > 0:
+            compact_words = []
+            for w in words:
+                if not isinstance(w, dict):
+                    continue
+                w_text = str(w.get("punctuated_word") or w.get("word") or "").strip()
+                w_start = w.get("start")
+                w_end = w.get("end")
+                if w_text and isinstance(w_start, (int, float)):
+                    end_val = w_end if isinstance(w_end, (int, float)) and w_end >= w_start else (w_start + 0.3)
+                    compact_words.append([round(float(w_start), 3), round(float(end_val), 3), w_text])
+            if compact_words:
+                has_any_words = True
+            words_by_turn.append(compact_words)
+        else:
+            words_by_turn.append([])
+        slim_seg = {k: v for k, v in seg.items() if k != "words"}
+        slim_segments.append(slim_seg)
+
+    existing_sidecar_name = payload.get("words_sidecar") if isinstance(payload.get("words_sidecar"), str) else None
+    preserved_existing_sidecar = (
+        not has_any_words
+        and bool(payload.get("has_words"))
+        and bool(existing_sidecar_name)
+        and (episodes_dir / existing_sidecar_name).exists()
+    )
+
+    slim_payload = {
+        **payload,
+        "segments": slim_segments,
+        "has_words": has_any_words or preserved_existing_sidecar,
+    }
+    sidecar_path = episodes_dir / f"{tag}.words.json"
+    if has_any_words:
+        sidecar_name = f"{tag}.words.json"
+        slim_payload["words_sidecar"] = sidecar_name
+        sidecar_path.write_text(
+            json.dumps(words_by_turn, separators=(",", ":"), ensure_ascii=False),
+            encoding="utf-8",
+        )
+    elif preserved_existing_sidecar:
+        slim_payload["words_sidecar"] = existing_sidecar_name
+        sidecar_path = episodes_dir / existing_sidecar_name
+    elif sidecar_path.exists():
+        sidecar_path.unlink()
+
+    ep_file = episodes_dir / f"{tag}.json"
+    ep_file.write_text(
+        json.dumps(slim_payload, separators=(",", ":"), ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return {
+        "episode_file": ep_file,
+        "sidecar_file": sidecar_path if (has_any_words or preserved_existing_sidecar) else None,
+        "has_words": has_any_words or preserved_existing_sidecar,
+    }
+
+
+def _gh_env() -> dict:
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     env = os.environ.copy()
     if token:
         env["GH_TOKEN"] = token
         env["GITHUB_TOKEN"] = token
+    return env
 
+
+def _load_or_download_transcript(rel_tag: str, transcript_asset: dict, is_txt_format: bool, env: dict):
+    asset_id = transcript_asset.get("id")
+    cache_ext = "txt" if is_txt_format else "json"
+    cache_file = CACHE_DIR / f"{rel_tag}_{asset_id}.{cache_ext}"
+
+    if cache_file.exists():
+        try:
+            raw_str = cache_file.read_text(encoding="utf-8")
+            if raw_str:
+                return raw_str
+        except Exception:
+            pass
+
+    print(f"[*] Downloading transcript for {rel_tag} ({transcript_asset.get('name', '')})...", flush=True)
+    dl = subprocess.run(
+        [
+            "gh",
+            "api",
+            f"repos/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/assets/{asset_id}",
+            "-H",
+            "Accept: application/octet-stream",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    )
+    if dl.returncode == 0:
+        cache_file.write_text(dl.stdout, encoding="utf-8")
+        return dl.stdout
+    print(f"[!] Could not download asset {asset_id}: {dl.stderr}")
+    return None
+
+
+def _parse_raw_segments(raw_str: str, is_txt_format: bool, rel_tag: str) -> list:
+    if is_txt_format:
+        return parse_txt_transcript(raw_str)
+
+    try:
+        data = json.loads(raw_str)
+    except Exception as e:
+        print(f"[!] JSON decode error for {rel_tag}: {e}")
+        if not raw_str.strip().startswith(("{", "[")):
+            return parse_txt_transcript(raw_str)
+        return []
+
+    candidates = []
+    if isinstance(data, list):
+        candidates = data
+    elif isinstance(data, dict):
+        candidates = (
+            data.get("segments")
+            or data.get("utterances")
+            or (data.get("transcript") and data["transcript"].get("segments"))
+            or (data.get("data") and data["data"].get("segments"))
+            or []
+        )
+
+    segments = []
+    for s in candidates:
+        text = s.get("text", s.get("transcript", ""))
+        if not text:
+            continue
+        start = s.get("start") or s.get("start_time") or s.get("start_sec") or 0.0
+        end = s.get("end") or s.get("end_time") or s.get("end_sec") or (start + 5.0)
+        speaker = s.get("speaker") or s.get("speaker_label") or s.get("speaker_id") or "Speaker"
+        segments.append(
+            {
+                **s,
+                "start": start,
+                "end": end,
+                "speaker": str(speaker),
+                "text": text,
+            }
+        )
+    return segments
+
+
+def _build_episode_record(r: dict, raw_str: str, transcript_asset: dict, is_txt_format: bool):
+    rel_tag = r.get("tag_name", "")
+    rel_name = r.get("name") or rel_tag
+    assets = r.get("assets", [])
+
+    segments = _parse_raw_segments(raw_str, is_txt_format, rel_tag)
+    if not segments:
+        return None
+    if len(segments) == 1319 and rel_tag != "20260826_1AxRnZYBVdrxl":
+        return None
+
+    eligible_mp3_assets = [
+        a for a in assets
+        if a.get("name", "").endswith(".mp3")
+        and not _is_clip_prefixed_asset(a.get("name", ""))
+    ]
+    mp3_asset = eligible_mp3_assets[0] if eligible_mp3_assets else None
+    if not mp3_asset:
+        mp3_asset = next((a for a in assets if a.get("name", "").endswith(".mp3")), None)
+
+    body = r.get("body") or ""
+    host_h = _host_handle(body)
+    cleaned_segments = clean_episode_segments(segments, rel_name, host_h or "")
+
+    if len(eligible_mp3_assets) > 1:
+        t_name = transcript_asset.get("name", "") if transcript_asset else ""
+        part_match = re.search(r"part[_\s\-]?(\d+)", t_name, re.IGNORECASE)
+        matched_by_part = None
+        if part_match:
+            p_num = part_match.group(1)
+            matched_by_part = next(
+                (a for a in eligible_mp3_assets if re.search(rf"part[_\s\-]?{p_num}(?!\d)", a.get("name", ""), re.IGNORECASE)),
+                None,
+            )
+        if matched_by_part:
+            mp3_asset = matched_by_part
+        else:
+            trans_dur = max((s.get("end", 0) for s in cleaned_segments), default=0)
+            if trans_dur > 0:
+                def _mp3_dur_diff(a):
+                    est_dur = a.get("size", 0) / 20000.0
+                    return abs(est_dur - trans_dur)
+                mp3_asset = min(eligible_mp3_assets, key=_mp3_dur_diff)
+
+    date_m = re.search(r"METADATA::(?:EPISODE_DATE|DATE)::(\d{4})[-/]?(\d{2})[-/]?(\d{2})", body)
+    ep_date = f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}" if date_m else None
+    return {
+        "release_id": r.get("id"),
+        "release_tag": rel_tag,
+        "title": rel_name,
+        "published_at": r.get("published_at"),
+        "episode_date": ep_date,
+        "body": body,
+        "audio_url": mp3_asset.get("browser_download_url") if mp3_asset else "",
+        "segment_count": len(cleaned_segments),
+        "segments": cleaned_segments,
+    }
+
+
+def _build_summary_entry(ep: dict, existing_meta: dict | None = None) -> dict:
+    existing_meta = existing_meta or {}
+    body = ep.get("body") if ep.get("body") is not None else existing_meta.get("body", "")
+    spks = sorted({s.get("speaker", "").strip() for s in ep.get("segments", []) if s.get("speaker", "").strip()})
+    if not spks and isinstance(ep.get("speakers"), list):
+        spks = sorted({str(s).strip() for s in ep["speakers"] if str(s).strip()})
+
+    body_dur = _duration_sec(body) or existing_meta.get("duration_sec") or 0
+    trans_max = max((s.get("end", 0) for s in ep.get("segments", [])), default=0)
+    final_dur = body_dur
+    if trans_max > 0 and (not body_dur or abs(body_dur - trans_max) > 1800):
+        final_dur = round(trans_max)
+
+    return {
+        "release_id": ep.get("release_id") or existing_meta.get("release_id"),
+        "release_tag": ep["release_tag"],
+        "title": ep.get("title") or existing_meta.get("title") or ep["release_tag"],
+        "published_at": ep.get("published_at") or existing_meta.get("published_at"),
+        "episode_date": ep.get("episode_date") or existing_meta.get("episode_date"),
+        "audio_url": ep.get("audio_url") or existing_meta.get("audio_url", ""),
+        "segment_count": ep.get("segment_count") or len(ep.get("segments", [])),
+        "body": body,
+        "duration_sec": final_dur,
+        "host_handle": _host_handle(body) or existing_meta.get("host_handle"),
+        "speakers": spks,
+    }
+
+
+def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | None = None) -> tuple[int, int]:
+    existing_summary_by_tag = existing_summary_by_tag or {}
+    summary = []
+    total_segments = 0
+
+    EPISODES_DIR.mkdir(parents=True, exist_ok=True)
+    if DIST_EPISODES_DIR.parent.exists():
+        DIST_EPISODES_DIR.mkdir(parents=True, exist_ok=True)
+
+    for ep in episodes:
+        tag = ep["release_tag"]
+        segs = ep.get("segments", [])
+        total_segments += len(segs)
+        ep_spks = sorted({s.get("speaker", "").strip() for s in segs if s.get("speaker", "").strip()})
+        written = write_split_episode(
+            EPISODES_DIR,
+            tag,
+            {
+                "release_id": ep.get("release_id"),
+                "release_tag": tag,
+                "title": ep.get("title") or tag,
+                "published_at": ep.get("published_at"),
+                "audio_url": ep.get("audio_url", ""),
+                "speakers": ep_spks,
+                "segments": segs,
+            },
+        )
+        if DIST_EPISODES_DIR.exists():
+            shutil.copyfile(written["episode_file"], DIST_EPISODES_DIR / f"{tag}.json")
+            if written["sidecar_file"] is not None:
+                shutil.copyfile(written["sidecar_file"], DIST_EPISODES_DIR / f"{tag}.words.json")
+        summary.append(_build_summary_entry(ep, existing_summary_by_tag.get(tag)))
+
+    SUMMARY_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(SUMMARY_INDEX_PATH, "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2, ensure_ascii=False)
+    if DIST_SUMMARY_INDEX_PATH.parent.exists():
+        shutil.copyfile(SUMMARY_INDEX_PATH, DIST_SUMMARY_INDEX_PATH)
+
+    return len(episodes), total_segments
+
+
+def run_local_split(include_tags: list[str] | None = None):
+    """Fast offline split of existing episode JSONs plus optional cached/GH single-tag ingestion."""
+    existing_summary_by_tag = {}
+    if SUMMARY_INDEX_PATH.exists():
+        try:
+            for item in json.loads(SUMMARY_INDEX_PATH.read_text(encoding="utf-8")):
+                if isinstance(item, dict) and item.get("release_tag"):
+                    existing_summary_by_tag[item["release_tag"]] = item
+        except Exception as exc:
+            print(f"[!] Could not read existing summary index: {exc}")
+
+    episodes_by_tag = {}
+    for ep_path in sorted(EPISODES_DIR.glob("*.json")):
+        if ep_path.name.endswith(".words.json"):
+            continue
+        tag = ep_path.stem
+        try:
+            ep_data = json.loads(ep_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print(f"[!] Skipping unreadable episode {ep_path.name}: {exc}")
+            continue
+        if isinstance(ep_data, dict):
+            ep_data.setdefault("release_tag", tag)
+            episodes_by_tag[tag] = ep_data
+
+    env = _gh_env()
+    for tag in (include_tags or []):
+        res = subprocess.run(
+            ["gh", "api", f"repos/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tags/{tag}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        if res.returncode != 0:
+            print(f"[!] Could not fetch release metadata for tag {tag}: {res.stderr}")
+            continue
+        release = json.loads(res.stdout)
+        transcript_asset, is_txt_format = select_best_transcript_asset(release.get("assets", []), rel_tag=tag)
+        if not transcript_asset:
+            print(f"[!] No transcript asset found for tag {tag}")
+            continue
+        raw_str = _load_or_download_transcript(tag, transcript_asset, is_txt_format, env)
+        if not raw_str:
+            continue
+        record = _build_episode_record(release, raw_str, transcript_asset, is_txt_format)
+        if record:
+            episodes_by_tag[tag] = record
+            existing_summary_by_tag[tag] = _build_summary_entry(record)
+            print(f"  [✓] Synced {tag}: {record['segment_count']} turns", flush=True)
+
+    ordered = sorted(
+        episodes_by_tag.values(),
+        key=lambda e: (
+            str(e.get("published_at") or existing_summary_by_tag.get(e["release_tag"], {}).get("published_at") or ""),
+            str(e.get("release_tag") or ""),
+        ),
+        reverse=True,
+    )
+    ep_count, turn_count = _write_summary_and_episodes(ordered, existing_summary_by_tag)
+    print(f"\n[🎉] Local split complete! {ep_count} episodes ({turn_count} turns) updated.")
+    print(f"Summary index size: {SUMMARY_INDEX_PATH.stat().st_size / 1024:.1f} KB")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build SpacePipe transcript indexes and split episode sidecars.")
+    parser.add_argument("--local-split", action="store_true", help="Split existing local episode JSONs without scanning all GitHub releases.")
+    parser.add_argument("--include-tag", action="append", default=[], help="Fetch/sync a specific release tag during --local-split.")
+    args = parser.parse_args()
+
+    if args.local_split:
+        run_local_split(args.include_tag)
+        return
+
+    print("[*] Fetching all releases from GitHub API with pagination...")
+    env = _gh_env()
     cmd = ["gh", "api", "repos/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases?per_page=100", "--paginate"]
     res = subprocess.run(cmd, capture_output=True, text=True, check=True, env=env)
     releases = []
@@ -195,160 +550,37 @@ def main():
             releases.append(obj)
     print(f"[*] Found {len(releases)} total releases across repository.")
 
+    tasks = []
+    for idx_pos, r in enumerate(releases):
+        rel_tag = r.get("tag_name", "")
+        transcript_asset, is_txt_format = select_best_transcript_asset(r.get("assets", []), rel_tag=rel_tag)
+        if transcript_asset:
+            tasks.append((idx_pos, r, transcript_asset, is_txt_format))
+
+    raw_by_pos = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        future_map = {
+            pool.submit(_load_or_download_transcript, r.get("tag_name", ""), asset, is_txt, env): pos_i
+            for pos_i, r, asset, is_txt in tasks
+        }
+        for fut in as_completed(future_map):
+            pos_i = future_map[fut]
+            try:
+                raw_by_pos[pos_i] = fut.result()
+            except Exception as exc:
+                print(f"[!] Asset download worker error: {exc}")
+
     index = []
     total_segments = 0
-
-    for r in releases:
-        rel_tag = r.get("tag_name", "")
-        rel_name = r.get("name") or rel_tag
-        assets = r.get("assets", [])
-
-        eligible_mp3_assets = [
-            a for a in assets
-            if a.get("name", "").endswith(".mp3")
-            and not _is_clip_prefixed_asset(a.get("name", ""))
-        ]
-        mp3_asset = eligible_mp3_assets[0] if eligible_mp3_assets else None
-        if not mp3_asset:
-            mp3_asset = next((a for a in assets if a.get("name", "").endswith(".mp3")), None)
-
-        transcript_asset, is_txt_format = select_best_transcript_asset(assets, rel_tag=rel_tag)
-
-        if not transcript_asset:
-            continue
-
-        asset_id = transcript_asset.get("id")
-        cache_ext = "txt" if is_txt_format else "json"
-        cache_file = CACHE_DIR / f"{rel_tag}_{asset_id}.{cache_ext}"
-
-        raw_str = None
-        if cache_file.exists():
-            try:
-                with open(cache_file, "r", encoding="utf-8") as f:
-                    raw_str = f.read()
-            except Exception:
-                pass
-
+    for pos_i, r, transcript_asset, is_txt_format in tasks:
+        raw_str = raw_by_pos.get(pos_i)
         if not raw_str:
-            print(f"[*] Downloading transcript for {rel_tag} ({transcript_asset['name']})...", flush=True)
-            dl = subprocess.run(
-                [
-                    "gh",
-                    "api",
-                    f"repos/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/assets/{asset_id}",
-                    "-H",
-                    "Accept: application/octet-stream",
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-            )
-            if dl.returncode == 0:
-                raw_str = dl.stdout
-                with open(cache_file, "w", encoding="utf-8") as f:
-                    f.write(raw_str)
-            else:
-                print(f"[!] Could not download asset {asset_id}: {dl.stderr}")
-                continue
-
-        segments = []
-
-        if is_txt_format:
-            segments = parse_txt_transcript(raw_str)
-        else:
-            try:
-                data = json.loads(raw_str)
-            except Exception as e:
-                print(f"[!] JSON decode error for {rel_tag}: {e}")
-                # Try fallback text parser only if content is NOT JSON syntax
-                if not raw_str.strip().startswith(("{", "[")):
-                    segments = parse_txt_transcript(raw_str)
-                else:
-                    segments = []
-                data = None
-
-            if data is not None:
-                candidates = []
-                if isinstance(data, list):
-                    candidates = data
-                elif isinstance(data, dict):
-                    candidates = (
-                        data.get("segments")
-                        or data.get("utterances")
-                        or (data.get("transcript") and data["transcript"].get("segments"))
-                        or (data.get("data") and data["data"].get("segments"))
-                        or []
-                    )
-
-                for s in candidates:
-                    text = s.get("text", s.get("transcript", ""))
-                    if not text:
-                        continue
-                    start = s.get("start") or s.get("start_time") or s.get("start_sec") or 0.0
-                    end = s.get("end") or s.get("end_time") or s.get("end_sec") or (start + 5.0)
-                    speaker = s.get("speaker") or s.get("speaker_label") or s.get("speaker_id") or "Speaker"
-                    segments.append(
-                        {
-                            **s,
-                            "start": start,
-                            "end": end,
-                            "speaker": str(speaker),
-                            "text": text,
-                        }
-                    )
-
-        if segments:
-            # Skip known duplicate test copies
-            if len(segments) == 1319 and rel_tag != "20260826_1AxRnZYBVdrxl":
-                continue
-
-            body = r.get("body") or ""
-            host_h = _host_handle(body)
-            cleaned_segments = clean_episode_segments(segments, rel_name, host_h or "")
-            total_segments += len(cleaned_segments)
-
-            # Smart multi-part MP3 matching: pair transcript with the exact physical part
-            if len(eligible_mp3_assets) > 1:
-                t_name = transcript_asset.get("name", "") if transcript_asset else ""
-                part_match = re.search(r"part[_\s\-]?(\d+)", t_name, re.IGNORECASE)
-                matched_by_part = None
-                if part_match:
-                    p_num = part_match.group(1)
-                    matched_by_part = next(
-                        (a for a in eligible_mp3_assets if re.search(rf"part[_\s\-]?{p_num}(?!\d)", a.get("name", ""), re.IGNORECASE)),
-                        None
-                    )
-                if matched_by_part:
-                    mp3_asset = matched_by_part
-                else:
-                    trans_dur = max((s.get("end", 0) for s in cleaned_segments), default=0)
-                    if trans_dur > 0:
-                        def _mp3_dur_diff(a):
-                            # standard SpacePipe 160kbps CBR is ~20,000 bytes/sec
-                            est_dur = a.get("size", 0) / 20000.0
-                            return abs(est_dur - trans_dur)
-                        mp3_asset = min(eligible_mp3_assets, key=_mp3_dur_diff)
-
-            date_m = re.search(r"METADATA::(?:EPISODE_DATE|DATE)::(\d{4})[-/]?(\d{2})[-/]?(\d{2})", body)
-            ep_date = f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}" if date_m else None
-            index.append(
-                {
-                    "release_id": r.get("id"),
-                    "release_tag": rel_tag,
-                    "title": rel_name,
-                    "published_at": r.get("published_at"),
-                    "episode_date": ep_date,
-                    "body": body,
-                    "audio_url": mp3_asset.get("browser_download_url") if mp3_asset else "",
-                    "segment_count": len(cleaned_segments),
-                    "segments": cleaned_segments,
-                }
-            )
-            print(f"  [✓] {rel_name[:36]:36} : {len(cleaned_segments)} turns", flush=True)
-
-    # Indexing preserves identities; naming is performed upstream with provenance.
+            continue
+        record = _build_episode_record(r, raw_str, transcript_asset, is_txt_format)
+        if record:
+            total_segments += len(record["segments"])
+            index.append(record)
+            print(f"  [✓] {record['title'][:36]:36} : {len(record['segments'])} turns", flush=True)
 
     INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(INDEX_PATH, "w", encoding="utf-8") as f:
@@ -357,58 +589,8 @@ def main():
     if DIST_INDEX_PATH.parent.exists():
         shutil.copyfile(INDEX_PATH, DIST_INDEX_PATH)
 
-    # 1. Generate lightweight summary index (~80 KB) for instant page load
-    summary = []
-    for ep in index:
-        spks = sorted(list(set(s.get("speaker", "").strip() for s in ep.get("segments", []) if s.get("speaker", "").strip())))
-        body_dur = _duration_sec(ep.get("body", ""))
-        trans_max = max((s.get("end", 0) for s in ep.get("segments", [])), default=0)
-        final_dur = body_dur
-        if trans_max > 0 and (not body_dur or abs(body_dur - trans_max) > 1800):
-            final_dur = round(trans_max)
-
-        summary.append({
-            "release_id": ep["release_id"],
-            "release_tag": ep["release_tag"],
-            "title": ep["title"],
-            "published_at": ep["published_at"],
-            "episode_date": ep.get("episode_date"),
-            "audio_url": ep.get("audio_url", ""),
-            "segment_count": ep.get("segment_count", len(ep.get("segments", []))),
-            "body": ep.get("body", ""),
-            "duration_sec": final_dur,
-            "host_handle": _host_handle(ep.get("body", "")),
-            "speakers": spks,
-        })
-
-    with open(SUMMARY_INDEX_PATH, "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2, ensure_ascii=False)
-
-    if DIST_SUMMARY_INDEX_PATH.parent.exists():
-        shutil.copyfile(SUMMARY_INDEX_PATH, DIST_SUMMARY_INDEX_PATH)
-
-    # 2. Generate per-episode transcript files for instant single-episode loading
-    EPISODES_DIR.mkdir(parents=True, exist_ok=True)
-    if DIST_EPISODES_DIR.parent.exists():
-        DIST_EPISODES_DIR.mkdir(parents=True, exist_ok=True)
-
-    for ep in index:
-        ep_file = EPISODES_DIR / f"{ep['release_tag']}.json"
-        ep_spks = sorted(list(set(s.get("speaker", "").strip() for s in ep.get("segments", []) if s.get("speaker", "").strip())))
-        with open(ep_file, "w", encoding="utf-8") as f:
-            json.dump({
-                "release_id": ep["release_id"],
-                "release_tag": ep["release_tag"],
-                "title": ep["title"],
-                "published_at": ep["published_at"],
-                "audio_url": ep.get("audio_url", ""),
-                "speakers": ep_spks,
-                "segments": ep.get("segments", []),
-            }, f, ensure_ascii=False)
-        if DIST_EPISODES_DIR.exists():
-            shutil.copyfile(ep_file, DIST_EPISODES_DIR / f"{ep['release_tag']}.json")
-
-    print(f"\n[🎉] Complete! Saved {len(index)} episodes ({total_segments} total spoken turns) to {INDEX_PATH}.")
+    ep_count, _ = _write_summary_and_episodes(index)
+    print(f"\n[🎉] Complete! Saved {ep_count} episodes ({total_segments} total spoken turns) to {INDEX_PATH}.")
     print(f"Full search index size: {INDEX_PATH.stat().st_size / (1024*1024):.2f} MB")
     print(f"Summary index size: {SUMMARY_INDEX_PATH.stat().st_size / 1024:.1f} KB")
 

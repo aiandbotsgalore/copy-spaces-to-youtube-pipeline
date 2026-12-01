@@ -84,6 +84,7 @@ export class SearchWorkerClient {
   private nextSearchId = 1;
   private pendingResolvers = new Map<number, (results: WorkerSearchResult[]) => void>();
   private isReady = false;
+  private storageMode: 'opfs-sahpool' | 'memory-fallback' = 'memory-fallback';
   private episodesMeta = new Map<string | number, { title: string; published_at: string; audio_url: string }>();
 
   constructor() {
@@ -99,6 +100,9 @@ export class SearchWorkerClient {
 
           if (data.type === 'READY') {
             this.isReady = true;
+            if (data.storageMode === 'opfs-sahpool' || data.storageMode === 'memory-fallback') {
+              this.storageMode = data.storageMode;
+            }
           } else if (data.type === 'BATCH_INGEST_COMPLETE' || data.type === 'INDEXED') {
             this.isReady = true;
           } else if (data.type === 'SEARCH_RESULTS' || data.type === 'RESULTS') {
@@ -182,6 +186,10 @@ export class SearchWorkerClient {
 
   public isAvailable(): boolean {
     return this.worker !== null;
+  }
+
+  public getStorageMode(): 'opfs-sahpool' | 'memory-fallback' {
+    return this.storageMode;
   }
 
   public terminate(): void {

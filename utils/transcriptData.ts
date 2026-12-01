@@ -17,6 +17,9 @@ export interface ParsedUtterance {
   endLabel: string;
   speaker: string;
   rawSpeaker: string;
+  attribution?: Record<string, unknown>;
+  speakerVerified?: boolean;
+  sourceIndex?: number;
   text: string;
   raw: string;
   confidence?: number | null;
@@ -30,6 +33,13 @@ export interface TranscriptMetadata {
   confidence?: number | null;
   audioDurationSec?: number | null;
   transcriptId?: string;
+}
+
+export interface ParsedTranscriptPayload {
+  utterances: ParsedUtterance[];
+  metadata: TranscriptMetadata;
+  wordsSidecar?: string;
+  hasWords?: boolean;
 }
 
 export type ReleaseAssetLike = {
@@ -56,6 +66,9 @@ export interface SearchIndexSegment {
   speaker: string;
   text: string;
   _search?: string;
+  relevanceScore?: number;
+  matchType?: string;
+  relevantSpans?: Array<{ start: number; end: number; score: number; text?: string }>;
 }
 
 export interface SearchIndexEpisode {
@@ -514,34 +527,75 @@ export function cacheEpisodeSegments(tag: string, segs: SearchIndexSegment[]): v
   EPISODE_SEGMENTS_CACHE.set(tag, segs);
 }
 
-export async function fetchSummaryIndex(owner?: string, repo?: string): Promise<EpisodeSummary[]> {
-  const base = (((import.meta as any).env?.BASE_URL as string) || '/').replace(/\/$/, '');
-  const pathBase = typeof window !== 'undefined' ? window.location.pathname.replace(/\/[^/]*$/, '') : '';
-  const urls = [
-    `${base}/transcripts/transcripts_summary_index.json`,
-    '/transcripts/transcripts_summary_index.json',
-    './transcripts/transcripts_summary_index.json',
-    pathBase ? `${pathBase}/transcripts/transcripts_summary_index.json` : '',
-    (owner && repo) ? `https://raw.githubusercontent.com/${owner}/${repo}/master/public/transcripts/transcripts_summary_index.json` : '',
-  ].filter(Boolean);
+const SUMMARY_INDEX_CACHE_TTL_MS = 5 * 60 * 1000;
+const SUMMARY_INDEX_CACHE = new Map<string, { data: EpisodeSummary[]; timestamp: number }>();
+const SUMMARY_INDEX_INFLIGHT = new Map<string, Promise<EpisodeSummary[]>>();
+const EPISODE_RAW_TEXT_CACHE = new Map<string, string>();
+const EPISODE_FETCH_INFLIGHT = new Map<string, Promise<string | null>>();
+const EPISODE_WORDS_CACHE = new Map<string, UtteranceWord[][]>();
+const EPISODE_WORDS_INFLIGHT = new Map<string, Promise<UtteranceWord[][] | null>>();
 
-  let lastErr: unknown = null;
-  for (const url of Array.from(new Set(urls))) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) {
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/html')) {
-          continue;
-        }
-        const json = await res.json();
-        return parseEpisodeSummaries(json);
-      }
-    } catch (e) {
-      lastErr = e;
-    }
+function buildLocalAndRemoteCandidateUrls(relPath: string, owner?: string, repo?: string): string[] {
+  const base = (((import.meta as any).env?.BASE_URL as string) || '/').replace(/\/$/, '');
+  const cleanRel = relPath.replace(/^\/+/, '');
+  const primary = `${base}/${cleanRel}`.replace(/\/{2,}/g, '/');
+  const rootFallback = `/${cleanRel}`;
+  const urls = [primary];
+  if (rootFallback !== primary) urls.push(rootFallback);
+  if (owner && repo) {
+    urls.push(`https://raw.githubusercontent.com/${owner}/${repo}/master/public/${cleanRel}`);
   }
-  throw lastErr || new Error('Failed to load transcripts summary index');
+  return Array.from(new Set(urls));
+}
+
+export function clearSummaryIndexCache(owner?: string, repo?: string): void {
+  if (owner && repo) {
+    const key = `${owner}/${repo}`;
+    SUMMARY_INDEX_CACHE.delete(key);
+    SUMMARY_INDEX_INFLIGHT.delete(key);
+  } else {
+    SUMMARY_INDEX_CACHE.clear();
+    SUMMARY_INDEX_INFLIGHT.clear();
+  }
+}
+
+export async function fetchSummaryIndex(owner?: string, repo?: string): Promise<EpisodeSummary[]> {
+  const cacheKey = `${owner || ''}/${repo || ''}`;
+  const now = Date.now();
+  const cached = SUMMARY_INDEX_CACHE.get(cacheKey);
+  if (cached && now - cached.timestamp < SUMMARY_INDEX_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  const inflight = SUMMARY_INDEX_INFLIGHT.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const urls = buildLocalAndRemoteCandidateUrls('transcripts/transcripts_summary_index.json', owner, repo);
+    let lastErr: unknown = null;
+    for (const url of urls) {
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('text/html')) continue;
+          const json = await res.json();
+          const parsed = parseEpisodeSummaries(json);
+          SUMMARY_INDEX_CACHE.set(cacheKey, { data: parsed, timestamp: Date.now() });
+          return parsed;
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error('Failed to load transcripts summary index');
+  })();
+
+  SUMMARY_INDEX_INFLIGHT.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    SUMMARY_INDEX_INFLIGHT.delete(cacheKey);
+  }
 }
 
 /**
@@ -561,31 +615,145 @@ export function findEpisodeInSummary(summaries: EpisodeSummary[], query?: string
   });
 }
 
-export async function fetchSingleEpisodeTranscript(releaseTag: string, owner?: string, repo?: string): Promise<string | null> {
-  const base = (((import.meta as any).env?.BASE_URL as string) || '/').replace(/\/$/, '');
-  const pathBase = typeof window !== 'undefined' ? window.location.pathname.replace(/\/[^/]*$/, '') : '';
-  const urls = [
-    `${base}/transcripts/episodes/${releaseTag}.json`,
-    `/transcripts/episodes/${releaseTag}.json`,
-    `./transcripts/episodes/${releaseTag}.json`,
-    pathBase ? `${pathBase}/transcripts/episodes/${releaseTag}.json` : '',
-    (owner && repo) ? `https://raw.githubusercontent.com/${owner}/${repo}/master/public/transcripts/episodes/${releaseTag}.json` : '',
-  ].filter(Boolean);
-
-  for (const url of Array.from(new Set(urls))) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) {
-        const contentType = res.headers.get('content-type') || '';
-        if (!contentType.includes('text/html')) {
-          return await res.text();
-        }
-      }
-    } catch {
-      // Continue to next candidate
-    }
+export async function fetchSingleEpisodeTranscript(
+  releaseTag: string,
+  owner?: string,
+  repo?: string,
+  options?: { signal?: AbortSignal; skipRemoteProbe?: boolean }
+): Promise<string | null> {
+  if (!releaseTag) return null;
+  if (EPISODE_RAW_TEXT_CACHE.has(releaseTag)) {
+    const hit = EPISODE_RAW_TEXT_CACHE.get(releaseTag)!;
+    EPISODE_RAW_TEXT_CACHE.delete(releaseTag);
+    EPISODE_RAW_TEXT_CACHE.set(releaseTag, hit);
+    return hit;
   }
-  return null;
+  const existing = EPISODE_FETCH_INFLIGHT.get(releaseTag);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const urls = buildLocalAndRemoteCandidateUrls(
+      `transcripts/episodes/${releaseTag}.json`,
+      options?.skipRemoteProbe ? undefined : owner,
+      options?.skipRemoteProbe ? undefined : repo
+    );
+    for (const url of urls) {
+      try {
+        const res = await fetch(url, options?.signal ? { signal: options.signal } : undefined);
+        if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
+          if (!contentType.includes('text/html')) {
+            const text = await res.text();
+            if (EPISODE_RAW_TEXT_CACHE.size >= MAX_CACHED_EPISODES) {
+              const oldest = EPISODE_RAW_TEXT_CACHE.keys().next().value;
+              if (oldest) EPISODE_RAW_TEXT_CACHE.delete(oldest);
+            }
+            EPISODE_RAW_TEXT_CACHE.set(releaseTag, text);
+            return text;
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return null;
+      }
+    }
+    return null;
+  })();
+
+  EPISODE_FETCH_INFLIGHT.set(releaseTag, task);
+  try {
+    return await task;
+  } finally {
+    EPISODE_FETCH_INFLIGHT.delete(releaseTag);
+  }
+}
+
+export async function prefetchEpisodeTranscript(
+  releaseTag: string,
+  owner?: string,
+  repo?: string,
+  signal?: AbortSignal
+): Promise<void> {
+  if (!releaseTag) return;
+  if (EPISODE_SEGMENTS_CACHE.has(releaseTag) && EPISODE_RAW_TEXT_CACHE.has(releaseTag)) return;
+  try {
+    const text = await fetchSingleEpisodeTranscript(releaseTag, owner, repo, { signal, skipRemoteProbe: true });
+    if (!text || signal?.aborted) return;
+    if (!EPISODE_SEGMENTS_CACHE.has(releaseTag)) {
+      const data = JSON.parse(text);
+      const segs: SearchIndexSegment[] = Array.isArray(data) ? data : (Array.isArray(data?.segments) ? data.segments : []);
+      cacheEpisodeSegments(releaseTag, segs);
+    }
+  } catch {
+    // Prefetch is best-effort
+  }
+}
+
+export async function fetchEpisodeWordsSidecar(
+  releaseTag: string,
+  sidecarName?: string,
+  owner?: string,
+  repo?: string
+): Promise<UtteranceWord[][] | null> {
+  if (!releaseTag) return null;
+  const cacheKey = `${releaseTag}:${sidecarName || `${releaseTag}.words.json`}`;
+  if (EPISODE_WORDS_CACHE.has(cacheKey)) {
+    return EPISODE_WORDS_CACHE.get(cacheKey)!;
+  }
+  const existing = EPISODE_WORDS_INFLIGHT.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const fileName = sidecarName || `${releaseTag}.words.json`;
+    const urls = buildLocalAndRemoteCandidateUrls(`transcripts/episodes/${fileName}`, owner, repo);
+    for (const url of urls) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/html')) continue;
+        const raw = await res.json();
+        if (!Array.isArray(raw)) continue;
+        const normalized: UtteranceWord[][] = raw.map((turnWords: any) => {
+          if (!Array.isArray(turnWords)) return [];
+          const words: UtteranceWord[] = [];
+          for (const w of turnWords) {
+            if (Array.isArray(w) && w.length >= 3) {
+              const start = Number(w[0]);
+              const end = Number(w[1]);
+              const word = String(w[2] ?? '').trim();
+              if (word && Number.isFinite(start)) {
+                words.push({ start: Math.max(0, start), end: Number.isFinite(end) && end >= start ? end : start + 0.3, word });
+              }
+            } else if (w && typeof w === 'object') {
+              const word = String(w.word ?? w.punctuated_word ?? '').trim();
+              const start = Number(w.start);
+              const end = Number(w.end);
+              if (word && Number.isFinite(start)) {
+                words.push({ start: Math.max(0, start), end: Number.isFinite(end) && end >= start ? end : start + 0.3, word });
+              }
+            }
+          }
+          return words;
+        });
+        if (EPISODE_WORDS_CACHE.size >= MAX_CACHED_EPISODES) {
+          const oldest = EPISODE_WORDS_CACHE.keys().next().value;
+          if (oldest) EPISODE_WORDS_CACHE.delete(oldest);
+        }
+        EPISODE_WORDS_CACHE.set(cacheKey, normalized);
+        return normalized;
+      } catch {
+        // Continue to next candidate
+      }
+    }
+    return null;
+  })();
+
+  EPISODE_WORDS_INFLIGHT.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    EPISODE_WORDS_INFLIGHT.delete(cacheKey);
+  }
 }
 
 export async function getEpisodeSegments(releaseTag: string, owner?: string, repo?: string): Promise<SearchIndexSegment[]> {
@@ -617,11 +785,47 @@ export async function fetchSearchIndex(owner?: string, repo?: string): Promise<S
   }));
 }
 
-export function parseTranscriptData(rawContent: string): ParsedUtterance[] {
-  if (!rawContent.trim()) return [];
+export function extractTranscriptMetadata(json: any): TranscriptMetadata {
+  if (!json || typeof json !== 'object') return {};
+  const durationRaw = json.audio_duration ?? json.audio_duration_seconds ?? json.duration;
+  const duration = typeof durationRaw === 'number' && Number.isFinite(durationRaw)
+    ? (durationRaw > 100_000 ? durationRaw / 1000 : durationRaw)
+    : null;
+  return {
+    model: json.speech_model ?? json.model ?? json.model_id,
+    language: json.language_code ?? json.language ?? json.detected_language,
+    confidence: typeof json.confidence === 'number' ? json.confidence : null,
+    audioDurationSec: duration,
+    transcriptId: json.id ?? json.transcript_id,
+  };
+}
 
-  try {
-    const json = JSON.parse(rawContent);
+export function parseTranscriptPayload(rawOrObject: string | unknown): ParsedTranscriptPayload {
+  if (rawOrObject === null || rawOrObject === undefined) {
+    return { utterances: [], metadata: {} };
+  }
+  if (typeof rawOrObject === 'string' && !rawOrObject.trim()) {
+    return { utterances: [], metadata: {} };
+  }
+
+  let json: any = null;
+  if (typeof rawOrObject === 'string') {
+    try {
+      json = JSON.parse(rawOrObject);
+    } catch {
+      json = null;
+    }
+  } else if (typeof rawOrObject === 'object') {
+    json = rawOrObject;
+  }
+
+  if (json !== null && typeof json === 'object') {
+    const metadata = extractTranscriptMetadata(json);
+    const wordsSidecar = typeof json.words_sidecar === 'string' && json.words_sidecar.trim()
+      ? json.words_sidecar.trim()
+      : undefined;
+    const hasWords = typeof json.has_words === 'boolean' ? json.has_words : undefined;
+
     const candidates: any[][] = [];
     const addCandidate = (value: unknown) => {
       if (Array.isArray(value) && value.length > 0) candidates.push(value);
@@ -681,7 +885,11 @@ export function parseTranscriptData(rawContent: string): ParsedUtterance[] {
             startSec, endSec, rawStartSec: startSec, rawEndSec: endSec,
             startLabel: formatSeconds(startSec),
             endLabel: endSec !== null ? formatSeconds(endSec) : '',
-            speaker: formattedSpeaker, rawSpeaker, text,
+            speaker: formattedSpeaker, rawSpeaker,
+            attribution: seg?.attribution && typeof seg.attribution === 'object' ? seg.attribution : undefined,
+            speakerVerified: seg?.speaker_verified === true,
+            sourceIndex: idx,
+            text,
             raw: `[${formatSeconds(startSec)}${endSec !== null ? ` - ${formatSeconds(endSec)}` : ''}] ${formattedSpeaker}: ${text}`,
             confidence, wordCount,
             words: parsedWords,
@@ -690,19 +898,22 @@ export function parseTranscriptData(rawContent: string): ParsedUtterance[] {
         .filter((u: ParsedUtterance | null): u is ParsedUtterance => u !== null)
         .sort((a, b) => a.startSec - b.startSec || (a.endSec ?? a.startSec) - (b.endSec ?? b.startSec));
 
-      return parsed.map((utterance, idx) => {
+      const filled = parsed.map((utterance, idx) => {
         if (utterance.endSec !== null) return utterance;
         const next = parsed[idx + 1];
         if (!next || next.startSec <= utterance.startSec) return utterance;
         return { ...utterance, endSec: next.startSec, rawEndSec: next.startSec, endLabel: formatSeconds(next.startSec) };
       });
+      return { utterances: filled, metadata, wordsSidecar, hasWords };
     }
-  } catch {
-    // fall through to plain-text parser
+    return { utterances: [], metadata, wordsSidecar, hasWords };
   }
 
-  if (/^\s*[\[{]/.test(rawContent)) return [];
-  const lines = rawContent.split(/\r?\n/);
+  if (typeof rawOrObject !== 'string' || /^\s*[\[{]/.test(rawOrObject)) {
+    return { utterances: [], metadata: {} };
+  }
+
+  const lines = rawOrObject.split(/\r?\n/);
   const utterances: ParsedUtterance[] = [];
   const lineRegex = /^\[?(\d+:\d{2}(?::\d{2})?(?:\.\d+)?)\s*(?:-\s*(\d+:\d{2}(?::\d{2})?(?:\.\d+)?))?\]?\s*([^:\n\r]+?)\s*:\s*(.*)$/;
   let currentUtterance: ParsedUtterance | null = null;
@@ -738,5 +949,9 @@ export function parseTranscriptData(rawContent: string): ParsedUtterance[] {
     }
   });
   if (currentUtterance) utterances.push(currentUtterance);
-  return utterances;
+  return { utterances, metadata: {} };
+}
+
+export function parseTranscriptData(rawContent: string): ParsedUtterance[] {
+  return parseTranscriptPayload(rawContent).utterances;
 }

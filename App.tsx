@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, Suspense, Component } from 'react';
+import React, { Activity, useState, useEffect, useCallback, useRef, Suspense, Component } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Terminal, Settings, FolderGit2, FileText, Zap,
@@ -303,6 +303,19 @@ function AppContent() {
   }, [dialog]);
   const [transcriptSelection, setTranscriptSelection] = useState<{ id: number | string | null; seconds?: number }>({ id: null });
   const setSelectedTranscriptId = useCallback((id: number | string | null, seconds?: number) => setTranscriptSelection({ id, seconds }), []);
+  const [preRenderTranscripts, setPreRenderTranscripts] = useState(false);
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => setPreRenderTranscripts(true), { timeout: 1500 });
+      return () => win.cancelIdleCallback?.(idleId);
+    }
+    const timerId = window.setTimeout(() => setPreRenderTranscripts(true), 250);
+    return () => window.clearTimeout(timerId);
+  }, []);
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [studioSidebarCollapsed, setStudioSidebarCollapsed] = useState(true);
@@ -793,12 +806,14 @@ function AppContent() {
           />
         )}
 
-        {activePanel === 'transcripts' && (
-          <TranscriptPanel
-            config={config}
-            initialReleaseId={transcriptSelection.id}
-            initialStartSec={transcriptSelection.seconds}
-          />
+        {(activePanel === 'transcripts' || preRenderTranscripts) && (
+          <Activity mode={activePanel === 'transcripts' ? 'visible' : 'hidden'}>
+            <TranscriptPanel
+              config={config}
+              initialReleaseId={transcriptSelection.id}
+              initialStartSec={transcriptSelection.seconds}
+            />
+          </Activity>
         )}
 
         {activePanel === 'clips' && (
