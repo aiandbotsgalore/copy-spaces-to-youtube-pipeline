@@ -369,6 +369,26 @@ def _build_episode_record(r: dict, raw_str: str, transcript_asset: dict, is_txt_
                     return abs(est_dur - trans_dur)
                 mp3_asset = min(eligible_mp3_assets, key=_mp3_dur_diff)
 
+    date_m = re.search(r"METADATA::(?:EPISODE_DATE|DATE)::(\d{4})[-/]?(\d{2})[-/]?(\d{2})", body)
+    ep_date = f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}" if date_m else None
+    audio_parts = _build_audio_parts(eligible_mp3_assets)
+    record = {
+        "release_id": r.get("id"),
+        "release_tag": rel_tag,
+        "title": rel_name,
+        "published_at": r.get("published_at"),
+        "episode_date": ep_date,
+        "body": body,
+        "audio_url": mp3_asset.get("browser_download_url") if mp3_asset else "",
+        "segment_count": len(cleaned_segments),
+        "segments": cleaned_segments,
+    }
+    if audio_parts:
+        record["audio_parts"] = audio_parts
+    return record
+
+
+
 def _estimate_part_duration_sec(size_bytes: int, fallback_sec: int = 36000) -> int:
     if not size_bytes or size_bytes <= 0:
         return fallback_sec
@@ -428,25 +448,6 @@ def _fetch_all_releases(env: dict) -> list:
         elif isinstance(obj, dict):
             releases.append(obj)
     return releases
-
-
-    date_m = re.search(r"METADATA::(?:EPISODE_DATE|DATE)::(\d{4})[-/]?(\d{2})[-/]?(\d{2})", body)
-    ep_date = f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}" if date_m else None
-    audio_parts = _build_audio_parts(eligible_mp3_assets)
-    record = {
-        "release_id": r.get("id"),
-        "release_tag": rel_tag,
-        "title": rel_name,
-        "published_at": r.get("published_at"),
-        "episode_date": ep_date,
-        "body": body,
-        "audio_url": mp3_asset.get("browser_download_url") if mp3_asset else "",
-        "segment_count": len(cleaned_segments),
-        "segments": cleaned_segments,
-    }
-    if audio_parts:
-        record["audio_parts"] = audio_parts
-    return record
 
 
 def _build_summary_entry(ep: dict, existing_meta: dict | None = None) -> dict:
@@ -679,6 +680,13 @@ def main():
             total_segments += len(record["segments"])
             index.append(record)
             print(f"  [✓] {record['title'][:36]:36} : {len(record['segments'])} turns", flush=True)
+
+    if tasks and not index:
+        print(
+            f"::error::Built 0 episode records from {len(tasks)} transcript assets; refusing to overwrite "
+            f"{SUMMARY_INDEX_PATH} and {INDEX_PATH} with an empty archive."
+        )
+        sys.exit(1)
 
     INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(INDEX_PATH, "w", encoding="utf-8") as f:
