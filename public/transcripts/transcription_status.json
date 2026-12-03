@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-03T05:29:52.502478+00:00",
-  "total_episodes_with_audio": 950,
+  "last_updated": "2026-12-03T21:24:12.326392+00:00",
+  "total_episodes_with_audio": 951,
   "transcribed_count": 949,
-  "untranscribed_count": 1,
+  "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 1,
+  "recent_untranscribed_count": 2,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.9,
+  "percent_complete": 99.8,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -19,6 +19,12 @@
     }
   },
   "next_in_queue": [
+    {
+      "tag": "20261202_1XyMVdZbOrNWdZ",
+      "name": "Biblical Cosmologist Tayler Vs Man",
+      "date": "Dec 2, 2026",
+      "is_recent": true
+    },
     {
       "tag": "20260827_1qJVmyoXDOaGB",
       "name": "#UFOX | We Are Experiencers | Show Us Your Orbs & UFO's \ud83d\udef8",
