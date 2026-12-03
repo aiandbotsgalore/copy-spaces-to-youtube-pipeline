@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-02T01:18:53.602639+00:00",
-  "overall_status": "HEALTHY",
+  "timestamp": "2026-12-03T06:20:26.441631+00:00",
+  "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 14,
     "enrolled": 14,
@@ -9,11 +9,21 @@
   "transcript_coverage": {
     "on_disk_transcripts": 923,
     "indexed_transcripts": 0,
-    "expected_releases_live": 993,
-    "gap_estimate": 70
+    "expected_releases_live": 998,
+    "gap_estimate": 75
   },
-  "recent_failures_count": 13,
-  "triaged_failures": [],
-  "auto_retried_count": 0,
+  "recent_failures_count": 8,
+  "triaged_failures": [
+    {
+      "run_id": 46793403829,
+      "name": "Sync SpacesDashboard Speaker Queue",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/46793403829",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    }
+  ],
+  "auto_retried_count": 1,
   "quarantined_count": 0
 }
