@@ -1,15 +1,15 @@
 {
-  "last_updated": "2026-12-02T07:47:30.700216+00:00",
-  "total_episodes_with_audio": 948,
-  "transcribed_count": 948,
-  "untranscribed_count": 0,
+  "last_updated": "2026-12-03T05:29:52.502478+00:00",
+  "total_episodes_with_audio": 950,
+  "transcribed_count": 949,
+  "untranscribed_count": 1,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 0,
-  "focus_mode": "backlog",
+  "recent_untranscribed_count": 1,
+  "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 100.0,
-  "auto_chain_active": false,
-  "is_queue_complete": true,
+  "percent_complete": 99.9,
+  "auto_chain_active": true,
+  "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {
     "20261125_1NgyBENnpqyMkz": {
@@ -18,5 +18,12 @@
       "last_attempt": "2026-11-28T15:54:32.414792+00:00"
     }
   },
-  "next_in_queue": []
+  "next_in_queue": [
+    {
+      "tag": "20260827_1qJVmyoXDOaGB",
+      "name": "#UFOX | We Are Experiencers | Show Us Your Orbs & UFO's \ud83d\udef8",
+      "date": "Aug 27, 2026",
+      "is_recent": true
+    }
+  ]
 }
