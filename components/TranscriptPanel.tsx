@@ -1476,14 +1476,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           indexed = data.find(ep => ep.release_id === release.id || ep.release_tag === release.tag_name);
         } catch { /* ignore fallback load error */ }
       }
-      if (indexed && indexed.segments && indexed.segments.length > 0) {
-        setTranscriptPayload(parseTranscriptPayload({ segments: indexed.segments }));
-        setTranscriptError('');
-      } else {
-        setTranscriptPayload(null);
-        setTranscriptError('');
+      if (transcriptRequest.current === request) {
+        if (indexed && indexed.segments && indexed.segments.length > 0) {
+          setTranscriptPayload(parseTranscriptPayload({ segments: indexed.segments }));
+          setTranscriptError('');
+        } else {
+          setTranscriptPayload(null);
+          setTranscriptError('');
+        }
+        setTranscriptLoading(false);
       }
-      setTranscriptLoading(false);
       return;
     }
 
@@ -1549,14 +1551,18 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           indexed = data.find(ep => ep.release_id === release.id || ep.release_tag === release.tag_name);
         } catch { /* ignore fallback load error */ }
       }
-      if (indexed && indexed.segments && indexed.segments.length > 0) {
-        setTranscriptPayload(parseTranscriptPayload({ segments: indexed.segments }));
-        setTranscriptError('');
-      } else {
-        setTranscriptError((e as Error).message);
+      if (transcriptRequest.current === request) {
+        if (indexed && indexed.segments && indexed.segments.length > 0) {
+          setTranscriptPayload(parseTranscriptPayload({ segments: indexed.segments }));
+          setTranscriptError('');
+        } else {
+          setTranscriptError((e as Error).message);
+        }
       }
     } finally {
-      setTranscriptLoading(false);
+      if (transcriptRequest.current === request) {
+        setTranscriptLoading(false);
+      }
     }
   }, [config.githubToken, owner, repo, globalIndex, globalIndexMap, summaryIndex, summaryIndexMap]);
 
@@ -3196,7 +3202,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
               const isSelected = searchScope === 'current' && selectedId === release.id;
               const isPlayingThis = current?.id === release.id && isPlaying;
               return (
-                <button key={release.id} onClick={() => { setSearchScope('current'); loadTranscript(release); }}
+                <button key={release.id} onClick={() => {
+                  setSearchScope('current');
+                  if (selectedId === release.id && (transcriptLoading || (transcript.releaseId === release.id && parsedUtterances.length > 0))) return;
+                  loadTranscript(release);
+                }}
                   onPointerEnter={() => scheduleSidebarPrefetch(release)}
                   onFocus={() => scheduleSidebarPrefetch(release)}
                   onPointerLeave={cancelSidebarPrefetch}

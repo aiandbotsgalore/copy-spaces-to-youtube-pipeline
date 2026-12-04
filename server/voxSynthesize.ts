@@ -416,9 +416,11 @@ export function createVoxSynthesizeHandler(deps: VoxDeps) {
       const cfg = settings?.temperature ? Number(settings.temperature) : 2.0;
 
       let synthesizedViaCustomApi = false;
-      let modelLabel = 'openbmb/VoxCPM2 (Hugging Face ZeroGPU)';
-
       const voxApiUrl = (env.VOXCPM_API_URL || '').replace(/\/+$/, '');
+      let modelLabel = voxApiUrl.includes('.modal.run')
+        ? 'openbmb/VoxCPM2 (Modal L4 GPU)'
+        : 'openbmb/VoxCPM2 (Hugging Face ZeroGPU)';
+
       if (voxApiUrl) {
         try {
           const refPayload = buildReferencePayload(deps.rootDir, targetSpeaker);

@@ -3,6 +3,7 @@ import sys
 import time
 import math
 import json
+import uuid
 import base64
 import shutil
 import tempfile
@@ -24,6 +25,8 @@ import modal
 # -----------------------------------------------------------------------------
 app = modal.App("spacepipe-transcribe")
 models_vol = modal.Volume.from_name("spacepipe-transcribe-models", create_if_missing=True)
+jobs_vol = modal.Volume.from_name("spacepipe-transcribe-jobs", create_if_missing=True)
+DEFAULT_WHISPER_MODEL = "large-v3-turbo"
 
 transcribe_image = (
     modal.Image.debian_slim(python_version="3.11")
@@ -202,15 +205,56 @@ def extract_speaker_embedding(
     return (mean_emb / mean_norm) if mean_norm > 1e-6 else None
 
 
-def _execute_transcription(
+def _prepare_audio_chunks(
+    work_dir: Path,
     audio_bytes: bytes = b"",
     audio_url: str = "",
+) -> Tuple[float, List[Tuple[float, float, str]]]:
+    """Downloads and conditions audio to 16kHz mono WAV chunks (runs on cheap CPU)."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    raw_audio_path = work_dir / "input_audio.bin"
+    conditioned_wav = work_dir / "conditioned.wav"
+
+    if audio_url and not audio_bytes:
+        print(f"[*] [CPU] Downloading audio stream from URL: {audio_url}...")
+        req = urllib.request.Request(audio_url, headers={"User-Agent": "SpacePipe-Modal-Transcribe"})
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            audio_bytes = resp.read()
+
+    if not audio_bytes:
+        raise ValueError("No audio payload or URL provided for transcription.")
+
+    raw_audio_path.write_bytes(audio_bytes)
+    print(f"[*] [CPU] Conditioning audio ({len(audio_bytes) / (1024*1024):.1f} MB) via FFmpeg...")
+    condition_audio_to_wav(raw_audio_path, conditioned_wav)
+    raw_audio_path.unlink(missing_ok=True)
+
+    total_duration = get_audio_duration(conditioned_wav)
+    print(f"[✓] [CPU] Audio normalized: {total_duration:.1f}s ({total_duration/60:.1f} min)")
+
+    cut_points = detect_silence_cut_points(conditioned_wav, max_chunk_sec=4800.0)
+    if cut_points:
+        chunks = slice_audio_chunks(conditioned_wav, cut_points, work_dir)
+        conditioned_wav.unlink(missing_ok=True)
+    else:
+        single_chunk = work_dir / "chunk_000.wav"
+        conditioned_wav.replace(single_chunk)
+        chunks = [(0.0, total_duration, single_chunk)]
+
+    manifest = [(float(st), float(et), str(p)) for st, et, p in chunks]
+    print(f"[*] [CPU] Prepared {len(manifest)} WAV chunk(s) for GPU worker.")
+    return total_duration, manifest
+
+
+def _run_gpu_pipeline_on_chunks(
+    chunk_manifest: List[Tuple[float, float, str]],
+    total_duration: float,
     title: str = "Twitter Space",
     release_tag: str = "",
     host_handle: str = "",
     hf_token: str = "",
     enrolled_profiles: Optional[Dict[str, Any]] = None,
-    whisper_model_name: str = "large-v3",
+    whisper_model_name: str = DEFAULT_WHISPER_MODEL,
     language: str = "en",
     vad_onset: float = 0.50,
 ) -> Dict[str, Any]:
@@ -232,230 +276,285 @@ def _execute_transcription(
     print(f"    Model: {whisper_model_name} ({compute_type}), Language: {language}")
     print(f"=======================================================")
 
-    with tempfile.TemporaryDirectory() as temp_dir_str:
-        temp_dir = Path(temp_dir_str)
-        raw_audio_path = temp_dir / "input_audio.bin"
-        conditioned_wav = temp_dir / "conditioned.wav"
+    chunks = [(st, et, Path(p)) for st, et, p in chunk_manifest]
+    print(f"[*] Processing in {len(chunks)} chunk(s)...")
 
-        if audio_url and not audio_bytes:
-            print(f"[*] Downloading audio stream from URL: {audio_url}...")
-            req = urllib.request.Request(audio_url, headers={"User-Agent": "SpacePipe-Modal-Transcribe"})
-            with urllib.request.urlopen(req, timeout=600) as resp:
-                audio_bytes = resp.read()
+    # 1. Load Whisper Model
+    whisper_dir = Path("/models/whisper")
+    whisper_dir.mkdir(parents=True, exist_ok=True)
+    print(f"[*] Loading WhisperX model ({whisper_model_name}, language={language})...")
+    model = whisperx.load_model(
+        whisper_model_name,
+        device=device,
+        compute_type=compute_type,
+        download_root=str(whisper_dir),
+        vad_options={"vad_onset": vad_onset},
+        language=language
+    )
 
-        if not audio_bytes:
-            raise ValueError("No audio payload or URL provided for transcription.")
+    # 2. Load Alignment Model
+    align_model, align_metadata = whisperx.load_align_model(language_code="en", device=device)
 
-        raw_audio_path.write_bytes(audio_bytes)
-        print(f"[*] Conditioning audio ({len(audio_bytes) / (1024*1024):.1f} MB) via FFmpeg...")
-        condition_audio_to_wav(raw_audio_path, conditioned_wav)
-        total_duration = get_audio_duration(conditioned_wav)
-        print(f"[✓] Audio normalized: {total_duration:.1f}s ({total_duration/60:.1f} min)")
-
-        # Determine chunking plan
-        cut_points = detect_silence_cut_points(conditioned_wav, max_chunk_sec=4800.0)
-        chunks = slice_audio_chunks(conditioned_wav, cut_points, temp_dir) if cut_points else [(0.0, total_duration, conditioned_wav)]
-        print(f"[*] Processing in {len(chunks)} chunk(s)...")
-
-        # 1. Load Whisper Model
-        whisper_dir = Path("/models/whisper")
-        whisper_dir.mkdir(parents=True, exist_ok=True)
-        print(f"[*] Loading WhisperX model ({whisper_model_name}, language={language})...")
-        model = whisperx.load_model(
-            whisper_model_name,
-            device=device,
-            compute_type=compute_type,
-            download_root=str(whisper_dir),
-            vad_options={"vad_onset": vad_onset},
-            language=language
-        )
-
-        # 2. Load Alignment Model
-        align_model, align_metadata = whisperx.load_align_model(language_code="en", device=device)
-
-        # 3. Load Diarization Pipeline
-        active_hf_token = hf_token or os.environ.get("HF_TOKEN") or ""
-        diarize_pipeline = None
-        if active_hf_token:
+    # 3. Load Diarization Pipeline
+    active_hf_token = hf_token or os.environ.get("HF_TOKEN") or ""
+    diarize_pipeline = None
+    if active_hf_token:
+        try:
+            print("[*] Initializing PyAnnote 3.1 neural diarization pipeline...")
+            from whisperx.diarize import DiarizationPipeline
             try:
-                print("[*] Initializing PyAnnote 3.1 neural diarization pipeline...")
-                from whisperx.diarize import DiarizationPipeline
-                try:
-                    diarize_pipeline = DiarizationPipeline(token=active_hf_token, device=device)
-                except TypeError:
-                    diarize_pipeline = DiarizationPipeline(use_auth_token=active_hf_token, device=device)
-            except Exception as e:
-                print(f"[!] Warning: PyAnnote initialization error: {e}")
-        else:
-            print("[!] Warning: No HF_TOKEN provided; skipping PyAnnote diarization.")
+                diarize_pipeline = DiarizationPipeline(token=active_hf_token, device=device)
+            except TypeError:
+                diarize_pipeline = DiarizationPipeline(use_auth_token=active_hf_token, device=device)
+        except Exception as e:
+            print(f"[!] Warning: PyAnnote initialization error: {e}")
+    else:
+        print("[!] Warning: No HF_TOKEN provided; skipping PyAnnote diarization.")
 
-        # 4. Load SpeechBrain ECAPA-TDNN Classifier
-        sb_dir = Path("/models/speechbrain_cache")
-        sb_dir.mkdir(parents=True, exist_ok=True)
-        print("[*] Initializing SpeechBrain ECAPA-TDNN speaker encoder...")
-        sb_classifier = EncoderClassifier.from_hparams(
-            source="speechbrain/spkrec-ecapa-voxceleb",
-            savedir=str(sb_dir),
-            run_opts={"device": sb_device}
-        )
+    # 4. Load SpeechBrain ECAPA-TDNN Classifier
+    sb_dir = Path("/models/speechbrain_cache")
+    sb_dir.mkdir(parents=True, exist_ok=True)
+    print("[*] Initializing SpeechBrain ECAPA-TDNN speaker encoder...")
+    sb_classifier = EncoderClassifier.from_hparams(
+        source="speechbrain/spkrec-ecapa-voxceleb",
+        savedir=str(sb_dir),
+        run_opts={"device": sb_device}
+    )
 
-        all_segments: List[Dict[str, Any]] = []
-        chunk_speaker_embeddings: Dict[str, List[np.ndarray]] = {}
+    # Persist downloaded model weights across cold starts so GPU never re-downloads them
+    cache_marker = Path(f"/models/.cached_{whisper_model_name.replace('/', '_')}")
+    if not cache_marker.exists():
+        try:
+            cache_marker.write_text("cached", encoding="utf-8")
+            models_vol.commit()
+            print("[*] Committed model weights to spacepipe-transcribe-models Volume.")
+        except Exception as vol_err:
+            print(f"[!] Warning: Could not commit models volume: {vol_err}")
 
-        # Process each chunk
-        for c_idx, (offset_sec, end_sec, chunk_path) in enumerate(chunks, 1):
-            print(f"\n--- Processing Chunk {c_idx}/{len(chunks)} ({offset_sec:.1f}s - {end_sec:.1f}s) ---")
-            audio_arr = whisperx.load_audio(str(chunk_path))
+    all_segments: List[Dict[str, Any]] = []
+    chunk_speaker_embeddings: Dict[str, List[np.ndarray]] = {}
 
-            # Transcribe (batch_size=8 preserves VRAM across marathon spaces; auto-recovers to 4 if VRAM spikes)
-            try:
-                tx_res = model.transcribe(audio_arr, batch_size=8, language=language)
-            except (torch.cuda.OutOfMemoryError, RuntimeError) as oom_err:
-                if "out of memory" in str(oom_err).lower():
-                    print(f"[!] Warning: CUDA VRAM pressure detected. Reclaiming cache and retrying chunk with batch_size=4...")
-                    import gc
-                    gc.collect()
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                    tx_res = model.transcribe(audio_arr, batch_size=4, language=language)
-                else:
-                    raise
+    # Process each chunk
+    for c_idx, (offset_sec, end_sec, chunk_path) in enumerate(chunks, 1):
+        print(f"\n--- Processing Chunk {c_idx}/{len(chunks)} ({offset_sec:.1f}s - {end_sec:.1f}s) ---")
+        audio_arr = whisperx.load_audio(str(chunk_path))
 
-            detected_lang = tx_res.get("language") or language or "en"
-
-            # Align word timestamps
-            try:
-                if detected_lang != "en":
-                    cur_align_model, cur_meta = whisperx.load_align_model(language_code=detected_lang, device=device)
-                    aligned_res = whisperx.align(tx_res["segments"], cur_align_model, cur_meta, audio_arr, device)
-                else:
-                    aligned_res = whisperx.align(tx_res["segments"], align_model, align_metadata, audio_arr, device)
-            except Exception as align_err:
-                print(f"[!] Word alignment for language '{detected_lang}' failed: {align_err}. Retrying with English aligner...")
-                try:
-                    aligned_res = whisperx.align(tx_res["segments"], align_model, align_metadata, audio_arr, device)
-                except Exception as fallback_err:
-                    print(f"[!] Alignment fallback also failed: {fallback_err}. Retaining unaligned segments.")
-                    aligned_res = tx_res
-
-            # Diarize
-            if diarize_pipeline:
-                try:
-                    diar_segs = diarize_pipeline(str(chunk_path))
-                    final_chunk_res = whisperx.assign_word_speakers(diar_segs, aligned_res)
-                except Exception as e:
-                    print(f"[!] PyAnnote diarization failed on chunk {c_idx}: {e}")
-                    final_chunk_res = aligned_res
+        # Transcribe (batch_size=8 preserves VRAM across marathon spaces; auto-recovers to 4 if VRAM spikes)
+        try:
+            tx_res = model.transcribe(audio_arr, batch_size=8, language=language)
+        except (torch.cuda.OutOfMemoryError, RuntimeError) as oom_err:
+            if "out of memory" in str(oom_err).lower():
+                print(f"[!] Warning: CUDA VRAM pressure detected. Reclaiming cache and retrying chunk with batch_size=4...")
+                import gc
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                tx_res = model.transcribe(audio_arr, batch_size=4, language=language)
             else:
+                raise
+
+        detected_lang = tx_res.get("language") or language or "en"
+
+        # Align word timestamps
+        try:
+            if detected_lang != "en":
+                cur_align_model, cur_meta = whisperx.load_align_model(language_code=detected_lang, device=device)
+                aligned_res = whisperx.align(tx_res["segments"], cur_align_model, cur_meta, audio_arr, device)
+            else:
+                aligned_res = whisperx.align(tx_res["segments"], align_model, align_metadata, audio_arr, device)
+        except Exception as align_err:
+            print(f"[!] Word alignment for language '{detected_lang}' failed: {align_err}. Retrying with English aligner...")
+            try:
+                aligned_res = whisperx.align(tx_res["segments"], align_model, align_metadata, audio_arr, device)
+            except Exception as fallback_err:
+                print(f"[!] Alignment fallback also failed: {fallback_err}. Retaining unaligned segments.")
+                aligned_res = tx_res
+
+        # Diarize
+        if diarize_pipeline:
+            try:
+                diar_segs = diarize_pipeline(str(chunk_path))
+                final_chunk_res = whisperx.assign_word_speakers(diar_segs, aligned_res)
+            except Exception as e:
+                print(f"[!] PyAnnote diarization failed on chunk {c_idx}: {e}")
                 final_chunk_res = aligned_res
+        else:
+            final_chunk_res = aligned_res
 
-            # Offset timestamps to global timeline
-            chunk_segments = final_chunk_res.get("segments", [])
-            for s in chunk_segments:
-                s["start"] = round(offset_sec + float(s.get("start", 0.0)), 2)
-                s["end"] = round(offset_sec + float(s.get("end", 0.0)), 2)
-                if "words" in s:
-                    for w in s["words"]:
-                        if "start" in w and "end" in w:
-                            w["start"] = round(offset_sec + float(w["start"]), 2)
-                            w["end"] = round(offset_sec + float(w["end"]), 2)
-                            w["confidence"] = round(float(w.get("score", 0.95)), 2)
+        # Offset timestamps to global timeline
+        chunk_segments = final_chunk_res.get("segments", [])
+        for s in chunk_segments:
+            s["start"] = round(offset_sec + float(s.get("start", 0.0)), 2)
+            s["end"] = round(offset_sec + float(s.get("end", 0.0)), 2)
+            if "words" in s:
+                for w in s["words"]:
+                    if "start" in w and "end" in w:
+                        w["start"] = round(offset_sec + float(w["start"]), 2)
+                        w["end"] = round(offset_sec + float(w["end"]), 2)
+                        w["confidence"] = round(float(w.get("score", 0.95)), 2)
 
-                spk = str(s.get("speaker") or "SPEAKER_00")
-                s["chunk_speaker"] = f"C{c_idx}_{spk}"
-                all_segments.append(s)
+            spk = str(s.get("speaker") or "SPEAKER_00")
+            s["chunk_speaker"] = f"C{c_idx}_{spk}"
+            all_segments.append(s)
 
-            # Compute speaker embeddings for this chunk
-            spk_turns: Dict[str, List[Dict[str, Any]]] = {}
-            for s in chunk_segments:
-                spk_id = s["chunk_speaker"]
-                local_turn = {
-                    "start": s["start"] - offset_sec,
-                    "end": s["end"] - offset_sec
-                }
-                spk_turns.setdefault(spk_id, []).append(local_turn)
+        # Compute speaker embeddings for this chunk
+        spk_turns: Dict[str, List[Dict[str, Any]]] = {}
+        for s in chunk_segments:
+            spk_id = s["chunk_speaker"]
+            local_turn = {
+                "start": s["start"] - offset_sec,
+                "end": s["end"] - offset_sec
+            }
+            spk_turns.setdefault(spk_id, []).append(local_turn)
 
-            for spk_id, turns in spk_turns.items():
-                emb = extract_speaker_embedding(sb_classifier, audio_arr, turns, sb_device)
-                if emb is not None:
-                    chunk_speaker_embeddings.setdefault(spk_id, []).append(emb)
+        for spk_id, turns in spk_turns.items():
+            emb = extract_speaker_embedding(sb_classifier, audio_arr, turns, sb_device)
+            if emb is not None:
+                chunk_speaker_embeddings.setdefault(spk_id, []).append(emb)
 
-            # Free chunk tensors & clear PyTorch GPU cache to prevent VRAM fragmentation
-            del audio_arr, tx_res, aligned_res, final_chunk_res
-            import gc
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        # Free chunk tensors & clear PyTorch GPU cache to prevent VRAM fragmentation
+        del audio_arr, tx_res, aligned_res, final_chunk_res
+        import gc
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
-        # ---------------------------------------------------------------------
-        # Global Cross-Chunk Speaker Clustering & Biometric Matching
-        # ---------------------------------------------------------------------
-        print("\n[*] Unifying speakers across chunks and matching biometric voiceprints...")
-        from spacepipe_transcribe_core import reconcile_chunk_speakers, match_biometrics_1to1
-        mean_embeddings = {k: np.mean(v, axis=0) for k, v in chunk_speaker_embeddings.items()}
-        turns = [{"speaker": s["chunk_speaker"], "start": s["start"], "end": s["end"]}
-                 for s in all_segments]
-        reconciled, centroids = reconcile_chunk_speakers(turns, mean_embeddings)
-        speaker_mapping = {t["raw_speaker"]: t["speaker"] for t in reconciled}
-        biometric_matches = match_biometrics_1to1(centroids, enrolled_profiles or {})
+    # ---------------------------------------------------------------------
+    # Global Cross-Chunk Speaker Clustering & Biometric Matching
+    # ---------------------------------------------------------------------
+    print("\n[*] Unifying speakers across chunks and matching biometric voiceprints...")
+    from spacepipe_transcribe_core import reconcile_chunk_speakers, match_biometrics_1to1
+    mean_embeddings = {k: np.mean(v, axis=0) for k, v in chunk_speaker_embeddings.items()}
+    turns = [{"speaker": s["chunk_speaker"], "start": s["start"], "end": s["end"]}
+             for s in all_segments]
+    reconciled, centroids = reconcile_chunk_speakers(turns, mean_embeddings)
+    speaker_mapping = {t["raw_speaker"]: t["speaker"] for t in reconciled}
+    biometric_matches = match_biometrics_1to1(centroids, enrolled_profiles or {})
 
-        # ---------------------------------------------------------------------
-        # Final Output Formatting
-        # ---------------------------------------------------------------------
-        final_segments = []
-        srt_lines = []
-        txt_lines = [f"=== TRANSCRIPT: {title} ===\n\n"]
-        all_unique_speakers = set()
+    # ---------------------------------------------------------------------
+    # Final Output Formatting
+    # ---------------------------------------------------------------------
+    final_segments = []
+    srt_lines = []
+    txt_lines = [f"=== TRANSCRIPT: {title} ===\n\n"]
+    all_unique_speakers = set()
 
-        for idx, seg in enumerate(all_segments, 1):
-            raw_spk = seg.get("chunk_speaker", "")
-            assigned_canonical = speaker_mapping.get(raw_spk, "Speaker 1")
-            final_speaker_name = biometric_matches.get(assigned_canonical, assigned_canonical)
-            all_unique_speakers.add(final_speaker_name)
+    for idx, seg in enumerate(all_segments, 1):
+        raw_spk = seg.get("chunk_speaker", "")
+        assigned_canonical = speaker_mapping.get(raw_spk, "Speaker 1")
+        final_speaker_name = biometric_matches.get(assigned_canonical, assigned_canonical)
+        all_unique_speakers.add(final_speaker_name)
 
-            start = float(seg["start"])
-            end = float(seg["end"])
-            text = str(seg.get("text", "")).strip()
+        start = float(seg["start"])
+        end = float(seg["end"])
+        text = str(seg.get("text", "")).strip()
 
-            words = []
-            for w in seg.get("words", []):
-                if "start" in w and "end" in w:
-                    words.append({
-                        "word": str(w.get("word", "")).strip(),
-                        "start": float(w["start"]),
-                        "end": float(w["end"]),
-                        "confidence": float(w.get("confidence", 0.95))
-                    })
+        words = []
+        for w in seg.get("words", []):
+            if "start" in w and "end" in w:
+                words.append({
+                    "word": str(w.get("word", "")).strip(),
+                    "start": float(w["start"]),
+                    "end": float(w["end"]),
+                    "confidence": float(w.get("confidence", 0.95))
+                })
 
-            final_segments.append({
-                "start": start,
-                "end": end,
-                "speaker": final_speaker_name,
-                "raw_speaker": assigned_canonical,
-                "chunk_speaker": raw_spk,
-                "attribution": {"method": "acoustic" if assigned_canonical in biometric_matches else "diarization"},
-                "text": text,
-                "words": words
-            })
+        final_segments.append({
+            "start": start,
+            "end": end,
+            "speaker": final_speaker_name,
+            "raw_speaker": assigned_canonical,
+            "chunk_speaker": raw_spk,
+            "attribution": {"method": "acoustic" if assigned_canonical in biometric_matches else "diarization"},
+            "text": text,
+            "words": words
+        })
 
-            srt_lines.append(f"{idx}\n{format_timestamp_srt(start)} --> {format_timestamp_srt(end)}\n[{final_speaker_name}]: {text}\n")
-            txt_lines.append(f"[{format_timestamp_srt(start)}] {final_speaker_name}: {text}\n")
+        srt_lines.append(f"{idx}\n{format_timestamp_srt(start)} --> {format_timestamp_srt(end)}\n[{final_speaker_name}]: {text}\n")
+        txt_lines.append(f"[{format_timestamp_srt(start)}] {final_speaker_name}: {text}\n")
 
-        total_elapsed = time.time() - t_start
-        print(f"\n[✓] Transcription Completed Successfully in {total_elapsed:.1f}s!")
-        print(f"    • Total Segments: {len(final_segments)}")
-        print(f"    • Identified Speakers: {sorted(list(all_unique_speakers))}")
+    total_elapsed = time.time() - t_start
+    print(f"\n[✓] Transcription Completed Successfully in {total_elapsed:.1f}s!")
+    print(f"    • Total Segments: {len(final_segments)}")
+    print(f"    • Identified Speakers: {sorted(list(all_unique_speakers))}")
 
-        return {
-            "title": title,
-            "release_tag": release_tag,
-            "duration_sec": total_duration,
-            "speakers": sorted(list(all_unique_speakers)),
-            "segments": final_segments,
-            "srt_content": "\n".join(srt_lines),
-            "txt_content": "".join(txt_lines),
-            "elapsed_sec": round(total_elapsed, 2)
-        }
+    return {
+        "title": title,
+        "release_tag": release_tag,
+        "duration_sec": total_duration,
+        "speakers": sorted(list(all_unique_speakers)),
+        "segments": final_segments,
+        "srt_content": "\n".join(srt_lines),
+        "txt_content": "".join(txt_lines),
+        "elapsed_sec": round(total_elapsed, 2)
+    }
+
+
+def _execute_transcription(
+    audio_bytes: bytes = b"",
+    audio_url: str = "",
+    title: str = "Twitter Space",
+    release_tag: str = "",
+    host_handle: str = "",
+    hf_token: str = "",
+    enrolled_profiles: Optional[Dict[str, Any]] = None,
+    whisper_model_name: str = DEFAULT_WHISPER_MODEL,
+    language: str = "en",
+    vad_onset: float = 0.50,
+) -> Dict[str, Any]:
+    """Compatibility wrapper for local/in-process callers."""
+    with tempfile.TemporaryDirectory() as temp_dir_str:
+        total_duration, manifest = _prepare_audio_chunks(Path(temp_dir_str), audio_bytes=audio_bytes, audio_url=audio_url)
+        return _run_gpu_pipeline_on_chunks(
+            chunk_manifest=manifest,
+            total_duration=total_duration,
+            title=title,
+            release_tag=release_tag,
+            host_handle=host_handle,
+            hf_token=hf_token,
+            enrolled_profiles=enrolled_profiles,
+            whisper_model_name=whisper_model_name,
+            language=language,
+            vad_onset=vad_onset,
+        )
+
+
+def _dispatch_cpu_then_gpu(
+    audio_bytes: bytes = b"",
+    audio_url: str = "",
+    title: str = "Twitter Space",
+    release_tag: str = "",
+    host_handle: str = "",
+    hf_token: str = "",
+    enrolled_profiles: Optional[Dict[str, Any]] = None,
+    whisper_model_name: str = DEFAULT_WHISPER_MODEL,
+    language: str = "en",
+    vad_onset: float = 0.50,
+) -> Dict[str, Any]:
+    """Prepares audio chunks on CPU, runs GPU inference on L4/T4, and cleans up /jobs."""
+    job_id = uuid.uuid4().hex[:12]
+    job_dir = Path("/jobs") / job_id
+    try:
+        total_duration, manifest = _prepare_audio_chunks(job_dir, audio_bytes=audio_bytes, audio_url=audio_url)
+        jobs_vol.commit()
+        return _transcribe_chunks_gpu.remote(
+            chunk_manifest=manifest,
+            total_duration=total_duration,
+            title=title,
+            release_tag=release_tag,
+            host_handle=host_handle,
+            hf_token=hf_token,
+            enrolled_profiles=enrolled_profiles,
+            whisper_model_name=whisper_model_name,
+            language=language,
+            vad_onset=vad_onset,
+        )
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        try:
+            jobs_vol.commit()
+        except Exception:
+            pass
 
 
 # -----------------------------------------------------------------------------
@@ -463,10 +562,52 @@ def _execute_transcription(
 # -----------------------------------------------------------------------------
 @app.function(
     image=transcribe_image,
-    gpu=["A100", "A10G", "L4"],
+    gpu=["L4", "T4"],
     timeout=3600,
-    scaledown_window=300,
-    volumes={"/models": models_vol},
+    scaledown_window=20,
+    volumes={"/models": models_vol, "/jobs": jobs_vol},
+    secrets=[modal.Secret.from_name("spacepipe-secrets")]
+)
+def _transcribe_chunks_gpu(
+    chunk_manifest: List[Tuple[float, float, str]],
+    total_duration: float,
+    title: str = "Twitter Space",
+    release_tag: str = "",
+    host_handle: str = "",
+    hf_token: str = "",
+    enrolled_profiles: Optional[Dict[str, Any]] = None,
+    whisper_model_name: str = DEFAULT_WHISPER_MODEL,
+    language: str = "en",
+    vad_onset: float = 0.50,
+) -> Dict[str, Any]:
+    try:
+        jobs_vol.reload()
+    except Exception as e:
+        print(f"[!] Warning: jobs_vol.reload() failed: {e}")
+    try:
+        models_vol.reload()
+    except Exception as e:
+        print(f"[!] Warning: models_vol.reload() failed: {e}")
+    return _run_gpu_pipeline_on_chunks(
+        chunk_manifest=chunk_manifest,
+        total_duration=total_duration,
+        title=title,
+        release_tag=release_tag,
+        host_handle=host_handle,
+        hf_token=hf_token,
+        enrolled_profiles=enrolled_profiles,
+        whisper_model_name=whisper_model_name,
+        language=language,
+        vad_onset=vad_onset,
+    )
+
+
+@app.function(
+    image=transcribe_image,
+    cpu=2.0,
+    timeout=3600,
+    scaledown_window=20,
+    volumes={"/jobs": jobs_vol},
     secrets=[modal.Secret.from_name("spacepipe-secrets")]
 )
 def transcribe_job(
@@ -477,11 +618,11 @@ def transcribe_job(
     host_handle: str = "",
     hf_token: str = "",
     enrolled_profiles: Optional[Dict[str, Any]] = None,
-    whisper_model_name: str = "large-v3",
+    whisper_model_name: str = DEFAULT_WHISPER_MODEL,
     language: str = "en",
     vad_onset: float = 0.50,
 ) -> Dict[str, Any]:
-    return _execute_transcription(
+    return _dispatch_cpu_then_gpu(
         audio_bytes=audio_bytes,
         audio_url=audio_url,
         title=title,
@@ -497,10 +638,10 @@ def transcribe_job(
 
 @app.function(
     image=transcribe_image,
-    gpu=["A100", "A10G", "L4"],
+    cpu=2.0,
     timeout=3600,
-    scaledown_window=300,
-    volumes={"/models": models_vol},
+    scaledown_window=20,
+    volumes={"/jobs": jobs_vol},
     secrets=[modal.Secret.from_name("spacepipe-secrets")]
 )
 @modal.fastapi_endpoint(method="POST")
@@ -512,7 +653,7 @@ def transcribe_endpoint(payload: Dict[str, Any]) -> Dict[str, Any]:
     host_handle = payload.get("host_handle") or ""
     hf_token = payload.get("hf_token") or os.environ.get("HF_TOKEN") or ""
     language = payload.get("language") or "en"
-    whisper_model_name = payload.get("whisper_model_name") or "large-v3"
+    whisper_model_name = payload.get("whisper_model_name") or DEFAULT_WHISPER_MODEL
     enrolled_profiles = payload.get("enrolled_profiles")
 
     if not enrolled_profiles:
@@ -527,7 +668,7 @@ def transcribe_endpoint(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     if audio_url:
         print(f"[*] Processing audio from URL: {audio_url}")
-        return _execute_transcription(
+        return _dispatch_cpu_then_gpu(
             audio_url=audio_url,
             title=title,
             release_tag=release_tag,
@@ -546,7 +687,7 @@ def transcribe_endpoint(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not audio_bytes:
         return {"error": "Audio payload was empty."}
 
-    return _execute_transcription(
+    return _dispatch_cpu_then_gpu(
         audio_bytes=audio_bytes,
         title=title,
         release_tag=release_tag,

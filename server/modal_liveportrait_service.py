@@ -453,7 +453,7 @@ def get_aspect_vf(aspect_ratio: str, render_quality: str) -> Tuple[str, str]:
     gpu=os.environ.get("MODAL_GPU_TYPE", "L40S"),
     volumes={"/models": vol},
     timeout=600,
-    scaledown_window=300,
+    scaledown_window=20,
 )
 class LivePortraitService:
     @modal.enter()

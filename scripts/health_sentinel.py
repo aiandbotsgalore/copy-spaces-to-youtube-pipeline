@@ -117,9 +117,13 @@ def audit_transcript_coverage(live_release_count: Optional[int] = None) -> Dict[
     if EPISODES_DIR.exists():
         local_count = len([p for p in EPISODES_DIR.glob("*.json") if not p.name.endswith(".words.json")])
 
-    summary_file = Path("public/transcripts/transcripts_summary_index.json")
     summary_count = 0
-    if summary_file.exists():
+    for summary_file in (
+        Path("public/transcripts/episodes_summary.json"),
+        Path("public/transcripts/transcripts_summary_index.json"),
+    ):
+        if not summary_file.exists():
+            continue
         try:
             with open(summary_file, "r", encoding="utf-8") as f:
                 s_data = json.load(f)
@@ -128,6 +132,8 @@ def audit_transcript_coverage(live_release_count: Optional[int] = None) -> Dict[
                     summary_count = len(eps)
                 elif isinstance(s_data, list):
                     summary_count = len(s_data)
+            if summary_count > 0:
+                break
         except Exception:
             pass
 

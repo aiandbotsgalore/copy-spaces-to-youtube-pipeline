@@ -103,7 +103,7 @@ def _probe_duration(filepath: str) -> float:
     gpu="L4",
     volumes={"/models": vol},
     timeout=300,
-    scaledown_window=120,
+    scaledown_window=20,
 )
 class VoxCPMService:
     @modal.enter()

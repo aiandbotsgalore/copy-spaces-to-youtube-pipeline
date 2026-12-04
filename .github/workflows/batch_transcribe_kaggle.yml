@@ -13,9 +13,9 @@ on:
         default: '22'
         type: string
       max_hours:
-        description: 'Graceful wall-clock cutoff in hours before stopping cleanly (default 9.0)'
+        description: 'Graceful wall-clock cutoff in hours before stopping cleanly (default 5.0, under GitHub 6h job limit)'
         required: false
-        default: '9.0'
+        default: '5.0'
         type: string
       tags:
         description: 'Optional comma-separated release tags (e.g. 20261125_1gqMbdPonlbpYV for But_why canary)'
@@ -54,7 +54,7 @@ permissions:
 jobs:
   kaggle_gpu_batch:
     runs-on: ubuntu-latest
-    timeout-minutes: 660
+    timeout-minutes: 345
     outputs:
       dispatched: ${{ steps.push_kernel.outcome == 'success' }}
 
@@ -125,7 +125,7 @@ jobs:
           RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
           TARGET_REPO: ${{ github.repository }}
           BATCH_LIMIT: ${{ inputs.limit || '22' }}
-          MAX_HOURS: ${{ inputs.max_hours || '9.0' }}
+          MAX_HOURS: ${{ inputs.max_hours || '5.0' }}
           TARGET_TAGS: ${{ inputs.tags || '' }}
           INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}
           REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}

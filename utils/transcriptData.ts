@@ -254,6 +254,7 @@ export function normalizeSpeakerLabel(value: unknown): string {
 
 const AUXILIARY_JSON_SUFFIXES = [
   '_clips.json',
+  '.clips_manifest.json',
   '.embeddings.json',
   '_voiceprints.json',
   '.checkpoint.json',

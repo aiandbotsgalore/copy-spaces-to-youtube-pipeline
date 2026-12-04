@@ -21,7 +21,7 @@
 .sp-approved .sp-rail-meta {flex-wrap:wrap;gap:4px 7px;}
 .sp-approved .sp-rail-meta>span:first-child {white-space:nowrap;}
 .sp-approved .sp-main {min-width:0;display:flex;flex:1;flex-direction:column;background:var(--sp-bg);}
-.sp-approved .sp-main-header {background:#0e182b;border-bottom:1px solid var(--sp-line);padding:10px 14px;min-height:67px;}
+.sp-approved .sp-main-header {flex-shrink:0;background:#0e182b;border-bottom:1px solid var(--sp-line);padding:10px 14px;min-height:67px;}
 .sp-approved .sp-main-header h3 {font-size:16px;font-weight:750;}
 .sp-approved .sp-main-actions {display:flex;gap:5px;flex-wrap:wrap;}
 .sp-approved .sp-main-actions button,.sp-approved .sp-main-actions a {white-space:nowrap;font-size:11px;}

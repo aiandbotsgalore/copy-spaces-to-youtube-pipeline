@@ -361,7 +361,8 @@ export const VoxStudio: React.FC<Props> = ({ config }) => {
     machineRef.current.send('START');
     setIsSynthesizing(true);
     setPendingAutoplayClip(null);
-    showToast(`⚡ Synthesizing vocal take for ${selectedSpeaker} via ZeroGPU...`);
+    const isModalBackend = spaceHealth?.stage === 'SERVERLESS_READY' || spaceHealth?.spaceId?.includes('Modal');
+    showToast(`⚡ Synthesizing vocal take for ${selectedSpeaker} via ${isModalBackend ? 'Modal L4 GPU' : 'Cloud GPU'}...`);
 
     if (audioRef.current) {
       audioRef.current.load();
@@ -602,7 +603,7 @@ export const VoxStudio: React.FC<Props> = ({ config }) => {
                     }`}
                   />
                   <span>
-                    ZeroGPU: {spaceHealth.displayStatus} ({spaceHealth.spaceId})
+                    {spaceHealth.stage === 'SERVERLESS_READY' ? 'Modal' : 'ZeroGPU'}: {spaceHealth.displayStatus} ({spaceHealth.spaceId})
                   </span>
                   <ExternalLink size={10} className="opacity-70" />
                 </a>
@@ -1133,10 +1134,12 @@ export const VoxStudio: React.FC<Props> = ({ config }) => {
           <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1.5 text-[11px] text-slate-400">
             <div className="flex items-center gap-1.5 font-bold text-slate-300">
               <Info size={13} className="text-indigo-400" />
-              <span>ZeroGPU Pipeline</span>
+              <span>{spaceHealth?.stage === 'SERVERLESS_READY' ? 'Modal Serverless Pipeline' : 'ZeroGPU Pipeline'}</span>
             </div>
             <p className="text-[10px] text-slate-500 leading-relaxed">
-              Execution runs on dynamic NVIDIA RTX PRO 6000 hardware in your dedicated Hugging Face ZeroGPU Space with automatic token failover.
+              {spaceHealth?.stage === 'SERVERLESS_READY'
+                ? 'Execution runs on on-demand NVIDIA L4 GPU in Modal (scale-to-zero) with automatic fallback if needed.'
+                : 'Execution runs on dynamic NVIDIA RTX PRO 6000 hardware in your dedicated Hugging Face ZeroGPU Space with automatic token failover.'}
             </p>
           </div>
         </aside>
