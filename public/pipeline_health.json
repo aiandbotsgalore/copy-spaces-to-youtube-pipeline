@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-04T06:03:01.564271+00:00",
-  "overall_status": "CRITICAL",
+  "timestamp": "2026-12-04T07:33:08.205515+00:00",
+  "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 14,
     "enrolled": 14,
@@ -12,21 +12,12 @@
     "expected_releases_live": 1000,
     "gap_estimate": 75
   },
-  "recent_failures_count": 7,
+  "recent_failures_count": 6,
   "triaged_failures": [
     {
       "run_id": 47255951262,
       "name": "Transcribe 20261203_1peyvPrlJmdVOd via modal",
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/47255951262",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    },
-    {
-      "run_id": 47245191356,
-      "name": "Transcript Workbench Validation",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/47245191356",
       "root_cause": "Transient Network / Rate Limit or Timeout",
       "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
       "is_transient": true,
@@ -42,6 +33,6 @@
       "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 3,
+  "auto_retried_count": 2,
   "quarantined_count": 0
 }
