@@ -70,9 +70,9 @@ def parse_clip_info(filename: str, release_title: str, download_url: str) -> Dic
         minutes = int(m.group(2))
         seconds = int(m.group(3))
         start_sec = hours * 3600 + minutes * 60 + seconds
-        title_raw = m.group(4)
+        title_raw = re.sub(r"_[0-9a-f]{6}$", "", m.group(4), flags=re.IGNORECASE)
     else:
-        title_raw = stem
+        title_raw = re.sub(r"_[0-9a-f]{6}$", "", stem, flags=re.IGNORECASE)
 
     title = title_raw.replace("_", " ").replace(".", "'").strip()
 
