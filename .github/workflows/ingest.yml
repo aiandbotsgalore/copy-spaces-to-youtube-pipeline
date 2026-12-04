@@ -254,14 +254,19 @@ jobs:
           pip install --quiet boto3
           python3 scripts/sync_clips_to_r2.py || echo "[!] Notice: R2 clips sync completed with warnings"
 
-      - name: Trigger Cloud Audio Transcription (ZeroGPU / Whisper)
+      - name: Trigger Cloud Audio Transcription (Modal / Kaggle)
         if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REL_TAG: ${{ steps.process.outputs.release_tag }}
+          PART_COUNT: ${{ steps.process.outputs.part_count || '1' }}
         run: |
-          echo "Dispatching transcribe_episode.yml for release: $REL_TAG"
-          gh workflow run transcribe_episode.yml -f release_tag="$REL_TAG" -f engine="zerogpu" || echo "Workflow dispatch failed or runner offline"
+          if [ "${PART_COUNT:-1}" -gt 1 ] 2>/dev/null; then
+            echo "[*] Multi-part marathon ($PART_COUNT parts) for $REL_TAG; leaving for scheduled Kaggle T4 x2 batch (batch_transcribe_kaggle.yml)."
+          else
+            echo "Dispatching transcribe_episode.yml for single-part release: $REL_TAG via Modal"
+            gh workflow run transcribe_episode.yml -f release_tag="$REL_TAG" -f engine="modal" || echo "Workflow dispatch failed or runner offline"
+          fi
 
 
   rss:

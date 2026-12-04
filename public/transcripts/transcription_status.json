@@ -1,35 +1,16 @@
 {
-  "last_updated": "2026-12-03T21:24:12.326392+00:00",
+  "last_updated": "2026-12-04T01:38:04.382078+00:00",
   "total_episodes_with_audio": 951,
-  "transcribed_count": 949,
-  "untranscribed_count": 2,
+  "transcribed_count": 951,
+  "untranscribed_count": 0,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 2,
-  "focus_mode": "recent_only",
+  "recent_untranscribed_count": 0,
+  "focus_mode": "backlog",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.8,
-  "auto_chain_active": true,
-  "is_queue_complete": false,
+  "percent_complete": 100.0,
+  "auto_chain_active": false,
+  "is_queue_complete": true,
   "fatal_error": null,
-  "failed_episodes": {
-    "20261125_1NgyBENnpqyMkz": {
-      "attempts": 1,
-      "last_error": "[Error] ZeroGPU transcription failed: 'You have exceeded your free ZeroGPU quota (180s requested vs. 168s left). Try aga",
-      "last_attempt": "2026-11-28T15:54:32.414792+00:00"
-    }
-  },
-  "next_in_queue": [
-    {
-      "tag": "20261202_1XyMVdZbOrNWdZ",
-      "name": "Biblical Cosmologist Tayler Vs Man",
-      "date": "Dec 2, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20260827_1qJVmyoXDOaGB",
-      "name": "#UFOX | We Are Experiencers | Show Us Your Orbs & UFO's \ud83d\udef8",
-      "date": "Aug 27, 2026",
-      "is_recent": true
-    }
-  ]
+  "failed_episodes": {},
+  "next_in_queue": []
 }

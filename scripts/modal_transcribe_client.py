@@ -31,9 +31,6 @@ try:
 except Exception:
     pass
 
-DEFAULT_MODAL_ENDPOINT = "https://blackreceiptemail--spacepipe-transcribe-transcribe-endpoint.us-east.modal.run"
-
-
 def load_env_files():
     for f in [".env.local", ".env"]:
         p = Path(f)
@@ -54,6 +51,8 @@ def load_env_files():
 
 
 load_env_files()
+
+DEFAULT_MODAL_ENDPOINT = (os.environ.get("MODAL_TRANSCRIBE_URL") or "").strip()
 
 
 def fetch_release_info(repo: str, tag: str, token: Optional[str] = None) -> Dict[str, Any]:
@@ -222,6 +221,11 @@ def _execute_modal_call(
             result = None
 
     if result is None:
+        if not modal_endpoint:
+            raise RuntimeError(
+                "MODAL_TRANSCRIBE_URL is not configured and Modal Native RPC failed or is unavailable. "
+                "Deploy server/modal_transcribe_service.py under Modal profile michaelfoy87 or pass --endpoint."
+            )
         print(f"\n=================================================================")
         print(f"[*] Submitting to SpacePipe Modal Cloud Webhook...")
         print(f"    Endpoint: {modal_endpoint}")

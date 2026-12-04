@@ -2,8 +2,6 @@ import path from 'path';
 import fs from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
 
-const DEFAULT_MODAL_ENDPOINT = 'https://blackreceiptemail--spacepipe-transcribe-transcribe-endpoint.us-east.modal.run';
-
 function send(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -34,7 +32,14 @@ export function createModalTranscribeHandler(options: { rootDir: string; getEnv:
       }
 
       const env = getEnv();
-      const endpoint = env.MODAL_TRANSCRIBE_URL || DEFAULT_MODAL_ENDPOINT;
+      const endpoint = (env.MODAL_TRANSCRIBE_URL || '').trim();
+      if (!endpoint) {
+        send(res, 503, {
+          error:
+            'MODAL_TRANSCRIBE_URL is not configured in .env.local. Deploy server/modal_transcribe_service.py under Modal profile michaelfoy87 and set MODAL_TRANSCRIBE_URL.',
+        });
+        return;
+      }
 
       // Load local voice profiles if available
       let enrolledProfiles = undefined;

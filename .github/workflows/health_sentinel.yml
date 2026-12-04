@@ -12,8 +12,8 @@ on:
         default: true
 
 concurrency:
-  group: health-sentinel
-  cancel-in-progress: true
+  group: master-git-push
+  cancel-in-progress: false
 
 jobs:
   audit-and-triage:

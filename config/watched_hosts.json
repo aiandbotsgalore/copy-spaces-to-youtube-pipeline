@@ -9,8 +9,8 @@
       "color": "pink",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline", "spacesdashboard"],
-      "pollSchedule": "Hourly (Cron :13) + SpacesDashboard (Every 6 hrs)",
+      "watchSources": ["x-timeline"],
+      "pollSchedule": "Hourly (Cron :13)",
       "voiceProfileKey": "Angela"
     },
     {

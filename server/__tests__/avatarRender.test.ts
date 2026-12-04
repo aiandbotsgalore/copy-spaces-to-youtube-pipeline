@@ -270,7 +270,7 @@ describe('createAvatarRenderHandler', () => {
     const handler = createAvatarRenderHandler({
       rootDir,
       getEnv: () => ({
-        MODAL_LIVEPORTRAIT_ENDPOINT: 'https://nataliemcallme--spacepipe-liveportrait-liveportraitservi-a55200.modal.run',
+        MODAL_LIVEPORTRAIT_ENDPOINT: 'https://michaelfoy87--spacepipe-liveportrait-liveportraitservi-a55200.modal.run',
         AVATAR_ALLOW_LOCAL_FALLBACK: '0',
       }),
     });
@@ -308,7 +308,7 @@ describe('createAvatarRenderHandler', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [calledUrl, calledInit] = fetchSpy.mock.calls[0];
-    expect(calledUrl).toBe('https://nataliemcallme--spacepipe-liveportrait-liveportraitservi-a55200.modal.run');
+    expect(calledUrl).toBe('https://michaelfoy87--spacepipe-liveportrait-liveportraitservi-a55200.modal.run');
     const sentPayload = JSON.parse(String(calledInit?.body || '{}'));
     expect(sentPayload.cropFraming).toBe('close-up');
     expect(sentPayload.lipSyncTightness).toBe(40);

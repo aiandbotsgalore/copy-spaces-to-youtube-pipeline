@@ -1,5 +1,5 @@
 name: Transcribe or Re-Diarize Episode
-run-name: ${{ inputs.mode == 'rediarize' && 'Re-Diarize' || 'Transcribe' }} ${{ inputs.release_tag }} via ${{ inputs.engine || 'zerogpu' }}
+run-name: ${{ inputs.mode == 'rediarize' && 'Re-Diarize' || 'Transcribe' }} ${{ inputs.release_tag }} via ${{ inputs.mode == 'rediarize' && 'kaggle' || (inputs.engine || 'modal') }}
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       mode:
-        description: 'Operation mode (transcribe = full ASR + diarization, rediarize = SpeechBrain speaker relabeling only)'
+        description: 'Operation mode (transcribe = full ASR + diarization, rediarize = Kaggle GPU speaker relabeling)'
         required: false
         default: 'transcribe'
         type: choice
@@ -17,12 +17,12 @@ on:
           - transcribe
           - rediarize
       engine:
-        description: 'Execution engine (zerogpu = Hugging Face ZeroGPU, whisper = GitHub Cloud CPU)'
+        description: 'Execution engine (modal = Modal Cloud GPU, whisper = GitHub Cloud CPU)'
         required: false
-        default: 'zerogpu'
+        default: 'modal'
         type: choice
         options:
-          - zerogpu
+          - modal
           - whisper
       force:
         description: 'Force re-transcription even if transcript already exists'
@@ -47,6 +47,8 @@ jobs:
   transcribe:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    outputs:
+      delegated_to_kaggle: ${{ steps.transcribe_step.outputs.delegated_to_kaggle }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -85,48 +87,76 @@ jobs:
           PYTHONUNBUFFERED: "1"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_BACKUP_TOKEN: ${{ secrets.HF_BACKUP_TOKEN }}
-          HF_TRANSCRIBE_ENDPOINT: ${{ secrets.HF_TRANSCRIBE_ENDPOINT || 'loganblack0/spacepipe-transcriber' }}
-          SPACE_API_KEY: ${{ secrets.SPACE_API_KEY }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_TRANSCRIBE_URL: ${{ secrets.MODAL_TRANSCRIBE_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           INPUT_MODE: ${{ inputs.mode || 'transcribe' }}
-          INPUT_ENGINE: ${{ inputs.engine || 'zerogpu' }}
+          INPUT_ENGINE: ${{ inputs.engine || 'modal' }}
           INPUT_FORCE: ${{ inputs.force }}
-          INPUT_SKIP_INDEX: ${{ inputs.skip_index }}
         run: |
           FORCE_ARG=""
           if [ "$INPUT_FORCE" = "true" ]; then
             FORCE_ARG="--force"
           fi
-          SKIP_IDX_ARG=""
-          if [ "$INPUT_SKIP_INDEX" = "true" ]; then
-            SKIP_IDX_ARG="--skip-index"
-          fi
           MODE="$INPUT_MODE"
           ENGINE="$INPUT_ENGINE"
           echo "[*] Mode='$MODE', Engine='$ENGINE' for $INPUT_RELEASE_TAG..."
           if [ "$MODE" = "rediarize" ]; then
-            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --rediarize-only $SKIP_IDX_ARG
-          elif [ "$ENGINE" = "zerogpu" ]; then
-            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --fallback-engine whisper $SKIP_IDX_ARG
+            echo "[*] Routing re-diarization for $INPUT_RELEASE_TAG to Kaggle GPU (batch_transcribe_kaggle.yml)..."
+            gh workflow run batch_transcribe_kaggle.yml -f tags="$INPUT_RELEASE_TAG" -f rediarize_only=true
+            echo "delegated_to_kaggle=true" >> "$GITHUB_OUTPUT"
+          elif [ "$ENGINE" = "modal" ]; then
+            pip install --quiet modal
+            python scripts/modal_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG"
           else
             python scripts/transcribe_and_diarize.py --release-tag "$INPUT_RELEASE_TAG" $FORCE_ARG --engine "$ENGINE"
           fi
 
+  finalize_index:
+    needs: [transcribe]
+    if: success() && inputs.skip_index != true && needs.transcribe.outputs.delegated_to_kaggle != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: master-git-push
+      cancel-in-progress: false
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: 'requirements-worker.txt'
+
+      - name: Install Dependencies
+        run: pip install -r requirements-worker.txt
+
+      - name: Cache .cache/transcripts
+        uses: actions/cache@v4
+        with:
+          path: .cache/transcripts
+          key: transcripts-cache-v1-${{ hashFiles('public/transcripts/transcription_status.json') }}
+          restore-keys: |
+            transcripts-cache-v1-
+
       - name: Rebuild Transcript Index & Refresh Discovered Speaker Candidates
-        if: inputs.skip_index != true && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python scripts/build_transcripts_index.py
-          python scripts/speaker_tool.py scan-candidates
+          python scripts/speaker_tool.py scan-candidates || true
           python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
 
       - name: Commit & Push Updated Transcripts
-        if: inputs.skip_index != true && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -165,27 +195,27 @@ jobs:
           fi
 
       - name: Set up Node.js
-        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
+        if: inputs.mode != 'rediarize'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install Node Dependencies
-        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
+        if: inputs.mode != 'rediarize'
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
         run: npm ci
 
       - name: Generate Transcript Embeddings
-        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
+        if: inputs.mode != 'rediarize'
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           npm run embeddings:generate -- --tag "$INPUT_RELEASE_TAG"
 
       - name: Upload Embeddings to Release
-        if: inputs.skip_index != true && inputs.mode != 'rediarize' && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
+        if: inputs.mode != 'rediarize'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -197,7 +227,6 @@ jobs:
           fi
 
       - name: Trigger Web App & RSS Deployment
-        if: inputs.skip_index != true && steps.transcribe_step.outputs.delegated_to_kaggle != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

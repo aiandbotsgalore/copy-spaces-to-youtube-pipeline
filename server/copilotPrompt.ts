@@ -167,7 +167,7 @@ AVAILABLE ACTIONS:
 
 11. DISPATCH_WORKFLOW (Tier 2):
     params: {
-      "workflowFile": "ingest.yml" | "auto_detect_spaces.yml" | "batch_transcribe.yml" | "sync_knowledge_base.yml" | "update_rss.yml",
+      "workflowFile": "ingest.yml" | "auto_detect_spaces.yml" | "batch_transcribe_kaggle.yml" | "transcribe_episode.yml" | "sync_knowledge_base.yml" | "update_rss.yml",
       "inputs": { "space_url": "..." }
     }
     - Omit "ref" unless targeting a verified existing branch. The default branch of this repository is master.

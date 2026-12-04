@@ -30,7 +30,7 @@ export interface TrackedProfileItem {
   color?: string;
   isCoreHost?: boolean;
   priority?: boolean;
-  watchSources: Array<'x-timeline' | 'spacesdashboard'>;
+  watchSources: Array<'x-timeline'>;
   pollSchedule: string;
   voiceProfileKey?: string;
   custom?: boolean;
@@ -138,14 +138,6 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     );
   }, [runs]);
 
-  const spacesDashboardRun = useMemo(() => {
-    return runs.find(
-      r =>
-        r.name === 'Sync SpacesDashboard Speaker Queue' ||
-        (r.path && r.path.includes('spacesdashboard_sync.yml'))
-    );
-  }, [runs]);
-
   const isScanningNow = scanning || Boolean(autoDetectRun && isActiveRun(autoDetectRun));
 
   // Determine App & Voice presence for each profile
@@ -180,14 +172,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
       }
 
       // Last checked calculation based on monitoring source
-      let lastCheckedIso = autoDetectRun?.updated_at || autoDetectRun?.created_at;
-      if (
-        profile.watchSources.includes('spacesdashboard') &&
-        spacesDashboardRun &&
-        spacesDashboardRun.updated_at > (lastCheckedIso || '')
-      ) {
-        lastCheckedIso = spacesDashboardRun.updated_at;
-      }
+      const lastCheckedIso = autoDetectRun?.updated_at || autoDetectRun?.created_at;
 
       return {
         ...profile,
@@ -199,7 +184,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
         lastCheckedIso,
       };
     });
-  }, [profilesList, voiceCatalog, autoDetectRun, spacesDashboardRun]);
+  }, [profilesList, voiceCatalog, autoDetectRun]);
 
   // Filtered and searched list
   const filteredProfiles = useMemo(() => {
@@ -537,9 +522,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
                     </span>
                     <span>·</span>
                     <span className="text-slate-400">
-                      {p.watchSources.includes('spacesdashboard')
-                        ? 'X + SpacesDashboard'
-                        : 'X Auto-Detect'}
+                      X Auto-Detect
                     </span>
                   </div>
 

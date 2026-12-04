@@ -74,7 +74,6 @@ jobs:
 
           ALLOWED_FALLBACK_WORKFLOWS = {
               "Auto-Detect & Ingest Spaces": "auto_detect_spaces.yml",
-              "Sync SpacesDashboard Speaker Queue": "spacesdashboard_sync.yml",
               "Sync Knowledge Graph & Qdrant Cloud": "sync_knowledge_base.yml",
               "SpacePipe Health Sentinel": "health_sentinel.yml",
           }
@@ -96,9 +95,9 @@ jobs:
               else:
                   cmd = ["gh", "workflow", "run", "ingest.yml"] + repo_args + ["-f", f"release_tag={target}"]
           elif "Batch Transcribe" in workflow_name:
-              cmd = ["gh", "workflow", "run", "batch_transcribe.yml"] + repo_args + ["-f", "limit=5"]
+              cmd = ["gh", "workflow", "run", "batch_transcribe_kaggle.yml"] + repo_args + ["-f", "limit=22"]
           elif "Transcribe or Re-Diarize Episode" in workflow_name or "Transcribe Episode" in workflow_name or "Kaggle" in workflow_name:
-              cmd = ["gh", "workflow", "run", "transcribe_episode.yml"] + repo_args + ["-f", f"release_tag={target}"]
+              cmd = ["gh", "workflow", "run", "transcribe_episode.yml"] + repo_args + ["-f", f"release_tag={target}", "-f", "engine=modal"]
           elif workflow_name in ALLOWED_FALLBACK_WORKFLOWS:
               cmd = ["gh", "workflow", "run", ALLOWED_FALLBACK_WORKFLOWS[workflow_name]] + repo_args
           else:

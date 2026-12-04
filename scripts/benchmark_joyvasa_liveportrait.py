@@ -63,7 +63,11 @@ def get_endpoint_and_key(target: str = "vast"):
                         return line.split("=", 1)[1].strip(), os.environ.get("MODAL_AVATAR_API_KEY")
                     if line.startswith("LIVEPORTRAIT_API_URL=") and not env_endpoint:
                         env_endpoint = line.split("=", 1)[1].strip()
-    return (env_endpoint or "https://blackreceiptemail--spacepipe-liveportrait-render-endpoint.us-east.modal.run"), os.environ.get("MODAL_AVATAR_API_KEY")
+    if not env_endpoint:
+        raise RuntimeError(
+            "MODAL_LIVEPORTRAIT_ENDPOINT / LIVEPORTRAIT_API_URL is not configured in environment or .env.local."
+        )
+    return env_endpoint, os.environ.get("MODAL_AVATAR_API_KEY")
 
 
 def main():

@@ -1,5 +1,5 @@
-name: Batch Transcribe Episodes (ZeroGPU / Clips / Dry Run)
-run-name: Batch ${{ inputs.missing_clips && 'Clips' || (inputs.engine || 'zerogpu') }} (${{ inputs.limit || '5' }} episodes)
+name: Batch Transcribe Episodes (Modal / Clips / Dry Run)
+run-name: Batch ${{ inputs.missing_clips && 'Clips' || (inputs.engine || 'modal') }} (${{ inputs.limit || '5' }} episodes)
 
 on:
   workflow_dispatch:
@@ -10,12 +10,13 @@ on:
         default: '5'
         type: string
       engine:
-        description: 'Transcription engine (zerogpu = Hugging Face ZeroGPU; use Kaggle GPU workflow for full queue drain)'
+        description: 'Transcription engine (modal = Modal Cloud GPU, whisper = GitHub Cloud CPU; use Kaggle GPU workflow for full queue drain)'
         required: false
-        default: 'zerogpu'
+        default: 'modal'
         type: choice
         options:
-          - zerogpu
+          - modal
+          - whisper
       dry_run:
         description: 'Preview untranscribed queue in order without running transcription'
         required: false
@@ -86,6 +87,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY }}
         run: |
           LIMIT="${{ inputs.limit || '5' }}"
           echo "[*] Extracting highlight clips for transcribed episodes missing clips (limit: $LIMIT)..."
@@ -100,38 +104,62 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_BACKUP_TOKEN: ${{ secrets.HF_BACKUP_TOKEN }}
-          HF_TRANSCRIBE_ENDPOINT: ${{ secrets.HF_TRANSCRIBE_ENDPOINT || 'loganblack0/spacepipe-transcriber' }}
-          SPACE_API_KEY: ${{ secrets.SPACE_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_TRANSCRIBE_URL: ${{ secrets.MODAL_TRANSCRIBE_URL }}
         run: |
           LIMIT="${{ inputs.limit || '5' }}"
-          ENGINE="${{ inputs.engine || 'zerogpu' }}"
+          ENGINE="${{ inputs.engine || 'modal' }}"
+          if [ "$ENGINE" = "modal" ]; then
+            pip install --quiet modal
+          fi
           echo "[*] Executing batch transcription on Cloud Runner via $ENGINE (limit: $LIMIT)..."
           python scripts/batch_transcribe_queue.py --engine "$ENGINE" --limit "$LIMIT"
           echo "[✓] Batch transcription completed!"
 
+  finalize_index:
+    needs: [dispatch_batch]
+    if: success() && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: master-git-push
+      cancel-in-progress: false
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: 'requirements-worker.txt'
+
+      - name: Install Index Dependencies
+        run: pip install -r requirements-worker.txt
+
+      - name: Rebuild Index & Status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/build_transcripts_index.py
+          python scripts/speaker_tool.py scan-candidates || true
+          python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
+
       - name: Commit & Push Updated Transcripts
-        if: inputs.dry_run != true
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/transcripts/
-          git commit -m "chore(transcripts): batch update transcripts index and status [skip ci]" || echo "No changes to commit"
-          git pull --rebase origin master || true
+          git add public/transcripts/ public/clips/
+          git diff --staged --quiet || git commit -m "chore(transcripts): batch update transcripts index and status [skip ci]"
+          git pull --rebase -X ours origin master || true
           git push origin master || echo "Notice: Push skipped or up to date"
 
       - name: Trigger Web App & RSS Deployment
-        if: inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh workflow run update_rss.yml --ref master || echo "[!] Note: Could not trigger update_rss.yml"
-
-      - name: Auto-Chain Next Batch
-        if: inputs.dry_run != true && steps.run_batch.outputs.has_more == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "[*] Auto-chaining next batch (${{ steps.run_batch.outputs.remaining_count }} remaining)..."
-          gh workflow run batch_transcribe.yml -f limit="${{ inputs.limit || '5' }}" || echo "Notice: Workflow dispatch skipped"

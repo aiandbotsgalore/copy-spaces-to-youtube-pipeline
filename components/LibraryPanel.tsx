@@ -245,7 +245,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         config.ownerName,
         config.repoName,
         'transcribe_episode.yml',
-        { release_tag: release.tag_name }
+        { release_tag: release.tag_name, engine: 'modal' }
       );
       setDispatchMsg(m => ({ ...m, [release.id]: 'Transcription dispatched!' }));
     } catch (e) {

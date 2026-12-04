@@ -1628,7 +1628,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       }
 
       if (!directSuccess) {
-        await dispatchWorkflow(config.githubToken, owner, repo, 'transcribe_episode.yml', { release_tag: selectedRelease.tag_name });
+        await dispatchWorkflow(config.githubToken, owner, repo, 'transcribe_episode.yml', {
+          release_tag: selectedRelease.tag_name,
+          engine: 'modal',
+        });
         setTranscribeSuccess(`Workflow dispatched for ${selectedRelease.tag_name} on Modal Cloud GPU. This page will check automatically for completion.`);
         startTranscriptPolling(selectedRelease.id);
       }
@@ -1645,12 +1648,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setTranscribeSuccess('');
     setTranscriptError('');
     try {
-      await dispatchWorkflow(config.githubToken, owner, repo, 'transcribe_episode.yml', {
-        release_tag: selectedRelease.tag_name,
-        mode: 'rediarize',
-        engine: 'whisper',
+      await dispatchWorkflow(config.githubToken, owner, repo, 'batch_transcribe_kaggle.yml', {
+        tags: selectedRelease.tag_name,
+        rediarize_only: 'true',
       });
-      setTranscribeSuccess(`Cloud SpeechBrain re-diarization dispatched for ${selectedRelease.tag_name}. Speakers will refresh automatically once finished.`);
+      setTranscribeSuccess(`Kaggle GPU SpeechBrain re-diarization dispatched for ${selectedRelease.tag_name}. Speakers will refresh automatically once finished.`);
       startTranscriptPolling(selectedRelease.id);
     } catch (e) {
       setTranscriptError(`Failed to dispatch cloud re-diarization: ${(e as Error).message}`);
