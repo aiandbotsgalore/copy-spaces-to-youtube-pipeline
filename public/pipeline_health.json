@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-04T07:33:08.205515+00:00",
-  "overall_status": "DEGRADED",
+  "timestamp": "2026-12-04T20:22:29.207125+00:00",
+  "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 14,
     "enrolled": 14,
@@ -9,11 +9,20 @@
   "transcript_coverage": {
     "on_disk_transcripts": 925,
     "indexed_transcripts": 47,
-    "expected_releases_live": 1000,
-    "gap_estimate": 75
+    "expected_releases_live": 1001,
+    "gap_estimate": 76
   },
-  "recent_failures_count": 6,
+  "recent_failures_count": 7,
   "triaged_failures": [
+    {
+      "run_id": 47398796625,
+      "name": "Update RSS Feed & Deploy Web App",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/47398796625",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    },
     {
       "run_id": 47255951262,
       "name": "Transcribe 20261203_1peyvPrlJmdVOd via modal",
@@ -33,6 +42,6 @@
       "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 2,
+  "auto_retried_count": 3,
   "quarantined_count": 0
 }
