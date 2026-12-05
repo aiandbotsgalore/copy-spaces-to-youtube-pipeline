@@ -1,16 +1,23 @@
 {
-  "last_updated": "2026-12-05T06:16:19.950170+00:00",
-  "total_episodes_with_audio": 954,
-  "transcribed_count": 954,
-  "untranscribed_count": 0,
+  "last_updated": "2026-12-05T15:38:42.683909+00:00",
+  "total_episodes_with_audio": 956,
+  "transcribed_count": 955,
+  "untranscribed_count": 1,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 0,
-  "focus_mode": "backlog",
+  "recent_untranscribed_count": 1,
+  "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 100.0,
-  "auto_chain_active": false,
-  "is_queue_complete": true,
+  "percent_complete": 99.9,
+  "auto_chain_active": true,
+  "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": []
+  "next_in_queue": [
+    {
+      "tag": "20261205_1BlWJmpqLPWAKB",
+      "name": "Driving Hotboxed w Min and Co 2026-12-05 14:19",
+      "date": "Dec 5, 2026",
+      "is_recent": true
+    }
+  ]
 }
