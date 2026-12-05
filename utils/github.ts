@@ -1041,12 +1041,38 @@ export async function dataUrlToBase64(dataUrl: string): Promise<string> {
   return dataUrl.slice(commaIdx + 1);
 }
 
+export const HIGHLIGHT_CLIP_MP3_RE = /^(?:\d+(?:h\d+)?m\d+s_|clip_)/i;
+
+/** Pick the full episode MP3 from release assets without colliding with highlight clips. */
+export function pickFullEpisodeMp3Asset(assets?: ReleaseAsset[] | null): ReleaseAsset | null {
+  if (!assets || assets.length === 0) return null;
+  const mp3s = assets.filter(a => a.name.toLowerCase().endsWith('.mp3'));
+  if (mp3s.length === 0) return null;
+  const nonClip = mp3s.filter(a => !HIGHLIGHT_CLIP_MP3_RE.test(a.name));
+  if (nonClip.length > 0) return nonClip[0];
+  return [...mp3s].sort((a, b) => (b.size || 0) - (a.size || 0))[0] || mp3s[0];
+}
+
+/** Return a collision-free non-zero numeric ID when release_id is missing (0/null). */
+export function stableEpisodeNumericId(releaseId: number | null | undefined, tag?: string): number {
+  if (typeof releaseId === 'number' && Number.isFinite(releaseId) && releaseId > 0) {
+    return releaseId;
+  }
+  const src = String(tag || 'unknown');
+  let hash = 2166136261;
+  for (let i = 0; i < src.length; i++) {
+    hash ^= src.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return -((hash >>> 0) + 1);
+}
+
 export function getReleaseParts(release: Release): EpisodePart[] {
   if (!release || !release.assets) return [];
 
   // Filter full MP3 assets (excluding short cut highlight clips starting with timing patterns)
   const fullMp3s = release.assets.filter(
-    a => a.name.endsWith('.mp3') && !/^\d+(?:h\d+)?m\d+s_/i.test(a.name)
+    a => a.name.endsWith('.mp3') && !HIGHLIGHT_CLIP_MP3_RE.test(a.name)
   );
 
   // Find all valid transcript text/json assets (excluding clip catalogs, embeddings, word sidecars, checkpoints)
@@ -1065,7 +1091,7 @@ export function getReleaseParts(release: Release): EpisodePart[] {
   });
 
   if (partNumbers.size <= 1 && fullMp3s.length <= 1) {
-    const singleMp3 = fullMp3s[0] || release.assets.find(a => a.name.endsWith('.mp3')) || null;
+    const singleMp3 = pickFullEpisodeMp3Asset(release.assets);
     const singleTranscript = [...textAssets].sort((a, b) => transcriptAssetScore(b, release.tag_name) - transcriptAssetScore(a, release.tag_name))[0] || null;
     const dur = estimatePartDurationSec(singleMp3?.size, 0);
     return [{

@@ -339,50 +339,6 @@ def _parse_raw_segments(raw_str: str, is_txt_format: bool, rel_tag: str) -> list
     return segments
 
 
-def _build_episode_record(r: dict, raw_str: str, transcript_asset: dict, is_txt_format: bool):
-    rel_tag = r.get("tag_name", "")
-    rel_name = r.get("name") or rel_tag
-    assets = r.get("assets", [])
-
-    segments = _parse_raw_segments(raw_str, is_txt_format, rel_tag)
-    if not segments:
-        return None
-    if len(segments) == 1319 and rel_tag != "20260826_1AxRnZYBVdrxl":
-        return None
-
-    eligible_mp3_assets = [
-        a for a in assets
-        if a.get("name", "").endswith(".mp3")
-        and not _is_clip_prefixed_asset(a.get("name", ""))
-    ]
-    mp3_asset = eligible_mp3_assets[0] if eligible_mp3_assets else None
-    if not mp3_asset:
-        mp3_asset = next((a for a in assets if a.get("name", "").endswith(".mp3")), None)
-
-    body = r.get("body") or ""
-    host_h = _host_handle(body)
-    cleaned_segments = clean_episode_segments(segments, rel_name, host_h or "")
-
-    if len(eligible_mp3_assets) > 1:
-        t_name = transcript_asset.get("name", "") if transcript_asset else ""
-        part_match = re.search(r"part[_\s\-]?(\d+)", t_name, re.IGNORECASE)
-        matched_by_part = None
-        if part_match:
-            p_num = part_match.group(1)
-            matched_by_part = next(
-                (a for a in eligible_mp3_assets if re.search(rf"part[_\s\-]?{p_num}(?!\d)", a.get("name", ""), re.IGNORECASE)),
-                None,
-            )
-        if matched_by_part:
-            mp3_asset = matched_by_part
-        else:
-            trans_dur = max((s.get("end", 0) for s in cleaned_segments), default=0)
-            if trans_dur > 0:
-                def _mp3_dur_diff(a):
-                    est_dur = a.get("size", 0) / 20000.0
-                    return abs(est_dur - trans_dur)
-                mp3_asset = min(eligible_mp3_assets, key=_mp3_dur_diff)
-
 def _estimate_part_duration_sec(size_bytes: int, fallback_sec: int = 36000) -> int:
     if not size_bytes or size_bytes <= 0:
         return fallback_sec
@@ -442,6 +398,51 @@ def _fetch_all_releases(env: dict) -> list:
         elif isinstance(obj, dict):
             releases.append(obj)
     return releases
+
+
+def _build_episode_record(r: dict, raw_str: str, transcript_asset: dict, is_txt_format: bool):
+    rel_tag = r.get("tag_name", "")
+    rel_name = r.get("name") or rel_tag
+    assets = r.get("assets", [])
+
+    segments = _parse_raw_segments(raw_str, is_txt_format, rel_tag)
+    if not segments:
+        return None
+    if len(segments) == 1319 and rel_tag != "20260826_1AxRnZYBVdrxl":
+        return None
+
+    eligible_mp3_assets = [
+        a for a in assets
+        if a.get("name", "").endswith(".mp3")
+        and not _is_clip_prefixed_asset(a.get("name", ""))
+    ]
+    mp3_asset = eligible_mp3_assets[0] if eligible_mp3_assets else None
+    if not mp3_asset:
+        mp3_asset = next((a for a in assets if a.get("name", "").endswith(".mp3")), None)
+
+    body = r.get("body") or ""
+    host_h = _host_handle(body)
+    cleaned_segments = clean_episode_segments(segments, rel_name, host_h or "")
+
+    if len(eligible_mp3_assets) > 1:
+        t_name = transcript_asset.get("name", "") if transcript_asset else ""
+        part_match = re.search(r"part[_\s\-]?(\d+)", t_name, re.IGNORECASE)
+        matched_by_part = None
+        if part_match:
+            p_num = part_match.group(1)
+            matched_by_part = next(
+                (a for a in eligible_mp3_assets if re.search(rf"part[_\s\-]?{p_num}(?!\d)", a.get("name", ""), re.IGNORECASE)),
+                None,
+            )
+        if matched_by_part:
+            mp3_asset = matched_by_part
+        else:
+            trans_dur = max((s.get("end", 0) for s in cleaned_segments), default=0)
+            if trans_dur > 0:
+                def _mp3_dur_diff(a):
+                    est_dur = a.get("size", 0) / 20000.0
+                    return abs(est_dur - trans_dur)
+                mp3_asset = min(eligible_mp3_assets, key=_mp3_dur_diff)
 
 
     date_m = re.search(r"METADATA::(?:EPISODE_DATE|DATE)::(\d{4})[-/]?(\d{2})[-/]?(\d{2})", body)
@@ -506,6 +507,7 @@ def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | 
 
     for ep in episodes:
         tag = ep["release_tag"]
+        existing_meta = existing_summary_by_tag.get(tag, {})
         segs = ep.get("segments", [])
         total_segments += len(segs)
         ep_spks = sorted({s.get("speaker", "").strip() for s in segs if s.get("speaker", "").strip()})
@@ -513,11 +515,11 @@ def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | 
             EPISODES_DIR,
             tag,
             {
-                "release_id": ep.get("release_id"),
+                "release_id": ep.get("release_id") or existing_meta.get("release_id"),
                 "release_tag": tag,
-                "title": ep.get("title") or tag,
-                "published_at": ep.get("published_at"),
-                "audio_url": ep.get("audio_url", ""),
+                "title": ep.get("title") or existing_meta.get("title") or tag,
+                "published_at": ep.get("published_at") or existing_meta.get("published_at"),
+                "audio_url": ep.get("audio_url") or existing_meta.get("audio_url", ""),
                 "speakers": ep_spks,
                 "segments": segs,
             },

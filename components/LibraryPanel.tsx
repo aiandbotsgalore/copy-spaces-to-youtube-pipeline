@@ -5,7 +5,7 @@ import {
   CheckCircle, Loader, Music, FileText, RotateCcw, Copy, Trash2, X, Sparkles
 } from 'lucide-react';
 import { Release, EnhancedConfig } from '../types';
-import { getReleases, dispatchWorkflow, deleteRelease, getReleaseParts } from '../utils/github';
+import { getReleases, dispatchWorkflow, deleteRelease, getReleaseParts, pickFullEpisodeMp3Asset } from '../utils/github';
 import { usePlayerControls } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import { createMachine } from '../utils/stateMachine';
@@ -196,7 +196,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   };
 
   const handleRerun = async (release: Release) => {
-    const mp3Asset = release.assets.find(a => a.name.endsWith('.mp3'));
+    const mp3Asset = pickFullEpisodeMp3Asset(release.assets);
     if (!mp3Asset) {
       setDispatchMsg(m => ({ ...m, [release.id]: 'No MP3 asset found to re-run.' }));
       return;
@@ -449,7 +449,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                 {group.releases.map((release, idx) => {
                   const isNewest = idx === 0;
                   const isChecked = selected.has(release.id);
-                  const mp3 = release.assets.find(a => a.name.endsWith('.mp3'));
+                  const mp3 = pickFullEpisodeMp3Asset(release.assets);
                   return (
                     <div
                       key={release.id}
@@ -661,7 +661,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
               const release = filtered[virtualRow.index];
               const parts = getReleaseParts(release);
               const isMultiPart = parts.length > 1;
-              const mp3 = isMultiPart ? parts[0]?.mp3Asset : release.assets.find(a => a.name.endsWith('.mp3') && !/^\d+(?:h\d+)?m\d+s_/i.test(a.name));
+              const mp3 = isMultiPart ? parts[0]?.mp3Asset : pickFullEpisodeMp3Asset(release.assets);
               const txt = isMultiPart ? parts[0]?.transcriptAsset : release.assets.find(a => (a.name.endsWith('.txt') || a.name.endsWith('.json')) && !a.name.endsWith('_clips.json') && a.name !== 'clips_catalog.json' && !a.name.endsWith('_catalog.json'));
               const duration = parseDuration(release.body);
               const sourceId = parseSourceId(release.body);

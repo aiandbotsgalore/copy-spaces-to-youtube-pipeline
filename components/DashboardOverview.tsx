@@ -4,7 +4,7 @@ import {
   Copy, Check, Github, ExternalLink, Library, FileText, ChevronRight, Radio,
 } from 'lucide-react';
 import { Release, EnhancedConfig } from '../types';
-import { dispatchWorkflow, appendLineToRepositoryTextFile } from '../utils/github';
+import { dispatchWorkflow, appendLineToRepositoryTextFile, pickFullEpisodeMp3Asset } from '../utils/github';
 import { validateSubmission, friendlyGitHubError } from '../utils/submitSpace';
 import { useActiveOperations } from '../hooks/useActiveOperations';
 import { useReleasesQuery } from '../hooks/useStudioQueries';
@@ -58,7 +58,7 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
   const recent: Release[] = useMemo(() => releases.slice(0, 4), [releases]);
 
   const handlePlay = (rel: Release) => {
-    const mp3 = rel.assets?.find(a => a.name.endsWith('.mp3'));
+    const mp3 = pickFullEpisodeMp3Asset(rel.assets);
     if (!mp3) return;
     play({
       id: rel.id,
@@ -430,7 +430,7 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
         {recent.length > 0 && (
           <div className="space-y-2">
             {recent.map(release => {
-              const mp3 = release.assets.find(a => a.name.endsWith('.mp3'));
+              const mp3 = pickFullEpisodeMp3Asset(release.assets);
               const txt = release.assets.find(a => a.name.endsWith('.txt') || a.name.endsWith('.json'));
               const duration = parseDuration(release.body);
               return (

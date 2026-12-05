@@ -9,7 +9,7 @@ import {
   isLikelyTranscriptAsset,
   type ParsedUtterance,
 } from '../transcriptData';
-import { getReleaseParts } from '../github';
+import { getReleaseParts, pickFullEpisodeMp3Asset, stableEpisodeNumericId } from '../github';
 import { resolveStitchedPartIndex } from '../../contexts/PlayerContext';
 import type { Release } from '../../types';
 import { yieldToMain } from '../yieldToMain';
@@ -174,5 +174,26 @@ describe('parseTranscriptPayload & caching', () => {
     const s5 = resolveStitchedPartIndex(stitched, 144003.33);
     expect(s5.index).toBe(4);
     expect(s5.localSec).toBeCloseTo(3.33, 5);
+  });
+
+  it('pickFullEpisodeMp3Asset ignores highlight clips sorted alphabetically first', () => {
+    const picked = pickFullEpisodeMp3Asset([
+      { id: 1, name: '01h01m19s_Speaker_Did_you_see_the_picture_341b6b.mp3', size: 1486275, browser_download_url: 'https://example.com/clip1.mp3', content_type: 'audio/mpeg' },
+      { id: 2, name: 'clip_intro.mp3', size: 512000, browser_download_url: 'https://example.com/clip2.mp3', content_type: 'audio/mpeg' },
+      { id: 3, name: '20261205_1ZByyddXekXrMY_Hi.mp3', size: 194990413, browser_download_url: 'https://example.com/full.mp3', content_type: 'audio/mpeg' },
+    ]);
+    expect(picked?.name).toBe('20261205_1ZByyddXekXrMY_Hi.mp3');
+  });
+
+  it('stableEpisodeNumericId returns unique non-zero fallback IDs when release_id is missing', () => {
+    expect(stableEpisodeNumericId(470243360, '20261205_1ZByyddXekXrMY')).toBe(470243360);
+    const idA = stableEpisodeNumericId(null, '20261205_1ZByyddXekXrMY');
+    const idB = stableEpisodeNumericId(0, '20261202_1XyMVdZbOrNWdZ');
+    const idC = stableEpisodeNumericId(undefined, '20260827_1qJVmyoXDOaGB');
+    expect(idA).not.toBe(0);
+    expect(idB).not.toBe(0);
+    expect(idA).not.toBe(idB);
+    expect(idB).not.toBe(idC);
+    expect(idA).toBe(stableEpisodeNumericId(null, '20261205_1ZByyddXekXrMY'));
   });
 });

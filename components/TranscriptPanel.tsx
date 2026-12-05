@@ -13,7 +13,7 @@ import {
   Database, Tag, BarChart3, ShieldAlert, Bot, PanelLeftOpen, PanelLeftClose, PanelRightOpen, Bookmark, BookOpen
 } from 'lucide-react';
 import { Release, ReleaseAsset, EnhancedConfig, EpisodePart } from '../types';
-import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTranscriptAssets, getReleaseParts } from '../utils/github';
+import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTranscriptAssets, getReleaseParts, pickFullEpisodeMp3Asset, stableEpisodeNumericId } from '../utils/github';
 import { usePlayerControls, usePlayerTime, usePlayerTimeSelector, NowPlayingEpisode, StitchedAudioPart } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import { AudioSlicerModal, SlicerTurnTarget } from './AudioSlicerModal';
@@ -999,23 +999,24 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       list = releases;
     } else if (summaryIndex && summaryIndex.length > 0) {
       list = summaryIndex.map(ep => {
+        const stableId = stableEpisodeNumericId(ep.release_id, ep.release_tag);
         const synthAssets = ep.audio_parts && ep.audio_parts.length > 1
           ? ep.audio_parts.map(p => ({
-              id: ep.release_id * 100 + p.part,
+              id: stableId * 100 + p.part,
               name: p.name || `${ep.release_tag}_Part${p.part}.mp3`,
               browser_download_url: p.audio_url,
               size: p.size || 0,
               content_type: 'audio/mpeg',
             }))
           : (ep.audio_url ? [{
-              id: ep.release_id,
+              id: stableId,
               name: `${ep.release_tag}.mp3`,
               browser_download_url: ep.audio_url,
               size: 0,
               content_type: 'audio/mpeg',
             }] : []);
         return {
-          id: ep.release_id,
+          id: stableId,
           tag_name: ep.release_tag,
           name: ep.title,
           body: ep.body || null,
@@ -1028,24 +1029,27 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         };
       });
     } else if (globalIndex && globalIndex.length > 0) {
-      list = globalIndex.map(ep => ({
-        id: ep.release_id,
-        tag_name: ep.release_tag,
-        name: ep.title,
-        body: (ep as any).body || null,
-        published_at: ep.published_at,
-        html_url: '',
-        assets: ep.audio_url ? [{
-          id: ep.release_id,
-          name: `${ep.release_tag}.mp3`,
-          browser_download_url: ep.audio_url,
-          size: 0,
-          content_type: 'audio/mpeg'
-        }] : [],
-        draft: false,
-        prerelease: false,
-        episode_date: (ep as any).episode_date,
-      }));
+      list = globalIndex.map(ep => {
+        const stableId = stableEpisodeNumericId(ep.release_id, ep.release_tag);
+        return {
+          id: stableId,
+          tag_name: ep.release_tag,
+          name: ep.title,
+          body: (ep as any).body || null,
+          published_at: ep.published_at,
+          html_url: '',
+          assets: ep.audio_url ? [{
+            id: stableId,
+            name: `${ep.release_tag}.mp3`,
+            browser_download_url: ep.audio_url,
+            size: 0,
+            content_type: 'audio/mpeg'
+          }] : [],
+          draft: false,
+          prerelease: false,
+          episode_date: (ep as any).episode_date,
+        };
+      });
     }
     return sortReleasesByRecordedDate(list, 'desc');
   }, [releases, summaryIndex, globalIndex]);
@@ -1074,9 +1078,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   const transcriptAvailable = useCallback((r: Release) => {
     if (pickTranscriptAsset(r)) return true;
-    const sumEp = summaryIndexMap.get(r.id) ?? summaryIndexMap.get(r.tag_name);
+    const sumEp = summaryIndexMap.get(r.tag_name) ?? (r.id > 0 ? summaryIndexMap.get(r.id) : undefined);
     if (sumEp && sumEp.segment_count > 0) return true;
-    const globEp = globalIndexMap.get(r.id) ?? globalIndexMap.get(r.tag_name);
+    const globEp = globalIndexMap.get(r.tag_name) ?? (r.id > 0 ? globalIndexMap.get(r.id) : undefined);
     return Boolean(globEp && globEp.segments && globEp.segments.length > 0);
   }, [summaryIndexMap, globalIndexMap]);
   const readyCount = useMemo(() => effectiveReleases.filter(transcriptAvailable).length, [effectiveReleases, transcriptAvailable]);
@@ -1130,7 +1134,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const episodeParts = useMemo(() => selectedRelease ? getReleaseParts(selectedRelease) : [], [selectedRelease]);
   const activePart = useMemo(() => episodeParts.find(p => p.partNumber === selectedPartNum) || episodeParts[0] || null, [episodeParts, selectedPartNum]);
   const transcriptMetadata = transcriptPayload?.metadata ?? {};
-  const mp3Asset = useMemo(() => activePart?.mp3Asset ?? selectedRelease?.assets.find(a => a.name.endsWith('.mp3')) ?? null, [activePart, selectedRelease]);
+  const mp3Asset = useMemo(() => activePart?.mp3Asset ?? pickFullEpisodeMp3Asset(selectedRelease?.assets), [activePart, selectedRelease]);
   const stitchedParts = useMemo((): StitchedAudioPart[] | undefined => {
     if (episodeParts.length <= 1) return undefined;
     const valid = episodeParts.filter(p => Boolean(p.mp3Asset?.browser_download_url));
@@ -1444,7 +1448,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setSaveGitHubSuccess('');
     setSaveGitHubError('');
 
-    const summaryEntry = summaryIndexMap.get(release.id) ?? summaryIndexMap.get(release.tag_name);
+    const summaryEntry = summaryIndexMap.get(release.tag_name) ?? (release.id > 0 ? summaryIndexMap.get(release.id) : undefined);
     const summaryKnownMissing = Boolean(summaryIndex && !summaryEntry);
 
     if (!asset) {
@@ -1468,12 +1472,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         } catch { /* proceed to indexSource */ }
       }
 
-      let indexed = globalIndexMap.get(release.id) ?? globalIndexMap.get(release.tag_name);
+      let indexed = globalIndexMap.get(release.tag_name) ?? (release.id > 0 ? globalIndexMap.get(release.id) : undefined);
       if (!indexed && !globalIndex && !summaryKnownMissing) {
         try {
           const data = await fetchSearchIndex(owner, repo);
           setGlobalIndex(data);
-          indexed = data.find(ep => ep.release_id === release.id || ep.release_tag === release.tag_name);
+          indexed = data.find(ep => ep.release_tag === release.tag_name || (release.id > 0 && ep.release_id === release.id));
         } catch { /* ignore fallback load error */ }
       }
       if (transcriptRequest.current === request) {
@@ -1543,12 +1547,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         }
       } catch { /* proceed to globalIndex fallback */ }
 
-      let indexed = globalIndexMap.get(release.id) ?? globalIndexMap.get(release.tag_name);
+      let indexed = globalIndexMap.get(release.tag_name) ?? (release.id > 0 ? globalIndexMap.get(release.id) : undefined);
       if (!indexed && !globalIndex) {
         try {
           const data = await fetchSearchIndex(owner, repo);
           setGlobalIndex(data);
-          indexed = data.find(ep => ep.release_id === release.id || ep.release_tag === release.tag_name);
+          indexed = data.find(ep => ep.release_tag === release.tag_name || (release.id > 0 && ep.release_id === release.id));
         } catch { /* ignore fallback load error */ }
       }
       if (transcriptRequest.current === request) {
@@ -1606,7 +1610,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setTranscriptError('');
     try {
       // 1. Try local Modal Cloud GPU endpoint first for instant execution
-      const audioAsset = selectedRelease.assets?.find((a: any) => a.name.toLowerCase().endsWith('.mp3') || a.name.toLowerCase().endsWith('.m4a'));
+      const audioAsset = pickFullEpisodeMp3Asset(selectedRelease.assets)
+        ?? selectedRelease.assets?.find((a: any) => a.name.toLowerCase().endsWith('.m4a'));
       const audioUrl = audioAsset?.browser_download_url;
 
       let directSuccess = false;
@@ -1668,7 +1673,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   };
 
   useEffect(() => {
-    if (effectiveReleases.length > 0 && selectedId) {
+    if (effectiveReleases.length > 0 && selectedId !== null) {
       if (currentLoadedIdRef.current !== selectedId) {
         const rel = effectiveReleases.find(r => r.id === selectedId);
         if (rel) {
@@ -1677,7 +1682,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           loadTranscript(rel, undefined, 1);
         }
       }
-    } else if (effectiveReleases.length > 0 && !selectedId) {
+    } else if (effectiveReleases.length > 0 && selectedId === null) {
       const first = effectiveReleases.find(r => !!pickTranscriptAsset(r)) || effectiveReleases[0];
       if (first && currentLoadedIdRef.current !== first.id) {
         currentLoadedIdRef.current = first.id;
@@ -2278,11 +2283,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           const mapped: GlobalSearchResult[] = data.results.map((r: any, idx: number) => {
             const rel = effectiveReleases.find(relItem => relItem.tag_name === r.releaseTag);
             return {
-              release_id: rel?.id || 0,
+              release_id: rel?.id ?? stableEpisodeNumericId(undefined, r.releaseTag),
               release_tag: r.releaseTag,
               title: r.episodeTitle || rel?.name || r.releaseTag,
               published_at: rel?.published_at || '',
-              audio_url: r.audioUrl || rel?.assets?.find(a => a.name.endsWith('.mp3'))?.browser_download_url || '',
+              audio_url: r.audioUrl || pickFullEpisodeMp3Asset(rel?.assets)?.browser_download_url || '',
               segmentIndex: idx,
               segment: {
                 start: r.startSec,
@@ -2442,7 +2447,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   }, [globalResultEpisodeCounts, selectedGlobalTag]);
 
   const handlePlayGlobalResult = (res: GlobalSearchResult) => {
-    const rel = effectiveReleases.find(r => r.id === res.release_id || r.tag_name === res.release_tag);
+    const rel = effectiveReleases.find(r => r.tag_name === res.release_tag || (res.release_id > 0 && r.id === res.release_id));
     const parts = rel ? getReleaseParts(rel) : [];
     const hitPart = parts.length > 1 ? resolvePartForGlobalSec(parts, res.segment.start) : undefined;
     const baseAudioUrl = hitPart?.mp3Asset?.browser_download_url || res.audio_url;
@@ -2470,7 +2475,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   };
 
   const handleOpenInFullTranscript = (res: GlobalSearchResult) => {
-    const rel = effectiveReleases.find(r => r.id === res.release_id || r.tag_name === res.release_tag);
+    const rel = effectiveReleases.find(r => r.tag_name === res.release_tag || (res.release_id > 0 && r.id === res.release_id));
     const parts = rel ? getReleaseParts(rel) : [];
     const hitPart = parts.length > 1 ? resolvePartForGlobalSec(parts, res.segment.start) : undefined;
     const relStitchedParts: StitchedAudioPart[] | undefined = parts.length > 1
@@ -3202,7 +3207,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
               const isSelected = searchScope === 'current' && selectedId === release.id;
               const isPlayingThis = current?.id === release.id && isPlaying;
               return (
-                <button key={release.id} onClick={() => {
+                <button key={release.tag_name || release.id} onClick={() => {
                   setSearchScope('current');
                   if (selectedId === release.id && (transcriptLoading || (transcript.releaseId === release.id && parsedUtterances.length > 0))) return;
                   loadTranscript(release);
@@ -3591,7 +3596,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             <div
                               key={ep.release_tag}
                               onClick={() => {
-                                const rel = effectiveReleases.find(r => r.id === ep.release_id || r.tag_name === ep.release_tag);
+                                const rel = effectiveReleases.find(r => r.tag_name === ep.release_tag || (ep.release_id > 0 && r.id === ep.release_id));
                                 if (rel) {
                                   setSelectedId(rel.id);
                                   loadTranscript(rel);

@@ -592,7 +592,7 @@ export function useTranscriptSession({
           indexSource = data;
         } catch { /* ignore fallback load error */ }
       }
-      const indexed = indexSource?.find(ep => ep.release_id === release.id || ep.release_tag === release.tag_name);
+      const indexed = indexSource?.find(ep => ep.release_tag === release.tag_name || (release.id > 0 && ep.release_id === release.id));
       if (indexed && indexed.segments && indexed.segments.length > 0) {
         setTranscriptRaw(JSON.stringify({ segments: indexed.segments }));
         setTranscriptError('');
@@ -651,7 +651,7 @@ export function useTranscriptSession({
           indexSource = data;
         } catch { /* ignore fallback load error */ }
       }
-      const indexed = indexSource?.find(ep => ep.release_id === release.id || ep.release_tag === release.tag_name);
+      const indexed = indexSource?.find(ep => ep.release_tag === release.tag_name || (release.id > 0 && ep.release_id === release.id));
       if (indexed && indexed.segments && indexed.segments.length > 0) {
         setTranscriptRaw(JSON.stringify({ segments: indexed.segments }));
         setTranscriptError('');

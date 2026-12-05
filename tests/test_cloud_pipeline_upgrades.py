@@ -934,6 +934,30 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             self.assertEqual(tags, ["20261205_modaltest", "20261204_existing"])
             self.assertFalse((fake_root / "public" / "transcripts" / "episodes_summary.json").exists())
 
+    def test_build_episode_record_returns_full_metadata_and_ignores_clips(self):
+        import build_transcripts_index as idx_mod
+
+        rel = {
+            "id": 470243360,
+            "tag_name": "20261205_1ZByyddXekXrMY",
+            "name": "Hi.",
+            "published_at": "2026-12-05T10:58:03Z",
+            "body": "METADATA::EPISODE_DATE::20261205\nMETADATA::HOST::FrontToof\nMETADATA::DURATION::03:23:04",
+            "assets": [
+                {"id": 1, "name": "01h01m19s_Speaker_clip.mp3", "size": 1486275, "browser_download_url": "https://example.com/clip.mp3"},
+                {"id": 2, "name": "20261205_1ZByyddXekXrMY_Hi.mp3", "size": 194990413, "browser_download_url": "https://example.com/full.mp3"},
+                {"id": 3, "name": "20261205_1ZByyddXekXrMY.json", "size": 1024, "browser_download_url": "https://example.com/t.json"},
+            ],
+        }
+        raw_json = json.dumps({"segments": [{"start": 433.8, "end": 435.6, "speaker": "Speaker 1", "text": "Hold on."}]})
+        rec = idx_mod._build_episode_record(rel, raw_json, rel["assets"][2], False)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["release_id"], 470243360)
+        self.assertEqual(rec["published_at"], "2026-12-05T10:58:03Z")
+        self.assertEqual(rec["episode_date"], "2026-12-05")
+        self.assertEqual(rec["audio_url"], "https://example.com/full.mp3")
+        self.assertEqual(rec["segment_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
