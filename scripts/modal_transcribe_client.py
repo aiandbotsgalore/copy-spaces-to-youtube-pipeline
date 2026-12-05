@@ -315,7 +315,29 @@ def _execute_modal_call(
     return result
 
 
-def transcribe_single(
+def transcribe_single(release_tag: Optional[str] = None, **kwargs) -> Dict[str, Any]:
+    """Runs a Modal transcription, holding the shared per-episode lock so Kaggle and Modal
+    never process the same Release at the same time."""
+    if not release_tag:
+        return _transcribe_single(release_tag=None, **kwargs)
+
+    import cloud_transcribe_client as cloud
+
+    repo = kwargs.get("repo") or "aiandbotsgalore/copy-spaces-to-youtube-pipeline"
+    token = kwargs.get("gh_token") or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or None
+    worker_id = f"modal-{os.environ.get('GITHUB_RUN_ID', 'local')}"
+    if not cloud.acquire_release_lock(repo, release_tag, worker_id=worker_id, token=token, stale_hours=4.0):
+        raise RuntimeError(
+            f"{release_tag} is currently claimed by another worker (Kaggle or Modal). "
+            "Try again after it finishes."
+        )
+    try:
+        return _transcribe_single(release_tag=release_tag, **kwargs)
+    finally:
+        cloud.release_lock_only(repo, release_tag, token=token)
+
+
+def _transcribe_single(
     release_tag: Optional[str] = None,
     audio_file: Optional[str] = None,
     audio_url: Optional[str] = None,
@@ -468,6 +490,20 @@ def transcribe_single(
             host_handle=host_handle,
             language=language
         )
+
+    # Keep any speaker labels a human already verified on a previous transcript of this Release.
+    if release_tag:
+        try:
+            import cloud_transcribe_client as cloud
+            from spacepipe_transcribe_core import preserve_verified_by_iou
+
+            details = cloud.fetch_release_details(repo, release_tag, active_token or None)
+            prior_segments = cloud._download_existing_release_segments(details, release_tag, active_token or None)
+            if prior_segments:
+                result["segments"] = preserve_verified_by_iou(prior_segments, result.get("segments", []), iou_threshold=0.80)
+                print(f"[*] Preserved human-verified speaker labels from the previous transcript of {release_tag}.")
+        except Exception as exc:
+            print(f"[!] Warning: could not check for human-verified labels ({exc}); continuing.")
 
     dur = result.get("duration_sec", 0.0)
     elapsed = time.time() - call_start

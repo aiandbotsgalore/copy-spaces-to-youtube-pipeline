@@ -530,10 +530,18 @@ def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | 
                 shutil.copyfile(written["sidecar_file"], DIST_EPISODES_DIR / f"{tag}.words.json")
         summary.append(_build_summary_entry(ep, existing_summary_by_tag.get(tag)))
 
-    if not summary and SUMMARY_INDEX_PATH.exists():
+    if SUMMARY_INDEX_PATH.exists():
         try:
             existing_rows = json.loads(SUMMARY_INDEX_PATH.read_text(encoding="utf-8"))
-            if isinstance(existing_rows, list) and len(existing_rows) > 0:
+            # Refuse to replace a healthy index with one that lost more than half its
+            # entries (this is how the index once became "[]" and emptied the sidebar).
+            if isinstance(existing_rows, list) and len(existing_rows) >= 10 and len(summary) * 2 < len(existing_rows):
+                print(
+                    f"[!] Guardrail: refusing to overwrite {SUMMARY_INDEX_PATH} "
+                    f"({len(existing_rows)} episodes) with a much smaller list ({len(summary)})."
+                )
+                return 0, total_segments
+            if isinstance(existing_rows, list) and len(existing_rows) > 0 and not summary:
                 print(
                     f"[!] Guardrail: refusing to overwrite non-empty {SUMMARY_INDEX_PATH} "
                     f"({len(existing_rows)} episodes) with empty summary list."
