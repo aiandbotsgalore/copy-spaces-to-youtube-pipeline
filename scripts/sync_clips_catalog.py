@@ -210,11 +210,15 @@ def main():
                         if _is_placeholder_metadata(rc):
                             _title_specific_fallback(rc)
                         rc_start = round(rc.get("start_seconds", 0))
+                        # Prefer the exact file name; only fall back to a start-time match so two
+                        # different clips that start within 5s never claim the same MP3.
                         matched_asset = next(
-                            (a for a in assets if a.get("name", "").endswith(".mp3") and (
-                                a.get("name", "").lower() == Path(rc.get("file_path", "")).name.lower() or
-                                abs(parse_clip_info(a.get("name", ""), rel_name, "")["start_seconds"] - rc_start) <= 5
-                            )),
+                            (a for a in assets if a.get("name", "").endswith(".mp3") and
+                                a.get("name", "").lower() == Path(rc.get("file_path", "")).name.lower()),
+                            None
+                        ) or next(
+                            (a for a in assets if a.get("name", "").endswith(".mp3") and
+                                abs(parse_clip_info(a.get("name", ""), rel_name, "")["start_seconds"] - rc_start) <= 5),
                             None
                         )
                         if matched_asset:
@@ -232,6 +236,15 @@ def main():
                             )),
                             None
                         )
+                        if ex_idx is None and matched_asset:
+                            # Two metadata rows can point at the same MP3. Match on the file so the
+                            # catalog reaches a fixed point instead of adding/dropping a row each run.
+                            matched_name = matched_asset.get("name", "").lower()
+                            ex_idx = next(
+                                (idx for idx, c in enumerate(existing_clips)
+                                 if Path(c.get("file_path") or "").name.lower() == matched_name),
+                                None,
+                            )
                         if ex_idx is not None:
                             if _is_placeholder_metadata(rc) and not _is_placeholder_metadata(existing_clips[ex_idx]):
                                 rc["reason"] = existing_clips[ex_idx].get("reason", rc.get("reason"))
@@ -284,15 +297,22 @@ def main():
 
     final_clips = list(entries_by_file.values()) + other_entries
 
-    # Save merged catalog
+    # Save merged catalog (only when the content really changed, so identical runs make no commit)
     PUBLIC_CATALOG.parent.mkdir(parents=True, exist_ok=True)
-    with open(PUBLIC_CATALOG, "w", encoding="utf-8") as f:
-        json.dump(final_clips, f, indent=2, ensure_ascii=False)
+    new_text = json.dumps(final_clips, indent=2, ensure_ascii=False)
+    try:
+        old_text = PUBLIC_CATALOG.read_text(encoding="utf-8")
+    except Exception:
+        old_text = None
+    catalog_changed = old_text is None or old_text.strip() != new_text.strip()
+    if catalog_changed:
+        with open(PUBLIC_CATALOG, "w", encoding="utf-8") as f:
+            f.write(new_text)
 
     print(f"\n[✓] Successfully updated {PUBLIC_CATALOG}: {len(final_clips)} total clips ({new_clips_added} new cloud clips added).")
 
     # If --commit requested and changes occurred
-    if args.commit and len(final_clips) != initial_count:
+    if args.commit and catalog_changed:
         try:
             subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
             subprocess.run(["git", "config", "user.email", "github-actions[bot]@users.noreply.github.com"], check=True)

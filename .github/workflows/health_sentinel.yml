@@ -50,6 +50,24 @@ jobs:
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action [Sentinel]"
-          git add public/pipeline_health.json
-          git diff --quiet && git diff --staged --quiet || git commit -m "chore(sentinel): update pipeline health telemetry [skip ci]"
-          git push origin master || echo "No changes to push or branch protected"
+          # Commit only when something other than the timestamp changed, so a healthy
+          # system does not add a commit every run.
+          CHANGED=$(python - <<'PY'
+          import json, subprocess
+          try:
+              old = json.loads(subprocess.check_output(["git", "show", "HEAD:public/pipeline_health.json"], text=True))
+          except Exception:
+              old = None
+          new = json.load(open("public/pipeline_health.json", encoding="utf-8"))
+          def strip(d):
+              return {k: v for k, v in (d or {}).items() if k != "timestamp"}
+          print("yes" if strip(old) != strip(new) else "no")
+          PY
+          )
+          if [ "$CHANGED" = "yes" ]; then
+            git add public/pipeline_health.json
+            git commit -m "chore(sentinel): update pipeline health telemetry [skip ci]"
+            bash scripts/git_push_retry.sh || echo "::warning::Could not push health telemetry"
+          else
+            echo "Health telemetry unchanged apart from timestamp; nothing to commit."
+          fi

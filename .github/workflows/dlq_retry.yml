@@ -7,10 +7,7 @@ on:
     workflows:
       - 'Enroll Voice Profile'
       - 'Ingest Space'
-      - 'Batch Transcribe Episodes (Newest to Oldest)'
-      - 'Cloud GPU Transcribe (Kaggle)'
       - 'Transcribe or Re-Diarize Episode'
-      - 'Transcribe Episode'
     types: [completed]
 
 permissions:
