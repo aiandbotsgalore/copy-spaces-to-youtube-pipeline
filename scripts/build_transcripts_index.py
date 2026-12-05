@@ -35,7 +35,15 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 EPISODES_DIR.mkdir(parents=True, exist_ok=True)
 
 CLIP_PREFIX_RE = re.compile(r"^(?:\d+h)?\d{1,3}m\d{2}s_", re.IGNORECASE)
-_AUX_JSON_SUFFIXES = ("_clips.json", ".embeddings.json", "_voiceprints.json", ".checkpoint.json")
+_AUX_JSON_SUFFIXES = (
+    "_clips.json",
+    ".clips_manifest.json",
+    ".embeddings.json",
+    "_voiceprints.json",
+    ".checkpoint.json",
+    ".words.json",
+    "_catalog.json",
+)
 
 
 def _is_clip_prefixed_asset(name: str) -> bool:

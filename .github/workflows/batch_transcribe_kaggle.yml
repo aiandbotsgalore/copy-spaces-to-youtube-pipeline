@@ -57,6 +57,7 @@ jobs:
     timeout-minutes: 345
     outputs:
       dispatched: ${{ steps.push_kernel.outcome == 'success' }}
+      kaggle_ran: ${{ steps.monitor_kernel.outputs.kaggle_ran }}
 
     steps:
       - name: Checkout Repository
@@ -154,15 +155,29 @@ jobs:
           echo "[✓] Kaggle GPU T4 x2 kernel dispatched!"
 
       - name: Monitor Kaggle GPU Execution
+        id: monitor_kernel
         if: inputs.fetch_last_logs_only != true && steps.check_queue.outputs.has_items == 'true'
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAGS: ${{ inputs.tags || '' }}
+          REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
         run: |
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
+          HAS_STARTED=false
+          QUEUED_POLLS=0
+          MAX_QUEUED_POLLS=40  # 20 minutes max waiting in QUEUED before releasing lock
+          echo "kaggle_ran=false" >> "$GITHUB_OUTPUT"
+
           for i in $(seq 1 1200); do
             STATUS=$(kaggle kernels status "$KERNEL_ID" | tr -d '\r')
             echo "[$i] $STATUS"
+            if [[ "$STATUS" == *"RUNNING"* ]]; then
+              HAS_STARTED=true
+              echo "kaggle_ran=true" >> "$GITHUB_OUTPUT"
+            fi
             if [[ "$STATUS" == *"COMPLETE"* ]]; then
+              echo "kaggle_ran=true" >> "$GITHUB_OUTPUT"
               echo "[✓] Kaggle GPU T4 x2 batch finished cleanly!"
               kaggle kernels output "$KERNEL_ID" -p ./kaggle_logs || true
               for f in ./kaggle_logs/*.log; do
@@ -170,19 +185,32 @@ jobs:
               done
               break
             elif [[ "$STATUS" == *"ERROR"* ]] || [[ "$STATUS" == *"FAILED"* ]] || [[ "$STATUS" == *"CANCEL"* ]]; then
+              if [ "$HAS_STARTED" = "true" ]; then
+                echo "kaggle_ran=true" >> "$GITHUB_OUTPUT"
+              fi
               echo "[!] Kaggle kernel execution failed!"
               kaggle kernels output "$KERNEL_ID" -p ./kaggle_logs || true
               for f in ./kaggle_logs/*.log; do
                 [ -f "$f" ] && echo "=== $f ===" && cat "$f"
               done
               exit 1
+            elif [ "$HAS_STARTED" = "false" ] && [[ "$STATUS" == *"QUEUED"* ]]; then
+              QUEUED_POLLS=$((QUEUED_POLLS + 1))
+              if [ "$QUEUED_POLLS" -ge "$MAX_QUEUED_POLLS" ]; then
+                echo "::warning::Kaggle GPU kernel stayed QUEUED for 20+ minutes (cluster busy or weekly quota exhausted). Releasing concurrency lock cleanly."
+                if [ -n "$TARGET_TAGS" ] && [[ "$TARGET_TAGS" != *","* ]] && [ "$REDIARIZE_ONLY" != "true" ]; then
+                  echo "[*] Falling back single-tag dispatch ($TARGET_TAGS) to Modal (transcribe_episode.yml)..."
+                  gh workflow run transcribe_episode.yml -f release_tag="$TARGET_TAGS" -f engine="modal" || true
+                fi
+                break
+              fi
             fi
             sleep 30
           done
 
   finalize_index:
     needs: [kaggle_gpu_batch]
-    if: always() && needs.kaggle_gpu_batch.outputs.dispatched == 'true' && inputs.skip_finalize != true
+    if: always() && needs.kaggle_gpu_batch.outputs.dispatched == 'true' && needs.kaggle_gpu_batch.outputs.kaggle_ran == 'true' && inputs.skip_finalize != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
