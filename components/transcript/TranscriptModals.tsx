@@ -1,6 +1,7 @@
 import React from 'react';
 import { AudioSlicerModal, SlicerTurnTarget } from '../AudioSlicerModal';
-import { SpeakerRenameModal } from './SpeakerRenameModal';
+import { SpeakerRenameModal, RenameTarget } from './SpeakerRenameModal';
+import { RenameScope } from './turnOverrides';
 import { SavedSpeakersModal } from './SavedSpeakersModal';
 import {
   SavedSpeaker,
@@ -11,18 +12,22 @@ import {
   getAutoSpeakerEmoji,
 } from './useTranscriptSession';
 
-export interface QuickRenameTarget {
-  rawSpeaker: string;
-  currentName: string;
-  turnCount?: number;
-  profileId?: string;
-}
+export type QuickRenameTarget = RenameTarget;
 
 export interface TranscriptModalsProps {
   quickRenameTarget: QuickRenameTarget | null;
   onCloseRenameModal: () => void;
-  onApplyRename: (rawSpeaker: string, newName: string, color: string, emoji: string, addToSaved: boolean, profileId?: string) => void;
-  onResetRename: (rawSpeaker: string) => void;
+  onApplyRename: (
+    rawSpeaker: string,
+    newName: string,
+    color: string,
+    emoji: string,
+    addToSaved: boolean,
+    profileId?: string,
+    scope?: RenameScope,
+    turnKey?: string,
+  ) => void;
+  onResetRename: (rawSpeaker: string, scope?: RenameScope, turnKey?: string) => void;
   savedSpeakers: SavedSpeaker[];
   showSavedSpeakersModal: boolean;
   setShowSavedSpeakersModal: (open: boolean) => void;

@@ -205,6 +205,92 @@ def extract_speaker_embedding(
     return (mean_emb / mean_norm) if mean_norm > 1e-6 else None
 
 
+def extract_turn_embeddings_batch(
+    sb_classifier: Any,
+    audio_data: Any,
+    turns: List[Dict[str, float]],
+    device: str,
+    sample_rate: int = 16000,
+    min_dur: float = 1.8,
+    max_dur: float = 12.0,
+    batch_size: int = 24,
+) -> Dict[int, Any]:
+    """Extracts L2-normalized SpeechBrain ECAPA embeddings for all turns >= min_dur."""
+    import numpy as np
+    import torch
+
+    items: List[Tuple[int, Any]] = []
+    min_samples = int(sample_rate * min_dur)
+    for idx, t in enumerate(turns):
+        st = float(t.get("start", 0.0))
+        et = float(t.get("end", 0.0))
+        if (et - st) < min_dur:
+            continue
+        st_idx = max(0, int(st * sample_rate))
+        end_idx = min(len(audio_data), int(min(et, st + max_dur) * sample_rate))
+        if end_idx - st_idx < min_samples:
+            continue
+        slice_wav = audio_data[st_idx:end_idx]
+        peak = float(np.max(np.abs(slice_wav)))
+        if peak > 1e-6:
+            slice_wav = slice_wav / peak
+        items.append((idx, slice_wav.astype(np.float32)))
+
+    if not items:
+        return {}
+
+    # Sort by length to minimize zero-padding per batch
+    items.sort(key=lambda pair: len(pair[1]))
+    vec_by_idx: Dict[int, np.ndarray] = {}
+
+    for b_start in range(0, len(items), batch_size):
+        batch = items[b_start:b_start + batch_size]
+        max_len = max(len(w) for _, w in batch)
+        batch_tensor = torch.zeros((len(batch), max_len), dtype=torch.float32, device=device)
+        wav_lens = torch.zeros((len(batch),), dtype=torch.float32, device=device)
+        for i, (_, w) in enumerate(batch):
+            batch_tensor[i, :len(w)] = torch.from_numpy(w)
+            wav_lens[i] = float(len(w)) / float(max_len)
+        with torch.no_grad():
+            embs = sb_classifier.encode_batch(batch_tensor, wav_lens).reshape(len(batch), -1).cpu().numpy()
+        for (orig_idx, _), emb in zip(batch, embs):
+            norm = float(np.linalg.norm(emb))
+            if norm > 1e-6 and np.isfinite(emb).all():
+                vec_by_idx[orig_idx] = (emb / norm).astype(np.float32)
+
+    return vec_by_idx
+
+
+def _extract_diar_turns(diar_segs: Any) -> List[Dict[str, Any]]:
+    """Normalizes PyAnnote/WhisperX diarization output (DataFrame or list) into turn dicts."""
+    turns: List[Dict[str, Any]] = []
+    if diar_segs is None:
+        return turns
+    if hasattr(diar_segs, "iterrows"):
+        for _, row in diar_segs.iterrows():
+            try:
+                st = float(row["start"])
+                et = float(row["end"])
+                spk = str(row["speaker"]).strip()
+                if spk and et > st:
+                    turns.append({"start": st, "end": et, "speaker": spk})
+            except Exception:
+                continue
+    elif isinstance(diar_segs, list):
+        for row in diar_segs:
+            if not isinstance(row, dict):
+                continue
+            try:
+                st = float(row.get("start", 0.0))
+                et = float(row.get("end", 0.0))
+                spk = str(row.get("speaker") or "").strip()
+                if spk and et > st:
+                    turns.append({"start": st, "end": et, "speaker": spk})
+            except Exception:
+                continue
+    return turns
+
+
 def _prepare_audio_chunks(
     work_dir: Path,
     audio_bytes: bytes = b"",
@@ -331,6 +417,14 @@ def _run_gpu_pipeline_on_chunks(
         except Exception as vol_err:
             print(f"[!] Warning: Could not commit models volume: {vol_err}")
 
+    from spacepipe_transcribe_core import (
+        split_multi_turn_segments,
+        resolve_unassigned_chunk_speaker,
+        split_impure_chunk_clusters,
+        reconcile_chunk_speakers,
+        match_biometrics_1to1,
+    )
+
     all_segments: List[Dict[str, Any]] = []
     chunk_speaker_embeddings: Dict[str, List[np.ndarray]] = {}
 
@@ -370,10 +464,18 @@ def _run_gpu_pipeline_on_chunks(
                 print(f"[!] Alignment fallback also failed: {fallback_err}. Retaining unaligned segments.")
                 aligned_res = tx_res
 
+        # Split long multi-turn segments on natural pauses before word-level speaker assignment
+        if aligned_res.get("segments"):
+            aligned_res["segments"] = split_multi_turn_segments(
+                aligned_res["segments"], max_dur=12.0, min_pause=0.35
+            )
+
         # Diarize
+        diar_turns: List[Dict[str, Any]] = []
         if diarize_pipeline:
             try:
                 diar_segs = diarize_pipeline(str(chunk_path))
+                diar_turns = _extract_diar_turns(diar_segs)
                 final_chunk_res = whisperx.assign_word_speakers(diar_segs, aligned_res)
             except Exception as e:
                 print(f"[!] PyAnnote diarization failed on chunk {c_idx}: {e}")
@@ -381,11 +483,16 @@ def _run_gpu_pipeline_on_chunks(
         else:
             final_chunk_res = aligned_res
 
-        # Offset timestamps to global timeline
+        # Offset timestamps to global timeline & avoid dumping unattributed turns into SPEAKER_00
         chunk_segments = final_chunk_res.get("segments", [])
+        local_turn_list: List[Dict[str, float]] = []
         for s in chunk_segments:
-            s["start"] = round(offset_sec + float(s.get("start", 0.0)), 2)
-            s["end"] = round(offset_sec + float(s.get("end", 0.0)), 2)
+            local_start = float(s.get("start", 0.0))
+            local_end = float(s.get("end", 0.0))
+            local_turn_list.append({"start": local_start, "end": local_end})
+
+            s["start"] = round(offset_sec + local_start, 2)
+            s["end"] = round(offset_sec + local_end, 2)
             if "words" in s:
                 for w in s["words"]:
                     if "start" in w and "end" in w:
@@ -393,24 +500,40 @@ def _run_gpu_pipeline_on_chunks(
                         w["end"] = round(offset_sec + float(w["end"]), 2)
                         w["confidence"] = round(float(w.get("score", 0.95)), 2)
 
-            spk = str(s.get("speaker") or "SPEAKER_00")
-            s["chunk_speaker"] = f"C{c_idx}_{spk}"
-            all_segments.append(s)
+            raw_local_spk = str(s.get("speaker") or "").strip()
+            if not raw_local_spk:
+                raw_local_spk = resolve_unassigned_chunk_speaker(
+                    local_start, local_end, diar_turns, max_gap_sec=2.5
+                )
+            s["chunk_speaker"] = f"C{c_idx}_{raw_local_spk}"
 
-        # Compute speaker embeddings for this chunk
-        spk_turns: Dict[str, List[Dict[str, Any]]] = {}
+        # Extract turn-level SpeechBrain embeddings & split impure PyAnnote clusters
+        vec_by_idx = extract_turn_embeddings_batch(sb_classifier, audio_arr, local_turn_list, sb_device)
+        chunk_segments, sub_embs = split_impure_chunk_clusters(
+            chunk_segments,
+            vec_by_idx,
+            min_turns_to_split=4,
+            distance_threshold=0.56,
+            centroid_merge_sim=0.56,
+        )
+        for spk_id, emb in sub_embs.items():
+            chunk_speaker_embeddings.setdefault(spk_id, []).append(emb)
+
+        # Fallback embedding for clusters whose turns are only 1.5s-1.79s
+        spk_turns_fallback: Dict[str, List[Dict[str, float]]] = {}
         for s in chunk_segments:
             spk_id = s["chunk_speaker"]
-            local_turn = {
-                "start": s["start"] - offset_sec,
-                "end": s["end"] - offset_sec
-            }
-            spk_turns.setdefault(spk_id, []).append(local_turn)
-
-        for spk_id, turns in spk_turns.items():
+            if spk_id not in sub_embs:
+                spk_turns_fallback.setdefault(spk_id, []).append({
+                    "start": float(s["start"]) - offset_sec,
+                    "end": float(s["end"]) - offset_sec,
+                })
+        for spk_id, turns in spk_turns_fallback.items():
             emb = extract_speaker_embedding(sb_classifier, audio_arr, turns, sb_device)
             if emb is not None:
                 chunk_speaker_embeddings.setdefault(spk_id, []).append(emb)
+
+        all_segments.extend(chunk_segments)
 
         # Free chunk tensors & clear PyTorch GPU cache to prevent VRAM fragmentation
         del audio_arr, tx_res, aligned_res, final_chunk_res
@@ -423,7 +546,6 @@ def _run_gpu_pipeline_on_chunks(
     # Global Cross-Chunk Speaker Clustering & Biometric Matching
     # ---------------------------------------------------------------------
     print("\n[*] Unifying speakers across chunks and matching biometric voiceprints...")
-    from spacepipe_transcribe_core import reconcile_chunk_speakers, match_biometrics_1to1
     mean_embeddings = {k: np.mean(v, axis=0) for k, v in chunk_speaker_embeddings.items()}
     turns = [{"speaker": s["chunk_speaker"], "start": s["start"], "end": s["end"]}
              for s in all_segments]

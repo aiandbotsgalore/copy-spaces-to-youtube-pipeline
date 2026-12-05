@@ -1,19 +1,33 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Pencil, X, Star, RotateCcw, Check } from 'lucide-react';
 import { SavedSpeaker, sortSavedSpeakersAlphabetically } from './SavedSpeakersModal';
+import { RenameScope } from './turnOverrides';
 
 export interface RenameTarget {
   rawSpeaker: string;
   currentName: string;
   turnCount?: number;
   profileId?: string;
+  turnKey?: string;
+  turnTimeLabel?: string;
+  turnPreview?: string;
+  hasTurnOverride?: boolean;
 }
 
 interface SpeakerRenameModalProps {
   target: RenameTarget | null;
   onClose: () => void;
-  onApply: (rawSpeaker: string, newName: string, color: string, emoji: string, addToSaved: boolean, profileId?: string) => void;
-  onReset: (rawSpeaker: string) => void;
+  onApply: (
+    rawSpeaker: string,
+    newName: string,
+    color: string,
+    emoji: string,
+    addToSaved: boolean,
+    profileId?: string,
+    scope?: RenameScope,
+    turnKey?: string,
+  ) => void;
+  onReset: (rawSpeaker: string, scope?: RenameScope, turnKey?: string) => void;
   onOpenSavedModal: () => void;
   savedSpeakers: SavedSpeaker[];
   defaultSavedSpeakers: SavedSpeaker[];
@@ -43,12 +57,14 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
   const [quickRenameColor, setQuickRenameColor] = useState('indigo');
   const [quickRenameEmoji, setQuickRenameEmoji] = useState('🎙️');
   const [quickRenameAddToSaved, setQuickRenameAddToSaved] = useState(false);
+  const [renameScope, setRenameScope] = useState<RenameScope>('all');
   const sortedSavedSpeakers = useMemo(() => sortSavedSpeakersAlphabetically(savedSpeakers), [savedSpeakers]);
 
   useEffect(() => {
     if (target) {
       setQuickRenameVal(target.currentName);
       setProfileId(target.profileId);
+      setRenameScope(target.turnKey && target.hasTurnOverride ? 'turn' : 'all');
       const clean = target.currentName.trim();
       const def = defaultSavedSpeakers.find((s) => s.name.toLowerCase() === clean.toLowerCase());
       const existing = savedSpeakers.find((s) => s.name.toLowerCase() === clean.toLowerCase());
@@ -62,9 +78,20 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
 
   if (!target) return null;
 
+  const activeScope: RenameScope = target.turnKey ? renameScope : 'all';
+
   const handleApply = () => {
     if (!quickRenameVal.trim()) return;
-    onApply(target.rawSpeaker, quickRenameVal.trim(), quickRenameColor, quickRenameEmoji, quickRenameAddToSaved, profileId);
+    onApply(
+      target.rawSpeaker,
+      quickRenameVal.trim(),
+      quickRenameColor,
+      quickRenameEmoji,
+      quickRenameAddToSaved,
+      profileId,
+      activeScope,
+      activeScope === 'turn' ? target.turnKey : undefined,
+    );
   };
 
   const displayName = quickRenameVal.trim() || target.rawSpeaker;
@@ -100,6 +127,36 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
 
         {/* Input and preview */}
         <div className="space-y-3">
+          {target.turnKey && (
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">Apply Rename To:</span>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setRenameScope('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    activeScope === 'all'
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
+                  }`}
+                >
+                  All turns{target.turnCount !== undefined ? ` (${target.turnCount})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRenameScope('turn')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    activeScope === 'turn'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
+                  }`}
+                >
+                  Only this turn{target.turnTimeLabel ? ` (${target.turnTimeLabel})` : ''}
+                </button>
+              </div>
+            </div>
+          )}
+
           <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
             Speaker Display Name:
           </label>
@@ -144,9 +201,22 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
             )}
           </div>
           {profileId && <p className="text-xs text-indigo-300">Linked to the {displayName} voice profile.</p>}
-          <p className="text-[11px] text-slate-400">
-            Renaming will immediately update all turns by <strong className="text-indigo-300">{target.rawSpeaker}</strong> across this entire episode.
-          </p>
+          {activeScope === 'turn' ? (
+            <div className="text-[11px] text-emerald-300/90 space-y-1">
+              <p>
+                Renaming will update <strong>only this turn</strong>
+                {target.turnTimeLabel ? ` (${target.turnTimeLabel})` : ''}, leaving all other turns by{' '}
+                <strong className="text-indigo-300">{target.rawSpeaker}</strong> unchanged.
+              </p>
+              {target.turnPreview && (
+                <p className="text-slate-400 italic truncate">"{target.turnPreview}"</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-400">
+              Renaming will immediately update all turns by <strong className="text-indigo-300">{target.rawSpeaker}</strong> across this entire episode.
+            </p>
+          )}
 
           {/* Live Badge Preview & Custom Color/Emoji */}
           <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2.5">
@@ -264,16 +334,16 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
 
         {/* Actions */}
         <div className="flex items-center justify-between pt-3 border-t border-slate-800">
-          {target.currentName !== target.rawSpeaker ? (
+          {(activeScope === 'turn' ? target.hasTurnOverride : target.currentName !== target.rawSpeaker) ? (
             <button
               type="button"
               onClick={() => {
-                onReset(target.rawSpeaker);
+                onReset(target.rawSpeaker, activeScope, activeScope === 'turn' ? target.turnKey : undefined);
                 onClose();
               }}
               className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
             >
-              <RotateCcw size={12} /> Reset to Original
+              <RotateCcw size={12} /> {activeScope === 'turn' ? 'Reset This Turn' : 'Reset to Original'}
             </button>
           ) : (
             <div />
@@ -293,7 +363,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
               disabled={!quickRenameVal.trim()}
               className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold rounded-lg transition-all shadow-lg cursor-pointer hover:scale-105"
             >
-              <Check size={14} /> Update All Turns
+              <Check size={14} /> {activeScope === 'turn' ? 'Update This Turn' : 'Update All Turns'}
             </button>
           </div>
         </div>

@@ -958,6 +958,88 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertEqual(rec["audio_url"], "https://example.com/full.mp3")
         self.assertEqual(rec["segment_count"], 1)
 
+    def test_resolve_unassigned_chunk_speaker_never_falls_back_to_speaker_00(self):
+        import spacepipe_transcribe_core as core_mod
+
+        diar_turns = [
+            {"start": 10.0, "end": 14.0, "speaker": "SPEAKER_02"},
+            {"start": 20.0, "end": 23.0, "speaker": "SPEAKER_04"},
+        ]
+        # Direct overlap picks SPEAKER_02
+        self.assertEqual(
+            core_mod.resolve_unassigned_chunk_speaker(11.0, 12.0, diar_turns),
+            "SPEAKER_02",
+        )
+        # Small gap (1.0s) picks nearest neighbor SPEAKER_04
+        self.assertEqual(
+            core_mod.resolve_unassigned_chunk_speaker(24.0, 24.8, diar_turns, max_gap_sec=2.5),
+            "SPEAKER_04",
+        )
+        # Far gap (> 2.5s) returns SPEAKER_UNASSIGNED instead of SPEAKER_00
+        self.assertEqual(
+            core_mod.resolve_unassigned_chunk_speaker(40.0, 41.0, diar_turns, max_gap_sec=2.5),
+            "SPEAKER_UNASSIGNED",
+        )
+        # Empty diarization returns SPEAKER_UNASSIGNED
+        self.assertEqual(
+            core_mod.resolve_unassigned_chunk_speaker(1.0, 2.0, []),
+            "SPEAKER_UNASSIGNED",
+        )
+
+    def test_split_impure_chunk_clusters_separates_mixed_voices_and_preserves_pure_cluster(self):
+        import spacepipe_transcribe_core as core_mod
+
+        vec_a = np.zeros(192, dtype=np.float32)
+        vec_a[0] = 1.0
+        vec_b = np.zeros(192, dtype=np.float32)
+        vec_b[1] = 1.0
+        vec_c = np.zeros(192, dtype=np.float32)
+        vec_c[2] = 1.0
+
+        segs = [
+            # Mixed C1_SPEAKER_00: 2 turns from voice A, 1 short turn near voice A, 2 turns from voice B, 1 short turn near voice B
+            {"start": 0.0, "end": 3.0, "chunk_speaker": "C1_SPEAKER_00", "text": "A1"},
+            {"start": 4.0, "end": 4.6, "chunk_speaker": "C1_SPEAKER_00", "text": "short near A"},
+            {"start": 5.0, "end": 8.0, "chunk_speaker": "C1_SPEAKER_00", "text": "A2"},
+            {"start": 50.0, "end": 53.0, "chunk_speaker": "C1_SPEAKER_00", "text": "B1"},
+            {"start": 54.0, "end": 54.5, "chunk_speaker": "C1_SPEAKER_00", "text": "short near B"},
+            {"start": 55.0, "end": 58.0, "chunk_speaker": "C1_SPEAKER_00", "text": "B2"},
+            # Pure C1_SPEAKER_01: 4 turns all voice C
+            {"start": 70.0, "end": 73.0, "chunk_speaker": "C1_SPEAKER_01", "text": "C1"},
+            {"start": 74.0, "end": 77.0, "chunk_speaker": "C1_SPEAKER_01", "text": "C2"},
+            {"start": 78.0, "end": 81.0, "chunk_speaker": "C1_SPEAKER_01", "text": "C3"},
+            {"start": 82.0, "end": 85.0, "chunk_speaker": "C1_SPEAKER_01", "text": "C4"},
+        ]
+        vec_by_idx = {
+            0: vec_a,
+            2: vec_a,
+            3: vec_b,
+            5: vec_b,
+            6: vec_c,
+            7: vec_c,
+            8: vec_c,
+            9: vec_c,
+        }
+
+        updated, sub_embs = core_mod.split_impure_chunk_clusters(segs, vec_by_idx)
+        # Voice A turns + short turn near A share one subcluster; Voice B turns + short turn near B share another
+        spk_a = updated[0]["chunk_speaker"]
+        spk_b = updated[3]["chunk_speaker"]
+        self.assertTrue(spk_a.startswith("C1_SPEAKER_00__S"))
+        self.assertTrue(spk_b.startswith("C1_SPEAKER_00__S"))
+        self.assertNotEqual(spk_a, spk_b)
+        self.assertEqual(updated[1]["chunk_speaker"], spk_a)
+        self.assertEqual(updated[2]["chunk_speaker"], spk_a)
+        self.assertEqual(updated[4]["chunk_speaker"], spk_b)
+        self.assertEqual(updated[5]["chunk_speaker"], spk_b)
+        # Pure cluster stays unsplit
+        for idx in (6, 7, 8, 9):
+            self.assertEqual(updated[idx]["chunk_speaker"], "C1_SPEAKER_01")
+        # Mean embeddings exist for both split subclusters and pure cluster
+        self.assertIn(spk_a, sub_embs)
+        self.assertIn(spk_b, sub_embs)
+        self.assertIn("C1_SPEAKER_01", sub_embs)
+
 
 if __name__ == "__main__":
     unittest.main()

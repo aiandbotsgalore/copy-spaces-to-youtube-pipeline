@@ -707,3 +707,167 @@ def align_raw_speaker_tags(segments: List[Dict[str, Any]]) -> List[Dict[str, Any
         if spk:
             seg["raw_speaker"] = spk
     return segments
+
+
+def resolve_unassigned_chunk_speaker(
+    start_sec: float,
+    end_sec: float,
+    diar_turns: List[Dict[str, Any]],
+    max_gap_sec: float = 2.5,
+    unassigned_label: str = "SPEAKER_UNASSIGNED",
+) -> str:
+    """
+    Assigns a chunk-local speaker label when align_word_speakers leaves a turn unlabeled,
+    matching max temporal overlap or nearest neighbor instead of defaulting to SPEAKER_00.
+    """
+    if not diar_turns:
+        return unassigned_label
+
+    best_overlap = 0.0
+    best_overlap_spk = None
+    best_gap = float("inf")
+    best_gap_spk = None
+
+    for row in diar_turns:
+        spk = str(row.get("speaker") or "").strip()
+        if not spk:
+            continue
+        t_start = float(row.get("start", 0.0))
+        t_end = float(row.get("end", t_start))
+        if t_end <= t_start:
+            continue
+
+        ov = min(end_sec, t_end) - max(start_sec, t_start)
+        if ov > 0.0:
+            if ov > best_overlap:
+                best_overlap = ov
+                best_overlap_spk = spk
+        else:
+            gap = (t_start - end_sec) if end_sec <= t_start else (start_sec - t_end)
+            if gap < best_gap:
+                best_gap = gap
+                best_gap_spk = spk
+
+    if best_overlap_spk:
+        return best_overlap_spk
+    if best_gap_spk and best_gap <= max_gap_sec:
+        return best_gap_spk
+    return unassigned_label
+
+
+def split_impure_chunk_clusters(
+    chunk_segments: List[Dict[str, Any]],
+    vec_by_idx: Dict[int, np.ndarray],
+    min_turns_to_split: int = 4,
+    distance_threshold: float = 0.56,
+    centroid_merge_sim: float = 0.56,
+) -> Tuple[List[Dict[str, Any]], Dict[str, np.ndarray]]:
+    """
+    Splits PyAnnote chunk clusters when turn-level SpeechBrain ECAPA embeddings reveal multiple
+    distinct voices inside one cluster, then computes clean unit-normalized cluster centroids.
+    """
+    if not chunk_segments:
+        return chunk_segments, {}
+
+    def _unit_mean(vecs: List[np.ndarray]) -> Optional[np.ndarray]:
+        if not vecs:
+            return None
+        m = np.mean(np.stack(vecs, axis=0), axis=0)
+        n = float(np.linalg.norm(m))
+        return (m / n) if n > 1e-6 else None
+
+    indices_by_spk: Dict[str, List[int]] = {}
+    for idx, seg in enumerate(chunk_segments):
+        spk = str(seg.get("chunk_speaker") or "SPEAKER_UNASSIGNED")
+        indices_by_spk.setdefault(spk, []).append(idx)
+
+    updated = [dict(s) for s in chunk_segments]
+    mean_embeddings: Dict[str, np.ndarray] = {}
+
+    for spk, seg_indices in indices_by_spk.items():
+        emb_indices = [idx for idx in seg_indices if idx in vec_by_idx]
+        if len(emb_indices) < min_turns_to_split:
+            centroid = _unit_mean([vec_by_idx[idx] for idx in emb_indices])
+            if centroid is not None:
+                mean_embeddings[spk] = centroid
+            continue
+
+        emb_mat = np.stack([vec_by_idx[idx] for idx in emb_indices], axis=0)
+        labels = cluster_speaker_embeddings(emb_mat, distance_threshold=distance_threshold)
+        groups: Dict[int, List[int]] = {}
+        for pos, cid in enumerate(labels):
+            groups.setdefault(int(cid), []).append(pos)
+
+        # Keep only genuinely distinct subclusters (cosine similarity < centroid_merge_sim)
+        merged_groups: Dict[int, List[int]] = {cid: list(mems) for cid, mems in groups.items()}
+        while len(merged_groups) > 1:
+            cids = sorted(merged_groups.keys())
+            centroids = {}
+            for cid in cids:
+                c = _unit_mean([emb_mat[p] for p in merged_groups[cid]])
+                if c is not None:
+                    centroids[cid] = c
+            best_pair = None
+            best_sim = centroid_merge_sim
+            for i in range(len(cids)):
+                for j in range(i + 1, len(cids)):
+                    ci, cj = cids[i], cids[j]
+                    if ci not in centroids or cj not in centroids:
+                        continue
+                    sim = float(np.dot(centroids[ci], centroids[cj]))
+                    if sim >= best_sim:
+                        best_sim = sim
+                        best_pair = (ci, cj)
+            if not best_pair:
+                break
+            keep_cid, drop_cid = best_pair
+            merged_groups[keep_cid].extend(merged_groups.pop(drop_cid))
+
+        is_unassigned = spk.endswith("_UNASSIGNED")
+        min_sub_size = 1 if is_unassigned else 2
+        significant_cids = [cid for cid, mems in merged_groups.items() if len(mems) >= min_sub_size]
+        if len(significant_cids) <= 1:
+            centroid = _unit_mean([vec_by_idx[idx] for idx in emb_indices])
+            if centroid is not None:
+                mean_embeddings[spk] = centroid
+            continue
+
+        # Assign every embedded turn in this cluster to its nearest significant subcluster centroid
+        sub_centroids: Dict[int, np.ndarray] = {}
+        for cid in significant_cids:
+            c = _unit_mean([emb_mat[p] for p in merged_groups[cid]])
+            if c is not None:
+                sub_centroids[cid] = c
+
+        sorted_sub_cids = sorted(sub_centroids.keys())
+        sub_name_by_cid = {cid: f"{spk}__S{sub_i}" for sub_i, cid in enumerate(sorted_sub_cids, 1)}
+
+        emb_sub_by_seg_idx: Dict[int, str] = {}
+        final_vecs_by_sub: Dict[str, List[np.ndarray]] = {name: [] for name in sub_name_by_cid.values()}
+        for pos, seg_idx in enumerate(emb_indices):
+            vec = emb_mat[pos]
+            best_cid = max(sorted_sub_cids, key=lambda c: float(np.dot(vec, sub_centroids[c])))
+            sub_name = sub_name_by_cid[best_cid]
+            emb_sub_by_seg_idx[seg_idx] = sub_name
+            final_vecs_by_sub[sub_name].append(vec)
+            updated[seg_idx]["chunk_speaker"] = sub_name
+
+        for sub_name, vecs in final_vecs_by_sub.items():
+            c = _unit_mean(vecs)
+            if c is not None:
+                mean_embeddings[sub_name] = c
+
+        # Assign unembedded short (<1.8s) segments in this cluster to temporally nearest embedded subcluster
+        anchored = sorted(
+            ((float(updated[i].get("start", 0.0)), float(updated[i].get("end", 0.0)), sub)
+             for i, sub in emb_sub_by_seg_idx.items()),
+            key=lambda x: x[0],
+        )
+        for seg_idx in seg_indices:
+            if seg_idx in emb_sub_by_seg_idx:
+                continue
+            s_mid = (float(updated[seg_idx].get("start", 0.0)) + float(updated[seg_idx].get("end", 0.0))) / 2.0
+            nearest_sub = min(anchored, key=lambda item: abs(((item[0] + item[1]) / 2.0) - s_mid))[2]
+            updated[seg_idx]["chunk_speaker"] = nearest_sub
+
+    return updated, mean_embeddings

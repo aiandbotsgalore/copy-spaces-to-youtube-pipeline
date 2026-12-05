@@ -20,7 +20,8 @@ import { AudioSlicerModal, SlicerTurnTarget } from './AudioSlicerModal';
 import { SpeakerRenameModal } from './transcript/SpeakerRenameModal';
 import { SavedSpeakersModal } from './transcript/SavedSpeakersModal';
 import { TranscriptSearchBar } from './transcript/TranscriptSearchBar';
-import { TranscriptModals } from './transcript/TranscriptModals';
+import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModals';
+import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
 import { TranscriptExportBar } from './transcript/TranscriptExportBar';
 import { useMontage } from '../contexts/MontageContext';
 import { useCopilot } from '../contexts/CopilotContext';
@@ -774,11 +775,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const [activeResultsView, setActiveResultsView] = useState<'turns' | 'clips'>('turns');
 
   const [speakerEdits, setSpeakerEdits] = useState<{ releaseId: number | null; entries: SpeakerAssignments }>({ releaseId: null, entries: {} });
+  const [turnSpeakerEdits, setTurnSpeakerEdits] = useState<{ releaseId: number | null; entries: SpeakerAssignments }>({ releaseId: null, entries: {} });
   const [voiceProfiles, setVoiceProfiles] = useState<Record<string, VoiceProfile>>(() => readVoiceCatalog()?.profiles ?? {});
   const speakerAssignments = useMemo(() => speakerEdits.releaseId === selectedId ? speakerEdits.entries : {}, [speakerEdits, selectedId]);
+  const turnSpeakerAssignments = useMemo(() => turnSpeakerEdits.releaseId === selectedId ? turnSpeakerEdits.entries : {}, [turnSpeakerEdits, selectedId]);
   const speakerMap = useMemo(() => Object.fromEntries(Object.entries(speakerAssignments).map(([raw, assignment]) =>
     [raw, resolveSpeakerName(voiceProfiles, assignment.name, assignment.profileId)])), [speakerAssignments, voiceProfiles]);
-  const [quickRenameTarget, setQuickRenameTarget] = useState<{ rawSpeaker: string; currentName: string; turnCount?: number; profileId?: string } | null>(null);
+  const [quickRenameTarget, setQuickRenameTarget] = useState<QuickRenameTarget | null>(null);
   const [showRenameModal, setShowRenameModal] = useState(false);
 
   const [savedSpeakers, setSavedSpeakers] = useState<SavedSpeaker[]>(() => {
@@ -1311,12 +1314,17 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   useEffect(() => {
     if (!selectedId) return;
     let entries: SpeakerAssignments = {};
+    let turnEntries: SpeakerAssignments = {};
     try {
       const primary = localStorage.getItem(`spk_names_${selectedId}`);
       const secondary = selectedRelease?.tag_name ? localStorage.getItem(`spk_names_${selectedRelease.tag_name}`) : null;
       entries = readSpeakerAssignments(primary ?? secondary);
+      const turnPrimary = localStorage.getItem(`spk_turn_names_${selectedId}`);
+      const turnSecondary = selectedRelease?.tag_name ? localStorage.getItem(`spk_turn_names_${selectedRelease.tag_name}`) : null;
+      turnEntries = readSpeakerAssignments(turnPrimary ?? turnSecondary);
     } catch { /* browser storage unavailable */ }
     setSpeakerEdits({ releaseId: selectedId, entries });
+    setTurnSpeakerEdits({ releaseId: selectedId, entries: turnEntries });
   }, [selectedId, selectedRelease?.tag_name]);
 
   const saveSpeakerRename = (rawSpeaker: string, newName: string, profileId?: string) => {
@@ -1333,12 +1341,34 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     } catch { /* the edit is still available for this session */ }
   };
 
+  const saveTurnSpeakerRename = (turnKey: string, newName: string, profileId?: string) => {
+    const name = newName.trim();
+    if (!selectedId || !turnKey) return;
+    const next = { ...turnSpeakerAssignments };
+    if (name) next[turnKey] = profileId ? { name, profileId } : { name };
+    else delete next[turnKey];
+    setTurnSpeakerEdits({ releaseId: selectedId, entries: next });
+    try {
+      if (Object.keys(next).length > 0) {
+        const data = JSON.stringify(next);
+        localStorage.setItem(`spk_turn_names_${selectedId}`, data);
+        if (selectedRelease?.tag_name) localStorage.setItem(`spk_turn_names_${selectedRelease.tag_name}`, data);
+      } else {
+        localStorage.removeItem(`spk_turn_names_${selectedId}`);
+        if (selectedRelease?.tag_name) localStorage.removeItem(`spk_turn_names_${selectedRelease.tag_name}`);
+      }
+    } catch { /* the edit is still available for this session */ }
+  };
+
   const resetAllSpeakerNames = () => {
     if (!selectedId) return;
     setSpeakerEdits({ releaseId: selectedId, entries: {} });
+    setTurnSpeakerEdits({ releaseId: selectedId, entries: {} });
     try {
       localStorage.removeItem(`spk_names_${selectedId}`);
       if (selectedRelease?.tag_name) localStorage.removeItem(`spk_names_${selectedRelease.tag_name}`);
+      localStorage.removeItem(`spk_turn_names_${selectedId}`);
+      if (selectedRelease?.tag_name) localStorage.removeItem(`spk_turn_names_${selectedRelease.tag_name}`);
     } catch {}
   };
 
@@ -1758,18 +1788,25 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     return parsedUtterances.map(u => {
       const adjustedStart = Math.max(0, u.rawStartSec + perPartAddOffset + timeOffsetSec);
       const adjustedEnd = u.rawEndSec !== null ? Math.max(0, u.rawEndSec + perPartAddOffset + timeOffsetSec) : null;
+      const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
+      const turnOv = turnSpeakerAssignments[turnKey];
+      const resolvedTurnOv = turnOv ? { ...turnOv, name: resolveSpeakerName(voiceProfiles, turnOv.name, turnOv.profileId) } : undefined;
       return {
         ...u,
         startSec: adjustedStart,
         endSec: adjustedEnd,
         startLabel: formatSeconds(adjustedStart),
         endLabel: adjustedEnd !== null ? formatSeconds(adjustedEnd) : '',
-        speaker: effectiveSpeakerMap[u.rawSpeaker] || resolveSpeakerName(
-          voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
-        ),
+        speaker: resolveUtteranceSpeaker({
+          turnOverride: resolvedTurnOv,
+          clusterOverride: effectiveSpeakerMap[u.rawSpeaker],
+          defaultName: resolveSpeakerName(
+            voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
+          ),
+        }),
       };
     });
-  }, [parsedUtterances, episodeParts, partSlice.sliced, activePart, effectiveSpeakerMap, timeOffsetSec, voiceProfiles]);
+  }, [parsedUtterances, episodeParts, partSlice.sliced, activePart, effectiveSpeakerMap, turnSpeakerAssignments, timeOffsetSec, voiceProfiles]);
 
   // Keep selectedPartNum pill highlighted in sync with playback as stitched playback crosses 10h/20h/30h/40h
   useEffect(() => {
@@ -1809,9 +1846,29 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     return Array.from(s);
   }, [utterances]);
 
-  const openQuickRename = (rawSpeaker: string, currentName: string) => {
+  const openQuickRename = (
+    rawSpeaker: string,
+    currentName: string,
+    turnCtx?: { rawStartSec: number; rawEndSec: number | null; startLabel: string; text: string },
+  ) => {
     const turns = speakerStats.find(st => st.rawSpeaker === rawSpeaker)?.count || 0;
     const effectiveName = effectiveSpeakerMap[rawSpeaker] || speakerMap[rawSpeaker] || currentName;
+    if (turnCtx) {
+      const turnKey = makeTurnOverrideKey(turnCtx.rawStartSec, turnCtx.rawEndSec, rawSpeaker);
+      const turnOv = turnSpeakerAssignments[turnKey];
+      const resolvedTurnName = turnOv ? resolveSpeakerName(voiceProfiles, turnOv.name, turnOv.profileId) : effectiveName;
+      setQuickRenameTarget({
+        rawSpeaker,
+        currentName: resolvedTurnName,
+        turnCount: turns,
+        profileId: turnOv?.profileId ?? speakerAssignments[rawSpeaker]?.profileId,
+        turnKey,
+        turnTimeLabel: turnCtx.startLabel,
+        turnPreview: turnCtx.text.slice(0, 90),
+        hasTurnOverride: Boolean(turnOv),
+      });
+      return;
+    }
     setQuickRenameTarget({ rawSpeaker, currentName: effectiveName, turnCount: turns, profileId: speakerAssignments[rawSpeaker]?.profileId });
   };
 
@@ -2604,11 +2661,25 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         episode: selectedRelease.name || selectedRelease.tag_name,
         tag: selectedRelease.tag_name,
         published_at: selectedRelease.published_at,
-        segments: utterances.map(u => ({ start: u.startSec, end: u.endSec, speaker: u.speaker, raw_speaker: u.rawSpeaker, text: u.text, ...(u.attribution ? { attribution: u.attribution } : {}), ...(speakerMap[u.rawSpeaker] ? {
-          attribution: { method: 'human_verified', ...(speakerAssignments[u.rawSpeaker]?.profileId
-            ? { profile_id: speakerAssignments[u.rawSpeaker].profileId } : {}) },
-          speaker_verified: true,
-        } : u.speakerVerified ? { speaker_verified: true } : {}), ...(u.confidence !== undefined ? { confidence: u.confidence } : {}) })),
+        segments: utterances.map(u => {
+          const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
+          const turnOv = turnSpeakerAssignments[turnKey];
+          const hasHumanEdit = Boolean(turnOv || speakerMap[u.rawSpeaker]);
+          const humanProfileId = turnOv?.profileId ?? speakerAssignments[u.rawSpeaker]?.profileId;
+          return {
+            start: u.startSec,
+            end: u.endSec,
+            speaker: u.speaker,
+            raw_speaker: u.rawSpeaker,
+            text: u.text,
+            ...(u.attribution ? { attribution: u.attribution } : {}),
+            ...(hasHumanEdit ? {
+              attribution: { method: 'human_verified', ...(humanProfileId ? { profile_id: humanProfileId } : {}) },
+              speaker_verified: true,
+            } : u.speakerVerified ? { speaker_verified: true } : {}),
+            ...(u.confidence !== undefined ? { confidence: u.confidence } : {}),
+          };
+        }),
       };
       blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       filename = `${baseName}_transcript.json`;
@@ -2952,15 +3023,22 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         ? parsedUtterances.map(u => {
             const adjStart = Math.max(0, u.rawStartSec + timeOffsetSec);
             const adjEnd = u.rawEndSec !== null ? Math.max(0, u.rawEndSec + timeOffsetSec) : null;
+            const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
+            const turnOv = turnSpeakerAssignments[turnKey];
+            const resolvedTurnOv = turnOv ? { ...turnOv, name: resolveSpeakerName(voiceProfiles, turnOv.name, turnOv.profileId) } : undefined;
             return {
               ...u,
               startSec: adjStart,
               endSec: adjEnd,
               startLabel: formatSeconds(adjStart),
               endLabel: adjEnd !== null ? formatSeconds(adjEnd) : '',
-              speaker: effectiveSpeakerMap[u.rawSpeaker] || resolveSpeakerName(
-                voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
-              ),
+              speaker: resolveUtteranceSpeaker({
+                turnOverride: resolvedTurnOv,
+                clusterOverride: effectiveSpeakerMap[u.rawSpeaker],
+                defaultName: resolveSpeakerName(
+                  voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
+                ),
+              }),
             };
           })
         : utterances;
@@ -2969,11 +3047,25 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         episode: selectedRelease.name || selectedRelease.tag_name,
         tag: selectedRelease.tag_name,
         published_at: selectedRelease.published_at,
-        segments: saveList.map(u => ({ start: u.startSec, end: u.endSec, speaker: u.speaker, raw_speaker: u.rawSpeaker, text: u.text, ...(u.attribution ? { attribution: u.attribution } : {}), ...(speakerMap[u.rawSpeaker] ? {
-          attribution: { method: 'human_verified', ...(speakerAssignments[u.rawSpeaker]?.profileId
-            ? { profile_id: speakerAssignments[u.rawSpeaker].profileId } : {}) },
-          speaker_verified: true,
-        } : u.speakerVerified ? { speaker_verified: true } : {}), ...(u.confidence !== undefined ? { confidence: u.confidence } : {}) })),
+        segments: saveList.map(u => {
+          const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
+          const turnOv = turnSpeakerAssignments[turnKey];
+          const hasHumanEdit = Boolean(turnOv || speakerMap[u.rawSpeaker]);
+          const humanProfileId = turnOv?.profileId ?? speakerAssignments[u.rawSpeaker]?.profileId;
+          return {
+            start: u.startSec,
+            end: u.endSec,
+            speaker: u.speaker,
+            raw_speaker: u.rawSpeaker,
+            text: u.text,
+            ...(u.attribution ? { attribution: u.attribution } : {}),
+            ...(hasHumanEdit ? {
+              attribution: { method: 'human_verified', ...(humanProfileId ? { profile_id: humanProfileId } : {}) },
+              speaker_verified: true,
+            } : u.speakerVerified ? { speaker_verified: true } : {}),
+            ...(u.confidence !== undefined ? { confidence: u.confidence } : {}),
+          };
+        }),
       }, null, 2);
       await updateReleaseTranscriptAssets(config.githubToken, owner, repo, selectedRelease, text, jsonData);
       // Offset is now baked into saved timestamps — clear it to prevent double-apply on reload
@@ -4246,7 +4338,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                 <button
                                   type="button"
                                   onClick={() => { handleSaveToGitHub(); setExportDropdownOpen(false); }}
-                                  disabled={savingGitHub || (!Object.keys(speakerMap).length && !Object.keys(effectiveSpeakerMap).length && timeOffsetSec === 0)}
+                                  disabled={savingGitHub || (!Object.keys(speakerMap).length && !Object.keys(effectiveSpeakerMap).length && !Object.keys(turnSpeakerAssignments).length && timeOffsetSec === 0)}
                                   className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-emerald-300 hover:text-emerald-200 hover:bg-emerald-950/40 disabled:opacity-40 transition-colors font-medium cursor-pointer"
                                 >
                                   {savingGitHub ? <Loader size={13} className="animate-spin text-emerald-400" /> : <Save size={13} />}
@@ -4638,7 +4730,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             >
                               {/* Avatar */}
                               <div
-                                onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker); }}
+                                onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text }); }}
                                 className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs flex-shrink-0 shadow-sm mt-0.5 transition-transform group-hover:scale-105 ${theme.avatar} cursor-pointer hover:ring-2 hover:ring-indigo-400`}
                                 title={`Click to rename ${utterance.speaker}`}>
                                 {theme.avatarUrl ? (
@@ -4658,7 +4750,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                     {/* Speaker Tag */}
                                     <button
                                       type="button"
-                                      onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker); }}
+                                      onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text }); }}
                                       className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-bold ${theme.badge} hover:ring-2 hover:ring-indigo-400/60 hover:brightness-110 transition-all cursor-pointer group/tag shadow-sm`}
                                       title={`Click to rename ${utterance.speaker} across this episode`}
                                     >
@@ -4885,8 +4977,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       <TranscriptModals
         quickRenameTarget={quickRenameTarget}
         onCloseRenameModal={() => setQuickRenameTarget(null)}
-        onApplyRename={(rawSpeaker: string, newName: string, color: string, emoji: string, addToSaved: boolean, profileId?: string) => {
-          saveSpeakerRename(rawSpeaker, newName, profileId);
+        onApplyRename={(rawSpeaker: string, newName: string, color: string, emoji: string, addToSaved: boolean, profileId?: string, scope?: RenameScope, turnKey?: string) => {
+          if (scope === 'turn' && turnKey) {
+            saveTurnSpeakerRename(turnKey, newName, profileId);
+          } else {
+            saveSpeakerRename(rawSpeaker, newName, profileId);
+          }
           if (addToSaved) {
             addOrUpdatePermanentSpeaker({
               id: newName.toLowerCase().replace(/\s+/g, '-'),
@@ -4898,7 +4994,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           }
           setQuickRenameTarget(null);
         }}
-        onResetRename={(rawSpeaker: string) => saveSpeakerRename(rawSpeaker, '')}
+        onResetRename={(rawSpeaker: string, scope?: RenameScope, turnKey?: string) => {
+          if (scope === 'turn' && turnKey) {
+            saveTurnSpeakerRename(turnKey, '');
+          } else {
+            saveSpeakerRename(rawSpeaker, '');
+          }
+        }}
         savedSpeakers={savedSpeakers}
         showSavedSpeakersModal={showSavedSpeakersModal}
         setShowSavedSpeakersModal={setShowSavedSpeakersModal}
