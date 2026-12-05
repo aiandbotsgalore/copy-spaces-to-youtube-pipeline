@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Pencil, X, Star, RotateCcw, Check } from 'lucide-react';
 import { SavedSpeaker, sortSavedSpeakersAlphabetically } from './SavedSpeakersModal';
 import { RenameScope } from './turnOverrides';
+import type { SpeakerTheme } from '../../utils/transcriptData';
 
 export interface RenameTarget {
   rawSpeaker: string;
@@ -33,7 +34,7 @@ interface SpeakerRenameModalProps {
   defaultSavedSpeakers: SavedSpeaker[];
   speakerColorMap: Record<string, { bg: string; text: string; border: string; badge: string; dot: string; avatar: string }>;
   dynamicColorOrder: string[];
-  getSpeakerTheme: (name: string, savedSpeakers?: SavedSpeaker[]) => any;
+  getSpeakerTheme: (name: string, savedSpeakers?: SavedSpeaker[]) => SpeakerTheme;
   getAutoSpeakerColor: (name: string) => string;
   getAutoSpeakerEmoji: (name: string) => string;
 }

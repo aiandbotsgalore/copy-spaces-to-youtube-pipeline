@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Star, X, Trash2, UserPlus, Plus } from 'lucide-react';
+import type { SpeakerTheme } from '../../utils/transcriptData';
 
 export interface SavedSpeaker {
   id: string;
@@ -23,7 +24,7 @@ interface SavedSpeakersModalProps {
   savedSpeakers: SavedSpeaker[];
   onDeleteSpeaker: (idOrName: string) => void;
   onAddSpeaker: (speaker: SavedSpeaker) => void;
-  getSpeakerTheme: (name: string, savedSpeakers?: SavedSpeaker[]) => { avatar: string; [key: string]: any };
+  getSpeakerTheme: (name: string, savedSpeakers?: SavedSpeaker[]) => SpeakerTheme;
 }
 
 export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({

@@ -5,12 +5,13 @@ import { RenameScope } from './turnOverrides';
 import { SavedSpeakersModal } from './SavedSpeakersModal';
 import {
   SavedSpeaker,
+  SpeakerTheme,
   DEFAULT_SAVED_SPEAKERS,
   SPEAKER_COLOR_MAP,
   DYNAMIC_COLOR_ORDER,
   getAutoSpeakerColor,
   getAutoSpeakerEmoji,
-} from './useTranscriptSession';
+} from '../../utils/transcriptData';
 
 export type QuickRenameTarget = RenameTarget;
 
@@ -33,7 +34,7 @@ export interface TranscriptModalsProps {
   setShowSavedSpeakersModal: (open: boolean) => void;
   onDeletePermanentSpeaker: (idOrName: string) => void;
   onAddPermanentSpeaker: (speaker: SavedSpeaker) => void;
-  getSpeakerTheme: (displayName: string, savedSpeakers?: SavedSpeaker[]) => any;
+  getSpeakerTheme: (displayName: string, savedSpeakers?: SavedSpeaker[]) => SpeakerTheme;
   isSlicerOpen: boolean;
   setIsSlicerOpen: (open: boolean) => void;
   slicerTarget: SlicerTurnTarget | null;

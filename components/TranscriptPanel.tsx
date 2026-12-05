@@ -8,29 +8,43 @@ import {
   FileText, RefreshCw, AlertCircle, Search, ChevronDown, Loader,
   ExternalLink, Play, Pause, Volume2, Copy, Check, Download,
   SlidersHorizontal, ArrowDownCircle, Sparkles, Pencil, Users, X, RotateCcw,
-  Save, CheckCircle2, Star, Plus, Trash2, UserPlus, User, Sparkle, Clock,
+  Save, CheckCircle2, Star, Plus, User, Clock,
   Globe, Radio, Layers, ArrowRight, Headphones, Scissors, Film, HardDriveDownload,
-  Database, Tag, BarChart3, ShieldAlert, Bot, PanelLeftOpen, PanelLeftClose, PanelRightOpen, Bookmark, BookOpen
+  Tag, Bot, PanelLeftOpen, PanelLeftClose, PanelRightOpen, Bookmark, BookOpen
 } from 'lucide-react';
-import { Release, ReleaseAsset, EnhancedConfig, EpisodePart } from '../types';
+import { Release, ReleaseAsset, EnhancedConfig } from '../types';
 import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTranscriptAssets, getReleaseParts, pickFullEpisodeMp3Asset, stableEpisodeNumericId } from '../utils/github';
 import { usePlayerControls, usePlayerTime, usePlayerTimeSelector, NowPlayingEpisode, StitchedAudioPart } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
-import { AudioSlicerModal, SlicerTurnTarget } from './AudioSlicerModal';
-import { SpeakerRenameModal } from './transcript/SpeakerRenameModal';
-import { SavedSpeakersModal } from './transcript/SavedSpeakersModal';
+import type { SlicerTurnTarget } from './AudioSlicerModal';
 import { TranscriptSearchBar } from './transcript/TranscriptSearchBar';
 import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModals';
 import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
+import {
+  getCssHighlightsRegistry,
+  getErrorMessage,
+  findActiveWordIndex,
+  buildTranscriptExportSegments,
+  formatTranscriptPlainText,
+  buildClipMatcher,
+} from './transcript/transcriptHelpers';
 import { TranscriptExportBar } from './transcript/TranscriptExportBar';
 import { useMontage } from '../contexts/MontageContext';
 import { useCopilot } from '../contexts/CopilotContext';
 import { appDialog } from '../contexts/DialogContext';
 import { fetchJsonCandidates } from '../utils/safeFetch';
-import { isAudioCached, cacheAudioFile, getCachedAudioUrl, removeCachedAudio } from '../utils/audioCache';
+import { isAudioCached, cacheAudioFile, removeCachedAudio } from '../utils/audioCache';
 import { toSliceableUrl } from '../utils/audioUrl';
 import {
-  normalizeSpeakerLabel,
+  formatSeconds,
+  SPEAKER_COLOR_MAP,
+  DEFAULT_SAVED_SPEAKERS,
+  DYNAMIC_COLOR_ORDER,
+  DIVERSE_EMOJIS,
+  getAutoSpeakerColor,
+  getAutoSpeakerEmoji,
+  getSpeakerTheme,
+  getUtteranceWords,
   fetchSummaryIndex,
   fetchSingleEpisodeTranscript,
   getEpisodeSegments,
@@ -46,14 +60,14 @@ import {
 import type {
   UtteranceWord,
   ParsedUtterance,
-  TranscriptMetadata,
   ParsedTranscriptPayload,
   ReleaseAssetLike,
   EpisodeSummary,
   SearchIndexSegment,
   SearchIndexEpisode,
   GlobalSearchResult,
-  SavedSpeaker as SharedSavedSpeaker,
+  WordTimingSource,
+  SavedSpeaker,
 } from '../utils/transcriptData';
 import { yieldToMain } from '../utils/yieldToMain';
 import type { VoiceProfile, VoiceProfilesCatalog } from '../types';
@@ -67,7 +81,6 @@ import {
   hasActiveQuery,
   renderTranscriptMatch,
   extractSpeakerPrefix,
-  normalizeSpeakerName,
   isNormalizedSpeakerMatch,
   renderTranscriptWithContextFocus,
 } from '../utils/searchWorker';
@@ -78,7 +91,17 @@ interface Props {
   initialStartSec?: number;
 }
 
-export { fetchSummaryIndex, fetchSingleEpisodeTranscript, getEpisodeSegments, fetchSearchIndex };
+export {
+  fetchSummaryIndex,
+  fetchSingleEpisodeTranscript,
+  getEpisodeSegments,
+  fetchSearchIndex,
+  DYNAMIC_COLOR_ORDER,
+  DIVERSE_EMOJIS,
+  getAutoSpeakerColor,
+  getAutoSpeakerEmoji,
+  getUtteranceWords,
+};
 export type {
   UtteranceWord,
   ParsedUtterance,
@@ -86,17 +109,9 @@ export type {
   SearchIndexEpisode,
   EpisodeSummary,
   GlobalSearchResult,
+  WordTimingSource,
+  SavedSpeaker,
 };
-
-export interface SavedSpeaker {
-  id: string;
-  voiceProfileId?: string;
-  name: string;
-  avatarEmoji?: string;
-  avatarUrl?: string;
-  color?: string;
-  role?: string;
-}
 
 import type { ExtractedClip } from '../types';
 export type { ExtractedClip };
@@ -230,165 +245,7 @@ function pickTranscriptAsset(release: Release, partNum = 1): Release['assets'][n
 
 function pickAudioMp3Asset(release?: Release | null): Release['assets'][number] | undefined {
   if (!release?.assets) return undefined;
-  return release.assets.find(a => /\.(mp3|m4a|wav|aac)$/i.test(a.name));
-}
-
-function formatSeconds(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rem = s % 60;
-  if (h > 0) {
-    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${rem.toString().padStart(2, '0')}`;
-  }
-  return `${m.toString().padStart(2, '0')}:${rem.toString().padStart(2, '0')}`;
-}
-
-const SPEAKER_COLOR_MAP: Record<string, { bg: string; text: string; border: string; badge: string; dot: string; avatar: string }> = {
-  indigo:  { bg: 'bg-indigo-950/70',  text: 'text-indigo-200',  border: 'border-indigo-500/50',  badge: 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/60 font-bold shadow-sm shadow-indigo-950/50',  dot: 'bg-indigo-400 ring-2 ring-indigo-400/40',  avatar: 'bg-gradient-to-br from-indigo-500 to-indigo-700 text-white font-bold ring-2 ring-indigo-400/40 shadow-md shadow-indigo-950/60'  },
-  purple:  { bg: 'bg-purple-950/70',  text: 'text-purple-200',  border: 'border-purple-500/50',  badge: 'bg-purple-500/20 text-purple-200 border border-purple-400/60 font-bold shadow-sm shadow-purple-950/50',  dot: 'bg-purple-400 ring-2 ring-purple-400/40',  avatar: 'bg-gradient-to-br from-purple-500 to-purple-700 text-white font-bold ring-2 ring-purple-400/40 shadow-md shadow-purple-950/60'  },
-  emerald: { bg: 'bg-emerald-950/70', text: 'text-emerald-200', border: 'border-emerald-500/50', badge: 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/60 font-bold shadow-sm shadow-emerald-950/50', dot: 'bg-emerald-400 ring-2 ring-emerald-400/40', avatar: 'bg-gradient-to-br from-emerald-500 to-emerald-700 text-white font-bold ring-2 ring-emerald-400/40 shadow-md shadow-emerald-950/60' },
-  sky:     { bg: 'bg-sky-950/70',     text: 'text-sky-200',     border: 'border-sky-500/50',     badge: 'bg-sky-500/20 text-sky-200 border border-sky-400/60 font-bold shadow-sm shadow-sky-950/50',             dot: 'bg-sky-400 ring-2 ring-sky-400/40',         avatar: 'bg-gradient-to-br from-sky-500 to-sky-700 text-white font-bold ring-2 ring-sky-400/40 shadow-md shadow-sky-950/60'     },
-  amber:   { bg: 'bg-amber-950/70',   text: 'text-amber-200',   border: 'border-amber-500/50',   badge: 'bg-amber-500/20 text-amber-200 border border-amber-400/60 font-bold shadow-sm shadow-amber-950/50',       dot: 'bg-amber-400 ring-2 ring-amber-400/40',     avatar: 'bg-gradient-to-br from-amber-500 to-amber-700 text-white font-bold ring-2 ring-amber-400/40 shadow-md shadow-amber-950/60'   },
-  rose:    { bg: 'bg-rose-950/70',    text: 'text-rose-200',    border: 'border-rose-500/50',    badge: 'bg-rose-500/20 text-rose-200 border border-rose-400/60 font-bold shadow-sm shadow-rose-950/50',           dot: 'bg-rose-400 ring-2 ring-rose-400/40',       avatar: 'bg-gradient-to-br from-rose-500 to-rose-700 text-white font-bold ring-2 ring-rose-400/40 shadow-md shadow-rose-950/60'    },
-  cyan:    { bg: 'bg-cyan-950/70',    text: 'text-cyan-200',    border: 'border-cyan-500/50',    badge: 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/60 font-bold shadow-sm shadow-cyan-950/50',           dot: 'bg-cyan-400 ring-2 ring-cyan-400/40',       avatar: 'bg-gradient-to-br from-cyan-500 to-cyan-700 text-white font-bold ring-2 ring-cyan-400/40 shadow-md shadow-cyan-950/60'    },
-  fuchsia: { bg: 'bg-fuchsia-950/70', text: 'text-fuchsia-200', border: 'border-fuchsia-500/50', badge: 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/60 font-bold shadow-sm shadow-fuchsia-950/50', dot: 'bg-fuchsia-400 ring-2 ring-fuchsia-400/40', avatar: 'bg-gradient-to-br from-fuchsia-500 to-fuchsia-700 text-white font-bold ring-2 ring-fuchsia-400/40 shadow-md shadow-fuchsia-950/60' },
-  teal:    { bg: 'bg-teal-950/70',    text: 'text-teal-200',    border: 'border-teal-500/50',    badge: 'bg-teal-500/20 text-teal-200 border border-teal-400/60 font-bold shadow-sm shadow-teal-950/50',           dot: 'bg-teal-400 ring-2 ring-teal-400/40',       avatar: 'bg-gradient-to-br from-teal-500 to-teal-700 text-white font-bold ring-2 ring-teal-400/40 shadow-md shadow-teal-950/60'    },
-  orange:  { bg: 'bg-orange-950/70',  text: 'text-orange-200',  border: 'border-orange-500/50',  badge: 'bg-orange-500/20 text-orange-200 border border-orange-400/60 font-bold shadow-sm shadow-orange-950/50',    dot: 'bg-orange-400 ring-2 ring-orange-400/40',   avatar: 'bg-gradient-to-br from-orange-500 to-orange-700 text-white font-bold ring-2 ring-orange-400/40 shadow-md shadow-orange-950/60'  },
-  pink:    { bg: 'bg-pink-950/70',    text: 'text-pink-200',    border: 'border-pink-500/50',    badge: 'bg-pink-500/20 text-pink-200 border border-pink-400/60 font-bold shadow-sm shadow-pink-950/50',           dot: 'bg-pink-400 ring-2 ring-pink-400/40',       avatar: 'bg-gradient-to-br from-pink-500 to-pink-700 text-white font-bold ring-2 ring-pink-400/40 shadow-md shadow-pink-950/60'    },
-  lime:    { bg: 'bg-lime-950/70',    text: 'text-lime-200',    border: 'border-lime-500/50',    badge: 'bg-lime-500/20 text-lime-200 border border-lime-400/60 font-bold shadow-sm shadow-lime-950/50',           dot: 'bg-lime-400 ring-2 ring-lime-400/40',       avatar: 'bg-gradient-to-br from-lime-500 to-lime-700 text-slate-900 font-bold ring-2 ring-lime-400/40 shadow-md shadow-lime-950/60'  },
-  violet:  { bg: 'bg-violet-950/70',  text: 'text-violet-200',  border: 'border-violet-500/50',  badge: 'bg-violet-500/20 text-violet-200 border border-violet-400/60 font-bold shadow-sm shadow-violet-950/50',    dot: 'bg-violet-400 ring-2 ring-violet-400/40',   avatar: 'bg-gradient-to-br from-violet-500 to-violet-700 text-white font-bold ring-2 ring-violet-400/40 shadow-md shadow-violet-950/60'  },
-  yellow:  { bg: 'bg-yellow-950/70',  text: 'text-yellow-200',  border: 'border-yellow-500/50',  badge: 'bg-yellow-500/20 text-yellow-200 border border-yellow-400/60 font-bold shadow-sm shadow-yellow-950/50',    dot: 'bg-yellow-400 ring-2 ring-yellow-400/40',   avatar: 'bg-gradient-to-br from-yellow-500 to-yellow-600 text-slate-950 font-bold ring-2 ring-yellow-400/40 shadow-md shadow-yellow-950/60' },
-  blue:    { bg: 'bg-blue-950/70',    text: 'text-blue-200',    border: 'border-blue-500/50',    badge: 'bg-blue-500/20 text-blue-200 border border-blue-400/60 font-bold shadow-sm shadow-blue-950/50',           dot: 'bg-blue-400 ring-2 ring-blue-400/40',       avatar: 'bg-gradient-to-br from-blue-500 to-blue-700 text-white font-bold ring-2 ring-blue-400/40 shadow-md shadow-blue-950/60'    },
-  red:     { bg: 'bg-red-950/70',     text: 'text-red-200',     border: 'border-red-500/50',     badge: 'bg-red-500/20 text-red-200 border border-red-400/60 font-bold shadow-sm shadow-red-950/50',             dot: 'bg-red-400 ring-2 ring-red-400/40',         avatar: 'bg-gradient-to-br from-red-500 to-red-700 text-white font-bold ring-2 ring-red-400/40 shadow-md shadow-red-950/60'     },
-};
-
-const DEFAULT_SAVED_SPEAKERS: SavedSpeaker[] = [
-  { id: 'logan',             name: 'Logan',             avatarEmoji: '🎙️', color: 'indigo',  role: 'Host'          },
-  { id: 'rose',              name: 'Rose',              avatarEmoji: '🌹', color: 'rose',    role: 'Special Guest' },
-  { id: 'angela',            name: 'Angela',            avatarEmoji: '🌸', color: 'pink',    role: 'Host'          },
-  { id: 'oor',               name: 'Oor',               avatarEmoji: '⚡', color: 'sky',     role: 'Speaker'       },
-  { id: 'brian',             name: 'Brian',             avatarEmoji: '🧠', color: 'teal',    role: 'Speaker'       },
-  { id: 'conscious-culprit', name: 'ConsciousCulprit',  avatarEmoji: '👁️', color: 'purple',  role: 'Special Guest' },
-  { id: 'teejay',            name: 'teejay',            avatarEmoji: '🎧', color: 'orange',  role: 'Speaker'       },
-  { id: 'rotary',            name: 'Rotary',            avatarEmoji: '⚙️', color: 'amber',   role: 'Speaker'       },
-  { id: 'linn',              name: 'Linn',              avatarEmoji: '💫', color: 'cyan',    role: 'Speaker'       },
-  { id: 'eric-hecker',       name: 'Eric Hecker',       avatarEmoji: '🛸', color: 'emerald', role: 'Special Guest' },
-  { id: 'god-sauce',         name: 'God Sauce',         avatarEmoji: '✨', color: 'amber',   role: 'Special Guest' },
-  { id: 'mary',              name: 'Mary',              avatarEmoji: '👩‍🎨', color: 'violet',  role: 'Co-Host'       },
-  { id: 'shane',             name: 'Shane',             avatarEmoji: '🔥', color: 'lime',    role: 'Co-Host'       },
-  { id: 'rick-doty',         name: 'Rick Doty',         avatarEmoji: '🛸', color: 'emerald', role: 'Special Guest' },
-  { id: 'tom',               name: 'Tom',               avatarEmoji: '🗣️', color: 'blue',    role: 'Speaker'       },
-  { id: 'lana',              name: 'Lana',              avatarEmoji: '🌺', color: 'pink',    role: 'Speaker'       },
-  { id: 'chan',              name: 'Chan',              avatarEmoji: '💬', color: 'yellow',  role: 'Speaker'       },
-  { id: 'parr',              name: 'Parr',              avatarEmoji: '🎯', color: 'red',     role: 'Speaker'       },
-  { id: 'dougie',            name: 'Dougie',            avatarEmoji: '💎', color: 'fuchsia', role: 'Speaker'       },
-  { id: 'dr-snuggles',       name: 'Dr. Snuggles',      avatarEmoji: '🧸', color: 'teal',    role: 'Speaker'       },
-  { id: 'sarah',             name: 'Sarah',             avatarEmoji: '🌟', color: 'amber',   role: 'Speaker'       },
-  { id: 'daz',               name: 'Daz',               avatarEmoji: '🐺', color: 'cyan',    role: 'Speaker'       },
-  { id: 'grider',            name: 'Grider',            avatarEmoji: '🚀', color: 'orange',  role: 'Speaker'       },
-];
-
-// High-contrast alternating palette ensuring consecutive generic speakers (1, 2, 3... or A, B, C...) have contrasting hues
-export const DYNAMIC_COLOR_ORDER = [
-  'emerald',  // 1 / B -> vibrant emerald green
-  'amber',    // 2 / C -> warm golden amber
-  'purple',   // 3 / D -> rich royal purple
-  'sky',      // 4 / E -> bright sky blue
-  'rose',     // 5 / F -> vivid coral rose
-  'teal',     // 6 / G -> luminous deep teal
-  'orange',   // 7 / H -> fiery neon orange
-  'fuchsia',  // 8 / I -> electric fuchsia magenta
-  'lime',     // 9 / J -> bright electric lime
-  'cyan',     // 10 / K -> glowing aqua cyan
-  'indigo',   // 11 / L -> deep rich indigo
-  'pink',     // 12 / M -> hot pink
-  'violet',   // 13 / N -> electric violet
-  'yellow',   // 14 / O -> sunny bright yellow
-  'blue',     // 15 / P -> classic royal blue
-  'red',      // 16 / Q -> vivid crimson red
-];
-
-export const DIVERSE_EMOJIS = ['⚡', '🌹', '🧠', '👁️', '💫', '🎧', '⚙️', '🛸', '✨', '🔥', '⭐', '💎', '🚀', '🎯', '💡', '🌈', '🦁', '🐺', '🦊', '🐻', '🦉'];
-
-export function getAutoSpeakerColor(name: string): string {
-  if (!name) return 'indigo';
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = ((hash << 5) - hash + name.charCodeAt(i)) | 0;
-  }
-  return DYNAMIC_COLOR_ORDER[Math.abs(hash) % DYNAMIC_COLOR_ORDER.length];
-}
-
-export function getAutoSpeakerEmoji(name: string): string {
-  if (!name) return '🎙️';
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = ((hash << 5) - hash + name.charCodeAt(i)) | 0;
-  }
-  return DIVERSE_EMOJIS[Math.abs(hash) % DIVERSE_EMOJIS.length];
-}
-
-function getSpeakerTheme(displayName: string, savedSpeakers: SavedSpeaker[] = []): {
-  bg: string;
-  text: string;
-  border: string;
-  badge: string;
-  dot: string;
-  avatar: string;
-  emoji?: string;
-  role?: string;
-  avatarUrl?: string;
-} {
-  if (!displayName) {
-    return { ...SPEAKER_COLOR_MAP.indigo, emoji: undefined, avatarUrl: undefined, role: undefined };
-  }
-  const cleanName = displayName.trim();
-  const match = savedSpeakers.find(s => s.name.toLowerCase() === cleanName.toLowerCase());
-  if (match) {
-    let colorKey = match.color;
-    let emoji = match.avatarEmoji;
-    
-    // Auto-heal legacy poisoned 'indigo' / generic '🎙️' saved entries for non-Logan speakers
-    if ((colorKey === 'indigo' || !colorKey || !SPEAKER_COLOR_MAP[colorKey]) && cleanName.toLowerCase() !== 'logan') {
-      const def = DEFAULT_SAVED_SPEAKERS.find(s => s.name.toLowerCase() === cleanName.toLowerCase());
-      colorKey = def?.color || getAutoSpeakerColor(cleanName);
-      if (emoji === '🎙️' || !emoji) {
-        emoji = def?.avatarEmoji || getAutoSpeakerEmoji(cleanName);
-      }
-    }
-    const resolvedColor = (colorKey && SPEAKER_COLOR_MAP[colorKey]) ? colorKey : getAutoSpeakerColor(cleanName);
-    return { ...SPEAKER_COLOR_MAP[resolvedColor], emoji, avatarUrl: match.avatarUrl, role: match.role };
-  }
-
-  // Check official default speakers list
-  const defaultMatch = DEFAULT_SAVED_SPEAKERS.find(s => s.name.toLowerCase() === cleanName.toLowerCase());
-  if (defaultMatch && defaultMatch.color && SPEAKER_COLOR_MAP[defaultMatch.color]) {
-    return { ...SPEAKER_COLOR_MAP[defaultMatch.color], emoji: defaultMatch.avatarEmoji, avatarUrl: (defaultMatch as any)?.avatarUrl, role: defaultMatch.role };
-  }
-
-  // Handle "Speaker 1", "Speaker 2", "Speaker_1", etc.
-  const numMatch = cleanName.match(/^Speaker[\s_]+(\d+)$/i);
-  if (numMatch) {
-    const num = parseInt(numMatch[1], 10);
-    // 1-indexed: Speaker 1 -> DYNAMIC_COLOR_ORDER[0] (emerald), Speaker 2 -> DYNAMIC_COLOR_ORDER[1] (amber), etc.
-    const colorIdx = (num > 0 ? num - 1 : 0) % DYNAMIC_COLOR_ORDER.length;
-    const colorKey = DYNAMIC_COLOR_ORDER[colorIdx];
-    return { ...SPEAKER_COLOR_MAP[colorKey], emoji: undefined, role: undefined, avatarUrl: undefined };
-  }
-
-  // Handle "Speaker A", "Speaker B", "Speaker_C", etc.
-  const letterMatch = cleanName.match(/^Speaker[\s_]+([A-Z])$/i);
-  if (letterMatch) {
-    const charCode = letterMatch[1].toUpperCase().charCodeAt(0) - 65; // A=0, B=1, ...
-    const colorKey = DYNAMIC_COLOR_ORDER[((charCode % DYNAMIC_COLOR_ORDER.length) + DYNAMIC_COLOR_ORDER.length) % DYNAMIC_COLOR_ORDER.length];
-    return { ...SPEAKER_COLOR_MAP[colorKey], emoji: undefined, role: undefined, avatarUrl: undefined };
-  }
-
-  // Stable deterministic hash for any other speaker name (e.g. "Rotary", "Dave", "Snuggles", "Sarah", "Presenter")
-  const colorKey = getAutoSpeakerColor(cleanName);
-  const emoji = getAutoSpeakerEmoji(cleanName);
-  return { ...SPEAKER_COLOR_MAP[colorKey], emoji, role: undefined, avatarUrl: undefined };
+  return pickFullEpisodeMp3Asset(release.assets) ?? release.assets.find(a => /\.(m4a|wav|aac)$/i.test(a.name));
 }
 
 const POPULAR_SEARCH_TOPICS = [
@@ -401,51 +258,17 @@ function highlightMatch(text: string, query: string): React.ReactNode {
   return renderTranscriptMatch(text, query);
 }
 
-export interface WordTimingSource {
-  text: string;
+interface ServerSearchHit {
+  releaseTag: string;
+  episodeTitle?: string;
+  audioUrl?: string;
   startSec: number;
   endSec: number | null;
-  words?: UtteranceWord[];
-}
-
-export function getUtteranceWords(source: WordTimingSource): UtteranceWord[] {
-  if (source.words && source.words.length > 0) {
-    return source.words;
-  }
-  const tokens = source.text.trim().split(/\s+/).filter(Boolean);
-  if (!tokens.length) return [];
-
-  const start = source.startSec;
-  const duration = (source.endSec !== null && source.endSec > start)
-    ? source.endSec - start
-    : Math.max(1.0, tokens.length * 0.38);
-
-  const weights = tokens.map(token => {
-    const clean = token.replace(/[^a-zA-Z0-9]/g, '');
-    const len = Math.max(1, clean.length);
-    let pause = 0;
-    if (/[.?!]$/.test(token)) pause = 2.5;
-    else if (/[,;:\-–—]$/.test(token)) pause = 1.2;
-    return len + pause;
-  });
-
-  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
-  let runningStart = start;
-  const result: UtteranceWord[] = [];
-
-  for (let i = 0; i < tokens.length; i++) {
-    const wordDuration = (weights[i] / totalWeight) * duration;
-    const wordStart = runningStart;
-    const wordEnd = i === tokens.length - 1 ? (source.endSec ?? (start + duration)) : runningStart + wordDuration;
-    result.push({
-      word: tokens[i],
-      start: Math.round(wordStart * 100) / 100,
-      end: Math.round(wordEnd * 100) / 100,
-    });
-    runningStart += wordDuration;
-  }
-
-  return result;
+  speaker: string;
+  text: string;
+  relevanceScore?: number;
+  matchType?: string;
+  relevantSpans?: Array<{ start: number; end: number; score: number; text?: string }>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -530,22 +353,15 @@ const ActiveUtteranceWordParagraph: React.FC<{
   const activeWordIndex = usePlayerTimeSelector((t) => {
     if (!words.length) return -1;
     const effectiveTime = t.currentTime - audioSeekOffsetSec;
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
-      const nextStart = i < words.length - 1 ? words[i + 1].start : (w.end + 0.8);
-      if (effectiveTime >= w.start && effectiveTime < nextStart) return i;
-    }
-    if (effectiveTime >= utterance.startSec && effectiveTime < words[0].start) return 0;
-    if (effectiveTime >= words[words.length - 1].start) return words.length - 1;
-    return -1;
+    return findActiveWordIndex(words, utterance.startSec, effectiveTime);
   });
 
   const pRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    const cssAny = typeof CSS !== 'undefined' ? (CSS as any) : null;
-    if (!cssAny?.highlights || typeof Highlight === 'undefined' || !pRef.current) return;
+    const registry = getCssHighlightsRegistry();
+    if (!registry || !pRef.current) return;
     if (activeWordIndex < 0) {
-      cssAny.highlights.delete('active-word');
+      registry.delete('active-word');
       return;
     }
     const wordEl = pRef.current.querySelector(`[data-word-idx="${activeWordIndex}"]`);
@@ -555,19 +371,19 @@ const ActiveUtteranceWordParagraph: React.FC<{
         const range = new Range();
         range.setStart(textNode, 0);
         range.setEnd(textNode, textNode.textContent?.length ?? 0);
-        cssAny.highlights.set('active-word', new Highlight(range));
+        registry.set('active-word', new Highlight(range));
       } catch {
-        cssAny.highlights.delete('active-word');
+        registry.delete('active-word');
       }
     } else {
-      cssAny.highlights.delete('active-word');
+      registry.delete('active-word');
     }
     return () => {
-      cssAny.highlights.delete('active-word');
+      registry.delete('active-word');
     };
   }, [activeWordIndex, words]);
 
-  const supportsHighlightApi = typeof CSS !== 'undefined' && Boolean((CSS as any).highlights);
+  const supportsHighlightApi = getCssHighlightsRegistry() !== null;
 
   return (
     <p ref={pRef} className="text-[15px] leading-relaxed transition-colors select-text text-slate-100">
@@ -630,7 +446,7 @@ const GlobalSearchLiveText: React.FC<{
       text: res.segment.text,
       startSec: res.segment.start,
       endSec: res.segment.end,
-      words: (res.segment as any).words,
+      words: res.segment.words,
     });
   }, [isTrackCandidate, isPlaying, res.segment]);
 
@@ -640,14 +456,7 @@ const GlobalSearchLiveText: React.FC<{
     const inSeg = isSlicePlaying || (effectiveGlobal >= segStart && effectiveGlobal <= segEnd);
     if (!inSeg) return -2;
     const timeForWords = isSlicePlaying ? (segStart + t.currentTime) : effectiveGlobal;
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
-      const nextStart = i < words.length - 1 ? words[i + 1].start : (w.end + 0.8);
-      if (timeForWords >= w.start && timeForWords < nextStart) return i;
-    }
-    if (timeForWords >= segStart && timeForWords < words[0].start) return 0;
-    if (timeForWords >= words[words.length - 1].start) return words.length - 1;
-    return -1;
+    return findActiveWordIndex(words, segStart, timeForWords);
   });
 
   if (activeWordIdx === -2 || !words.length) {
@@ -782,7 +591,6 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const speakerMap = useMemo(() => Object.fromEntries(Object.entries(speakerAssignments).map(([raw, assignment]) =>
     [raw, resolveSpeakerName(voiceProfiles, assignment.name, assignment.profileId)])), [speakerAssignments, voiceProfiles]);
   const [quickRenameTarget, setQuickRenameTarget] = useState<QuickRenameTarget | null>(null);
-  const [showRenameModal, setShowRenameModal] = useState(false);
 
   const [savedSpeakers, setSavedSpeakers] = useState<SavedSpeaker[]>(() => {
     try {
@@ -826,7 +634,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   // Sync enrolled profiles and avatars from /voice_profiles.json
   useEffect(() => {
-    const base = (((import.meta as any).env?.BASE_URL as string) || '/').replace(/\/$/, '');
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
     const pathBase = typeof window !== 'undefined' ? window.location.pathname.replace(/\/[^/]*$/, '') : '';
     const urls = [
       `${base}/voice_profiles.json`,
@@ -1038,7 +846,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           id: stableId,
           tag_name: ep.release_tag,
           name: ep.title,
-          body: (ep as any).body || null,
+          body: ep.body || null,
           published_at: ep.published_at,
           html_url: '',
           assets: ep.audio_url ? [{
@@ -1050,7 +858,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           }] : [],
           draft: false,
           prerelease: false,
-          episode_date: (ep as any).episode_date,
+          episode_date: ep.episode_date,
         };
       });
     }
@@ -1205,8 +1013,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       try {
         await cacheAudioFile(url, (p) => setCurrentAudioCachePct(p.percent));
         setIsCurrentAudioCached(true);
-      } catch (err: any) {
-        appDialog.toast(`Failed to cache audio: ${err.message || 'Stream error'}`, 'error');
+      } catch (err: unknown) {
+        appDialog.toast(`Failed to cache audio: ${getErrorMessage(err, 'Stream error')}`, 'error');
       } finally {
         setIsCachingCurrentAudio(false);
       }
@@ -1641,7 +1449,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     try {
       // 1. Try local Modal Cloud GPU endpoint first for instant execution
       const audioAsset = pickFullEpisodeMp3Asset(selectedRelease.assets)
-        ?? selectedRelease.assets?.find((a: any) => a.name.toLowerCase().endsWith('.m4a'));
+        ?? selectedRelease.assets?.find((a) => a.name.toLowerCase().endsWith('.m4a'));
       const audioUrl = audioAsset?.browser_download_url;
 
       let directSuccess = false;
@@ -1929,12 +1737,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   });
 
   const virtualItems = rowVirtualizer.getVirtualItems();
-  const supportsHighlightApi = typeof CSS !== 'undefined' && Boolean((CSS as any).highlights);
+  const supportsHighlightApi = getCssHighlightsRegistry() !== null;
 
   useEffect(() => {
-    const cssAny = typeof CSS !== 'undefined' ? (CSS as any) : null;
-    if (!cssAny?.highlights || typeof Highlight === 'undefined') return;
-    cssAny.highlights.delete('transcript-search');
+    const registry = getCssHighlightsRegistry();
+    if (!registry) return;
+    registry.delete('transcript-search');
 
     const rawTerms = search
       .trim()
@@ -1968,10 +1776,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     });
 
     if (ranges.length > 0) {
-      cssAny.highlights.set('transcript-search', new Highlight(...ranges));
+      registry.set('transcript-search', new Highlight(...ranges));
     }
     return () => {
-      cssAny.highlights.delete('transcript-search');
+      registry.delete('transcript-search');
     };
   }, [search, virtualItems, searchScope, selectedId]);
 
@@ -2313,6 +2121,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     }
 
     let isCancelled = false;
+    const controller = new AbortController();
     setServerSearching(true);
     setSearchFallbackNotice(null);
 
@@ -2328,17 +2137,18 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       params.set('tag', selectedGlobalTag);
     }
 
-    fetch(`/api/montage/direct/transcripts/search?${params.toString()}`)
+    fetch(`/api/montage/direct/transcripts/search?${params.toString()}`, { signal: controller.signal })
       .then(async res => {
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (!res.ok || ct.includes('text/html')) throw new Error(`HTTP ${res.status}`);
-        return res.json();
+        return res.json() as Promise<{ ok?: boolean; results?: ServerSearchHit[] }>;
       })
       .then(data => {
         if (isCancelled) return;
         if (data && data.ok && Array.isArray(data.results)) {
-          const mapped: GlobalSearchResult[] = data.results.map((r: any, idx: number) => {
-            const rel = effectiveReleases.find(relItem => relItem.tag_name === r.releaseTag);
+          const releaseByTag = new Map(effectiveReleases.map((relItem) => [relItem.tag_name, relItem]));
+          const mapped: GlobalSearchResult[] = data.results.map((r, idx) => {
+            const rel = releaseByTag.get(r.releaseTag);
             return {
               release_id: rel?.id ?? stableEpisodeNumericId(undefined, r.releaseTag),
               release_tag: r.releaseTag,
@@ -2370,8 +2180,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         }
         setServerSearching(false);
       })
-      .catch(err => {
-        if (isCancelled) return;
+      .catch((err: unknown) => {
+        if (isCancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
         console.warn('[TranscriptPanel] Server search failed, falling back to local worker:', err);
         setSearchFallbackNotice('Search service unavailable; using offline local index.');
         setServerSearchResults(null);
@@ -2380,6 +2190,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
     return () => {
       isCancelled = true;
+      controller.abort();
     };
   }, [deferredSearch, searchEngineMode, selectedGlobalSpeaker, selectedGlobalTag, effectiveReleases]);
 
@@ -2661,30 +2472,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         episode: selectedRelease.name || selectedRelease.tag_name,
         tag: selectedRelease.tag_name,
         published_at: selectedRelease.published_at,
-        segments: utterances.map(u => {
-          const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
-          const turnOv = turnSpeakerAssignments[turnKey];
-          const hasHumanEdit = Boolean(turnOv || speakerMap[u.rawSpeaker]);
-          const humanProfileId = turnOv?.profileId ?? speakerAssignments[u.rawSpeaker]?.profileId;
-          return {
-            start: u.startSec,
-            end: u.endSec,
-            speaker: u.speaker,
-            raw_speaker: u.rawSpeaker,
-            text: u.text,
-            ...(u.attribution ? { attribution: u.attribution } : {}),
-            ...(hasHumanEdit ? {
-              attribution: { method: 'human_verified', ...(humanProfileId ? { profile_id: humanProfileId } : {}) },
-              speaker_verified: true,
-            } : u.speakerVerified ? { speaker_verified: true } : {}),
-            ...(u.confidence !== undefined ? { confidence: u.confidence } : {}),
-          };
-        }),
+        segments: buildTranscriptExportSegments(utterances, speakerMap, speakerAssignments, turnSpeakerAssignments),
       };
       blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       filename = `${baseName}_transcript.json`;
     } else {
-      blob = new Blob([utterances.map(u => `[${u.startLabel}${u.endLabel ? ` - ${u.endLabel}` : ''}] ${u.speaker}: ${u.text}`).join('\n\n')], { type: 'text/plain;charset=utf-8' });
+      blob = new Blob([formatTranscriptPlainText(utterances)], { type: 'text/plain;charset=utf-8' });
       filename = `${baseName}_transcript.txt`;
     }
     const url = URL.createObjectURL(blob);
@@ -2853,9 +2646,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
       setSpeakerZipSuccess(`Downloaded ${zipFileName} containing all ${totalCount} transcripts!`);
       setSpeakerZipProgress(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error generating speaker ZIP:', err);
-      setSpeakerZipError(err.message || 'Failed to download zip file');
+      setSpeakerZipError(getErrorMessage(err, 'Failed to download zip file'));
       setSpeakerZipProgress(null);
     } finally {
       setSpeakerZipLoading(false);
@@ -2979,38 +2772,20 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
       setAudioZipSuccess(`Downloaded Audio_Clips_${spk} (${clipsToDownload.length} clips)!`);
       setTimeout(() => setAudioZipProgress(null), 3000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error downloading audio clips ZIP:', err);
-      setAudioZipError(err.message || 'Failed to download audio clips');
+      setAudioZipError(getErrorMessage(err, 'Failed to download audio clips'));
       setAudioZipProgress(null);
     } finally {
       setAudioZipLoading(false);
     }
   }, [selectedGlobalSpeaker, extractedAudioClips]);
 
-  const getMatchingExtractedClip = useCallback((res: GlobalSearchResult): ExtractedClip | null => {
-    if (!extractedAudioClips.length || !res.segment.text) return null;
-    const textNorm = res.segment.text.toLowerCase().replace(/[^a-z0-9 ]/g, ' ');
-    const tag = res.release_tag;
-
-    for (const clip of extractedAudioClips) {
-      if (clip.space_tag && tag && clip.space_tag === tag) {
-        const qNorm = clip.quote.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim();
-        const words = qNorm.split(/\s+/).filter(w => w.length > 3);
-        if (words.length > 0) {
-          const matchCount = words.filter(w => textNorm.includes(w)).length;
-          if (matchCount >= Math.min(3, Math.ceil(words.length * 0.5))) {
-            return clip;
-          }
-        }
-      }
-      const qClean = clip.quote.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').slice(0, 30);
-      if (qClean.length > 10 && textNorm.includes(qClean)) {
-        return clip;
-      }
-    }
-    return null;
-  }, [extractedAudioClips]);
+  const clipMatcher = useMemo(() => buildClipMatcher(extractedAudioClips), [extractedAudioClips]);
+  const getMatchingExtractedClip = useCallback(
+    (res: GlobalSearchResult): ExtractedClip | null => clipMatcher.match(res.release_tag, res.segment.text),
+    [clipMatcher],
+  );
 
   const handleSaveToGitHub = async () => {
     const saveSource = partSlice.sliced ? parsedUtterances : utterances;
@@ -3042,39 +2817,24 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
             };
           })
         : utterances;
-      const text = saveList.map(u => `[${u.startLabel}${u.endLabel ? ` - ${u.endLabel}` : ''}] ${u.speaker}: ${u.text}`).join('\n\n');
+      const text = formatTranscriptPlainText(saveList);
       const jsonData = JSON.stringify({
         episode: selectedRelease.name || selectedRelease.tag_name,
         tag: selectedRelease.tag_name,
         published_at: selectedRelease.published_at,
-        segments: saveList.map(u => {
-          const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
-          const turnOv = turnSpeakerAssignments[turnKey];
-          const hasHumanEdit = Boolean(turnOv || speakerMap[u.rawSpeaker]);
-          const humanProfileId = turnOv?.profileId ?? speakerAssignments[u.rawSpeaker]?.profileId;
-          return {
-            start: u.startSec,
-            end: u.endSec,
-            speaker: u.speaker,
-            raw_speaker: u.rawSpeaker,
-            text: u.text,
-            ...(u.attribution ? { attribution: u.attribution } : {}),
-            ...(hasHumanEdit ? {
-              attribution: { method: 'human_verified', ...(humanProfileId ? { profile_id: humanProfileId } : {}) },
-              speaker_verified: true,
-            } : u.speakerVerified ? { speaker_verified: true } : {}),
-            ...(u.confidence !== undefined ? { confidence: u.confidence } : {}),
-          };
-        }),
+        segments: buildTranscriptExportSegments(saveList, speakerMap, speakerAssignments, turnSpeakerAssignments),
       }, null, 2);
       await updateReleaseTranscriptAssets(config.githubToken, owner, repo, selectedRelease, text, jsonData);
-      // Offset is now baked into saved timestamps — clear it to prevent double-apply on reload
-      try { localStorage.removeItem(`spk_offset_${selectedRelease.id}`); } catch {}
+      // Offset is now baked into saved timestamps — clear both id and tag keys to prevent double-apply on reload
+      try {
+        localStorage.removeItem(`spk_offset_${selectedRelease.id}`);
+        if (selectedRelease.tag_name) localStorage.removeItem(`spk_offset_${selectedRelease.tag_name}`);
+      } catch {}
       setTimeOffsetSec(0);
       setSaveGitHubSuccess('Saved permanently to GitHub Release assets! All devices, downloads, and apps will now see these speaker names and timestamps.');
       setTimeout(() => setSaveGitHubSuccess(''), 6000);
-    } catch (e) {
-      setSaveGitHubError(`Failed to save to GitHub: ${(e as Error).message}`);
+    } catch (e: unknown) {
+      setSaveGitHubError(`Failed to save to GitHub: ${getErrorMessage(e)}`);
     } finally {
       setSavingGitHub(false);
     }
@@ -3704,7 +3464,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                 <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-2">
                                   <span>{getEpisodeRecordedDate({ tag_name: ep.release_tag, name: ep.title, published_at: ep.published_at }).displayDate}</span>
                                   <span>•</span>
-                                  <span className="text-indigo-400 font-medium">{(ep.segment_count || (ep as any).segments?.length || 0).toLocaleString()} turns</span>
+                                  <span className="text-indigo-400 font-medium">{(ep.segment_count || ep.segments?.length || 0).toLocaleString()} turns</span>
                                 </p>
                               </div>
                               <ArrowRight size={13} className="text-slate-500 group-hover:text-indigo-400 transition-colors flex-shrink-0 mt-1" />
@@ -4118,7 +3878,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                         audioUrl: res.audio_url,
                                         startSec: res.segment.start,
                                         endSec: res.segment.end !== null && res.segment.end > res.segment.start ? res.segment.end : res.segment.start + 15,
-                                        words: (res.segment as any).words,
+                                        words: res.segment.words,
                                       })}
                                       className="flex items-center gap-1 px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-white rounded-lg text-xs font-medium transition-colors border border-amber-500/30 cursor-pointer"
                                       title="Fine-tune boundaries and slice audio clip"
@@ -4271,7 +4031,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         <Star size={12} className="text-amber-400 fill-amber-400/30" /> Saved Speakers ({savedSpeakers.length})
                       </button>
                       {speakerStats.length > 0 && (
-                        <button onClick={() => setShowRenameModal(true)}
+                        <button
+                          type="button"
+                          onClick={() => openQuickRename(speakerStats[0].rawSpeaker, speakerStats[0].displayName)}
                           className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 text-xs font-semibold rounded-lg transition-colors border border-indigo-500/40 cursor-pointer">
                           <Users size={12} /> Rename Speakers
                         </button>

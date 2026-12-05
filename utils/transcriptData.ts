@@ -50,11 +50,24 @@ export type ReleaseAssetLike = {
 
 export interface SavedSpeaker {
   id: string;
+  voiceProfileId?: string;
   name: string;
   avatarEmoji?: string;
   avatarUrl?: string;
   color?: string;
   role?: string;
+}
+
+export interface SpeakerTheme {
+  bg: string;
+  text: string;
+  border: string;
+  badge: string;
+  dot: string;
+  avatar: string;
+  emoji?: string;
+  role?: string;
+  avatarUrl?: string;
 }
 
 import type { ExtractedClip } from '../types';
@@ -65,6 +78,7 @@ export interface SearchIndexSegment {
   end: number | null;
   speaker: string;
   text: string;
+  words?: UtteranceWord[];
   _search?: string;
   relevanceScore?: number;
   matchType?: string;
@@ -76,6 +90,8 @@ export interface SearchIndexEpisode {
   release_tag: string;
   title: string;
   published_at: string;
+  episode_date?: string | null;
+  body?: string | null;
   audio_url: string;
   segment_count: number;
   segments: SearchIndexSegment[];
@@ -105,6 +121,7 @@ export interface EpisodeSummary {
   duration_sec?: number | null;
   host_handle?: string | null;
   audio_parts?: AudioPartMeta[];
+  segments?: SearchIndexSegment[];
 }
 
 export interface GlobalSearchResult {
@@ -469,6 +486,8 @@ export const DEFAULT_SAVED_SPEAKERS: SavedSpeaker[] = [
   { id: 'dougie',            name: 'Dougie',            avatarEmoji: '💎', color: 'fuchsia', role: 'Speaker'       },
   { id: 'dr-snuggles',       name: 'Dr. Snuggles',      avatarEmoji: '🧸', color: 'teal',    role: 'Speaker'       },
   { id: 'sarah',             name: 'Sarah',             avatarEmoji: '🌟', color: 'amber',   role: 'Speaker'       },
+  { id: 'daz',               name: 'Daz',               avatarEmoji: '🐺', color: 'cyan',    role: 'Speaker'       },
+  { id: 'grider',            name: 'Grider',            avatarEmoji: '🚀', color: 'orange',  role: 'Speaker'       },
 ];
 
 // High-contrast alternating palette ensuring consecutive generic speakers (1, 2, 3... or A, B, C...) have contrasting hues
@@ -511,17 +530,7 @@ export function getAutoSpeakerEmoji(name: string): string {
   return DIVERSE_EMOJIS[Math.abs(hash) % DIVERSE_EMOJIS.length];
 }
 
-export function getSpeakerTheme(displayName: string, savedSpeakers: SavedSpeaker[] = []): {
-  bg: string;
-  text: string;
-  border: string;
-  badge: string;
-  dot: string;
-  avatar: string;
-  emoji?: string;
-  role?: string;
-  avatarUrl?: string;
-} {
+export function getSpeakerTheme(displayName: string, savedSpeakers: SavedSpeaker[] = []): SpeakerTheme {
   if (!displayName) {
     return { ...SPEAKER_COLOR_MAP.indigo, emoji: undefined, role: undefined, avatarUrl: undefined };
   }
