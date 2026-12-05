@@ -291,13 +291,29 @@ def run_sentinel(
         status_action = "quarantined"
         if transient:
             status_action = "auto_retried" if auto_retry_transient else "retry_recommended"
-            if auto_retry_transient and token:
+            already_retried = int(r.get("run_attempt") or 1) >= 2
+            if already_retried:
+                # One automatic retry per run; never loop on the same failure.
+                status_action = "retry_recommended"
+            elif auto_retry_transient and token:
                 # Dispatch rerun
                 try:
-                    rerun_url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"
-                    rr_req = urllib.request.Request(rerun_url, headers=headers, method="POST")
+                    wf_path = str(r.get("path") or "")
+                    if wf_path.endswith("update_rss.yml"):
+                        # A rerun of the Pages deploy always fails ("Multiple artifacts named
+                        # github-pages"), so start a fresh run instead.
+                        rerun_url = f"https://api.github.com/repos/{repo}/actions/workflows/update_rss.yml/dispatches"
+                        rr_req = urllib.request.Request(
+                            rerun_url,
+                            data=json.dumps({"ref": "master"}).encode("utf-8"),
+                            headers={**headers, "Content-Type": "application/json"},
+                            method="POST",
+                        )
+                    else:
+                        rerun_url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"
+                        rr_req = urllib.request.Request(rerun_url, headers=headers, method="POST")
                     with urllib.request.urlopen(rr_req, timeout=10.0) as rr_resp:
-                        if rr_resp.status in (201, 202):
+                        if rr_resp.status in (201, 202, 204):
                             retried_count += 1
                 except Exception:
                     pass

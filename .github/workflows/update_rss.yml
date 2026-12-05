@@ -29,7 +29,9 @@ permissions:
 
 concurrency:
   group: rss-update
-  cancel-in-progress: true
+  # Never cancel a running build or deploy. A newer request waits, and only the
+  # newest waiting request is kept, which is right because every run rebuilds everything.
+  cancel-in-progress: false
 
 jobs:
   rss:

@@ -209,6 +209,8 @@ jobs:
 
       - name: Generate Transcript Embeddings
         if: inputs.mode != 'rediarize'
+        # Embeddings are optional here; a failure must not block publishing the episode.
+        continue-on-error: true
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
@@ -227,6 +229,7 @@ jobs:
           fi
 
       - name: Trigger Web App & RSS Deployment
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

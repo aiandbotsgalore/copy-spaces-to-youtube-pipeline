@@ -126,7 +126,7 @@ jobs:
           fi
           git add batch_queue.txt space_queue.txt || true
           git commit -m "chore(queue): dequeue processed space [skip ci]" || echo "No changes to commit"
-          git push || echo "Notice: Push skipped or no changes"
+          bash scripts/git_push_retry.sh || echo "::warning::Dequeue push failed; item may be re-checked next run (ingest skips already archived Spaces)"
 
       - name: Quarantine Poison Pill from Queue
         if: failure() && steps.process.outcome == 'failure' && inputs.space_url == '' && inputs.release_tag == '' && github.event.client_payload.space_url == '' && github.event.client_payload.release_tag == ''
@@ -148,7 +148,7 @@ jobs:
           EOF
           git add batch_queue.txt failed_queue.txt || true
           git commit -m "chore(queue): quarantine failed item to failed_queue.txt [skip ci]" || echo "No changes"
-          git push || true
+          bash scripts/git_push_retry.sh || echo "::warning::Quarantine push failed after retries"
 
       - name: Quarantine Failure to GitHub Issues DLQ
         if: failure() && steps.process.outcome == 'failure'

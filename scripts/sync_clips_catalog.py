@@ -298,7 +298,7 @@ def main():
             subprocess.run(["git", "config", "user.email", "github-actions[bot]@users.noreply.github.com"], check=True)
             subprocess.run(["git", "add", str(PUBLIC_CATALOG)], check=True)
             subprocess.run(["git", "commit", "-m", f"chore(clips): sync highlight clips catalog ({len(final_clips)} clips) [skip ci]"], check=True)
-            subprocess.run(["git", "push"], check=True)
+            subprocess.run(["bash", "scripts/git_push_retry.sh"], check=True)
             print("[✓] Committed and pushed updated clips catalog to git repository.")
         except Exception as git_err:
             print(f"[!] Notice: Git commit/push skipped: {git_err}")
