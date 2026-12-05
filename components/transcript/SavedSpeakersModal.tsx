@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Star, X, Trash2, UserPlus, Plus } from 'lucide-react';
 
 export interface SavedSpeaker {
@@ -8,6 +8,13 @@ export interface SavedSpeaker {
   role?: string;
   color?: string;
   avatarEmoji?: string;
+}
+
+/** Sort saved speakers alphabetically by display name (case-insensitive, natural numbers). */
+export function sortSavedSpeakersAlphabetically(speakers: SavedSpeaker[]): SavedSpeaker[] {
+  return [...speakers].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
+  );
 }
 
 interface SavedSpeakersModalProps {
@@ -31,6 +38,7 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
   const [newSpeakerRole, setNewSpeakerRole] = useState('Speaker');
   const [newSpeakerColor, setNewSpeakerColor] = useState('indigo');
   const [newSpeakerEmoji, setNewSpeakerEmoji] = useState('🎙️');
+  const sortedSavedSpeakers = useMemo(() => sortSavedSpeakersAlphabetically(savedSpeakers), [savedSpeakers]);
 
   if (!isOpen) return null;
 
@@ -69,7 +77,7 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
         </div>
 
         <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-          {savedSpeakers.map((s) => {
+          {sortedSavedSpeakers.map((s) => {
             const theme = getSpeakerTheme(s.name, savedSpeakers);
             return (
               <div key={s.id || s.name} className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl">

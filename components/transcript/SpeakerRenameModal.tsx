@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Pencil, X, Star, RotateCcw, Check } from 'lucide-react';
-import { SavedSpeaker } from './SavedSpeakersModal';
+import { SavedSpeaker, sortSavedSpeakersAlphabetically } from './SavedSpeakersModal';
 
 export interface RenameTarget {
   rawSpeaker: string;
@@ -43,6 +43,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
   const [quickRenameColor, setQuickRenameColor] = useState('indigo');
   const [quickRenameEmoji, setQuickRenameEmoji] = useState('🎙️');
   const [quickRenameAddToSaved, setQuickRenameAddToSaved] = useState(false);
+  const sortedSavedSpeakers = useMemo(() => sortSavedSpeakersAlphabetically(savedSpeakers), [savedSpeakers]);
 
   useEffect(() => {
     if (target) {
@@ -217,7 +218,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
               </button>
             </div>
             <div className="flex flex-wrap gap-2">
-              {savedSpeakers.map((s) => {
+              {sortedSavedSpeakers.map((s) => {
                 const isSelected = s.voiceProfileId ? profileId === s.voiceProfileId : !profileId && quickRenameVal.trim().toLowerCase() === s.name.toLowerCase();
                 const sTheme = getSpeakerTheme(s.name, savedSpeakers);
                 return (
