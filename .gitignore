@@ -98,3 +98,6 @@ pretrained_models/
 # Test output
 test-results/
 
+
+# System-wide skill, not part of this project
+.agents/skills/elite-coding/
