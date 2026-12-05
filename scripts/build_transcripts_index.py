@@ -206,12 +206,18 @@ def write_split_episode(episodes_dir: Path, tag: str, payload: dict) -> dict:
         slim_seg = {k: v for k, v in seg.items() if k != "words"}
         slim_segments.append(slim_seg)
 
-    existing_sidecar_name = payload.get("words_sidecar") if isinstance(payload.get("words_sidecar"), str) else None
+    payload_sidecar = payload.get("words_sidecar") if isinstance(payload.get("words_sidecar"), str) else None
+    fallback_sidecar_name = f"{tag}.words.json"
+    existing_sidecar_name = None
+    if payload_sidecar and (episodes_dir / payload_sidecar).exists():
+        existing_sidecar_name = payload_sidecar
+    elif (episodes_dir / fallback_sidecar_name).exists():
+        existing_sidecar_name = fallback_sidecar_name
+
     preserved_existing_sidecar = (
         not has_any_words
-        and bool(payload.get("has_words"))
         and bool(existing_sidecar_name)
-        and (episodes_dir / existing_sidecar_name).exists()
+        and (episodes_dir / existing_sidecar_name).stat().st_size > 2
     )
 
     slim_payload = {
@@ -521,6 +527,18 @@ def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | 
             if written["sidecar_file"] is not None:
                 shutil.copyfile(written["sidecar_file"], DIST_EPISODES_DIR / f"{tag}.words.json")
         summary.append(_build_summary_entry(ep, existing_summary_by_tag.get(tag)))
+
+    if not summary and SUMMARY_INDEX_PATH.exists():
+        try:
+            existing_rows = json.loads(SUMMARY_INDEX_PATH.read_text(encoding="utf-8"))
+            if isinstance(existing_rows, list) and len(existing_rows) > 0:
+                print(
+                    f"[!] Guardrail: refusing to overwrite non-empty {SUMMARY_INDEX_PATH} "
+                    f"({len(existing_rows)} episodes) with empty summary list."
+                )
+                return 0, total_segments
+        except Exception:
+            pass
 
     SUMMARY_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(SUMMARY_INDEX_PATH, "w", encoding="utf-8") as f:

@@ -119,8 +119,8 @@ def audit_transcript_coverage(live_release_count: Optional[int] = None) -> Dict[
 
     summary_count = 0
     for summary_file in (
-        Path("public/transcripts/episodes_summary.json"),
         Path("public/transcripts/transcripts_summary_index.json"),
+        Path("public/transcripts/episodes_summary.json"),
     ):
         if not summary_file.exists():
             continue

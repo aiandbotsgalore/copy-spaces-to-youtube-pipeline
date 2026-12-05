@@ -111,56 +111,98 @@ def upload_asset_to_release(repo: str, tag: str, file_path: Path, token: Optiona
 
 
 def sync_to_local_transcripts(release_tag: str, payload: Dict[str, Any], title: str, audio_url: str):
-    """Saves transcript to public/transcripts/episodes/<tag>.json and updates summary manifest."""
+    """Saves split transcript artifacts under public/transcripts/episodes/ and syncs transcripts_summary_index.json."""
     repo_root = Path(__file__).resolve().parent.parent
     episodes_dir = repo_root / "public" / "transcripts" / "episodes"
     episodes_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = repo_root / "public" / "transcripts" / "transcripts_summary_index.json"
 
-    dest_json = episodes_dir / f"{release_tag}.json"
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+
+    segments = payload.get("segments", []) or []
+
+    # Preserve existing metadata if re-transcribing an already-indexed episode
+    existing_meta: Dict[str, Any] = {}
+    if summary_path.exists():
+        try:
+            existing_rows = json.loads(summary_path.read_text(encoding="utf-8"))
+            if isinstance(existing_rows, list):
+                existing_meta = next(
+                    (row for row in existing_rows if isinstance(row, dict) and row.get("release_tag") == release_tag),
+                    {},
+                )
+        except Exception:
+            existing_meta = {}
+
     full_payload = {
+        **existing_meta,
         "release_tag": release_tag,
         "title": title,
         "audio_url": audio_url,
         "duration_sec": payload.get("duration_sec", 0),
         "speakers": payload.get("speakers", []),
-        "segments": payload.get("segments", [])
+        "segments": segments,
     }
+    full_payload.pop("segment_count", None)
 
-    with open(dest_json, "w", encoding="utf-8") as f:
-        json.dump(full_payload, f, indent=2, ensure_ascii=False)
+    try:
+        from build_transcripts_index import write_split_episode
+        written = write_split_episode(episodes_dir, release_tag, full_payload)
+        dest_json = written["episode_file"]
+    except Exception:
+        dest_json = episodes_dir / f"{release_tag}.json"
+        with open(dest_json, "w", encoding="utf-8") as f:
+            json.dump(full_payload, f, indent=2, ensure_ascii=False)
     print(f"[✓] Saved local transcript to: {dest_json.relative_to(repo_root)}")
 
-    # Update episodes_summary.json
-    summary_path = repo_root / "public" / "transcripts" / "episodes_summary.json"
-    summaries = []
-    if summary_path.exists():
-        try:
-            with open(summary_path, "r", encoding="utf-8") as f:
-                summaries = json.load(f)
-        except Exception:
-            summaries = []
+    try:
+        from cloud_transcribe_client import build_summary_entry, atomic_update_summary_index
+        entry = build_summary_entry(
+            release_tag,
+            title,
+            audio_url,
+            segments,
+            release_id=int(existing_meta.get("release_id") or 0),
+            published_at=existing_meta.get("published_at"),
+            episode_date=existing_meta.get("episode_date"),
+            host_handle=existing_meta.get("host_handle"),
+            body=existing_meta.get("body"),
+        )
+        if payload.get("duration_sec"):
+            entry["duration_sec"] = int(round(float(payload["duration_sec"])))
+        if payload.get("speakers"):
+            entry["speakers"] = payload["speakers"]
+        atomic_update_summary_index(str(summary_path), entry)
+    except Exception:
+        summaries = []
+        if summary_path.exists():
+            try:
+                summaries = json.loads(summary_path.read_text(encoding="utf-8"))
+            except Exception:
+                summaries = []
+        new_entry = {
+            "release_tag": release_tag,
+            "title": title,
+            "audio_url": audio_url,
+            "segment_count": len(segments),
+            "duration_sec": payload.get("duration_sec", 0),
+            "speakers": payload.get("speakers", []),
+        }
+        updated = False
+        for idx, s in enumerate(summaries):
+            if isinstance(s, dict) and s.get("release_tag") == release_tag:
+                summaries[idx] = {**s, **new_entry}
+                updated = True
+                break
+        if not updated:
+            summaries.append(new_entry)
+        summaries.sort(key=lambda x: str(x.get("release_tag", "")), reverse=True)
+        with open(summary_path, "w", encoding="utf-8") as f:
+            json.dump(summaries, f, indent=2, ensure_ascii=False)
 
-    # Update or insert
-    updated = False
-    new_entry = {
-        "release_tag": release_tag,
-        "title": title,
-        "audio_url": audio_url,
-        "segment_count": len(payload.get("segments", [])),
-        "duration_sec": payload.get("duration_sec", 0),
-        "speakers": payload.get("speakers", [])
-    }
-    for idx, s in enumerate(summaries):
-        if s.get("release_tag") == release_tag:
-            summaries[idx] = {**s, **new_entry}
-            updated = True
-            break
-    if not updated:
-        summaries.append(new_entry)
-
-    with open(summary_path, "w", encoding="utf-8") as f:
-        json.dump(summaries, f, indent=2, ensure_ascii=False)
-    print(f"[✓] Synchronized episode summary manifest.")
+    print(f"[✓] Synchronized {summary_path.relative_to(repo_root)}.")
 
 
 def format_timestamp_srt(seconds: float) -> str:

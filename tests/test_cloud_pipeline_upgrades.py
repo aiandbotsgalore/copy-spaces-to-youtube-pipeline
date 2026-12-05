@@ -852,6 +852,88 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             self.assertEqual(sidecar[0][0], [1.25, 1.65, "Exact"])
             self.assertLess(res["episode_file"].stat().st_size, 500)
 
+    def test_write_split_episode_preserves_existing_sidecar_without_flags(self):
+        import tempfile
+        import build_transcripts_index as idx_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            ep_dir = Path(td)
+            sidecar_path = ep_dir / "20261205_keepwords.words.json"
+            sidecar_path.write_text('[[[1.0,1.5,"Hello"]]]', encoding="utf-8")
+
+            res = idx_mod.write_split_episode(ep_dir, "20261205_keepwords", {
+                "release_tag": "20261205_keepwords",
+                "title": "Keep Words",
+                "segments": [{"start": 1.0, "end": 1.5, "speaker": "Logan", "text": "Hello"}],
+            })
+
+            self.assertTrue(sidecar_path.exists())
+            self.assertTrue(res["has_words"])
+            slim = json.loads(res["episode_file"].read_text(encoding="utf-8"))
+            self.assertTrue(slim["has_words"])
+            self.assertEqual(slim["words_sidecar"], "20261205_keepwords.words.json")
+
+    def test_modal_sync_to_local_transcripts_updates_summary_index_and_sidecar(self):
+        import tempfile
+        import modal_transcribe_client as modal_cli
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_root = Path(td)
+            fake_scripts = fake_root / "scripts"
+            fake_scripts.mkdir(parents=True, exist_ok=True)
+            fake_client_path = fake_scripts / "modal_transcribe_client.py"
+
+            summary_path = fake_root / "public" / "transcripts" / "transcripts_summary_index.json"
+            summary_path.parent.mkdir(parents=True, exist_ok=True)
+            summary_path.write_text(json.dumps([
+                {
+                    "release_id": 123,
+                    "release_tag": "20261204_existing",
+                    "title": "Earlier Space",
+                    "published_at": "2026-12-04T00:00:00Z",
+                    "audio_url": "https://example.com/old.mp3",
+                    "segment_count": 1,
+                    "duration_sec": 10,
+                    "speakers": ["Host"],
+                }
+            ]), encoding="utf-8")
+
+            orig_file = modal_cli.__file__
+            try:
+                modal_cli.__file__ = str(fake_client_path)
+                modal_cli.sync_to_local_transcripts(
+                    "20261205_modaltest",
+                    {
+                        "duration_sec": 42,
+                        "speakers": ["Alana"],
+                        "segments": [
+                            {
+                                "start": 0.5,
+                                "end": 2.0,
+                                "speaker": "Alana",
+                                "text": "Testing sync.",
+                                "words": [{"start": 0.5, "end": 1.0, "word": "Testing"}],
+                            }
+                        ],
+                    },
+                    "Modal Test Space",
+                    "https://example.com/test.mp3",
+                )
+            finally:
+                modal_cli.__file__ = orig_file
+
+            ep_json = fake_root / "public" / "transcripts" / "episodes" / "20261205_modaltest.json"
+            words_json = fake_root / "public" / "transcripts" / "episodes" / "20261205_modaltest.words.json"
+            self.assertTrue(ep_json.exists())
+            self.assertTrue(words_json.exists())
+            ep_data = json.loads(ep_json.read_text(encoding="utf-8"))
+            self.assertNotIn("words", ep_data["segments"][0])
+
+            updated_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            tags = [row["release_tag"] for row in updated_summary]
+            self.assertEqual(tags, ["20261205_modaltest", "20261204_existing"])
+            self.assertFalse((fake_root / "public" / "transcripts" / "episodes_summary.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
