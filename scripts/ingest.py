@@ -17,9 +17,11 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -46,6 +48,7 @@ DEFAULT_LAME_QUALITY = "5"         # LAME -compression_level (0=slowest, 9=faste
 DEFAULT_CONCURRENT_FRAGMENTS = 24  # Safe high-speed concurrency for X/HLS CDNs
 DEFAULT_MAX_DURATION_SECS = 41400  # 11.5 hours (YouTube max is 12h)
 DEFAULT_CHUNK_SECS = 36000         # 10 hours per split part
+DEFAULT_MAX_LIVE_RECORD_SECS = 18900  # 5h 15m (leaves 45m before 6h GitHub runner limit)
 MIN_PARALLEL_ENCODE_SECS = 900     # Parallelize MP3 encode when audio >= 15 minutes
 MAX_RELEASE_PAGES = 50             # Safety ceiling: 5,000 releases via API fallback
 
@@ -270,6 +273,7 @@ class Config:
     clean_work_dir: bool
     github_token: str
     github_repo: str
+    max_live_record_secs: int = DEFAULT_MAX_LIVE_RECORD_SECS
 
     @classmethod
     def from_env(cls) -> Config:
@@ -284,6 +288,9 @@ class Config:
 
         raw_frags = os.environ.get("CONCURRENT_FRAGMENTS", str(DEFAULT_CONCURRENT_FRAGMENTS)).strip()
         concurrent_fragments = max(1, int(raw_frags)) if raw_frags.isdigit() else DEFAULT_CONCURRENT_FRAGMENTS
+
+        raw_live_limit = os.environ.get("MAX_LIVE_RECORD_SECS", str(DEFAULT_MAX_LIVE_RECORD_SECS)).strip()
+        max_live_record_secs = int(raw_live_limit) if raw_live_limit.isdigit() else DEFAULT_MAX_LIVE_RECORD_SECS
 
         return cls(
             work_dir=Path(os.environ.get("WORK_DIR", "work").strip() or "work"),
@@ -304,6 +311,7 @@ class Config:
             clean_work_dir=os.environ.get("CLEAN_WORK_DIR", "true").strip().lower() != "false",
             github_token=os.environ.get("GITHUB_TOKEN", "").strip(),
             github_repo=os.environ.get("GITHUB_REPOSITORY", "").strip(),
+            max_live_record_secs=max(0, max_live_record_secs),
         )
 
 
@@ -987,6 +995,67 @@ def resolve_episode_date(meta: dict[str, Any] | None) -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d")
 
 
+def _stop_process_tree(proc: subprocess.Popen[str]) -> None:
+    """Gracefully terminates a yt-dlp process group/tree so partial live captures stay intact."""
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            try:
+                proc.send_signal(signal.CTRL_BREAK_EVENT)
+                proc.wait(timeout=8)
+                return
+            except Exception:
+                pass
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=8)
+                return
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+
+def _recover_captured_media(work_dir: Path, path_marker: Path) -> Path | None:
+    """Resolves final media from yt-dlp marker, falling back to non-empty audio or .part files."""
+    if path_marker.is_file():
+        marker_lines = [l.strip() for l in path_marker.read_text(encoding="utf-8").splitlines() if l.strip()]
+        if marker_lines:
+            candidate = Path(marker_lines[-1])
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return candidate
+
+    candidates: list[Path] = []
+    for p in work_dir.iterdir():
+        if not p.is_file() or p.stat().st_size <= 0:
+            continue
+        suf = p.suffix.lower()
+        if suf in AUDIO_EXTS:
+            candidates.append(p)
+        elif suf == ".part" and p.with_suffix("").suffix.lower() in AUDIO_EXTS:
+            candidates.append(p)
+
+    if not candidates:
+        return None
+
+    chosen = sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)[0]
+    if chosen.suffix.lower() == ".part":
+        final_path = chosen.with_suffix("")
+        if final_path.exists():
+            final_path.unlink()
+        chosen.replace(final_path)
+        return final_path
+    return chosen
+
+
 def run_ytdlp_download(
     url: str,
     cookie_args: list[str],
@@ -996,14 +1065,20 @@ def run_ytdlp_download(
     episode_date: str,
     space_id: str,
     info_json_path: Path | None,
+    max_live_record_secs: int = 0,
 ) -> tuple[int, Path | None, str]:
     """
     Download native audio via yt-dlp with high fragment concurrency, skipping
     yt-dlp's single-core MP3 postprocessor so Python can encode across all cores.
+    When live_status == 'is_live' and max_live_record_secs > 0, stops capture
+    cleanly before the limit and recovers any partial .ts/.part audio stream.
     """
     fd, path_marker_name = tempfile.mkstemp(prefix="spacepipe_outpath_", suffix=".txt")
     os.close(fd)
     path_marker = Path(path_marker_name)
+
+    timer: threading.Timer | None = None
+    stopped_by_limit = threading.Event()
 
     try:
         if live_status == "is_live":
@@ -1038,15 +1113,34 @@ def run_ytdlp_download(
         else:
             cmd.append(url)
 
+        popen_kwargs: dict[str, Any] = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "stdin": subprocess.DEVNULL,
+            "bufsize": 1,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            popen_kwargs["start_new_session"] = True
+
         captured_lines: list[str] = []
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            bufsize=1,
-        )
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+
+        if live_status == "is_live" and max_live_record_secs > 0:
+            def _on_live_limit() -> None:
+                stopped_by_limit.set()
+                log_warning(
+                    f"Live recording reached safety time limit ({max_live_record_secs}s). "
+                    "Stopping yt-dlp cleanly before runner timeout..."
+                )
+                _stop_process_tree(proc)
+
+            timer = threading.Timer(float(max_live_record_secs), _on_live_limit)
+            timer.daemon = True
+            timer.start()
+
         assert proc.stdout is not None
         for line in proc.stdout:
             sys.stdout.write(line)
@@ -1054,26 +1148,20 @@ def run_ytdlp_download(
             captured_lines.append(line)
         returncode = proc.wait()
 
-        media_path: Path | None = None
-        marker_lines = [l.strip() for l in path_marker.read_text(encoding="utf-8").splitlines() if l.strip()]
-        if marker_lines:
-            candidate = Path(marker_lines[-1])
-            if candidate.is_file():
-                media_path = candidate
-
-        if media_path is None:
-            candidates = sorted(
-                (p for p in work_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTS),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
+        media_path = _recover_captured_media(work_dir, path_marker)
+        if stopped_by_limit.is_set() and media_path is not None and media_path.stat().st_size > 0:
+            log_info(
+                f"Recovered live capture after time-limit stop: {media_path.name} "
+                f"({media_path.stat().st_size} bytes); proceeding to MP3 encode & upload."
             )
-            if candidates:
-                media_path = candidates[0]
+            return 0, media_path, ""
 
         error_lines = [l.strip() for l in captured_lines if "error:" in l.lower()]
         err_summary = " ".join(error_lines[:2])
         return returncode, media_path, err_summary
     finally:
+        if timer is not None:
+            timer.cancel()
         path_marker.unlink(missing_ok=True)
 
 
@@ -1255,7 +1343,10 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 return 0
 
             if live_status == "is_live" and cfg.record_live:
-                log_info("Manual live capture requested: proceeding to record live broadcast.")
+                log_info(
+                    f"Manual live capture requested: proceeding to record live broadcast "
+                    f"(max_live_record_secs={cfg.max_live_record_secs})."
+                )
 
             # 5. Prepare Work Dir & Download Native Audio
             prepare_work_dir(cfg.work_dir, cfg.clean_work_dir)
@@ -1272,6 +1363,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 episode_date=episode_date,
                 space_id=space_id,
                 info_json_path=info_json_path if used_cached_info else None,
+                max_live_record_secs=cfg.max_live_record_secs,
             )
 
             # Fallback once without cached info.json if a signed stream URL expired or failed transiently
@@ -1286,6 +1378,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     episode_date=episode_date,
                     space_id=space_id,
                     info_json_path=None,
+                    max_live_record_secs=cfg.max_live_record_secs,
                 )
 
             # 6. Verify Output & Auto-Quarantine Permanent Failures

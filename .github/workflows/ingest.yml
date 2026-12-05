@@ -20,6 +20,11 @@ on:
         required: false
         type: boolean
         default: false
+      max_live_minutes:
+        description: 'Max live recording minutes before stopping cleanly to encode/upload (default 315 = 5h15m)'
+        required: false
+        type: string
+        default: '315'
       release_tag:
         description: 'Existing Release Tag for a pre-staged local audio upload (skips yt-dlp)'
         required: false
@@ -82,6 +87,7 @@ jobs:
           MANUAL_RELEASE_TAG: ${{ inputs.release_tag || github.event.client_payload.release_tag }}
           # Live recording is strictly manual via workflow_dispatch; automated dispatch never records live.
           RECORD_LIVE: ${{ inputs.record_live || 'false' }}
+          MAX_LIVE_MINUTES: ${{ inputs.max_live_minutes || '315' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TWITTER_COOKIES: ${{ secrets.TWITTER_COOKIES }}
@@ -89,6 +95,9 @@ jobs:
           X_CT0: ${{ secrets.X_CT0 }}
         run: |
           set -o pipefail
+          if [[ "$MAX_LIVE_MINUTES" =~ ^[0-9]+$ ]]; then
+            export MAX_LIVE_RECORD_SECS=$(( MAX_LIVE_MINUTES * 60 ))
+          fi
           bash ./scripts/ingest.sh 2>&1 | tee ingest.log
 
       - name: Extract MP3 Duration

@@ -213,6 +213,76 @@ class TestIngestEngine(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     ingest_mod.validate_and_split_mp3(mp3, Path(td), 41400, 36000)
 
+    def test_config_reads_max_live_record_secs_from_env(self):
+        with patch.dict(os.environ, {"MAX_LIVE_RECORD_SECS": "1234"}):
+            cfg = ingest_mod.Config.from_env()
+            self.assertEqual(cfg.max_live_record_secs, 1234)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MAX_LIVE_RECORD_SECS", None)
+            cfg_default = ingest_mod.Config.from_env()
+            self.assertEqual(cfg_default.max_live_record_secs, ingest_mod.DEFAULT_MAX_LIVE_RECORD_SECS)
+
+    def test_live_record_limit_stops_process_and_recovers_part_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            work_dir = Path(td)
+            part_file = work_dir / "20261204_1abcde1234567_Live.ts.part"
+            (work_dir / "20261204_1abcde1234567_Live.jpg").write_bytes(b"JPG")
+
+            class FakeProc:
+                def __init__(self, *args, **kwargs):
+                    self.pid = 99999
+                    self._terminated = False
+                    self.stdout = iter(["[download] capturing live stream...\n"])
+                    part_file.write_bytes(b"TS_AUDIO_STREAM_BYTES")
+
+                def poll(self):
+                    return 0 if self._terminated else None
+
+                def wait(self, timeout=None):
+                    return -15
+
+            fake_proc = FakeProc()
+
+            def fake_stop(proc):
+                proc._terminated = True
+
+            # Force timer to fire immediately for deterministic unit testing
+            class ImmediateTimer:
+                def __init__(self, interval, fn):
+                    self._fn = fn
+                    self.daemon = False
+
+                def start(self):
+                    self._fn()
+
+                def cancel(self):
+                    pass
+
+            with patch.object(ingest_mod.subprocess, "Popen", return_value=fake_proc), \
+                 patch.object(ingest_mod, "_stop_process_tree", side_effect=fake_stop) as stop_mock, \
+                 patch.object(ingest_mod.threading, "Timer", ImmediateTimer):
+                rc, media_path, err = ingest_mod.run_ytdlp_download(
+                    url="https://x.com/i/spaces/1abcde1234567",
+                    cookie_args=[],
+                    work_dir=work_dir,
+                    live_status="is_live",
+                    concurrent_fragments=24,
+                    episode_date="20261204",
+                    space_id="1abcde1234567",
+                    info_json_path=None,
+                    max_live_record_secs=5,
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(err, "")
+            stop_mock.assert_called_once_with(fake_proc)
+            self.assertIsNotNone(media_path)
+            assert media_path is not None
+            self.assertEqual(media_path.name, "20261204_1abcde1234567_Live.ts")
+            self.assertTrue(media_path.exists())
+            self.assertEqual(media_path.read_bytes(), b"TS_AUDIO_STREAM_BYTES")
+            self.assertFalse(part_file.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
