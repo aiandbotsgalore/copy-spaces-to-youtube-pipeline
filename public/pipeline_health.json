@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-05T19:54:45.355200+00:00",
+  "timestamp": "2026-12-06T05:56:33.484801+00:00",
   "overall_status": "HEALTHY",
   "voice_profiles": {
     "total": 14,
@@ -9,10 +9,10 @@
   "transcript_coverage": {
     "on_disk_transcripts": 927,
     "indexed_transcripts": 927,
-    "expected_releases_live": 1003,
-    "gap_estimate": 76
+    "expected_releases_live": 1004,
+    "gap_estimate": 77
   },
-  "recent_failures_count": 2,
+  "recent_failures_count": 1,
   "triaged_failures": [],
   "auto_retried_count": 0,
   "quarantined_count": 0
