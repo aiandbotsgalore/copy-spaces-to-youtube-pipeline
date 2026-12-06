@@ -363,11 +363,14 @@ export async function executeCopilotAction(
 
       case 'APPROVE_SPEAKER': {
         try {
-          const res = await fetch('/api/speakers/approve', {
+          const res = await fetch('/api/montage/direct/speakers/approve', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(params),
           });
+          if (!res.ok) {
+            return { ok: false, status: 'failed', errorMessage: `Speaker approve failed (HTTP ${res.status})` };
+          }
           const data = await res.json();
           return { ok: data.ok, status: data.ok ? 'completed' : 'failed', resultData: data };
         } catch (e: any) {
@@ -377,11 +380,14 @@ export async function executeCopilotAction(
 
       case 'REJECT_SPEAKER': {
         try {
-          const res = await fetch('/api/speakers/undo', {
+          const res = await fetch('/api/montage/direct/speakers/undo', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(params),
           });
+          if (!res.ok) {
+            return { ok: false, status: 'failed', errorMessage: `Speaker undo failed (HTTP ${res.status})` };
+          }
           const data = await res.json();
           return { ok: data.ok, status: data.ok ? 'completed' : 'failed', resultData: data };
         } catch (e: any) {
@@ -391,11 +397,14 @@ export async function executeCopilotAction(
 
       case 'RELABEL_SPEAKER': {
         try {
-          const res = await fetch('/api/speakers/relabel', {
+          const res = await fetch('/api/montage/direct/speakers/relabel', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(params),
           });
+          if (!res.ok) {
+            return { ok: false, status: 'failed', errorMessage: `Speaker relabel failed (HTTP ${res.status})` };
+          }
           const data = await res.json();
           return { ok: data.ok, status: data.ok ? 'completed' : 'failed', resultData: data };
         } catch (e: any) {

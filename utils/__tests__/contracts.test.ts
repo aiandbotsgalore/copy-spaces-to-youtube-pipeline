@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { parseClipItem, parseClipCatalog, manifestClipToClipItem } from '../contracts/clipCatalog';
-import { normalizeTimestampToSeconds, parseTranscriptSegments, parseEpisodeSummaries } from '../contracts/transcript';
+import {
+  normalizeTimestampToSeconds,
+  detectTranscriptTimestampScale,
+  parseTranscriptSegments,
+  parseEpisodeSummaries,
+} from '../contracts/transcript';
 import { findEpisodeInSummary } from '../transcriptData';
 import { ManifestClip } from '../../types';
 
@@ -75,10 +80,36 @@ describe('Contracts: clipCatalog', () => {
 });
 
 describe('Contracts: transcript', () => {
-  it('normalizes legacy millisecond timestamps correctly', () => {
-    expect(normalizeTimestampToSeconds(125000)).toBe(125);
+  it('normalizes legacy millisecond timestamps without corrupting 24h+ marathon seconds', () => {
     expect(normalizeTimestampToSeconds(45.5)).toBe(45.5);
+    expect(normalizeTimestampToSeconds(100945)).toBe(100945);
+    expect(normalizeTimestampToSeconds(193744)).toBe(193744);
+    expect(normalizeTimestampToSeconds(125000, 1)).toBe(125000);
+    expect(normalizeTimestampToSeconds(125000, 1000)).toBe(125);
     expect(normalizeTimestampToSeconds('150000', 1000)).toBe(150);
+    expect(normalizeTimestampToSeconds(8822399)).toBe(8822.399);
+  });
+
+  it('preserves 24h+ marathon segments and consistently scales legacy ms transcripts', () => {
+    const marathonSegments = [
+      { start: 23.16, end: 25.0, speaker: 'Host', text: 'Opening' },
+      { start: 100940.5, end: 100945.2, speaker: 'Host', text: 'Past 28 hours' },
+      { start: 193738.18, end: 193743.56, speaker: 'Guest', text: 'Past 53 hours' },
+    ];
+    expect(detectTranscriptTimestampScale(marathonSegments)).toBe(1);
+    const parsedMarathon = parseTranscriptSegments(marathonSegments);
+    expect(parsedMarathon.map(s => s.start)).toEqual([23.16, 100940.5, 193738.18]);
+    expect(parsedMarathon.map(s => s.end)).toEqual([25, 100945.2, 193743.56]);
+
+    const legacyMsSegments = [
+      { start: 31646, end: 32680, speaker: 'Host', text: 'Early ms turn under 86400' },
+      { start: 32680, end: 36572, speaker: 'Guest', text: 'Second early ms turn' },
+      { start: 8818594, end: 8822399, speaker: 'Host', text: 'Closing ms turn' },
+    ];
+    expect(detectTranscriptTimestampScale(legacyMsSegments)).toBe(1000);
+    const parsedMs = parseTranscriptSegments(legacyMsSegments);
+    expect(parsedMs.map(s => s.start)).toEqual([31.646, 32.68, 8818.594]);
+    expect(parsedMs.map(s => s.end)).toEqual([32.68, 36.572, 8822.399]);
   });
 
   it('parses transcript segments with speaker and text', () => {

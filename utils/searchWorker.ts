@@ -85,7 +85,15 @@ export class SearchWorkerClient {
   private pendingResolvers = new Map<number, (results: WorkerSearchResult[]) => void>();
   private isReady = false;
   private storageMode: 'opfs-sahpool' | 'memory-fallback' = 'memory-fallback';
-  private episodesMeta = new Map<string | number, { title: string; published_at: string; audio_url: string }>();
+  private episodesMeta = new Map<string | number, { title: string; published_at: string; audio_url: string; release_tag?: string }>();
+  private tagToEpisodeId = new Map<string, string | number>();
+
+  private flushPendingResolvers(emptyResult: WorkerSearchResult[] = []): void {
+    for (const resolve of this.pendingResolvers.values()) {
+      resolve(emptyResult);
+    }
+    this.pendingResolvers.clear();
+  }
 
   constructor() {
     try {
@@ -112,6 +120,7 @@ export class SearchWorkerClient {
                 const meta = this.episodesMeta.get(r.episode_id) || this.episodesMeta.get(Number(r.episode_id));
                 return {
                   ...r,
+                  release_tag: meta?.release_tag || r.release_tag,
                   title: r.title || meta?.title || '',
                   published_at: r.published_at || meta?.published_at || '',
                   audio_url: r.audio_url || meta?.audio_url || '',
@@ -121,7 +130,23 @@ export class SearchWorkerClient {
               resolver(enriched);
               this.pendingResolvers.delete(data.id);
             }
+          } else if (data.type === 'ERROR') {
+            console.warn('[SearchWorkerClient] Worker error:', data.error);
+            if (typeof data.id === 'number') {
+              const resolver = this.pendingResolvers.get(data.id);
+              if (resolver) {
+                resolver([]);
+                this.pendingResolvers.delete(data.id);
+              }
+            } else {
+              this.flushPendingResolvers([]);
+            }
           }
+        };
+
+        this.worker.onerror = (err: ErrorEvent) => {
+          console.warn('[SearchWorkerClient] Unhandled worker error:', err?.message || err);
+          this.flushPendingResolvers([]);
         };
 
         // Boot SQLite WASM and initialize schema
@@ -137,18 +162,18 @@ export class SearchWorkerClient {
     if (!this.worker || !episodes) return;
     for (const ep of episodes) {
       const epId = ep.release_id ?? ep.release_tag;
-      if (epId) {
-        this.episodesMeta.set(epId, {
+      if (epId !== undefined && epId !== null && epId !== '') {
+        const meta = {
           title: ep.title,
           published_at: ep.published_at,
           audio_url: ep.audio_url,
-        });
+          release_tag: ep.release_tag,
+        };
+        this.episodesMeta.set(epId, meta);
+        this.episodesMeta.set(String(epId), meta);
         if (ep.release_tag) {
-          this.episodesMeta.set(ep.release_tag, {
-            title: ep.title,
-            published_at: ep.published_at,
-            audio_url: ep.audio_url,
-          });
+          this.episodesMeta.set(ep.release_tag, meta);
+          this.tagToEpisodeId.set(ep.release_tag, epId);
         }
       }
     }
@@ -170,6 +195,10 @@ export class SearchWorkerClient {
       return Promise.resolve([]);
     }
 
+    const resolvedEpisodeId =
+      params.episodeId ??
+      (params.tagFilter ? (this.tagToEpisodeId.get(params.tagFilter) ?? params.tagFilter) : undefined);
+
     const searchId = this.nextSearchId++;
     return new Promise((resolve) => {
       this.pendingResolvers.set(searchId, resolve);
@@ -177,9 +206,12 @@ export class SearchWorkerClient {
         type: 'SEARCH',
         id: searchId,
         query: params.query,
-        episodeId: params.episodeId ?? params.tagFilter,
+        episodeId: resolvedEpisodeId,
         speaker: params.speakerFilter,
         limit: params.limit || 50,
+        categoryKeywords: params.categoryKeywords,
+        mentionKeywords: params.mentionKeywords,
+        mentionId: params.mentionId,
       });
     });
   }
@@ -197,6 +229,6 @@ export class SearchWorkerClient {
       this.worker.terminate();
       this.worker = null;
     }
-    this.pendingResolvers.clear();
+    this.flushPendingResolvers([]);
   }
 }

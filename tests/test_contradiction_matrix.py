@@ -73,7 +73,10 @@ def test_hydrate_claims_from_disk():
                 "raw_speaker": "Speaker 1",
                 "resolved_name": "Angela",
                 "status": "auto_approved",
-                "confidence": 0.95
+                "confidence": 0.95,
+                "attribution_method": "acoustic",
+                "acoustic_verified": True,
+                "acoustic_conflict": False,
             }
         ]
     })

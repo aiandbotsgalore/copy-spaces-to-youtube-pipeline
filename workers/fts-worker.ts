@@ -242,11 +242,18 @@ export function deleteEpisode(episodeId: string | number): number {
   return 1;
 }
 
+function escapeLikePattern(term: string): string {
+  return term.replace(/[\\%_]/g, '\\$&');
+}
+
 export function searchTurns(params: {
   query: string;
   episodeId?: string | number;
   speaker?: string;
   limit?: number;
+  categoryKeywords?: string[];
+  mentionKeywords?: string[];
+  mentionId?: string;
 }): SearchResultItem[] {
   if (!db) return [];
   const clean = sanitizeFTS5Query(params.query || '');
@@ -254,22 +261,50 @@ export function searchTurns(params: {
     ? String(params.episodeId)
     : null;
   const speaker = params.speaker && params.speaker !== 'ALL' ? params.speaker.trim().toLowerCase() : null;
+  const catKeywords = Array.isArray(params.categoryKeywords)
+    ? params.categoryKeywords.map(k => String(k || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  const mentionKeywords = Array.isArray(params.mentionKeywords)
+    ? params.mentionKeywords.map(k => String(k || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  const mentionId = params.mentionId ? String(params.mentionId).trim().toUpperCase() : null;
   const limit = Math.min(Math.max(1, params.limit || 50), 500);
 
   const rawRows: any[] = [];
+  const hasFilters = epId !== null || speaker !== null || catKeywords.length > 0 || mentionKeywords.length > 0;
 
-  if (clean) {
-    let sql = 'SELECT turn_id, episode_id, speaker, text, start_time, end_time, rank FROM turns_fts WHERE turns_fts MATCH ?';
-    const bind: any[] = [clean];
+  const appendFilterClauses = (bind: any[]): string => {
+    let clause = '';
     if (epId !== null) {
-      sql += ' AND episode_id = ?';
+      clause += ' AND episode_id = ?';
       bind.push(epId);
     }
     if (speaker !== null) {
-      sql += ' AND LOWER(TRIM(speaker)) = ?';
+      clause += ' AND LOWER(TRIM(speaker)) = ?';
       bind.push(speaker);
     }
-    sql += ' ORDER BY rank ASC LIMIT ?';
+    if (catKeywords.length > 0) {
+      const likes = catKeywords.map(() => "LOWER(text) LIKE ? ESCAPE '\\'");
+      clause += ` AND (${likes.join(' OR ')})`;
+      for (const kw of catKeywords) bind.push(`%${escapeLikePattern(kw)}%`);
+    }
+    if (mentionKeywords.length > 0) {
+      const mentionParts = mentionKeywords.map(() => "LOWER(text) LIKE ? ESCAPE '\\'");
+      for (const kw of mentionKeywords) bind.push(`%${escapeLikePattern(kw)}%`);
+      if (mentionId === 'LOGAN') {
+        mentionParts.push("(LOWER(episode_id) LIKE '%logansavdeaconangelaargue%' AND LOWER(TRIM(speaker)) = 'angela')");
+      }
+      clause += ` AND (${mentionParts.join(' OR ')})`;
+    }
+    return clause;
+  };
+
+  if (clean) {
+    const bind: any[] = [clean];
+    const sql =
+      'SELECT turn_id, episode_id, speaker, text, start_time, end_time, rank FROM turns_fts WHERE turns_fts MATCH ?' +
+      appendFilterClauses(bind) +
+      ' ORDER BY rank ASC LIMIT ?';
     bind.push(limit);
 
     db.exec({
@@ -278,18 +313,12 @@ export function searchTurns(params: {
       rowMode: 'object',
       callback: (row: any) => rawRows.push(row),
     });
-  } else if (epId !== null || speaker !== null) {
-    let sql = 'SELECT turn_id, episode_id, speaker, text, start_time, end_time, 0 as rank FROM turns_fts WHERE 1=1';
+  } else if (hasFilters) {
     const bind: any[] = [];
-    if (epId !== null) {
-      sql += ' AND episode_id = ?';
-      bind.push(epId);
-    }
-    if (speaker !== null) {
-      sql += ' AND LOWER(TRIM(speaker)) = ?';
-      bind.push(speaker);
-    }
-    sql += ' LIMIT ?';
+    const sql =
+      'SELECT turn_id, episode_id, speaker, text, start_time, end_time, 0 as rank FROM turns_fts WHERE 1=1' +
+      appendFilterClauses(bind) +
+      ' LIMIT ?';
     bind.push(limit);
 
     db.exec({
@@ -382,6 +411,9 @@ if (typeof self !== 'undefined') {
             episodeId: data.episodeId ?? data.episode_id ?? data.tagFilter,
             speaker: data.speaker ?? data.speakerFilter,
             limit: data.limit || 50,
+            categoryKeywords: data.categoryKeywords,
+            mentionKeywords: data.mentionKeywords,
+            mentionId: data.mentionId,
           });
           const durationMs = performance.now() - start;
 

@@ -100,7 +100,7 @@ export default function ScriptBoard({ lib, projectId, question, onOpenLibrary, o
                 onChange={async e => {
                   const balance = e.target.value as any;
                   try {
-                    const res = await fetch('/api/script-studio/board/tape-balance', {
+                    const res = await fetch('/api/script/board/tape-balance', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ projectId, tapeBalance: balance }),

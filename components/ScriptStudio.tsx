@@ -2852,7 +2852,7 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
                           });
                           if (inst === null) return;
                           void act(`Rewriting ${sc.title}`, async () => {
-                            const res = await fetch('/api/script-studio/scene/rewrite', {
+                            const res = await fetch('/api/script/scene/rewrite', {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ projectId: project.id, sceneId: sc.id, instruction: inst || undefined }),

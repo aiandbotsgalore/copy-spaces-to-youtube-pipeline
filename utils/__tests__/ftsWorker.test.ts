@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import {
   sanitizeFTS5Query,
   initDB,
@@ -7,6 +7,7 @@ import {
   searchTurns,
   deleteEpisode,
 } from '../../workers/fts-worker';
+import { SearchWorkerClient } from '../searchWorker';
 
 describe('SQLite WASM FTS5 Full-Text Search Worker Engine', () => {
   describe('Query Sanitization', () => {
@@ -117,6 +118,112 @@ describe('SQLite WASM FTS5 Full-Text Search Worker Engine', () => {
       expect(searchRes.length).toBe(1);
       expect(searchRes[0].speaker).toBe('Sav');
       expect(searchRes[0].release_tag).toBe('101');
+    });
+
+    it('filters by categoryKeywords and mentionKeywords even when query is empty', () => {
+      batchIngest(
+        [
+          {
+            turn_id: 'cat1',
+            episode_id: 'ep_cat',
+            speaker: 'Angela',
+            text: 'Logan called the police about the warrant last night.',
+            start_time: 10,
+            end_time: 15,
+          },
+          {
+            turn_id: 'cat2',
+            episode_id: 'ep_cat',
+            speaker: 'Deacon',
+            text: 'We talked about gardening and weather.',
+            start_time: 20,
+            end_time: 25,
+          },
+        ],
+        'ep_cat'
+      );
+
+      const catOnly = searchTurns({
+        query: '',
+        episodeId: 'ep_cat',
+        categoryKeywords: ['police', 'warrant'],
+      });
+      expect(catOnly.map(r => r.turn_id)).toEqual(['cat1']);
+
+      const mentionOnly = searchTurns({
+        query: '',
+        episodeId: 'ep_cat',
+        mentionKeywords: ['logan'],
+        mentionId: 'LOGAN',
+      });
+      expect(mentionOnly.map(r => r.turn_id)).toEqual(['cat1']);
+
+      const combinedNoMatch = searchTurns({
+        query: '',
+        episodeId: 'ep_cat',
+        categoryKeywords: ['gardening'],
+        mentionKeywords: ['logan'],
+      });
+      expect(combinedNoMatch).toEqual([]);
+
+      deleteEpisode('ep_cat');
+    });
+  });
+
+  describe('SearchWorkerClient', () => {
+    it('forwards category/mention filters and resolves to [] on worker ERROR messages', async () => {
+      const posted: any[] = [];
+      let activeWorker: any = null;
+
+      class FakeWorker {
+        onmessage: ((e: MessageEvent) => void) | null = null;
+        onerror: ((e: ErrorEvent) => void) | null = null;
+        postMessage = vi.fn((msg: any) => {
+          posted.push(msg);
+        });
+        terminate = vi.fn();
+        constructor() {
+          activeWorker = this;
+        }
+      }
+
+      const prevWindow = (globalThis as any).window;
+      const prevWorker = (globalThis as any).Worker;
+      (globalThis as any).window = {};
+      (globalThis as any).Worker = FakeWorker;
+
+      try {
+        const client = new SearchWorkerClient();
+        expect(client.isAvailable()).toBe(true);
+
+        const p = client.search({
+          query: 'tunnels',
+          speakerFilter: 'Angela',
+          categoryKeywords: ['police', 'warrant'],
+          mentionKeywords: ['logan'],
+          mentionId: 'LOGAN',
+        });
+
+        const searchMsg = posted.find(m => m.type === 'SEARCH');
+        expect(searchMsg).toMatchObject({
+          type: 'SEARCH',
+          query: 'tunnels',
+          speaker: 'Angela',
+          categoryKeywords: ['police', 'warrant'],
+          mentionKeywords: ['logan'],
+          mentionId: 'LOGAN',
+        });
+
+        activeWorker.onmessage?.({
+          data: { type: 'ERROR', id: searchMsg.id, error: 'SQLITE_ERROR: boom' },
+        } as MessageEvent);
+
+        await expect(p).resolves.toEqual([]);
+        client.terminate();
+      } finally {
+        (globalThis as any).window = prevWindow;
+        (globalThis as any).Worker = prevWorker;
+      }
     });
   });
 });

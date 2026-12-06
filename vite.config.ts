@@ -268,7 +268,12 @@ export default defineConfig(({ mode }) => {
       {
         name: 'montage-director',
         configureServer(server) {
+          const speakersProxy = (req: any, res: any, next: any) => {
+            req.url = `/speakers${req.url || ''}`;
+            return director(req, res, next);
+          };
           server.middlewares.use('/api/montage/direct', director);
+          server.middlewares.use('/api/speakers', speakersProxy);
           server.middlewares.use(AUDIO_PROXY_PATH, audioProxy);
           server.middlewares.use('/api/script', scriptStudio);
           // public/output is watch-ignored, so files written while the server runs (Vox takes) are served from disk here.
@@ -276,7 +281,12 @@ export default defineConfig(({ mode }) => {
           server.middlewares.use('/speaker_samples', createSpeakerSamplesStatic(__dirname));
         },
         configurePreviewServer(server) {
+          const speakersProxy = (req: any, res: any, next: any) => {
+            req.url = `/speakers${req.url || ''}`;
+            return director(req, res, next);
+          };
           server.middlewares.use('/api/montage/direct', director);
+          server.middlewares.use('/api/speakers', speakersProxy);
           server.middlewares.use(AUDIO_PROXY_PATH, audioProxy);
           server.middlewares.use('/api/script', scriptStudio);
           // public/output is watch-ignored, so files written while the server runs (Vox takes) are served from disk here.
