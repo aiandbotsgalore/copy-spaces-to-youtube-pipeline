@@ -283,6 +283,26 @@ class TestIngestEngine(unittest.TestCase):
             self.assertEqual(media_path.read_bytes(), b"TS_AUDIO_STREAM_BYTES")
             self.assertFalse(part_file.exists())
 
+    def test_default_max_duration_is_10h_for_youtube_compliance(self):
+        self.assertEqual(ingest_mod.DEFAULT_MAX_DURATION_SECS, 36000)
+
+    def test_zero_byte_batch_queue_falls_back_to_space_queue(self):
+        prev_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                os.chdir(td)
+                Path("batch_queue.txt").write_text("", encoding="utf-8")
+                Path("space_queue.txt").write_text(
+                    "# comment\nhttps://x.com/i/spaces/1lgdQpMkyKEZXp\n",
+                    encoding="utf-8",
+                )
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("QUEUE_FILE", None)
+                    cfg = ingest_mod.Config.from_env()
+                self.assertEqual(cfg.queue_file.name, "space_queue.txt")
+            finally:
+                os.chdir(prev_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

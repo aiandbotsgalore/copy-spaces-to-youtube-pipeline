@@ -1,5 +1,5 @@
 name: Transcribe or Re-Diarize Episode
-run-name: ${{ inputs.mode == 'rediarize' && 'Re-Diarize' || 'Transcribe' }} ${{ inputs.release_tag }} via ${{ inputs.mode == 'rediarize' && 'kaggle' || (inputs.engine || 'modal') }}
+run-name: ${{ inputs.mode == 'rediarize' && 'Re-Diarize' || 'Transcribe' }} ${{ inputs.release_tag }} via ${{ inputs.mode == 'rediarize' && 'kaggle' || (inputs.engine || 'kaggle') }}
 
 on:
   workflow_dispatch:
@@ -17,13 +17,15 @@ on:
           - transcribe
           - rediarize
       engine:
-        description: 'Execution engine (modal = Modal Cloud GPU, whisper = GitHub Cloud CPU)'
+        description: 'Execution engine (kaggle = free Kaggle T4 x2 GPU, zerogpu = free HF ZeroGPU, whisper = GitHub Cloud CPU, modal = paid Modal GPU)'
         required: false
-        default: 'modal'
+        default: 'kaggle'
         type: choice
         options:
-          - modal
+          - kaggle
+          - zerogpu
           - whisper
+          - modal
       force:
         description: 'Force re-transcription even if transcript already exists'
         required: false
@@ -97,7 +99,7 @@ jobs:
           INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           INPUT_MODE: ${{ inputs.mode || 'transcribe' }}
-          INPUT_ENGINE: ${{ inputs.engine || 'modal' }}
+          INPUT_ENGINE: ${{ inputs.engine || 'kaggle' }}
           INPUT_FORCE: ${{ inputs.force }}
         run: |
           FORCE_ARG=""
@@ -111,6 +113,12 @@ jobs:
             echo "[*] Routing re-diarization for $INPUT_RELEASE_TAG to Kaggle GPU (batch_transcribe_kaggle.yml)..."
             gh workflow run batch_transcribe_kaggle.yml -f tags="$INPUT_RELEASE_TAG" -f rediarize_only=true
             echo "delegated_to_kaggle=true" >> "$GITHUB_OUTPUT"
+          elif [ "$ENGINE" = "kaggle" ]; then
+            echo "[*] Routing transcription for $INPUT_RELEASE_TAG to free Kaggle GPU (batch_transcribe_kaggle.yml)..."
+            gh workflow run batch_transcribe_kaggle.yml -f tags="$INPUT_RELEASE_TAG"
+            echo "delegated_to_kaggle=true" >> "$GITHUB_OUTPUT"
+          elif [ "$ENGINE" = "zerogpu" ]; then
+            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG"
           elif [ "$ENGINE" = "modal" ]; then
             pip install --quiet modal
             python scripts/modal_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG"

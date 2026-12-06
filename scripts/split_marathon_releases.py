@@ -26,6 +26,7 @@ import shutil
 import argparse
 import subprocess
 import tempfile
+import urllib.parse
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -171,7 +172,12 @@ def process_release_split(tag: str, repo: str, token: Optional[str] = None) -> b
     oversized_asset = None
     for a in assets:
         name = a.get("name", "")
-        if name.endswith(".mp3") and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", name) and not re.search(r"[-_]Part\d+\.mp3$", name, re.IGNORECASE):
+        if (
+            name.endswith(".mp3")
+            and not name.startswith("clip_")
+            and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", name)
+            and not re.search(r"[-_]Part\d+\.mp3$", name, re.IGNORECASE)
+        ):
             oversized_asset = a
             break
 
@@ -265,8 +271,14 @@ def main():
             parts = dur.split(":")
             dur_s = int(parts[0])*3600 + int(parts[1])*60 + int(parts[2]) if len(parts) == 3 else 0
             if dur_s > 36000:
-                mp3s = [a["name"] for a in r.get("assets", []) if a["name"].endswith(".mp3") and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", a["name"])]
-                has_parts = any("part1" in m.lower() for m in mp3s)
+                mp3s = [
+                    a["name"]
+                    for a in r.get("assets", [])
+                    if a["name"].endswith(".mp3")
+                    and not a["name"].startswith("clip_")
+                    and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", a["name"])
+                ]
+                has_parts = any(re.search(r"[-_]Part\d+\.mp3$", m, re.IGNORECASE) for m in mp3s)
                 if not has_parts and mp3s:
                     print(f"  {r.get('tag_name')} | Duration: {dur} | Assets: {mp3s}")
                     count += 1

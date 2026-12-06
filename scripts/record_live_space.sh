@@ -40,33 +40,52 @@ export MANUAL_URL="$SPACE_URL"
 # We run ingest.sh to stream the live audio
 bash ./scripts/ingest.sh
 
-# 2. Check the recorded MP3 file
-MP3_FILE=$(find "$WORK_DIR" -maxdepth 1 -name "*${SPACE_ID}*.mp3" 2>/dev/null | head -n 1 || find "$WORK_DIR" -maxdepth 1 -name "*.mp3" 2>/dev/null | head -n 1 || echo "")
+# 2. Check the recorded MP3 file(s), including multi-part marathon chunks
+shopt -s nullglob
+PART_FILES=( "$WORK_DIR"/*"${SPACE_ID}"*_Part*.mp3 )
+if [[ ${#PART_FILES[@]} -eq 0 ]]; then
+    PART_FILES=( "$WORK_DIR"/*_Part*.mp3 )
+fi
+shopt -u nullglob
+
+if [[ ${#PART_FILES[@]} -gt 0 ]]; then
+    UPLOAD_FILES=("${PART_FILES[@]}")
+    MP3_FILE="${PART_FILES[0]}"
+else
+    MP3_FILE=$(find "$WORK_DIR" -maxdepth 1 -name "*${SPACE_ID}*.mp3" 2>/dev/null | head -n 1 || find "$WORK_DIR" -maxdepth 1 -name "*.mp3" 2>/dev/null | head -n 1 || echo "")
+    UPLOAD_FILES=("$MP3_FILE")
+fi
 
 if [[ -z "$MP3_FILE" || ! -f "$MP3_FILE" ]]; then
     echo "::warning::No MP3 file was found after stream ended. It may have been aborted before any chunks arrived."
     exit 0
 fi
 
-# 3. Guard against short false starts / mic-checks (< 90 seconds)
+# 3. Sum duration across all parts & guard against short false starts / mic-checks (< 90 seconds)
 DURATION_SECS="0"
 if command -v ffprobe >/dev/null 2>&1; then
-    DURATION_SECS=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$MP3_FILE" 2>/dev/null | cut -d. -f1 || echo "0")
+    TOTAL_FLOAT="0"
+    for f in "${UPLOAD_FILES[@]}"; do
+        PART_DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$f" 2>/dev/null || echo "0")
+        TOTAL_FLOAT=$(awk -v a="$TOTAL_FLOAT" -v b="${PART_DUR:-0}" 'BEGIN {printf "%.3f", a + b}')
+    done
+    DURATION_SECS=$(awk -v s="$TOTAL_FLOAT" 'BEGIN {printf "%d", int(s + 0.5)}')
 fi
 
-echo "Recorded Audio Duration: ${DURATION_SECS}s"
+echo "Recorded Audio Duration (${#UPLOAD_FILES[@]} file(s)): ${DURATION_SECS}s"
 
 if [[ -n "$DURATION_SECS" && "$DURATION_SECS" -gt 0 && "$DURATION_SECS" -lt 90 ]]; then
     echo "::notice::Space duration was only ${DURATION_SECS}s (< 90s). Discarding false-start/mic-check recording."
-    rm -f "$MP3_FILE"
+    rm -f "${UPLOAD_FILES[@]}"
     exit 0
 fi
 
 # Format duration as HH:MM:SS
 FORMATTED_DUR=$(awk -v s="${DURATION_SECS:-0}" 'BEGIN {printf "%02d:%02d:%02d", int(s/3600), int((s%3600)/60), int(s%60)}')
 
-# 4. Extract Title and Release Tag
+# 4. Extract Title and Release Tag (strip trailing _PartN so Part1 never bakes into release title)
 BASENAME=$(basename "$MP3_FILE" .mp3)
+BASENAME=$(echo "$BASENAME" | sed -E 's/[-_][Pp][Aa][Rr][Tt][0-9]+$//')
 EPISODE_DATE="${BASENAME:0:8}"
 if [[ ! "$EPISODE_DATE" =~ ^[0-9]{8}$ ]]; then
     EPISODE_DATE=$(date -u +"%Y%m%d")
@@ -82,13 +101,6 @@ fi
 SPACE_TITLE=$(echo "$SPACE_TITLE" | tr '_' ' ')
 
 echo "Creating GitHub Release: $RELEASE_TAG ($SPACE_TITLE)..."
-
-# 5. Check if multi-part chunks exist (from ingest.sh marathon splitting)
-UPLOAD_FILES=("$MP3_FILE")
-PART_FILES=( "$WORK_DIR"/*_Part*.mp3 )
-if [[ -f "${PART_FILES[0]:-}" ]]; then
-    UPLOAD_FILES=("${PART_FILES[@]}")
-fi
 
 RELEASE_NOTES=$(cat <<EOF
 - **Space Title:** ${SPACE_TITLE}
@@ -117,9 +129,9 @@ if command -v gh >/dev/null 2>&1; then
 
     echo "✅ Published Release $RELEASE_TAG to GitHub!"
 
-    # 7. Dispatch downstream Modal GPU transcription & RSS update
-    echo "[*] Triggering Modal GPU transcription..."
-    gh workflow run transcribe_episode.yml -f release_tag="$RELEASE_TAG" || echo "Notice: Modal dispatch note"
+    # 7. Dispatch downstream free Kaggle GPU transcription & RSS update
+    echo "[*] Triggering free Kaggle GPU transcription..."
+    gh workflow run transcribe_episode.yml -f release_tag="$RELEASE_TAG" -f engine=kaggle || echo "Notice: Transcription dispatch note"
 
     echo "[*] Triggering RSS feed update..."
     gh workflow run update_rss.yml --ref master || echo "Notice: RSS update dispatch note"

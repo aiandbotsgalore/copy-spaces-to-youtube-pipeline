@@ -1447,43 +1447,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setTranscribeSuccess('');
     setTranscriptError('');
     try {
-      // 1. Try local Modal Cloud GPU endpoint first for instant execution
-      const audioAsset = pickFullEpisodeMp3Asset(selectedRelease.assets)
-        ?? selectedRelease.assets?.find((a) => a.name.toLowerCase().endsWith('.m4a'));
-      const audioUrl = audioAsset?.browser_download_url;
-
-      let directSuccess = false;
-      try {
-        const localRes = await fetch('/api/transcribe/modal', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            releaseTag: selectedRelease.tag_name,
-            title: selectedRelease.name || selectedRelease.tag_name,
-            audioUrl: audioUrl,
-          }),
-        });
-
-        if (localRes.ok) {
-          const json = await localRes.json();
-          if (json.ok && json.data) {
-            setTranscribeSuccess(`⚡ Transcribed directly on Modal Cloud GPU! Loading transcript...`);
-            loadTranscript(selectedRelease, undefined, 1);
-            directSuccess = true;
-          }
-        }
-      } catch {
-        // Fall back to GitHub Actions dispatch
-      }
-
-      if (!directSuccess) {
-        await dispatchWorkflow(config.githubToken, owner, repo, 'transcribe_episode.yml', {
-          release_tag: selectedRelease.tag_name,
-          engine: 'modal',
-        });
-        setTranscribeSuccess(`Workflow dispatched for ${selectedRelease.tag_name} on Modal Cloud GPU. This page will check automatically for completion.`);
-        startTranscriptPolling(selectedRelease.id);
-      }
+      await dispatchWorkflow(config.githubToken, owner, repo, 'transcribe_episode.yml', {
+        release_tag: selectedRelease.tag_name,
+        engine: 'kaggle',
+      });
+      setTranscribeSuccess(`Workflow dispatched for ${selectedRelease.tag_name} on free Kaggle GPU. This page will check automatically for completion.`);
+      startTranscriptPolling(selectedRelease.id);
     } catch (e) {
       setTranscriptError(`Failed to trigger transcription: ${(e as Error).message}`);
     } finally {
@@ -4408,7 +4377,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             <button onClick={handleGenerateTranscript} disabled={transcribing}
                               className="flex items-center gap-2 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg border border-slate-700 shadow-md transition-all hover:scale-105 cursor-pointer">
                               {transcribing ? <Loader size={14} className="animate-spin text-amber-400" /> : <Sparkles size={14} className="text-amber-400" />}
-                              {transcribing ? 'Transcribing on Modal Cloud GPU…' : (episodeParts.length > 1 && activePart ? `⚡ Transcribe on Modal (${activePart.label})` : '⚡ Transcribe on Modal GPU')}
+                              {transcribing ? 'Dispatching Kaggle GPU…' : (episodeParts.length > 1 && activePart ? `⚡ Transcribe on Kaggle GPU (${activePart.label})` : '⚡ Transcribe on Kaggle GPU')}
                             </button>
                           </div>
                         )}

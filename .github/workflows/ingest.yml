@@ -105,28 +105,48 @@ jobs:
         if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
         env:
           MP3_PATH: ${{ steps.process.outputs.mp3_path }}
+          PART_PATHS_JSON: ${{ steps.process.outputs.part_paths_json }}
         run: |
-          DURATION=$(ffprobe -v error -show_entries format=duration \
-            -of default=noprint_wrappers=1:nokey=1 "$MP3_PATH" \
-            | awk '{printf "%02d:%02d:%02d", ($1/3600), ($1%3600/60), ($1%60)}')
-          echo "duration=$DURATION" >> $GITHUB_OUTPUT
+          TOTAL_SECS=$(python3 - <<'PYEOF'
+          import glob, json, os, subprocess
 
-      - name: Dequeue Processed Item
-        if: success() && inputs.space_url == '' && inputs.release_tag == '' && github.event.client_payload.space_url == '' && github.event.client_payload.release_tag == '' && steps.process.outputs.should_dequeue == 'true'
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          # Dequeue from batch_queue.txt if present
-          if [ -f batch_queue.txt ]; then
-            python3 -c "import sys; lines = [l for l in open('batch_queue.txt', 'r', encoding='utf-8') if l.strip()]; open('batch_queue.txt', 'w', encoding='utf-8').writelines(lines[1:]) if lines else None"
-          fi
-          # Clear space_queue.txt if present
-          if [ -f space_queue.txt ]; then
-            echo "# SpacePipe: paste a URL here and commit to trigger the pipeline" > space_queue.txt
-          fi
-          git add batch_queue.txt space_queue.txt || true
-          git commit -m "chore(queue): dequeue processed space [skip ci]" || echo "No changes to commit"
-          bash scripts/git_push_retry.sh || echo "::warning::Dequeue push failed; item may be re-checked next run (ingest skips already archived Spaces)"
+          paths = []
+          raw_parts = os.environ.get("PART_PATHS_JSON", "").strip()
+          if raw_parts:
+              try:
+                  parsed = json.loads(raw_parts)
+                  if isinstance(parsed, list):
+                      paths = [p for p in parsed if isinstance(p, str) and os.path.isfile(p)]
+              except Exception:
+                  paths = []
+          if not paths:
+              paths = sorted(glob.glob("work/*.mp3"))
+          if not paths:
+              p = os.environ.get("MP3_PATH", "")
+              if p and os.path.isfile(p):
+                  paths = [p]
+
+          total = 0.0
+          for path in paths:
+              res = subprocess.run(
+                  [
+                      "ffprobe", "-v", "error",
+                      "-show_entries", "format=duration",
+                      "-of", "default=noprint_wrappers=1:nokey=1",
+                      path,
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              try:
+                  total += float(res.stdout.strip())
+              except Exception:
+                  pass
+          print(int(round(total)))
+          PYEOF
+          )
+          DURATION=$(awk -v s="${TOTAL_SECS:-0}" 'BEGIN {printf "%02d:%02d:%02d", int(s/3600), int((s%3600)/60), int(s%60)}')
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
 
       - name: Quarantine Poison Pill from Queue
         if: failure() && steps.process.outcome == 'failure' && inputs.space_url == '' && inputs.release_tag == '' && github.event.client_payload.space_url == '' && github.event.client_payload.release_tag == ''
@@ -135,18 +155,35 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           python3 - <<'EOF'
           import os
+          quarantined = False
           if os.path.exists('batch_queue.txt'):
               with open('batch_queue.txt', 'r', encoding='utf-8') as f:
                   lines = [l for l in f if l.strip()]
-              if lines:
-                  failed_item = lines[0].strip()
+              url_indices = [i for i, l in enumerate(lines) if not l.lstrip().startswith('#')]
+              if url_indices:
+                  idx = url_indices[0]
+                  failed_item = lines[idx].strip()
                   with open('failed_queue.txt', 'a', encoding='utf-8') as fq:
                       fq.write(failed_item + '\n')
+                  remaining = lines[:idx] + lines[idx + 1:]
                   with open('batch_queue.txt', 'w', encoding='utf-8') as f:
-                      f.writelines(lines[1:])
-                  print(f"[!] Quarantined poison pill to failed_queue.txt: {failed_item}")
+                      f.writelines(remaining)
+                  print(f"[!] Quarantined poison pill from batch_queue.txt to failed_queue.txt: {failed_item}")
+                  quarantined = True
+          if not quarantined and os.path.exists('space_queue.txt'):
+              with open('space_queue.txt', 'r', encoding='utf-8') as f:
+                  lines = [l for l in f if l.strip()]
+              url_indices = [i for i, l in enumerate(lines) if not l.lstrip().startswith('#')]
+              if url_indices:
+                  idx = url_indices[0]
+                  failed_item = lines[idx].strip()
+                  with open('failed_queue.txt', 'a', encoding='utf-8') as fq:
+                      fq.write(failed_item + '\n')
+                  with open('space_queue.txt', 'w', encoding='utf-8') as f:
+                      f.write("# SpacePipe: paste a URL here and commit to trigger the pipeline\n")
+                  print(f"[!] Quarantined poison pill from space_queue.txt to failed_queue.txt: {failed_item}")
           EOF
-          git add batch_queue.txt failed_queue.txt || true
+          git add batch_queue.txt space_queue.txt failed_queue.txt || true
           git commit -m "chore(queue): quarantine failed item to failed_queue.txt [skip ci]" || echo "No changes"
           bash scripts/git_push_retry.sh || echo "::warning::Quarantine push failed after retries"
 
@@ -171,7 +208,6 @@ jobs:
           tag_name: ${{ steps.process.outputs.release_tag }}
           name: "${{ steps.process.outputs.space_title }}"
           files: |
-            ${{ steps.process.outputs.mp3_path }}
             work/*.mp3
           fail_on_unmatched_files: false
           draft: false
@@ -250,6 +286,40 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}"
+
+      - name: Dequeue Processed Item
+        if: success() && inputs.space_url == '' && inputs.release_tag == '' && github.event.client_payload.space_url == '' && github.event.client_payload.release_tag == '' && steps.process.outputs.should_dequeue == 'true'
+        env:
+          QUEUE_FILE: ${{ steps.process.outputs.queue_file }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          python3 - <<'PYEOF'
+          import os
+          qfile = os.environ.get("QUEUE_FILE", "").strip()
+          dequeued = False
+          if qfile == "space_queue.txt":
+              if os.path.exists("space_queue.txt"):
+                  with open("space_queue.txt", "w", encoding="utf-8") as f:
+                      f.write("# SpacePipe: paste a URL here and commit to trigger the pipeline\n")
+                  dequeued = True
+          else:
+              if os.path.exists("batch_queue.txt"):
+                  with open("batch_queue.txt", "r", encoding="utf-8") as f:
+                      lines = [l for l in f if l.strip()]
+                  url_indices = [i for i, l in enumerate(lines) if not l.lstrip().startswith("#")]
+                  if url_indices:
+                      idx = url_indices[0]
+                      with open("batch_queue.txt", "w", encoding="utf-8") as f:
+                          f.writelines(lines[:idx] + lines[idx + 1:])
+                      dequeued = True
+              if not dequeued and os.path.exists("space_queue.txt"):
+                  with open("space_queue.txt", "w", encoding="utf-8") as f:
+                      f.write("# SpacePipe: paste a URL here and commit to trigger the pipeline\n")
+          PYEOF
+          git add batch_queue.txt space_queue.txt || true
+          git commit -m "chore(queue): dequeue processed space [skip ci]" || echo "No changes to commit"
+          bash scripts/git_push_retry.sh || echo "::warning::Dequeue push failed; item may be re-checked next run (ingest skips already archived Spaces)"
 
       - name: Sync Highlight Clips to Cloudflare R2 CDN
         if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'

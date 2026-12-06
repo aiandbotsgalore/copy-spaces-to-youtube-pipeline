@@ -94,7 +94,7 @@ jobs:
           elif "Batch Transcribe" in workflow_name:
               cmd = ["gh", "workflow", "run", "batch_transcribe_kaggle.yml"] + repo_args + ["-f", "limit=22"]
           elif "Transcribe or Re-Diarize Episode" in workflow_name or "Transcribe Episode" in workflow_name or "Kaggle" in workflow_name:
-              cmd = ["gh", "workflow", "run", "transcribe_episode.yml"] + repo_args + ["-f", f"release_tag={target}", "-f", "engine=modal"]
+              cmd = ["gh", "workflow", "run", "transcribe_episode.yml"] + repo_args + ["-f", f"release_tag={target}", "-f", "engine=kaggle"]
           elif workflow_name in ALLOWED_FALLBACK_WORKFLOWS:
               cmd = ["gh", "workflow", "run", ALLOWED_FALLBACK_WORKFLOWS[workflow_name]] + repo_args
           else:

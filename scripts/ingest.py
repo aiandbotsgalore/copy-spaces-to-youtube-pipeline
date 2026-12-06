@@ -46,7 +46,7 @@ CLEANABLE_WORK_EXTS = AUDIO_EXTS + THUMB_EXTS + (".part", ".ytdl", ".tmp", ".tem
 DEFAULT_AUDIO_BITRATE = "160k"
 DEFAULT_LAME_QUALITY = "5"         # LAME -compression_level (0=slowest, 9=fastest)
 DEFAULT_CONCURRENT_FRAGMENTS = 24  # Safe high-speed concurrency for X/HLS CDNs
-DEFAULT_MAX_DURATION_SECS = 41400  # 11.5 hours (YouTube max is 12h)
+DEFAULT_MAX_DURATION_SECS = 36000  # 10 hours (YouTube compliance: split >10h into <=10h parts)
 DEFAULT_CHUNK_SECS = 36000         # 10 hours per split part
 DEFAULT_MAX_LIVE_RECORD_SECS = 18900  # 5h 15m (leaves 45m before 6h GitHub runner limit)
 MIN_PARALLEL_ENCODE_SECS = 900     # Parallelize MP3 encode when audio >= 15 minutes
@@ -279,8 +279,13 @@ class Config:
     def from_env(cls) -> Config:
         queue_env = os.environ.get("QUEUE_FILE", "batch_queue.txt").strip() or "batch_queue.txt"
         queue_path = Path(queue_env)
-        if not queue_path.is_file() and Path("space_queue.txt").is_file():
-            queue_path = Path("space_queue.txt")
+        fallback_queue = Path("space_queue.txt")
+        if queue_env == "batch_queue.txt" and fallback_queue.is_file():
+            if not queue_path.is_file() or (
+                read_next_queue_url(queue_path) is None
+                and read_next_queue_url(fallback_queue) is not None
+            ):
+                queue_path = fallback_queue
 
         default_workers = min(os.cpu_count() or 1, 8)
         raw_workers = os.environ.get("ENCODE_WORKERS", str(default_workers)).strip()
@@ -1192,9 +1197,11 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     "already_exists": "true",
                     "ingest_status": "empty_queue",
                     "should_dequeue": "false",
+                    "queue_file": cfg.queue_file.name,
                 }
             )
             return 0
+        write_github_outputs({"queue_file": cfg.queue_file.name})
 
     log_info(f"Processing URL: {target_url}")
     log_info(f"Platform detected: {detect_platform(target_url)}")
@@ -1443,7 +1450,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
 
             log_info(f"Successfully created: {mp3_path}")
 
-            # 8. Validate & Split if > 11.5h
+            # 8. Validate & Split if > 10h (default max_duration_secs = 36000s)
             primary_mp3, all_parts, _ = validate_and_split_mp3(
                 mp3_path,
                 cfg.work_dir,

@@ -18,6 +18,7 @@ import os
 import sys
 import json
 import re
+import hashlib
 import argparse
 import urllib.request
 import urllib.parse
@@ -265,22 +266,58 @@ def generate_podcast_rss():
         if not mp3_assets:
             continue
 
-        mp3_assets.sort(key=lambda a: a["name"])
-        is_multi = len(mp3_assets) > 1
+        part_re = re.compile(r"[-_]Part(\d+)\.mp3$", re.IGNORECASE)
+        part_assets = [a for a in mp3_assets if part_re.search(a["name"])]
+        monolith_assets = [a for a in mp3_assets if not part_re.search(a["name"])]
 
-        for part_idx, asset in enumerate(mp3_assets, start=1):
-            m_part = re.search(r"[-_]Part(\d+)\.mp3$", asset["name"], re.IGNORECASE)
-            part_num = int(m_part.group(1)) if m_part else part_idx
-            item_title = f"{rel['name']} (Part {part_num})" if is_multi else rel["name"]
-            item_guid = f"{rel['id']}_part{part_num}" if is_multi else str(rel["id"])
+        part_assets.sort(key=lambda a: (int(part_re.search(a["name"]).group(1)), a["name"]))
+        monolith_assets.sort(key=lambda a: a["name"])
 
-            if is_multi and dur_seconds > 0:
-                CHUNK_SECS = 36000
-                part_start = (part_num - 1) * CHUNK_SECS
-                part_dur_sec = max(0, min(CHUNK_SECS, dur_seconds - part_start))
-                part_dur_str = f"{part_dur_sec // 3600:02d}:{(part_dur_sec % 3600) // 60:02d}:{part_dur_sec % 60:02d}"
-            else:
+        has_split_parts = len(part_assets) > 0
+        # When split _PartN assets exist, never emit a coexisting uncut monolith into podcast.xml
+        # (only emit split parts for YouTube; keep any coexisting monolith strictly archive-only).
+        CHUNK_SECS = 36000
+        part1_bytes_per_sec = None
+        if has_split_parts and dur_seconds > 0 and part_assets[0].get("size", 0) > 0:
+            part1_dur = min(CHUNK_SECS, dur_seconds)
+            if part1_dur > 0:
+                part1_bytes_per_sec = part_assets[0]["size"] / part1_dur
+
+        ordered_entries = (
+            [(a, True, False) for a in part_assets] + [(a, False, True) for a in monolith_assets]
+            if has_split_parts
+            else [(a, len(monolith_assets) > 1, False) for a in monolith_assets]
+        )
+
+        for part_idx, (asset, is_part_entry, archive_only_monolith) in enumerate(ordered_entries, start=1):
+            m_part = part_re.search(asset["name"])
+            if archive_only_monolith:
+                item_title = rel["name"]
+                item_guid = f"{rel['id']}_full"
                 part_dur_str = duration
+                part_dur_sec = dur_seconds
+                is_multi = False
+            else:
+                is_multi = is_part_entry or len(ordered_entries) > 1
+                part_num = int(m_part.group(1)) if m_part else part_idx
+                item_title = f"{rel['name']} (Part {part_num})" if is_multi else rel["name"]
+                item_guid = f"{rel['id']}_part{part_num}" if is_multi else str(rel["id"])
+
+                if is_multi and dur_seconds > 0:
+                    part_start = (part_num - 1) * CHUNK_SECS
+                    remaining = dur_seconds - part_start
+                    if remaining > 0:
+                        part_dur_sec = min(CHUNK_SECS, remaining)
+                    elif asset.get("size", 0) > 0:
+                        # Defensive fallback for legacy releases whose METADATA::DURATION only probed Part 1
+                        bps = part1_bytes_per_sec or (160_000 / 8)
+                        part_dur_sec = min(CHUNK_SECS, max(1, int(round(asset["size"] / bps))))
+                    else:
+                        part_dur_sec = 0
+                    part_dur_str = f"{part_dur_sec // 3600:02d}:{(part_dur_sec % 3600) // 60:02d}:{part_dur_sec % 60:02d}"
+                else:
+                    part_dur_str = duration
+                    part_dur_sec = dur_seconds
 
             full_desc = xml_text(body[:800])
             item_desc = full_desc.replace(f"Duration: {duration}", f"Duration: {part_dur_str} (Total: {duration})") if is_multi else full_desc
@@ -301,12 +338,15 @@ def generate_podcast_rss():
             archive_items.append(item_xml)
 
             # Check if this item qualifies for YouTube Podcasts:
-            # Must be approved AND must NOT exceed YouTube's maximum duration (11h 58m buffer)
-            if not is_yt_approved:
+            # Must be approved, must NOT be an uncut monolith alongside split parts,
+            # and must NOT exceed YouTube's maximum duration (11h 58m buffer).
+            if archive_only_monolith:
+                over_limit_episodes.append((f"{rel['name']} (uncut monolith excluded — split parts present)", duration))
+            elif not is_yt_approved:
                 unlisted_episodes.append((rel["name"], yt_status))
             elif not is_multi and dur_seconds > MAX_YOUTUBE_DURATION_SECONDS:
                 over_limit_episodes.append((rel["name"], duration))
-            elif is_multi and parse_duration_seconds(part_dur_str) > MAX_YOUTUBE_DURATION_SECONDS:
+            elif is_multi and part_dur_sec > MAX_YOUTUBE_DURATION_SECONDS:
                 over_limit_episodes.append((item_title, part_dur_str))
             else:
                 yt_items.append(item_xml)
@@ -444,7 +484,8 @@ def generate_clips_rss():
         clean_title = xml_text(f"[{category}] {raw_title}")
 
         title_slug = re.sub(r'[^a-z0-9]', '', raw_title.lower())[:12]
-        guid = f"clip_{asset['id']}_{title_slug}" if asset and asset.get("id") else f"clip_{abs(hash(url + raw_title))}"
+        stable_digest = hashlib.sha256(f"{url}|{raw_title}".encode("utf-8")).hexdigest()[:16]
+        guid = f"clip_{asset['id']}_{title_slug}" if asset and asset.get("id") else f"clip_{stable_digest}"
         tags = xml_text(f"Twitter Space,X Space,Highlights,{category},{speakers},{d['author']},viral clip")
 
         item_xml = f"""    <item>

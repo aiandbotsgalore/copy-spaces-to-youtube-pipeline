@@ -1,5 +1,5 @@
-name: Batch Transcribe Episodes (Modal / Clips / Dry Run)
-run-name: Batch ${{ inputs.missing_clips && 'Clips' || (inputs.engine || 'modal') }} (${{ inputs.limit || '5' }} episodes)
+name: Batch Transcribe Episodes (ZeroGPU / Whisper / Modal / Clips)
+run-name: Batch ${{ inputs.missing_clips && 'Clips' || (inputs.engine || 'zerogpu') }} (${{ inputs.limit || '5' }} episodes)
 
 on:
   workflow_dispatch:
@@ -10,13 +10,14 @@ on:
         default: '5'
         type: string
       engine:
-        description: 'Transcription engine (modal = Modal Cloud GPU, whisper = GitHub Cloud CPU; use Kaggle GPU workflow for full queue drain)'
+        description: 'Transcription engine (zerogpu = free HF ZeroGPU, whisper = GitHub Cloud CPU, modal = paid Modal GPU; use Kaggle GPU workflow for full queue drain)'
         required: false
-        default: 'modal'
+        default: 'zerogpu'
         type: choice
         options:
-          - modal
+          - zerogpu
           - whisper
+          - modal
       dry_run:
         description: 'Preview untranscribed queue in order without running transcription'
         required: false
@@ -101,6 +102,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -109,9 +111,11 @@ jobs:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           MODAL_TRANSCRIBE_URL: ${{ secrets.MODAL_TRANSCRIBE_URL }}
+          INPUT_LIMIT: ${{ inputs.limit || '5' }}
+          INPUT_ENGINE: ${{ inputs.engine || 'zerogpu' }}
         run: |
-          LIMIT="${{ inputs.limit || '5' }}"
-          ENGINE="${{ inputs.engine || 'modal' }}"
+          LIMIT="$INPUT_LIMIT"
+          ENGINE="$INPUT_ENGINE"
           if [ "$ENGINE" = "modal" ]; then
             pip install --quiet modal
           fi

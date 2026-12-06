@@ -398,7 +398,13 @@ def main():
     parser = argparse.ArgumentParser(description="Batch Transcribe Episodes in order from newest to oldest")
     parser.add_argument("--repo", type=str, default="aiandbotsgalore/copy-spaces-to-youtube-pipeline", help="GitHub repo")
     parser.add_argument("--limit", type=int, default=10, help="Number of episodes to transcribe (0 for all)")
-    parser.add_argument("--engine", type=str, choices=["modal", "whisper"], default="modal" if (os.environ.get("MODAL_TOKEN_ID") or os.environ.get("MODAL_TRANSCRIBE_URL")) else "whisper", help="Transcription engine (default: modal if Modal configured else whisper)")
+    parser.add_argument(
+        "--engine",
+        type=str,
+        choices=["zerogpu", "whisper", "modal"],
+        default="zerogpu",
+        help="Transcription engine (default: zerogpu; pass 'modal' explicitly for paid Modal GPU)",
+    )
     parser.add_argument("--since", type=str, default="2026-10-27", help="Prioritize episodes since date (YYYY-MM-DD, default: 2026-10-27). Pass 'all' to disable filter.")
     parser.add_argument("--missing-clips", action="store_true", help="Process transcribed episodes that are missing highlight clips")
     parser.add_argument("--dry-run", action="store_true", help="Preview queue and exit without dispatching jobs")
