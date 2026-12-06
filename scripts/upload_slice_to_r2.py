@@ -40,14 +40,37 @@ def load_env():
 
 load_env()
 
-DEFAULT_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "1f7e50a9492730f90d58bd1789e7d510")
-DEFAULT_ENDPOINT = os.environ.get("R2_ENDPOINT_URL", f"https://{DEFAULT_ACCOUNT_ID}.r2.cloudflarestorage.com")
-DEFAULT_ACCESS_KEY = os.environ.get("R2_ACCESS_KEY_ID", "60ab689af658577cc79b5fc9a97abd6c")
-DEFAULT_SECRET_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "18b6c47880ea7bd053cfa747458bd4ad94f824985e20299114c2b0ac59038fab")
+DEFAULT_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "")
+DEFAULT_ENDPOINT = os.environ.get(
+    "R2_ENDPOINT_URL",
+    f"https://{DEFAULT_ACCOUNT_ID}.r2.cloudflarestorage.com" if DEFAULT_ACCOUNT_ID else "",
+)
+DEFAULT_ACCESS_KEY = os.environ.get("R2_ACCESS_KEY_ID", "")
+DEFAULT_SECRET_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "")
 DEFAULT_BUCKET = os.environ.get("R2_BUCKET_NAME", "documentary-audio-clips")
 
 
 def upload_slice(file_path: str, key: str, bucket: str = DEFAULT_BUCKET) -> bool:
+    endpoint = DEFAULT_ENDPOINT or os.environ.get("R2_ENDPOINT_URL", "")
+    if not endpoint:
+        account_id = DEFAULT_ACCOUNT_ID or os.environ.get("R2_ACCOUNT_ID", "")
+        if account_id:
+            endpoint = f"https://{account_id}.r2.cloudflarestorage.com"
+    access_key = DEFAULT_ACCESS_KEY or os.environ.get("R2_ACCESS_KEY_ID", "")
+    secret_key = DEFAULT_SECRET_KEY or os.environ.get("R2_SECRET_ACCESS_KEY", "")
+
+    missing = []
+    if not endpoint:
+        missing.append("R2_ENDPOINT_URL (or R2_ACCOUNT_ID)")
+    if not access_key:
+        missing.append("R2_ACCESS_KEY_ID")
+    if not secret_key:
+        missing.append("R2_SECRET_ACCESS_KEY")
+    if missing:
+        print(f"[!] Missing required Cloudflare R2 configuration: {', '.join(missing)}.", file=sys.stderr)
+        print("    Please set them in your environment or in .env / .env.local.", file=sys.stderr)
+        return False
+
     p = Path(file_path)
     if not p.exists():
         print(f"[!] File not found: {file_path}", file=sys.stderr)
@@ -55,9 +78,9 @@ def upload_slice(file_path: str, key: str, bucket: str = DEFAULT_BUCKET) -> bool
 
     s3 = boto3.client(
         "s3",
-        endpoint_url=DEFAULT_ENDPOINT,
-        aws_access_key_id=DEFAULT_ACCESS_KEY,
-        aws_secret_access_key=DEFAULT_SECRET_KEY,
+        endpoint_url=endpoint,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
         config=Config(signature_version="s3v4", retries={"max_attempts": 3, "mode": "standard"})
     )
 

@@ -52,20 +52,26 @@ jobs:
           ffmpeg -version | head -n 1
 
       - name: Execute Acoustic & Conversational Archive Rescan
+        env:
+          ALL_SPEAKERS: ${{ inputs.all_speakers }}
+          SPEAKER_NAME: ${{ inputs.speaker_name || 'Rose' }}
+          HEURISTIC_ONLY: ${{ inputs.heuristic_only }}
+          BATCH_SIZE: ${{ inputs.batch_size || '0' }}
+          MIN_SIMILARITY: ${{ inputs.min_similarity || '0.54' }}
         run: |
-          ARGS=""
-          if [ "${{ inputs.all_speakers }}" = "true" ]; then
-            ARGS="--all-speakers"
+          set --
+          if [ "$ALL_SPEAKERS" = "true" ]; then
+            set -- "$@" --all-speakers
           else
-            ARGS="--speaker '${{ inputs.speaker_name || 'Rose' }}'"
+            set -- "$@" --speaker "$SPEAKER_NAME"
           fi
-          if [ "${{ inputs.heuristic_only }}" = "true" ]; then
-            ARGS="$ARGS --heuristic-only"
+          if [ "$HEURISTIC_ONLY" = "true" ]; then
+            set -- "$@" --heuristic-only
           fi
           python scripts/rescan_archive_speakers.py \
-            $ARGS \
-            --batch-size "${{ inputs.batch_size || '0' }}" \
-            --min-sim "${{ inputs.min_similarity || '0.54' }}"
+            "$@" \
+            --batch-size "$BATCH_SIZE" \
+            --min-sim "$MIN_SIMILARITY"
 
       - name: Commit and Push Updated Transcripts & Summary Index
         if: always()

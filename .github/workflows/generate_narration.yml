@@ -49,20 +49,28 @@ jobs:
           REF_AUDIO: ${{ inputs.ref_audio }}
           TARGET_RELEASE_TAG: ${{ inputs.target_release_tag || 'documentary-narration-master' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           echo "[*] Injecting environment bootstrap into Kaggle VoxCPM worker..."
-          cat << 'EOF' > scripts/kaggle_worker/voxcpm_pkg/env_bootstrap.py
+          python - << 'PYEOF'
           import os
-          os.environ["TARGET_SEGMENTS"] = "${{ inputs.target_segments || 'ALL' }}"
-          os.environ["REF_AUDIO"] = "${{ inputs.ref_audio }}"
-          os.environ["TARGET_RELEASE_TAG"] = "${{ inputs.target_release_tag || 'documentary-narration-master' }}"
-          os.environ["GH_TOKEN"] = "${{ secrets.GITHUB_TOKEN }}"
-          os.environ["GITHUB_REPOSITORY"] = "${{ github.repository }}"
-          EOF
+          from pathlib import Path
 
-          cat scripts/kaggle_worker/voxcpm_pkg/env_bootstrap.py scripts/kaggle_worker/voxcpm_pkg/voxcpm_narrator.py > scripts/kaggle_worker/voxcpm_pkg/worker_final.py
-          mv scripts/kaggle_worker/voxcpm_pkg/worker_final.py scripts/kaggle_worker/voxcpm_pkg/voxcpm_narrator.py
-          rm -f scripts/kaggle_worker/voxcpm_pkg/env_bootstrap.py
+          keys = [
+              "TARGET_SEGMENTS",
+              "REF_AUDIO",
+              "TARGET_RELEASE_TAG",
+              "GH_TOKEN",
+              "GITHUB_REPOSITORY",
+          ]
+          lines = ["import os"]
+          for key in keys:
+              lines.append(f"os.environ[{key!r}] = {os.environ.get(key, '')!r}")
+
+          worker_path = Path("scripts/kaggle_worker/voxcpm_pkg/voxcpm_narrator.py")
+          original = worker_path.read_text(encoding="utf-8")
+          worker_path.write_text("\n".join(lines) + "\n" + original, encoding="utf-8")
+          PYEOF
 
       - name: Dispatch Kaggle Tesla T4 GPU Worker
         env:

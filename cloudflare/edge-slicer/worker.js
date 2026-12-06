@@ -7,6 +7,72 @@
  * Route: GET /slice?url=<upstream_url>&start=<startSec>&end=<endSec>&dur=<durationSec>
  */
 
+const MAX_REDIRECTS = 5;
+
+export function isAllowedAudioHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return (
+    h === 'github.com' ||
+    h === 'githubusercontent.com' ||
+    h.endsWith('.githubusercontent.com') ||
+    h === 'r2.dev' ||
+    h.endsWith('.r2.dev')
+  );
+}
+
+export function isAllowedAudioUrl(u) {
+  return (
+    u.protocol === 'https:' &&
+    !u.username &&
+    !u.password &&
+    (!u.port || u.port === '443') &&
+    isAllowedAudioHost(u.hostname)
+  );
+}
+
+export function validateAudioTargetUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { status: 400, error: 'Invalid target audio URL' };
+  }
+  if (!isAllowedAudioUrl(parsed)) {
+    return { status: 403, error: 'Forbidden: upstream URL host or protocol is not allowed' };
+  }
+  return { url: parsed };
+}
+
+async function fetchAllowedUpstream(initialUrl, init) {
+  let current = initialUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const check = validateAudioTargetUrl(current);
+    if ('error' in check) {
+      return check;
+    }
+
+    const resp = await fetch(check.url.toString(), { ...init, redirect: 'manual' });
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location');
+      try {
+        await resp.body?.cancel();
+      } catch {}
+      if (!location) {
+        return { status: 502, error: 'Upstream redirect missing Location header' };
+      }
+      try {
+        current = new URL(location, check.url).toString();
+      } catch {
+        return { status: 502, error: 'Upstream redirect had invalid Location URL' };
+      }
+      continue;
+    }
+
+    return { response: resp };
+  }
+  return { status: 502, error: 'Too many upstream redirects' };
+}
+
 export default {
   async fetch(request, env, ctx) {
     // 1. Handle CORS preflight
@@ -31,25 +97,35 @@ export default {
     const endStr = url.searchParams.get('end');
     const durStr = url.searchParams.get('dur');
 
-    if (!targetUrl) {
-      return new Response('Missing target audio URL', { status: 400 });
-    }
-
     const corsHeaders = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
       'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, X-R2-Cache',
     };
 
+    if (!targetUrl) {
+      return new Response('Missing target audio URL', { status: 400, headers: corsHeaders });
+    }
+
+    const targetCheck = validateAudioTargetUrl(targetUrl);
+    if ('error' in targetCheck) {
+      return new Response(targetCheck.error, { status: targetCheck.status, headers: corsHeaders });
+    }
+    const normalizedTargetUrl = targetCheck.url.toString();
+
     // If no start/end timestamps are provided, pass through as a CORS proxy
     if (startStr === null || endStr === null) {
-      const upstreamResp = await fetch(targetUrl, {
+      const upstream = await fetchAllowedUpstream(normalizedTargetUrl, {
         method: request.method,
         headers: {
           'User-Agent': 'SpacePipe-Edge-Slicer/1.0',
           ...(request.headers.get('Range') ? { Range: request.headers.get('Range') } : {}),
         },
       });
+      if ('error' in upstream) {
+        return new Response(upstream.error, { status: upstream.status, headers: corsHeaders });
+      }
+      const upstreamResp = upstream.response;
       const headers = new Headers(upstreamResp.headers);
       Object.entries(corsHeaders).forEach(([k, v]) => headers.set(k, v));
       return new Response(upstreamResp.body, { status: upstreamResp.status, headers });
@@ -60,13 +136,13 @@ export default {
     const durSec = parseFloat(durStr || '0');
 
     if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) {
-      return new Response('Invalid start/end slice range', { status: 400 });
+      return new Response('Invalid start/end slice range', { status: 400, headers: corsHeaders });
     }
 
     // 2. Generate deterministic R2 Cache Key
     const hashBuffer = await crypto.subtle.digest(
       'SHA-256',
-      new TextEncoder().encode(`${targetUrl}_${startSec.toFixed(2)}_${endSec.toFixed(2)}`)
+      new TextEncoder().encode(`${normalizedTargetUrl}_${startSec.toFixed(2)}_${endSec.toFixed(2)}`)
     );
     const hashHex = Array.from(new Uint8Array(hashBuffer))
       .map(b => b.toString(16).padStart(2, '0'))
@@ -96,12 +172,14 @@ export default {
     // 4. Resolve Upstream Total Content-Length
     let totalBytes = 0;
     try {
-      const headResp = await fetch(targetUrl, {
+      const headUpstream = await fetchAllowedUpstream(normalizedTargetUrl, {
         method: 'HEAD',
         headers: { 'User-Agent': 'SpacePipe-Edge-Slicer/1.0' },
       });
-      const cl = headResp.headers.get('content-length');
-      if (cl) totalBytes = parseInt(cl, 10);
+      if ('response' in headUpstream) {
+        const cl = headUpstream.response.headers.get('content-length');
+        if (cl) totalBytes = parseInt(cl, 10);
+      }
     } catch {}
 
     // Fallback if HEAD didn't yield content-length
@@ -120,7 +198,7 @@ export default {
 
     // 5. Fetch ONLY the calculated byte range from upstream CDN
     const rangeHeader = `bytes=${startByte}-${endByte}`;
-    const sliceResp = await fetch(targetUrl, {
+    const sliceUpstream = await fetchAllowedUpstream(normalizedTargetUrl, {
       method: 'GET',
       headers: {
         'User-Agent': 'SpacePipe-Edge-Slicer/1.0',
@@ -128,8 +206,16 @@ export default {
       },
     });
 
+    if ('error' in sliceUpstream) {
+      return new Response(sliceUpstream.error, { status: sliceUpstream.status, headers: corsHeaders });
+    }
+
+    const sliceResp = sliceUpstream.response;
     if (!sliceResp.ok && sliceResp.status !== 206) {
-      return new Response(`Upstream fetch failed (${sliceResp.status})`, { status: sliceResp.status });
+      return new Response(`Upstream fetch failed (${sliceResp.status})`, {
+        status: sliceResp.status,
+        headers: corsHeaders,
+      });
     }
 
     const sliceArrayBuffer = await sliceResp.arrayBuffer();
@@ -143,7 +229,7 @@ export default {
             cacheControl: 'public, max-age=31536000, immutable',
           },
           customMetadata: {
-            sourceUrl: targetUrl,
+            sourceUrl: normalizedTargetUrl,
             startSec: String(startSec),
             endSec: String(endSec),
           },

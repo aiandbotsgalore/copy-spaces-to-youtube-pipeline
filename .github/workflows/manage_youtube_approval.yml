@@ -36,8 +36,10 @@ jobs:
       - name: Update Release Metadata
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          YT_STATUS: ${{ inputs.status }}
         run: |
-          python scripts/set_youtube_status.py --tag "${{ inputs.release_tag }}" --status "${{ inputs.status }}"
+          python scripts/set_youtube_status.py --tag "$RELEASE_TAG" --status "$YT_STATUS"
 
       - name: Trigger RSS Update and Deployment
         env:
