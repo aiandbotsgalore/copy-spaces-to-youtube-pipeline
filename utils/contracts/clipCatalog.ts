@@ -11,6 +11,36 @@ import type { ManifestClip, CanonicalClip } from '../../types';
 
 export const ClipItemSchema = z.object({
   id: z.string().optional(),
+  schema_version: z.number().int().positive().optional(),
+  release_tag: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  episode_date: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  part_index: z.preprocess(v => {
+    if (v === undefined || v === null || v === '') return undefined;
+    const num = Number(v);
+    return Number.isInteger(num) && num > 0 ? num : undefined;
+  }, z.number().int().positive().optional()),
+  part_offset_sec: z.preprocess(v => {
+    if (v === undefined || v === null || v === '') return undefined;
+    const num = Number(v);
+    return Number.isFinite(num) && num >= 0 ? num : undefined;
+  }, z.number().nonnegative().optional()),
+  pre_roll_seconds: z.preprocess(v => {
+    if (v === undefined || v === null || v === '') return undefined;
+    const num = Number(v);
+    return Number.isFinite(num) && num >= 0 ? num : undefined;
+  }, z.number().nonnegative().optional()),
+  clip_start_seconds: z.preprocess(v => {
+    if (v === undefined || v === null || v === '') return undefined;
+    const num = Number(v);
+    return Number.isFinite(num) && num >= 0 ? num : undefined;
+  }, z.number().nonnegative().optional()),
+  clip_end_seconds: z.preprocess(v => {
+    if (v === undefined || v === null || v === '') return undefined;
+    const num = Number(v);
+    return Number.isFinite(num) && num >= 0 ? num : undefined;
+  }, z.number().nonnegative().optional()),
+  source_release_url: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  needs_regeneration: z.boolean().optional(),
   title: z.preprocess(v => String(v || '').trim() || 'Untitled Moment', z.string()),
   category: z.preprocess(v => String(v || '').trim() || 'Highlights', z.string()),
   start_seconds: z.preprocess(v => {
@@ -54,12 +84,16 @@ export const ClipItemSchema = z.object({
   }, z.number().positive().optional()),
   quote: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
 }).transform((clip): CanonicalClip => {
-  // Ensure duration is always populated accurately
   const calculatedDuration = Math.max(0, clip.end_seconds - clip.start_seconds);
+  const filePath = clip.file_path ? toPosixPath(clip.file_path) : undefined;
+  const downloadUrl = clip.download_url ? toPosixPath(clip.download_url) : undefined;
+  const fileBase = (filePath || downloadUrl || '').split('/').pop()?.split('?')[0] || '';
+  const fallbackId = `${clip.release_tag || clip.episode || 'clip'}::${Math.round(clip.start_seconds * 1000)}::${fileBase || clip.title}`;
   return {
     ...clip,
-    file_path: clip.file_path ? toPosixPath(clip.file_path) : undefined,
-    download_url: clip.download_url ? toPosixPath(clip.download_url) : undefined,
+    id: clip.id || fallbackId,
+    file_path: filePath,
+    download_url: downloadUrl,
     duration: clip.duration ?? (calculatedDuration > 0 ? calculatedDuration : undefined),
     quote: clip.quote || clip.transcript_snippet,
   };

@@ -129,3 +129,7 @@ Do not interpret this directive as permission to rewrite locked material, implem
 Editorial goal: investigate allegations that Angela Maggard has exploited confidences and sensitive personal disclosures when relationships break down. Maintain exact speaker attributions, chronological accuracy, strong first-person storytelling, compelling archival audio, and fair handling of contradictory context. Be especially careful with known reversals in Sav/Angela message speaker labels. Logan and Shane organized the eviction fundraiser; do not turn Angela's messages about it into an unsupported claim of financial help.
 
 Minimize paid model activity: focused searches only, no subagents or other paid models without approval, no exhaustive rechecks, no unnecessary refactoring. Favor using existing capabilities to improve the script immediately.
+
+## Communication Style & Preferences (Added 2026-12-06)
+- Always explain things in plain, everyday, layman-friendly language. Skip unnecessary technical jargon unless Logan specifically asks for the technical details.
+- Whenever an API key needs to be updated (in GitHub Actions secrets and/or local `.env` files), update it automatically for Logan instead of asking him to do it manually. (Added 2026-12-07)

@@ -27,6 +27,7 @@ import math
 import json
 import signal
 import random
+import base64
 import hashlib
 import argparse
 import statistics
@@ -41,6 +42,41 @@ from typing import List, Dict, Any, Optional, Tuple
 
 import requests
 import shutil
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from clip_schema import (
+    CLIP_SCHEMA_VERSION,
+    build_quote_from_segments,
+    check_snippet_alignment,
+    extract_episode_date_iso,
+    extract_transcript_window,
+    is_clip_mp3_asset_name,
+    is_excluded_clip_episode,
+    is_generic_speaker,
+    make_clip_id,
+    normalize_clip_speakers,
+    normalize_viral_score,
+    sort_clips_canonical,
+)
+
+FREE_PROVIDER_ORDER: Tuple[str, ...] = ("gemini_api", "cohere", "openrouter")
+GEMINI_FREE_MODELS: Tuple[Tuple[str, str], ...] = (
+    ("gemini-4-hydrogen", "low"),
+    ("gemini-3.8-flash", "low"),
+    ("gemini-3.6-flash", "minimal"),
+    ("gemini-3.5-flash-lite", "minimal"),
+)
+GEMINI_SINGLE_PASS_MAX_CHARS = 420_000
+GEMINI_DECISION_MODEL = "gemini-decision-1"
+DECISION_CATEGORY_MAP: Dict[str, str] = {
+    "humor_banter": "Humor & Banter",
+    "wild_stories": "Wild Stories",
+    "passionate_rants": "Passionate Rants",
+    "golden_quotes": "Golden Quotes",
+}
 
 
 def configure_stdio_utf8() -> None:
@@ -89,6 +125,7 @@ class ClipperConfig:
     window_size: int = 1500
     window_overlap: int = 100
     max_prompt_chars: int = 24000
+    max_windows_per_episode: int = 8
     http_connect_timeout: float = 10.0
     http_read_timeout: float = 90.0
     download_read_timeout: float = 180.0
@@ -114,6 +151,7 @@ def get_config() -> ClipperConfig:
         order = ClipperConfig.provider_order
     return ClipperConfig(
         max_prompt_chars=_env_int("CLIPPER_MAX_PROMPT_CHARS", ClipperConfig.max_prompt_chars),
+        max_windows_per_episode=_env_int("CLIPPER_MAX_WINDOWS", ClipperConfig.max_windows_per_episode),
         discovery_deadline_seconds=_env_float(
             "CLIPPER_DISCOVERY_DEADLINE_SEC", ClipperConfig.discovery_deadline_seconds
         ),
@@ -469,9 +507,13 @@ def build_highlight_prompt(limit: int, category_filter: Optional[str], transcrip
         "3. Passionate Rants: Intense, animated, high-energy arguments or hot takes.\n"
         "4. Golden Quotes: Unforgettable one-liners or mind-bending observations.\n\n"
         "Guidelines:\n"
-        "- Each clip must be between 20 seconds and 90 seconds long (self-contained, with complete context).\n"
-        "- Crucial: Ensure 'start_seconds' begins 1.5 to 2.0 seconds BEFORE the natural opening words of the quote/setup "
-        "and 'end_seconds' ends 1.0 second after the punchline or natural resolution. Never cut mid-sentence.\n"
+        "- CRITICAL DURATION RULE: Each clip MUST combine multiple consecutive transcript turns so that "
+        "(end_seconds - start_seconds) is STRICTLY between 25 and 75 seconds (minimum 20s, maximum 90s). "
+        "NEVER return a single short 5-18 second line; always include the full setup and payoff across turns.\n"
+        "- Crucial: Set 'start_seconds' to the EXACT start of the opening spoken sentence/setup "
+        "and 'end_seconds' to the EXACT end of the punchline or resolution (our cutter automatically adds "
+        "1.5s pre-roll and 0.8s trailing fade, so do NOT pre-pad timestamps). Never cut mid-sentence.\n"
+        "- Write a punchy, descriptive 3-7 word title capturing the joke, story, or topic (never start with 'Speaker 1' or a speaker name alone).\n"
         "- Categories must be one of: 'Humor & Banter', 'Wild Stories', 'Passionate Rants', 'Golden Quotes'.\n"
         "- Rank by viral/entertainment appeal."
         f"{filter_instruction}\n\n"
@@ -627,8 +669,12 @@ class ProviderHealth:
             return
         count = self._consecutive_failures.get(provider, 0) + 1
         self._consecutive_failures[provider] = count
-        if count >= 2:
+        trip_threshold = 4 if category == "malformed" else 2
+        if count >= trip_threshold:
             self._tripped[provider] = f"tripped after {count} {category} failures"
+
+    def was_rate_limited(self) -> bool:
+        return any(a.get("status") == "quota" for a in self.attempts)
 
 
 def _parse_retry_after(header_val: Optional[str]) -> Optional[float]:
@@ -732,8 +778,9 @@ def call_openrouter_highlight_discovery(
     cfg = get_config()
     prompt = build_highlight_prompt(limit, category_filter, transcript_text)
     models_to_try = [
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "recursive/flint-v1.1:free",
+        "google/gemma-4-26b-a4b-it:free",
         "openrouter/free",
     ]
     headers = {
@@ -748,15 +795,17 @@ def call_openrouter_highlight_discovery(
         payload = {
             "model": model_name,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 2000,
+            "max_tokens": 4096,
             "temperature": 0.3,
+            "reasoning": {"effort": "low"},
         }
         data, status = _http_post_json(
             "https://openrouter.ai/api/v1/chat/completions",
             headers=headers,
             payload=payload,
             connect_timeout=cfg.http_connect_timeout,
-            read_timeout=cfg.http_read_timeout,
+            read_timeout=min(45.0, cfg.http_read_timeout),
+            max_retries=1,
             health=health,
         )
         if status != "ok" or not isinstance(data, dict):
@@ -1107,11 +1156,16 @@ def extract_heuristic_highlights(
                 })
 
     candidates: List[Dict[str, Any]] = []
+    speaker_label_re = re.compile(
+        r"(?:^|\s)(?:Speaker(?:\s*(?:\d+|[A-Za-z]))?|[A-Za-z][A-Za-z0-9_.\-]{0,20}):\s*",
+        re.IGNORECASE,
+    )
     for idx, w in enumerate(scored_windows, 1):
-        words = [wd for wd in w["text"].split() if not wd.endswith(":")]
-        first_few_words = " ".join(words[:6]).replace('"', "") if words else f"Moment {idx}"
+        stripped_text = speaker_label_re.sub(" ", w["text"]).strip()
+        words = [wd for wd in stripped_text.split() if wd and not wd.endswith(":")]
+        first_few_words = " ".join(words[:6]).replace('"', "").strip(" ,.-") if words else f"Moment {idx}"
         candidates.append({
-            "title": first_few_words[:40] or f"Moment {idx}",
+            "title": first_few_words[:48] or f"Moment {idx}",
             "category": "Humor & Banter" if _LAUGHTER_RE.search(w["text"]) else "Wild Stories",
             "start_seconds": w["start_seconds"],
             "end_seconds": w["end_seconds"],
@@ -1175,7 +1229,7 @@ def call_cohere_highlight_discovery(
         "Content-Type": "application/json",
     }
 
-    for cohere_model in ("command-a-03-2025", "command-r-plus-08-2024", "command-r-08-2024"):
+    for cohere_model in ("command-a-03-2025", "command-r-08-2024"):
         if health and health.is_expired():
             break
         print(f"[*] Analyzing highlights with Cohere ({cohere_model})...", flush=True)
@@ -1189,7 +1243,8 @@ def call_cohere_highlight_discovery(
             headers=headers,
             payload=payload,
             connect_timeout=cfg.http_connect_timeout,
-            read_timeout=cfg.http_read_timeout,
+            read_timeout=min(45.0, cfg.http_read_timeout),
+            max_retries=1,
             health=health,
         )
         if status != "ok" or not isinstance(data, dict):
@@ -1232,6 +1287,66 @@ def call_cohere_highlight_discovery(
     return []
 
 
+_HIGHLIGHT_RESPONSE_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "clips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "category": {
+                        "type": "string",
+                        "enum": ["Humor & Banter", "Wild Stories", "Passionate Rants", "Golden Quotes"],
+                    },
+                    "start_seconds": {"type": "number"},
+                    "end_seconds": {"type": "number"},
+                    "speakers": {"type": "array", "items": {"type": "string"}},
+                    "viral_score": {"type": "number"},
+                    "reason": {"type": "string"},
+                    "transcript_snippet": {"type": "string"},
+                },
+                "required": [
+                    "title",
+                    "category",
+                    "start_seconds",
+                    "end_seconds",
+                    "speakers",
+                    "viral_score",
+                    "reason",
+                    "transcript_snippet",
+                ],
+            },
+        }
+    },
+    "required": ["clips"],
+}
+
+
+def _extract_interactions_output_text(data: Dict[str, Any]) -> str:
+    """Extracts assistant text from Gemini Interactions API response (steps or outputs)."""
+    chunks: List[str] = []
+    for step in data.get("steps") or []:
+        if not isinstance(step, dict) or step.get("type") != "model_output":
+            continue
+        for part in step.get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "text" and part.get("text"):
+                chunks.append(str(part["text"]))
+    if chunks:
+        return "".join(chunks).strip()
+    for out in data.get("outputs") or []:
+        if isinstance(out, dict) and out.get("type") == "text" and out.get("text"):
+            chunks.append(str(out["text"]))
+    if chunks:
+        return "".join(chunks).strip()
+    candidates = data.get("candidates")
+    if isinstance(candidates, list) and candidates:
+        parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
+        return "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+    return ""
+
+
 def call_gemini_api_highlight_discovery(
     transcript_text: str,
     limit: int = 5,
@@ -1240,7 +1355,7 @@ def call_gemini_api_highlight_discovery(
     relaxed_short: bool = False,
     health: Optional[ProviderHealth] = None,
 ) -> List[Dict[str, Any]]:
-    """Calls Google Gemini REST generateContent directly using GEMINI_API_KEY / GOOGLE_API_KEY."""
+    """Calls Google Gemini Interactions API across quality-first Free-Tier models (Gemini 4 Hydrogen -> 3.8/3.6/3.5 Flash)."""
     api_key = get_env_secret("GEMINI_API_KEY") or get_env_secret("GOOGLE_API_KEY")
     if not api_key:
         return []
@@ -1250,42 +1365,48 @@ def call_gemini_api_highlight_discovery(
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": api_key,
+        "Api-Revision": "2026-05-20",
     }
-    payload = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.3,
-            "responseMimeType": "application/json",
-        },
-    }
+    interactions_url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+    had_quota = False
+    had_permanent_auth = False
 
-    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+    for model_name, think_level in GEMINI_FREE_MODELS:
         if health and health.is_expired():
             break
-        print(f"[*] Analyzing highlights with Gemini API ({model_name})...", flush=True)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        print(f"[*] Analyzing highlights with Gemini Interactions ({model_name}, thinking={think_level})...", flush=True)
+        payload: Dict[str, Any] = {
+            "model": model_name,
+            "input": prompt,
+            "generation_config": {
+                "temperature": 0.3,
+                "thinking_level": think_level,
+            },
+            "response_format": {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _HIGHLIGHT_RESPONSE_SCHEMA,
+            },
+        }
         data, status = _http_post_json(
-            url,
+            interactions_url,
             headers=headers,
             payload=payload,
             connect_timeout=cfg.http_connect_timeout,
-            read_timeout=cfg.http_read_timeout,
+            read_timeout=min(120.0, max(cfg.http_read_timeout, 75.0)),
+            max_retries=1,
             health=health,
         )
         if status != "ok" or not isinstance(data, dict):
-            if health:
-                health.record_failure("gemini_api", status, model_name)
-            if status == "permanent":
-                break
+            if status == "quota":
+                had_quota = True
+            elif status == "permanent":
+                had_permanent_auth = True
             continue
 
-        candidates = data.get("candidates")
-        if not isinstance(candidates, list) or not candidates:
-            if health:
-                health.record_failure("gemini_api", "malformed", "missing candidates")
+        content = _extract_interactions_output_text(data)
+        if not content:
             continue
-        parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
-        content = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
         try:
             parsed = extract_json_payload(content)
             clean_clips, reasons = parse_and_clean_clips(
@@ -1297,20 +1418,254 @@ def call_gemini_api_highlight_discovery(
                 provider_name=f"gemini_api:{model_name}",
             )
             if reasons:
-                print(f"[!] Gemini API skipped {len(reasons)} invalid candidate(s): {reasons[0]}", flush=True)
+                print(f"[!] Gemini API ({model_name}) skipped {len(reasons)} invalid candidate(s): {reasons[0]}", flush=True)
             if clean_clips:
                 if health:
                     health.record_success("gemini_api")
                 print(f"[✓] Gemini API ({model_name}) extracted {len(clean_clips)} moments!", flush=True)
                 return clean_clips
-            if health:
-                health.record_failure("gemini_api", "malformed", "zero valid clips")
         except Exception as exc:
             print(f"[!] Gemini API parse error with {model_name}: {exc}", flush=True)
-            if health:
-                health.record_failure("gemini_api", "malformed", str(exc))
 
+    if health:
+        if had_permanent_auth and not had_quota:
+            health.record_failure("gemini_api", "permanent", "all gemini models permanent error")
+        elif had_quota:
+            health.record_failure("gemini_api", "quota", "all gemini models rate-limited")
+        else:
+            health.record_failure("gemini_api", "retryable", "all gemini models unavailable")
     return []
+
+
+def score_clip_with_gemini_decisions(
+    clip: Dict[str, Any],
+    audio_path: Optional[Path] = None,
+    api_key: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Evaluates a candidate highlight clip using Google's Gemini Decisions API (gemini-decision-1)
+    with calibrated rubric scoring, category classification, and audio+text multimodal listening.
+    """
+    key = (api_key or get_env_secret("GEMINI_API_KEY") or get_env_secret("GOOGLE_API_KEY") or "").strip()
+    if not key:
+        return None
+
+    title = str(clip.get("title") or "").strip()
+    reason = str(clip.get("reason") or "").strip()
+    snippet = str(clip.get("transcript_snippet") or "").strip()
+    speakers = ", ".join(normalize_clip_speakers(clip.get("speakers"))) or "Unknown"
+
+    text_block = (
+        f"Candidate Podcast Highlight Clip\n"
+        f"Title: {title}\n"
+        f"Speakers: {speakers}\n"
+        f"Summary: {reason}\n"
+        f"Transcript:\n{snippet}"
+    )
+    input_blocks: List[Dict[str, Any]] = [{"type": "text", "text": text_block}]
+    audio_attached = False
+    if audio_path is not None and audio_path.is_file():
+        try:
+            raw_bytes = audio_path.read_bytes()
+            if 1024 <= len(raw_bytes) <= 12 * 1024 * 1024:
+                input_blocks.append({
+                    "type": "audio",
+                    "mime_type": "audio/mpeg",
+                    "data": base64.b64encode(raw_bytes).decode("ascii"),
+                })
+                audio_attached = True
+        except Exception:
+            pass
+
+    questions: Dict[str, Any] = {
+        "category": {
+            "type": "choice",
+            "instructions": "Which highlight category best fits this clip?",
+            "criteria": {
+                "humor_banter": "Jokes, witty roasts, banter, playful arguments, or contagious laughs.",
+                "wild_stories": "Bizarre encounters, shocking reveals, or unbelievable personal stories.",
+                "passionate_rants": "Intense, animated hot takes, manifestos, or heated debates.",
+                "golden_quotes": "Unforgettable one-liners, sharp insights, or quotable observations.",
+            },
+        },
+        "entertainment": {
+            "type": "score",
+            "instructions": (
+                "Rate how genuinely entertaining, funny, gripping, or shareable this podcast highlight is. "
+                "Be strict and discriminating—reserve the top levels for true standouts."
+            ),
+            "criteria": [
+                "Boring filler, mundane small talk, tech support, or weak moment.",
+                "Mildly interesting chatter, but forgettable with weak payoff.",
+                "Solid entertaining moment worth listening to.",
+                "Very funny, wild, intense, or memorable standout highlight.",
+                "All-time classic viral banger with electric payoff and high replay value.",
+            ],
+        },
+        "audio_energy": {
+            "type": "score",
+            "instructions": (
+                "Judge the vocal delivery, room energy, comedic timing, emotion, and listener engagement "
+                "(using the audio if attached, otherwise the conversational rhythm)."
+            ),
+            "criteria": [
+                "Flat, monotone, muffled, dead air, or hard to follow.",
+                "Normal calm conversational delivery.",
+                "Lively delivery with clear emotion, laughter, or sharp back-and-forth.",
+                "Electric energy: contagious laughter, heated passion, or killer comedic timing.",
+            ],
+        },
+        "works_standalone": {
+            "type": "noul",
+            "instructions": "Does this clip make sense and land cleanly on its own without needing 10 minutes of prior backstory?",
+            "criteria": {
+                "true_description": "Self-contained setup and payoff that a fresh listener immediately gets.",
+                "false_description": "Relies heavily on unexplained inside jokes or cuts off mid-thought.",
+            },
+        },
+        "not_filler": {
+            "type": "noul",
+            "instructions": "Is this clip genuinely substantive entertainment rather than mic checks, tech support, intros/outros, or space-hosting logistics?",
+            "criteria": {
+                "true_description": "Real comedy, story, rant, or memorable quote.",
+                "false_description": "Tech support, audio troubleshooting, greetings, goodbyes, or host admin chatter.",
+            },
+        },
+    }
+
+    payload = {
+        "model": GEMINI_DECISION_MODEL,
+        "input": input_blocks,
+        "questions": questions,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": key,
+    }
+    data, status = _http_post_json(
+        "https://generativelanguage.googleapis.com/v1beta/decisions",
+        headers=headers,
+        payload=payload,
+        connect_timeout=10.0,
+        read_timeout=25.0,
+        max_retries=1,
+    )
+    if status != "ok" or not isinstance(data, dict):
+        return None
+    answers = data.get("answers")
+    if not isinstance(answers, dict):
+        return None
+
+    ent = float((answers.get("entertainment") or {}).get("score", 2.0)) / 4.0
+    energy = float((answers.get("audio_energy") or {}).get("score", 1.5)) / 3.0
+    standalone = float((answers.get("works_standalone") or {}).get("noul", 0.5))
+    not_filler = float((answers.get("not_filler") or {}).get("noul", 0.5))
+
+    # Calibrated 1.0..10.0 score with real spread (avoids fake "everything is 9/10" inflation)
+    raw_01 = (0.62 * ent) + (0.20 * energy) + (0.10 * standalone) + (0.08 * not_filler)
+    if not_filler < 0.35:
+        raw_01 *= 0.65
+    if standalone < 0.30:
+        raw_01 *= 0.80
+    calibrated_score = round(min(10.0, max(1.0, 1.0 + raw_01 * 9.0)), 1)
+
+    cat_ans = answers.get("category") or {}
+    cat_key = str(cat_ans.get("choice") or "")
+    cat_conf = float(cat_ans.get("confidence", 0.0) or 0.0)
+    mapped_cat = DECISION_CATEGORY_MAP.get(cat_key)
+
+    return {
+        "viral_score": calibrated_score,
+        "category": mapped_cat if (mapped_cat and cat_conf >= 0.45) else None,
+        "category_confidence": round(cat_conf, 3),
+        "audio_judged": audio_attached,
+        "breakdown": {
+            "entertainment_0_4": round(ent * 4.0, 2),
+            "audio_energy_0_3": round(energy * 3.0, 2),
+            "works_standalone": round(standalone, 2),
+            "not_filler": round(not_filler, 2),
+        },
+    }
+
+
+def judge_and_select_clips_with_decisions(
+    clips: List[Dict[str, Any]],
+    clips_work_dir: Path,
+    limit: int = 5,
+    api_key: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Runs audio+text calibrated judging via gemini-decision-1 across sliced candidate clips,
+    updates scores/categories, keeps the true Top `limit`, and deletes runner-up temp MP3s.
+    """
+    if not clips:
+        return clips
+    key = (api_key or get_env_secret("GEMINI_API_KEY") or get_env_secret("GOOGLE_API_KEY") or "").strip()
+    if not key:
+        return clips[:limit]
+
+    judged_any = False
+    print(f"\n[*] Judging {len(clips)} candidate clip(s) with Gemini Decisions ({GEMINI_DECISION_MODEL}, audio+text)...", flush=True)
+    for clip in clips:
+        fname = Path(str(clip.get("file_path") or "")).name
+        mp3_path = next((p for p in clips_work_dir.rglob(fname) if p.is_file()), None) if fname else None
+        old_score = clip.get("viral_score")
+        res = score_clip_with_gemini_decisions(clip, audio_path=mp3_path, api_key=key)
+        if not res:
+            continue
+        judged_any = True
+        clip["viral_score"] = res["viral_score"]
+        if res.get("category"):
+            old_cat = clip.get("category")
+            new_cat = res["category"]
+            clip["category"] = new_cat
+            if mp3_path is not None and old_cat != new_cat:
+                new_dir = clips_work_dir / sanitize_filename(new_cat, preserve_extension=False)
+                new_dir.mkdir(parents=True, exist_ok=True)
+                new_mp3 = new_dir / mp3_path.name
+                try:
+                    shutil.move(str(mp3_path), str(new_mp3))
+                    clip["file_path"] = to_repo_relative_posix(new_mp3)
+                except Exception:
+                    pass
+        clip["decision_judge"] = GEMINI_DECISION_MODEL
+        clip["decision_audio_judged"] = bool(res["audio_judged"])
+        clip["decision_breakdown"] = res["breakdown"]
+        bd = res["breakdown"]
+        print(
+            f"  [Judge] \"{clip.get('title')}\": {old_score} -> {res['viral_score']}/10 "
+            f"| cat={clip.get('category')} ({int(res['category_confidence']*100)}%) "
+            f"| ent={bd['entertainment_0_4']}/4 energy={bd['audio_energy_0_3']}/3 "
+            f"standalone={bd['works_standalone']:.2f} not_filler={bd['not_filler']:.2f} "
+            f"{'[audio+text]' if res['audio_judged'] else '[text]'}",
+            flush=True,
+        )
+
+    if not judged_any and len(clips) <= limit:
+        return clips
+
+    # Keep the top `limit` by calibrated score, breaking ties chronologically
+    ranked = sorted(
+        clips,
+        key=lambda c: (-float(c.get("viral_score", 0.0) or 0.0), float(c.get("start_seconds", 0.0) or 0.0)),
+    )
+    winners = ranked[:limit]
+    losers = ranked[limit:]
+    winner_fnames = {Path(str(c.get("file_path") or "")).name for c in winners}
+
+    for loser in losers:
+        l_fname = Path(str(loser.get("file_path") or "")).name
+        if not l_fname or l_fname in winner_fnames:
+            continue
+        for p in clips_work_dir.rglob(l_fname):
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+        print(f"  [Judge] Dropped runner-up ({loser.get('viral_score')}/10): \"{loser.get('title')}\"", flush=True)
+
+    winners.sort(key=lambda c: float(c.get("start_seconds", 0.0) or 0.0))
+    return winners
 
 
 def call_agy_highlight_discovery(
@@ -1524,6 +1879,24 @@ def call_highlight_discovery(
 
     if p_norm == "heuristic":
         return []
+    if p_norm == "free":
+        for tier in FREE_PROVIDER_ORDER:
+            fn = dispatch_map.get(tier)
+            if not fn:
+                continue
+            if health and not health.is_available(tier):
+                continue
+            clips = fn(
+                transcript_text,
+                limit=limit,
+                category_filter=category_filter,
+                media_duration_sec=media_duration_sec,
+                relaxed_short=relaxed_short,
+                health=health,
+            )
+            if clips:
+                return clips
+        return []
     if p_norm == "gemini":
         for sub_name in ("gemini_api", "agy"):
             if health and not health.is_available(sub_name):
@@ -1604,7 +1977,7 @@ def _replace_with_retry(src: Path, dst: Path, attempts: int = 5) -> None:
 
 
 def atomic_write_text(path: Path, content: str) -> None:
-    """Atomically writes UTF-8 text via sibling temp file, fsync, and os.replace."""
+    """Atomically writes UTF-8 text via sibling temp file, fsync, and os.replace (Windows-lock safe)."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_name = f".{target.name}.{os.getpid()}.{time.monotonic_ns()}.tmp"
@@ -1614,7 +1987,16 @@ def atomic_write_text(path: Path, content: str) -> None:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        _replace_with_retry(tmp_path, target)
+        try:
+            _replace_with_retry(tmp_path, target)
+        except PermissionError:
+            # Windows file watchers / AV can briefly block os.replace on an open target
+            with open(target, "w", encoding="utf-8", newline="\n") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+            if tmp_path.exists():
+                tmp_path.unlink()
     except Exception:
         try:
             if tmp_path.exists():
@@ -1899,16 +2281,20 @@ def load_validated_catalog(catalog_path: Path) -> List[Dict[str, Any]]:
 
 
 def _clip_catalog_identity(clip: Dict[str, Any]) -> str:
+    cid = str(clip.get("id") or "").strip()
+    if cid:
+        return f"id:{cid.lower()}"
+    rtag = str(clip.get("release_tag") or "").strip().lower()
     fp = Path(str(clip.get("file_path") or "")).name.lower()
     if fp.endswith(".mp3"):
-        return f"file:{fp}"
+        return f"file:{rtag}::{fp}" if rtag else f"file:{fp}"
     dl = Path(str(clip.get("download_url") or "")).name.lower()
     if dl.endswith(".mp3"):
-        return f"file:{dl}"
+        return f"file:{rtag}::{dl}" if rtag else f"file:{dl}"
     ep = str(clip.get("episode") or "").strip().lower()
     st = round(float(clip.get("start_seconds", 0.0) or 0.0), 1)
     en = round(float(clip.get("end_seconds", 0.0) or 0.0), 1)
-    return f"span:{ep}|{st}|{en}"
+    return f"span:{rtag or ep}|{st}|{en}"
 
 
 def merge_clip_catalogs(
@@ -1916,7 +2302,7 @@ def merge_clip_catalogs(
     incoming: List[Dict[str, Any]],
     replace_episodes: Optional[set] = None,
 ) -> List[Dict[str, Any]]:
-    """Merges clip catalogs deterministically by filename or episode+span identity."""
+    """Merges clip catalogs deterministically by ID/release+filename and sorts canonically."""
     norm_replace = {str(ep).strip().lower() for ep in (replace_episodes or set()) if str(ep).strip()}
     merged_map: Dict[str, Dict[str, Any]] = {}
 
@@ -1924,7 +2310,8 @@ def merge_clip_catalogs(
         if not isinstance(c, dict):
             continue
         ep_norm = str(c.get("episode") or "").strip().lower()
-        if norm_replace and ep_norm in norm_replace:
+        tag_norm = str(c.get("release_tag") or "").strip().lower()
+        if norm_replace and (ep_norm in norm_replace or (tag_norm and tag_norm in norm_replace)):
             continue
         merged_map[_clip_catalog_identity(c)] = c
 
@@ -1933,7 +2320,7 @@ def merge_clip_catalogs(
             continue
         merged_map[_clip_catalog_identity(nc)] = nc
 
-    return list(merged_map.values())
+    return sort_clips_canonical(list(merged_map.values()))
 
 
 def merge_into_public_catalog(
@@ -1986,6 +2373,214 @@ def sync_output_to_public_clips(
             update_markdown_catalog(str(pub_resolved / "CLIPS_CATALOG.md"), load_validated_catalog(cat_path))
 
 
+def ground_and_verify_highlights(
+    highlights: List[Dict[str, Any]],
+    segments: List[Dict[str, Any]],
+    media_duration_sec: Optional[float] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Verifies every candidate highlight against the actual normalized transcript segments:
+    - Re-anchors timestamps if an LLM quote drifted to another spot in the same episode.
+    - Populates real speakers from the overlapping transcript turns (never hallucinated/stale).
+    - Guarantees transcript_snippet reflects real spoken lines inside the clip window.
+    """
+    if not highlights or not segments:
+        return highlights
+
+    cfg = get_config()
+    grounded: List[Dict[str, Any]] = []
+    for raw in highlights:
+        h = dict(raw)
+        st = float(h.get("start_seconds", 0.0) or 0.0)
+        en = float(h.get("end_seconds", st) or st)
+        dur = max(1.0, en - st)
+        snippet = str(h.get("transcript_snippet") or "").strip()
+
+        status, best_t, _ = check_snippet_alignment(snippet, segments, st, en)
+        if status == "drifted" and best_t is not None:
+            new_st = round(max(0.0, best_t), 2)
+            new_en = round(new_st + dur, 2)
+            if media_duration_sec and media_duration_sec > 0:
+                new_en = min(new_en, media_duration_sec)
+            if (new_en - new_st) >= cfg.min_buildable_seconds:
+                st, en = new_st, new_en
+                h["start_seconds"] = st
+                h["end_seconds"] = en
+
+        win = extract_transcript_window(segments, st, en, tolerance_sec=2.5)
+        if not win:
+            win = extract_transcript_window(segments, st, en, tolerance_sec=8.0)
+
+        if win:
+            tx_speakers = normalize_clip_speakers([s.get("speaker") for s in win if s.get("speaker")])
+            tx_named = [s for s in tx_speakers if not is_generic_speaker(s)]
+            ai_speakers = normalize_clip_speakers(h.get("speakers"))
+            ai_named = [s for s in ai_speakers if not is_generic_speaker(s)]
+            if tx_named:
+                h["speakers"] = tx_named + [s for s in tx_speakers if s not in tx_named][:2]
+            elif tx_speakers and not ai_named:
+                h["speakers"] = tx_speakers[:6]
+            elif ai_speakers:
+                h["speakers"] = ai_speakers[:6]
+            else:
+                h["speakers"] = ["Speaker"]
+
+            if not snippet or status == "mismatch":
+                quote = build_quote_from_segments(win)
+                if quote:
+                    h["transcript_snippet"] = quote
+        else:
+            h["speakers"] = normalize_clip_speakers(h.get("speakers")) or ["Speaker"]
+
+        h["viral_score"] = normalize_viral_score(h.get("viral_score"), fallback=8)
+        grounded.append(h)
+
+    return grounded
+
+
+def discover_highlights_from_transcript(
+    segments: List[Dict[str, Any]],
+    limit: int = 5,
+    category: Optional[str] = None,
+    provider: str = "auto",
+    media_duration_sec: Optional[float] = None,
+    allow_heuristic_fallback: bool = True,
+    allow_single_pass_gemini: bool = False,
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """
+    Runs highlight discovery (single full-episode pass on 1M-token Gemini 4 Hydrogen when available,
+    otherwise char-budgeted stratified windows) and returns (verified_highlights, rate_limited_without_fallback).
+    """
+    cfg = get_config()
+    if not segments:
+        return [], False
+
+    windows = build_transcript_windows(
+        segments,
+        max_turns=cfg.window_size,
+        overlap_turns=cfg.window_overlap,
+        max_chars=cfg.max_prompt_chars,
+    )
+    span_total = max(0.0, segments[-1]["end"] - segments[0]["start"])
+    relaxed_short = span_total < cfg.min_clip_seconds
+    health = ProviderHealth(deadline_sec=cfg.discovery_deadline_seconds)
+
+    highlights: List[Dict[str, Any]] = []
+    p_norm = (provider or "auto").strip().lower()
+    if (
+        allow_single_pass_gemini
+        and len(windows) > 1
+        and p_norm in {"free", "gemini", "gemini_api", "gemini-api", "auto"}
+        and (get_env_secret("GEMINI_API_KEY") or get_env_secret("GOOGLE_API_KEY"))
+    ):
+        full_lines = [
+            f"[{s['start']:.1f}s - {s['end']:.1f}s] {s['speaker']}: {s['text']}"
+            for s in segments
+        ]
+        full_text = "\n".join(full_lines)
+        if len(full_text) <= GEMINI_SINGLE_PASS_MAX_CHARS:
+            print(
+                f"[*] Full-episode Gemini 1M-context pass ({len(segments)} turns, {len(full_text):,} chars -> scouting {limit} candidates)...",
+                flush=True,
+            )
+            single_pass = call_gemini_api_highlight_discovery(
+                full_text,
+                limit=limit,
+                category_filter=category,
+                media_duration_sec=media_duration_sec,
+                relaxed_short=relaxed_short,
+                health=health,
+            )
+            if single_pass:
+                highlights = deduplicate_candidates(
+                    single_pass,
+                    limit=limit,
+                    start_gap_sec=cfg.dedup_start_gap_seconds,
+                    overlap_ratio=cfg.dedup_overlap_ratio,
+                )
+
+    if highlights:
+        pass
+    elif len(windows) == 1:
+        print(f"[*] Sending {len(segments)} dialogue turns to highlight discovery (provider: {provider})...")
+        highlights = call_highlight_discovery(
+            windows[0]["text"],
+            limit=limit,
+            category_filter=category,
+            provider=provider,
+            media_duration_sec=media_duration_sec,
+            relaxed_short=relaxed_short,
+            health=health,
+        )
+    else:
+        scan_windows = windows
+        if cfg.max_windows_per_episode > 0 and len(windows) > cfg.max_windows_per_episode:
+            # Evenly stratify across the entire episode timeline so Part 1, Part 2, Part 3+ all get scanned
+            n_pick = cfg.max_windows_per_episode
+            idxs = sorted({
+                round(i * (len(windows) - 1) / max(1, n_pick - 1))
+                for i in range(n_pick)
+            })
+            scan_windows = [windows[i] for i in idxs]
+            print(
+                f"[*] Long episode ({len(segments)} turns, {len(windows)} windows); "
+                f"sampling {len(scan_windows)} evenly spaced windows across full timeline..."
+            )
+        else:
+            print(f"[*] Transcript has {len(segments)} turns ({len(windows)} char-budgeted windows)...")
+        all_candidates: List[Dict[str, Any]] = []
+        per_window_limit = max(2, math.ceil(limit / len(scan_windows)) + 1)
+        for w_idx, win in enumerate(scan_windows):
+            if health.is_expired():
+                print("[!] Discovery deadline reached; proceeding with collected candidates.", flush=True)
+                break
+            # If every provider in our active set is tripped, stop hitting windows immediately
+            active_tiers = FREE_PROVIDER_ORDER if (provider or "").strip().lower() == "free" else cfg.provider_order
+            if (provider or "").strip().lower() in {"auto", "free"} and not any(health.is_available(t) for t in active_tiers):
+                print("[!] All configured AI providers tripped/rate-limited; stopping window scan cleanly.", flush=True)
+                break
+            print(f"  [Window {w_idx + 1}/{len(scan_windows)}] Analyzing turns {win['start_idx']}-{win['end_idx']}...")
+            try:
+                cand = call_highlight_discovery(
+                    win["text"],
+                    limit=per_window_limit,
+                    category_filter=category,
+                    provider=provider,
+                    media_duration_sec=media_duration_sec,
+                    relaxed_short=relaxed_short,
+                    health=health,
+                )
+                all_candidates.extend(cand)
+            except Exception as w_err:
+                print(f"  [!] Window {w_idx + 1} notice: {w_err}")
+            if w_idx + 1 < len(scan_windows):
+                time.sleep(0.5)
+
+        highlights = deduplicate_candidates(
+            all_candidates,
+            limit=limit,
+            start_gap_sec=cfg.dedup_start_gap_seconds,
+            overlap_ratio=cfg.dedup_overlap_ratio,
+        )
+
+    if not highlights:
+        if not allow_heuristic_fallback:
+            rate_limited = health.was_rate_limited() or bool(health.attempts)
+            print(
+                "[!] AI highlight discovery returned no moments and heuristic fallback is disabled "
+                f"(rate_limited={rate_limited}). Stopping cleanly to avoid low-quality clips.",
+                flush=True,
+            )
+            return [], True
+        print("[*] External AI highlight discovery returned no moments. Falling back to dialogue heuristic highlight extraction...", flush=True)
+        highlights = extract_heuristic_highlights(segments, limit=limit, max_duration_sec=media_duration_sec)
+
+    highlights = ground_and_verify_highlights(highlights, segments, media_duration_sec=media_duration_sec)
+    # Sort chronologically within episode for consistent output
+    highlights.sort(key=lambda c: float(c.get("start_seconds", 0.0) or 0.0))
+    return highlights, False
+
+
 def process_single_episode_detailed(
     json_path: str,
     audio_path: str,
@@ -1993,6 +2588,10 @@ def process_single_episode_detailed(
     limit: int = 5,
     category: Optional[str] = None,
     provider: str = "auto",
+    allow_heuristic_fallback: bool = True,
+    release_tag: str = "",
+    episode_date: Optional[str] = None,
+    canonical_title: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], int, str]:
     """Analyzes an episode transcript, slices validated clips, and returns (clips, failed_slices, provider_used)."""
     print(f"\n[*] Processing episode:")
@@ -2007,9 +2606,11 @@ def process_single_episode_detailed(
 
     ep_title, segments, norm_stats = normalize_transcript_payload(
         data,
-        default_title=Path(json_path).stem,
+        default_title=canonical_title or Path(json_path).stem,
         media_duration_sec=media_duration_sec,
     )
+    if canonical_title:
+        ep_title = canonical_title
     if norm_stats["unit_scaled"] != "none":
         print(f"    [*] Normalized transcript timestamps ({norm_stats['unit_scaled']}).", flush=True)
     if norm_stats["was_unsorted"] or norm_stats["dropped_inverted"]:
@@ -2022,63 +2623,16 @@ def process_single_episode_detailed(
         print("[!] No segments found in transcript JSON.")
         return [], 0, "none"
 
-    windows = build_transcript_windows(
+    highlights, halted = discover_highlights_from_transcript(
         segments,
-        max_turns=cfg.window_size,
-        overlap_turns=cfg.window_overlap,
-        max_chars=cfg.max_prompt_chars,
+        limit=limit,
+        category=category,
+        provider=provider,
+        media_duration_sec=media_duration_sec,
+        allow_heuristic_fallback=allow_heuristic_fallback,
     )
-    span_total = max(0.0, segments[-1]["end"] - segments[0]["start"])
-    relaxed_short = span_total < cfg.min_clip_seconds
-    health = ProviderHealth(deadline_sec=cfg.discovery_deadline_seconds)
-
-    highlights: List[Dict[str, Any]] = []
-    if len(windows) == 1:
-        print(f"[*] Sending {len(segments)} dialogue turns to highlight discovery (provider: {provider})...")
-        highlights = call_highlight_discovery(
-            windows[0]["text"],
-            limit=limit,
-            category_filter=category,
-            provider=provider,
-            media_duration_sec=media_duration_sec,
-            relaxed_short=relaxed_short,
-            health=health,
-        )
-    else:
-        print(f"[*] Transcript has {len(segments)} turns ({len(windows)} char-budgeted windows)...")
-        all_candidates: List[Dict[str, Any]] = []
-        per_window_limit = max(2, math.ceil(limit / len(windows)) + 1)
-        for w_idx, win in enumerate(windows):
-            if health.is_expired():
-                print("[!] Discovery deadline reached; proceeding with collected candidates.", flush=True)
-                break
-            print(f"  [Window {w_idx + 1}/{len(windows)}] Analyzing turns {win['start_idx']}-{win['end_idx']}...")
-            try:
-                cand = call_highlight_discovery(
-                    win["text"],
-                    limit=per_window_limit,
-                    category_filter=category,
-                    provider=provider,
-                    media_duration_sec=media_duration_sec,
-                    relaxed_short=relaxed_short,
-                    health=health,
-                )
-                all_candidates.extend(cand)
-            except Exception as w_err:
-                print(f"  [!] Window {w_idx + 1} notice: {w_err}")
-            if w_idx + 1 < len(windows):
-                time.sleep(0.5)
-
-        highlights = deduplicate_candidates(
-            all_candidates,
-            limit=limit,
-            start_gap_sec=cfg.dedup_start_gap_seconds,
-            overlap_ratio=cfg.dedup_overlap_ratio,
-        )
-
-    if not highlights:
-        print("[*] External AI highlight discovery returned no moments. Falling back to dialogue heuristic highlight extraction...", flush=True)
-        highlights = extract_heuristic_highlights(segments, limit=limit, max_duration_sec=media_duration_sec)
+    if halted or not highlights:
+        return [], 0, "rate_limited" if halted else "none"
 
     print(f"[✓] Identified {len(highlights)} top moments!")
 
@@ -2091,7 +2645,7 @@ def process_single_episode_detailed(
         duration = round(h["end_seconds"] - h["start_seconds"], 2)
 
         clip_filename = build_clip_filename(
-            ep_title,
+            release_tag or ep_title,
             h["start_seconds"],
             h["end_seconds"],
             h.get("title", f"Clip_{idx}"),
@@ -2110,7 +2664,17 @@ def process_single_episode_detailed(
             media_duration_sec=media_duration_sec,
         )
         if success:
+            actual_pre = round(min(cfg.pre_roll_seconds, max(0.0, float(h["start_seconds"]))), 2)
+            h["schema_version"] = CLIP_SCHEMA_VERSION
+            h["id"] = make_clip_id(release_tag or ep_title, float(h["start_seconds"]), clip_filename)
+            if release_tag:
+                h["release_tag"] = release_tag
+            if episode_date:
+                h["episode_date"] = episode_date
             h["episode"] = ep_title
+            h["pre_roll_seconds"] = actual_pre
+            h["clip_start_seconds"] = round(max(0.0, float(h["start_seconds"]) - actual_pre), 2)
+            h["clip_end_seconds"] = round(float(h["end_seconds"]) + cfg.trailing_pad_seconds, 2)
             h["duration"] = round(actual_dur, 2) if actual_dur else duration
             if media_duration_sec is not None:
                 h["source_duration_sec"] = round(media_duration_sec, 2)
@@ -2253,27 +2817,140 @@ def select_and_download_transcript(
     return None, None
 
 
-def select_primary_mp3_asset(assets: List[Dict[str, Any]], expected_stem: str = "") -> Optional[Dict[str, Any]]:
-    """Selects the primary episode MP3 asset deterministically."""
-    clip_prefix_re = re.compile(r"^(?:(\d+)h)?(\d+)m(\d+)s_", re.IGNORECASE)
+_PART_NUM_RE = re.compile(r"(?:[-_\s(]|^)part[_\s\-]?(\d+)(?:\b|\))", re.IGNORECASE)
+
+
+def select_episode_mp3_assets(assets: List[Dict[str, Any]], expected_stem: str = "") -> List[Dict[str, Any]]:
+    """
+    Returns ordered episode audio MP3 asset(s) for a release, excluding highlight clip MP3s.
+    - If split Part1/Part2/Part3... assets exist, returns all parts in ascending part order.
+    - Otherwise returns [primary_mp3] using stem match + largest size tie-breaker.
+    """
     mp3s = [
         a for a in assets
-        if str(a.get("name", "")).endswith(".mp3") and not clip_prefix_re.match(str(a.get("name", "")))
+        if str(a.get("name", "")).lower().endswith(".mp3")
+        and not is_clip_mp3_asset_name(str(a.get("name", "")))
     ]
     if not mp3s:
-        return None
+        return []
+
+    part_assets: List[Tuple[int, str, Dict[str, Any]]] = []
+    for a in mp3s:
+        nm = str(a.get("name") or "")
+        m = _PART_NUM_RE.search(nm)
+        if m:
+            part_assets.append((int(m.group(1)), nm.lower(), a))
+
+    if len(part_assets) >= 2:
+        part_assets.sort(key=lambda item: (item[0], item[1]))
+        # Deduplicate same part number by preferring largest asset
+        by_part: Dict[int, Dict[str, Any]] = {}
+        for pnum, _, asset in part_assets:
+            prev = by_part.get(pnum)
+            if prev is None or int(asset.get("size") or 0) > int(prev.get("size") or 0):
+                by_part[pnum] = asset
+        return [by_part[k] for k in sorted(by_part.keys())]
+
     stem_norm = expected_stem.lower()
 
     def sort_key(a: Dict[str, Any]) -> Tuple[int, int, int, str]:
         name = str(a.get("name") or "")
         n_low = name.lower()
         stem_match = 1 if (stem_norm and stem_norm in n_low) else 0
-        part1 = 1 if ("part_1" in n_low or "part 1" in n_low or "(part 1)" in n_low) else 0
+        part1 = 1 if re.search(r"part[_\s\-]?1\b", n_low) else 0
         size = int(a.get("size") or 0)
         return (stem_match, part1, size, name)
 
     mp3s.sort(key=sort_key, reverse=True)
-    return mp3s[0]
+    return [mp3s[0]]
+
+
+def select_primary_mp3_asset(assets: List[Dict[str, Any]], expected_stem: str = "") -> Optional[Dict[str, Any]]:
+    """Selects the primary episode MP3 asset deterministically."""
+    ordered = select_episode_mp3_assets(assets, expected_stem=expected_stem)
+    return ordered[0] if ordered else None
+
+
+def map_timestamp_to_audio_part(
+    start_sec: float,
+    end_sec: float,
+    part_boundaries: List[Tuple[int, Dict[str, Any], float, float]],
+) -> Optional[Tuple[int, Dict[str, Any], float, float, float]]:
+    """
+    Maps an episode-timeline [start_sec, end_sec] to the matching part from
+    part_boundaries = [(part_index, asset, offset_start_sec, duration_sec), ...].
+    Returns (part_index, asset, local_start, local_end, part_offset_sec) or None.
+    """
+    for part_idx, asset, part_offset, part_dur in part_boundaries:
+        part_end = part_offset + part_dur
+        if part_offset <= start_sec < part_end:
+            local_start = max(0.0, start_sec - part_offset)
+            local_end = min(part_dur, max(local_start + 1.0, end_sec - part_offset))
+            return part_idx, asset, round(local_start, 3), round(local_end, 3), round(part_offset, 3)
+    return None
+
+
+def _delete_stale_release_clip_assets(
+    repo: str,
+    release_tag: str,
+    release_id: Any,
+    existing_assets: List[Dict[str, Any]],
+    keep_names: set,
+    token: Optional[str] = None,
+) -> int:
+    """Deletes prior clip MP3 and *_clips.json assets on a release after a forced regeneration succeeds."""
+    if not existing_assets:
+        return 0
+    cfg = get_config()
+    tok = (token or get_env_secret("GH_TOKEN") or get_env_secret("GITHUB_TOKEN") or "").strip()
+    api_headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "User-Agent": "SpacePipe-HighlightClipper",
+    }
+    if tok:
+        api_headers["Authorization"] = f"token {tok}"
+    has_gh = bool(shutil.which("gh"))
+
+    keep_low = {k.lower() for k in keep_names}
+    deleted = 0
+    for a in existing_assets:
+        name = str(a.get("name") or "")
+        aid = a.get("id")
+        if not name or name.lower() in keep_low:
+            continue
+        is_old_clip = (
+            is_clip_mp3_asset_name(name)
+            or name.endswith("_clips.json")
+            or name == "clips_catalog.json"
+            or name.endswith(".clips_manifest.json")
+        )
+        if not is_old_clip:
+            continue
+        removed = False
+        if tok and aid:
+            try:
+                del_url = f"https://api.github.com/repos/{repo}/releases/assets/{aid}"
+                resp = requests.delete(del_url, headers=api_headers, timeout=(cfg.http_connect_timeout, 25.0))
+                if resp.status_code in (200, 204):
+                    removed = True
+            except Exception:
+                pass
+        if not removed and has_gh and release_tag:
+            try:
+                subprocess.run(
+                    ["gh", "release", "delete-asset", release_tag, name, "--repo", repo, "--yes"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=30,
+                    env=build_subprocess_env("gh", tok),
+                )
+                removed = True
+            except Exception:
+                pass
+        if removed:
+            deleted += 1
+    return deleted
 
 
 def upload_release_assets(
@@ -2408,8 +3085,9 @@ def process_release(
     force: bool = False,
     token: Optional[str] = None,
     provider: str = "auto",
+    allow_heuristic_fallback: bool = True,
 ) -> EpisodeResult:
-    """Fetches transcript & audio from a GitHub Release, slices verified clips, and uploads assets."""
+    """Fetches transcript & audio (single or multi-part) from a GitHub Release, slices verified clips, and uploads assets."""
     import tempfile
     import urllib.parse
 
@@ -2427,13 +3105,13 @@ def process_release(
         headers["Authorization"] = f"token {tok}"
 
     print("\n========================================================")
-    print(f"[*] Processing Release: {release_tag} (Provider: {provider})")
+    print(f"[*] Processing Release: {release_tag} (Provider: {provider}, HeuristicFallback: {allow_heuristic_fallback})")
     print("========================================================")
 
     release_data: Optional[Dict[str, Any]] = None
     if shutil.which("gh"):
         try:
-            gh_cmd = ["gh", "release", "view", release_tag, "--repo", repo, "--json", "name,assets,url,id"]
+            gh_cmd = ["gh", "release", "view", release_tag, "--repo", repo, "--json", "name,body,assets,url,id,publishedAt,createdAt"]
             r_proc = subprocess.run(
                 gh_cmd,
                 capture_output=True,
@@ -2443,6 +3121,11 @@ def process_release(
                 env=build_subprocess_env("gh", tok),
             )
             release_data = json.loads(r_proc.stdout)
+            if isinstance(release_data, dict):
+                if release_data.get("publishedAt") and not release_data.get("published_at"):
+                    release_data["published_at"] = release_data["publishedAt"]
+                if release_data.get("createdAt") and not release_data.get("created_at"):
+                    release_data["created_at"] = release_data["createdAt"]
         except Exception:
             release_data = None
 
@@ -2455,12 +3138,15 @@ def process_release(
             print(f"[!] Could not fetch release {release_tag}: {fetch_err}", flush=True)
             return EpisodeResult(tag=release_tag, status="failed", clips=[], upload_ok=False, error=str(fetch_err))
 
+    canonical_title = str((release_data or {}).get("name") or release_tag).strip()
+    episode_date = extract_episode_date_iso(release=release_data, release_tag=release_tag, title=canonical_title)
+    if is_excluded_clip_episode(release_tag, canonical_title):
+        print(f"[✓] Release {release_tag} ({canonical_title}) is excluded from highlight clipping (music loop / stub). Skipping.")
+        return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True, error="excluded episode")
+
     assets = release_data.get("assets", []) if isinstance(release_data, dict) else []
     has_clips_json = any(str(a.get("name", "")).endswith("_clips.json") or a.get("name") == "clips_catalog.json" for a in assets)
-    has_clip_mp3 = any(
-        str(a.get("name", "")).endswith(".mp3") and re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", str(a.get("name", "")))
-        for a in assets
-    )
+    has_clip_mp3 = any(is_clip_mp3_asset_name(str(a.get("name", ""))) for a in assets)
     if (has_clips_json or has_clip_mp3) and not force:
         print(f"[✓] Release {release_tag} already has highlight clips. Skipping.")
         return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True)
@@ -2478,66 +3164,310 @@ def process_release(
             return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True, error="no valid transcript")
 
         ep_stem = Path(str(json_asset["name"])).stem
-        mp3_asset = select_primary_mp3_asset(assets, expected_stem=ep_stem)
-        if not mp3_asset:
+        mp3_parts = select_episode_mp3_assets(assets, expected_stem=ep_stem)
+        if not mp3_parts:
             print(f"[!] No primary MP3 audio found in release {release_tag}. Skipping.")
             return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True, error="no primary mp3")
 
-        try:
-            print(f"[*] Downloading audio ({mp3_asset.get('size', 0)/(1024*1024):.1f} MB): {mp3_asset['name']}...")
-            local_mp3 = _download_asset_to_tmp(mp3_asset, tmp_path, headers, read_timeout=cfg.download_read_timeout)
-            print(f"[✓] Audio downloaded: {local_mp3.stat().st_size / (1024*1024):.1f} MB")
-        except Exception as mp3_err:
-            print(f"[!] Failed downloading audio for {release_tag}: {mp3_err}", flush=True)
-            return EpisodeResult(tag=release_tag, status="failed", clips=[], upload_ok=False, error=str(mp3_err))
+        # Load & normalize transcript BEFORE downloading large MP3s
+        raw_tx = json.loads(local_json.read_text(encoding="utf-8"))
+        _, segments, norm_stats = normalize_transcript_payload(raw_tx, default_title=canonical_title)
+        if not segments:
+            print(f"[!] Transcript for {release_tag} has 0 usable segments. Skipping.")
+            return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True, error="empty transcript")
 
-        transcript_sha = sha256_file(local_json)
-        audio_sha = sha256_file(local_mp3)
+        tx_max_end = max(float(s.get("end", 0.0) or 0.0) for s in segments)
+        if is_excluded_clip_episode(release_tag, canonical_title, duration_sec=tx_max_end, segment_count=len(segments)):
+            print(f"[✓] Release {release_tag} is too short ({tx_max_end:.1f}s) for highlights. Skipping.")
+            return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True, error="too short")
+
         out_root = Path(output_dir)
         manifest_path = out_root / f"{ep_stem}.clips_manifest.json"
-        if not force and manifest_path.exists():
-            try:
-                old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                if (
-                    isinstance(old_manifest, dict)
-                    and old_manifest.get("transcript_sha256") == transcript_sha
-                    and old_manifest.get("audio_sha256") == audio_sha
-                ):
-                    print(f"[✓] Local manifest matches transcript & audio SHA for {release_tag}. Skipping.")
-                    return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True)
-            except Exception:
-                pass
+        transcript_sha = sha256_file(local_json)
 
         if force:
             _cleanup_stale_episode_files(manifest_path, out_root)
 
         clips_work_dir = tmp_path / "clips_out"
         clips_work_dir.mkdir(parents=True, exist_ok=True)
-        clips, failed_slices, provider_used = process_single_episode_detailed(
-            str(local_json),
-            str(local_mp3),
-            str(clips_work_dir),
-            limit=limit,
-            category=category,
-            provider=provider,
+
+        clips: List[Dict[str, Any]] = []
+        failed_slices = 0
+        provider_used = "none"
+        audio_sha = ""
+
+        use_decision_judge = bool(
+            (get_env_secret("GEMINI_API_KEY") or get_env_secret("GOOGLE_API_KEY"))
+            and (provider or "").strip().lower() != "heuristic"
         )
+        scout_limit = min(max(limit + 3, 8), 10) if (use_decision_judge and limit >= 2) else limit
+
+        if len(mp3_parts) == 1:
+            mp3_asset = mp3_parts[0]
+            # Discover highlights FIRST when heuristic fallback is disabled so rate-limits skip audio download
+            if not allow_heuristic_fallback:
+                highlights, halted = discover_highlights_from_transcript(
+                    segments,
+                    limit=scout_limit,
+                    category=category,
+                    provider=provider,
+                    media_duration_sec=tx_max_end,
+                    allow_heuristic_fallback=False,
+                    allow_single_pass_gemini=True,
+                )
+                if halted:
+                    return EpisodeResult(
+                        tag=release_tag,
+                        status="rate_limited",
+                        clips=[],
+                        upload_ok=True,
+                        provider_used="rate_limited",
+                        error="free AI provider rate-limited or unavailable",
+                    )
+            try:
+                print(f"[*] Downloading audio ({mp3_asset.get('size', 0)/(1024*1024):.1f} MB): {mp3_asset['name']}...")
+                local_mp3 = _download_asset_to_tmp(mp3_asset, tmp_path, headers, read_timeout=cfg.download_read_timeout)
+                print(f"[✓] Audio downloaded: {local_mp3.stat().st_size / (1024*1024):.1f} MB")
+            except Exception as mp3_err:
+                print(f"[!] Failed downloading audio for {release_tag}: {mp3_err}", flush=True)
+                return EpisodeResult(tag=release_tag, status="failed", clips=[], upload_ok=False, error=str(mp3_err))
+
+            audio_sha = sha256_file(local_mp3)
+            if not force and manifest_path.exists():
+                try:
+                    old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(old_manifest, dict)
+                        and old_manifest.get("transcript_sha256") == transcript_sha
+                        and old_manifest.get("audio_sha256") == audio_sha
+                    ):
+                        print(f"[✓] Local manifest matches transcript & audio SHA for {release_tag}. Skipping.")
+                        return EpisodeResult(tag=release_tag, status="skipped", clips=[], upload_ok=True)
+                except Exception:
+                    pass
+
+            if not allow_heuristic_fallback:
+                # Reuse already-discovered highlights and slice them cleanly
+                media_dur = probe_audio_duration(str(local_mp3)) or tx_max_end
+                providers_seen: List[str] = []
+                for idx, h in enumerate(highlights, 1):
+                    cat_clean = sanitize_filename(h.get("category", "Highlights"), preserve_extension=False)
+                    cat_dir = clips_work_dir / cat_clean
+                    clip_filename = build_clip_filename(
+                        release_tag,
+                        h["start_seconds"],
+                        h["end_seconds"],
+                        h.get("title", f"Clip_{idx}"),
+                        out_dir=cat_dir,
+                    )
+                    out_clip_path = cat_dir / clip_filename
+                    ok, actual_dur, s_err = slice_audio_clip(
+                        str(local_mp3),
+                        h["start_seconds"],
+                        h["end_seconds"],
+                        str(out_clip_path),
+                        pre_roll=cfg.pre_roll_seconds,
+                        trailing_pad=cfg.trailing_pad_seconds,
+                        media_duration_sec=media_dur,
+                    )
+                    if ok:
+                        actual_pre = round(min(cfg.pre_roll_seconds, max(0.0, float(h["start_seconds"]))), 2)
+                        h["schema_version"] = CLIP_SCHEMA_VERSION
+                        h["id"] = make_clip_id(release_tag, float(h["start_seconds"]), clip_filename)
+                        h["release_tag"] = release_tag
+                        h["episode"] = canonical_title
+                        if episode_date:
+                            h["episode_date"] = episode_date
+                        h["pre_roll_seconds"] = actual_pre
+                        h["clip_start_seconds"] = round(max(0.0, float(h["start_seconds"]) - actual_pre), 2)
+                        h["clip_end_seconds"] = round(float(h["end_seconds"]) + cfg.trailing_pad_seconds, 2)
+                        h["duration"] = round(actual_dur, 2) if actual_dur else round(h["end_seconds"] - h["start_seconds"], 2)
+                        h["source_duration_sec"] = round(media_dur, 2)
+                        h["file_path"] = to_repo_relative_posix(out_clip_path)
+                        if h.get("provider") and h["provider"] not in providers_seen:
+                            providers_seen.append(str(h["provider"]))
+                        clips.append(h)
+                    else:
+                        failed_slices += 1
+                        print(f"    [!] Failed slicing clip {idx}: {s_err}", flush=True)
+                provider_used = ",".join(providers_seen) if providers_seen else "none"
+            else:
+                clips, failed_slices, provider_used = process_single_episode_detailed(
+                    str(local_json),
+                    str(local_mp3),
+                    str(clips_work_dir),
+                    limit=limit,
+                    category=category,
+                    provider=provider,
+                    allow_heuristic_fallback=True,
+                    release_tag=release_tag,
+                    episode_date=episode_date,
+                    canonical_title=canonical_title,
+                )
+        else:
+            # Multi-part marathon release: discover highlights across full stitched transcript FIRST,
+            # then map each highlight to its exact audio part & local offset!
+            print(f"[*] Multi-part marathon detected ({len(mp3_parts)} MP3 parts, transcript span={tx_max_end:.1f}s).")
+            highlights, halted = discover_highlights_from_transcript(
+                segments,
+                limit=scout_limit,
+                category=category,
+                provider=provider,
+                media_duration_sec=tx_max_end,
+                allow_heuristic_fallback=allow_heuristic_fallback,
+                allow_single_pass_gemini=True,
+            )
+            if halted:
+                return EpisodeResult(
+                    tag=release_tag,
+                    status="rate_limited",
+                    clips=[],
+                    upload_ok=True,
+                    provider_used="rate_limited",
+                    error="free AI provider rate-limited or unavailable",
+                )
+            if not highlights:
+                return EpisodeResult(
+                    tag=release_tag,
+                    status="failed",
+                    clips=[],
+                    upload_ok=False,
+                    provider_used="none",
+                    error="no clips extracted",
+                )
+
+            max_needed_end = max(float(h["end_seconds"]) for h in highlights)
+            part_boundaries: List[Tuple[int, Dict[str, Any], float, float]] = []
+            downloaded_parts: Dict[int, Path] = {}
+            cumulative_offset = 0.0
+
+            for p_idx, p_asset in enumerate(mp3_parts, 1):
+                if cumulative_offset > max_needed_end + 5.0:
+                    break
+                # Check if any highlight could fall in this part or beyond; try HTTP ffprobe first
+                dl_url = str(p_asset.get("browser_download_url") or "")
+                probed_dur = probe_audio_duration(dl_url) if dl_url else None
+                if probed_dur is None:
+                    # Download part to get exact duration
+                    try:
+                        print(f"  [*] Downloading Part {p_idx}/{len(mp3_parts)} ({p_asset.get('size', 0)/(1024*1024):.1f} MB) for duration & slicing...")
+                        lp = _download_asset_to_tmp(p_asset, tmp_path, headers, read_timeout=cfg.download_read_timeout)
+                        downloaded_parts[p_idx] = lp
+                        probed_dur = probe_audio_duration(str(lp)) or 36000.0
+                    except Exception as p_err:
+                        print(f"  [!] Failed downloading Part {p_idx}: {p_err}", flush=True)
+                        probed_dur = 36000.0
+                part_boundaries.append((p_idx, p_asset, cumulative_offset, float(probed_dur)))
+                print(f"  [*] Part {p_idx}: {p_asset['name']} covers {cumulative_offset:.1f}s .. {cumulative_offset + probed_dur:.1f}s ({probed_dur:.1f}s)")
+                cumulative_offset += float(probed_dur)
+
+            # Group highlights by target part so each needed part is downloaded once and deleted right after
+            highlights_by_part: Dict[int, List[Tuple[Dict[str, Any], float, float, float]]] = {}
+            for h in highlights:
+                mapped = map_timestamp_to_audio_part(float(h["start_seconds"]), float(h["end_seconds"]), part_boundaries)
+                if not mapped:
+                    failed_slices += 1
+                    print(f"    [!] Could not map highlight {h.get('title')!r} ({h['start_seconds']}s) to any audio part.", flush=True)
+                    continue
+                p_idx, p_asset, local_st, local_en, p_offset = mapped
+                highlights_by_part.setdefault(p_idx, []).append((h, local_st, local_en, p_offset))
+
+            providers_seen = []
+            part_asset_by_idx = {p_idx: (p_asset, p_dur) for p_idx, p_asset, _, p_dur in part_boundaries}
+            for p_idx in sorted(highlights_by_part.keys()):
+                p_asset, p_dur = part_asset_by_idx[p_idx]
+                local_part = downloaded_parts.get(p_idx)
+                if local_part is None:
+                    try:
+                        print(f"  [*] Downloading Part {p_idx}/{len(mp3_parts)} ({p_asset.get('size', 0)/(1024*1024):.1f} MB): {p_asset['name']}...")
+                        local_part = _download_asset_to_tmp(p_asset, tmp_path, headers, read_timeout=cfg.download_read_timeout)
+                        downloaded_parts[p_idx] = local_part
+                        exact_p_dur = probe_audio_duration(str(local_part))
+                        if exact_p_dur:
+                            p_dur = exact_p_dur
+                    except Exception as p_err:
+                        print(f"  [!] Failed downloading Part {p_idx}: {p_err}", flush=True)
+                        failed_slices += len(highlights_by_part[p_idx])
+                        continue
+                if not audio_sha:
+                    audio_sha = sha256_file(local_part)
+
+                for h, local_st, local_en, p_offset in highlights_by_part[p_idx]:
+                    cat_clean = sanitize_filename(h.get("category", "Highlights"), preserve_extension=False)
+                    cat_dir = clips_work_dir / cat_clean
+                    clip_filename = build_clip_filename(
+                        release_tag,
+                        h["start_seconds"],
+                        h["end_seconds"],
+                        h.get("title", "Clip"),
+                        out_dir=cat_dir,
+                    )
+                    out_clip_path = cat_dir / clip_filename
+                    print(
+                        f"  [Part {p_idx}] Slicing \"{h['title']}\" "
+                        f"(episode {h['start_seconds']:.1f}s -> part local {local_st:.1f}s..{local_en:.1f}s)"
+                    )
+                    ok, actual_dur, s_err = slice_audio_clip(
+                        str(local_part),
+                        local_st,
+                        local_en,
+                        str(out_clip_path),
+                        pre_roll=cfg.pre_roll_seconds,
+                        trailing_pad=cfg.trailing_pad_seconds,
+                        media_duration_sec=p_dur,
+                    )
+                    if ok:
+                        actual_pre = round(min(cfg.pre_roll_seconds, max(0.0, local_st)), 2)
+                        h["schema_version"] = CLIP_SCHEMA_VERSION
+                        h["id"] = make_clip_id(release_tag, float(h["start_seconds"]), clip_filename)
+                        h["release_tag"] = release_tag
+                        h["episode"] = canonical_title
+                        if episode_date:
+                            h["episode_date"] = episode_date
+                        h["part_index"] = p_idx
+                        h["part_offset_sec"] = round(p_offset, 2)
+                        h["pre_roll_seconds"] = actual_pre
+                        h["clip_start_seconds"] = round(max(0.0, float(h["start_seconds"]) - actual_pre), 2)
+                        h["clip_end_seconds"] = round(float(h["end_seconds"]) + cfg.trailing_pad_seconds, 2)
+                        h["duration"] = round(actual_dur, 2) if actual_dur else round(local_en - local_st, 2)
+                        h["source_duration_sec"] = round(tx_max_end, 2)
+                        h["file_path"] = to_repo_relative_posix(out_clip_path)
+                        if h.get("provider") and h["provider"] not in providers_seen:
+                            providers_seen.append(str(h["provider"]))
+                        clips.append(h)
+                    else:
+                        failed_slices += 1
+                        print(f"    [!] Failed slicing multi-part clip: {s_err}", flush=True)
+                # Free temp part MP3 immediately to keep disk usage small on CI runners
+                try:
+                    local_part.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            provider_used = ",".join(providers_seen) if providers_seen else "none"
 
         if not clips:
             print(f"[!] No clips were extracted for {release_tag}.")
             return EpisodeResult(
                 tag=release_tag,
-                status="failed",
+                status="rate_limited" if provider_used == "rate_limited" else "failed",
                 clips=[],
                 clips_attempted=failed_slices,
                 clips_failed=failed_slices,
-                upload_ok=False,
+                upload_ok=(provider_used == "rate_limited"),
                 provider_used=provider_used,
                 error="no clips extracted",
             )
 
-        # Copy sliced MP3s to persistent output_dir FIRST and rewrite file_path to portable repo-relative POSIX paths
+        if use_decision_judge and clips:
+            clips = judge_and_select_clips_with_decisions(clips, clips_work_dir, limit=limit)
+        elif len(clips) > limit:
+            clips = clips[:limit]
+
+        # Ensure chronological order within the episode
+        clips.sort(key=lambda c: float(c.get("start_seconds", 0.0) or 0.0))
+
+        # Copy sliced MP3s to persistent output_dir FIRST and rewrite file_path + source_release_url
         out_root.mkdir(parents=True, exist_ok=True)
-        files_to_upload: List[Path] = []
         manifest_assets: List[Dict[str, Any]] = []
         copied_mp3s: List[Path] = []
 
@@ -2550,9 +3480,15 @@ def process_release(
             copied_mp3s.append(dest_mp3)
             rel_under_out = f"{c_file.parent.name}/{c_file.name}"
             persistent_posix = to_repo_relative_posix(dest_mp3)
+            release_dl_url = f"https://github.com/{repo}/releases/download/{urllib.parse.quote(release_tag, safe='')}/{urllib.parse.quote(c_file.name)}"
             for clip_obj in clips:
                 if Path(str(clip_obj.get("file_path") or "")).name == c_file.name:
                     clip_obj["file_path"] = persistent_posix
+                    clip_obj["source_release_url"] = release_dl_url
+                    clip_obj.setdefault("release_tag", release_tag)
+                    clip_obj.setdefault("episode", canonical_title)
+                    if episode_date:
+                        clip_obj.setdefault("episode_date", episode_date)
             manifest_assets.append({
                 "name": c_file.name,
                 "rel_path": rel_under_out,
@@ -2564,8 +3500,10 @@ def process_release(
         atomic_write_json(ep_clips_json, clips)
 
         manifest_data = {
+            "schema_version": CLIP_SCHEMA_VERSION,
             "release_tag": release_tag,
             "episode_stem": ep_stem,
+            "episode_date": episode_date,
             "transcript_sha256": transcript_sha,
             "audio_sha256": audio_sha,
             "provider_used": provider_used,
@@ -2579,6 +3517,13 @@ def process_release(
         upload_ok, upload_err = upload_release_assets(repo, release_tag, release_data.get("id"), files_to_upload, token=tok)
         if upload_ok:
             print(f"[✓] Successfully uploaded {len(files_to_upload)} highlight clip assets to {release_tag}!")
+            if force and assets:
+                keep_names = {p.name for p in files_to_upload}
+                removed_old = _delete_stale_release_clip_assets(
+                    repo, release_tag, release_data.get("id"), assets, keep_names=keep_names, token=tok
+                )
+                if removed_old:
+                    print(f"[✓] Cleaned up {removed_old} stale prior clip asset(s) on release {release_tag}.")
         else:
             print(f"[!] Release upload failed for {release_tag}: {upload_err}", flush=True)
 
@@ -2602,6 +3547,7 @@ def main():
     parser.add_argument("--json", type=str, help="Path to transcript JSON file")
     parser.add_argument("--audio", type=str, help="Path to matching audio MP3 file")
     parser.add_argument("--release-tag", type=str, help="Release tag (e.g. 20261023_1yGBePgdOgoKN) to extract and upload clips for")
+    parser.add_argument("--tags", type=str, default="", help="Comma-separated list of specific release tags to process")
     parser.add_argument("--batch-missing", type=int, default=0, help="Process up to N transcribed episodes that are missing clips")
     parser.add_argument("--repo", type=str, default="aiandbotsgalore/copy-spaces-to-youtube-pipeline", help="GitHub repository")
     parser.add_argument("--force", action="store_true", help="Force regenerate clips and bypass manifest/release skip checks")
@@ -2611,12 +3557,25 @@ def main():
     parser.add_argument("--category", type=str, default=None, help="Filter for specific category (e.g. 'humor', 'stories', 'rants')")
     parser.add_argument(
         "--provider",
-        choices=["auto", "inception", "mercury", "cohere", "gemini", "gemini-api", "agy", "openrouter", "heuristic"],
+        choices=["auto", "free", "inception", "mercury", "cohere", "gemini", "gemini-api", "agy", "openrouter", "heuristic"],
         default="auto",
-        help="AI provider for highlight clip extraction (default: auto)",
+        help="AI provider for highlight clip extraction (default: auto; use 'free' for $0 free-tier providers only)",
+    )
+    parser.add_argument(
+        "--free-only",
+        action="store_true",
+        help="Shortcut for --provider free --no-heuristic-fallback ($0 providers only, stops cleanly on rate limit)",
+    )
+    parser.add_argument(
+        "--no-heuristic-fallback",
+        action="store_true",
+        help="Never silently fall back to heuristic extraction when AI providers fail or hit rate limits",
     )
 
     args = parser.parse_args()
+
+    effective_provider = "free" if args.free_only else args.provider
+    allow_heuristic = not (args.free_only or args.no_heuristic_fallback)
 
     if args.limit <= 0:
         print("[!] --limit must be >= 1.")
@@ -2631,30 +3590,42 @@ def main():
     out_dir_path.mkdir(parents=True, exist_ok=True)
 
     run_id = hashlib.sha256(f"{time.time_ns()}-{os.getpid()}".encode("utf-8")).hexdigest()[:8]
-    print(f"[*] SpacePipe Highlight Clipper run_id={run_id}")
+    print(f"[*] SpacePipe Highlight Clipper run_id={run_id} provider={effective_provider} allow_heuristic={allow_heuristic}")
 
     index_path = out_dir_path / "clips_catalog.json"
     existing_local_clips = load_validated_catalog(index_path)
     new_extracted_clips: List[Dict[str, Any]] = []
     replace_episodes: set = set()
     results: List[EpisodeResult] = []
+    rate_limited_stop = False
 
+    explicit_tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
     if args.release_tag:
-        res = process_release(
-            args.release_tag,
-            repo=args.repo,
-            output_dir=args.output_dir,
-            limit=args.limit,
-            category=args.category,
-            force=args.force,
-            provider=args.provider,
-        )
-        results.append(res)
-        new_extracted_clips.extend(res.clips)
-        if args.force:
-            for c in res.clips:
-                if c.get("episode"):
-                    replace_episodes.add(str(c["episode"]))
+        explicit_tags = [args.release_tag.strip(), *[t for t in explicit_tags if t != args.release_tag.strip()]]
+
+    if explicit_tags:
+        for tag in explicit_tags:
+            res = process_release(
+                tag,
+                repo=args.repo,
+                output_dir=args.output_dir,
+                limit=args.limit,
+                category=args.category,
+                force=args.force,
+                provider=effective_provider,
+                allow_heuristic_fallback=allow_heuristic,
+            )
+            results.append(res)
+            new_extracted_clips.extend(res.clips)
+            if args.force:
+                replace_episodes.add(tag)
+                for c in res.clips:
+                    if c.get("episode"):
+                        replace_episodes.add(str(c["episode"]))
+            if res.status == "rate_limited":
+                rate_limited_stop = True
+                print("[!] Stopping batch cleanly due to free-tier AI rate limit; remaining episodes will resume next run.", flush=True)
+                break
 
     elif args.batch_missing > 0:
         try:
@@ -2664,26 +3635,21 @@ def main():
             sys.exit(2)
 
         print(f"[*] Scanning for up to {args.batch_missing} transcribed episodes missing clips...")
-        status_file = Path("public/transcripts/transcription_status.json")
-        missing_tags = []
-        if status_file.exists():
-            try:
-                s_data = json.loads(status_file.read_text(encoding="utf-8"))
-                missing_tags = [item["tag"] for item in s_data.get("missing_clips", []) if isinstance(item, dict) and item.get("tag")]
-            except Exception:
-                pass
-        if not missing_tags:
-            repo_root = str(Path(__file__).resolve().parent.parent)
-            if repo_root not in sys.path:
-                sys.path.insert(0, repo_root)
-            from scripts.batch_transcribe_queue import fetch_all_releases, analyze_releases
+        repo_root = str(Path(__file__).resolve().parent.parent)
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from scripts.batch_transcribe_queue import fetch_all_releases, analyze_releases
 
-            rel_list = fetch_all_releases(repo_clean)
-            analysis = analyze_releases(rel_list)
-            missing_tags = [item["tag"] for item in analysis.get("missing_clips", [])]
+        rel_list = fetch_all_releases(repo_clean)
+        analysis = analyze_releases(rel_list)
+        missing_tags = [
+            item["tag"]
+            for item in analysis.get("missing_clips", [])
+            if not item.get("is_music_loop") and not is_excluded_clip_episode(item["tag"], item.get("name", ""))
+        ]
 
         targets = missing_tags[: args.batch_missing]
-        print(f"[*] Found {len(targets)} candidate episode(s) to process: {', '.join(targets)}")
+        print(f"[*] Found {len(targets)} candidate episode(s) to process (out of {len(missing_tags)} eligible missing): {', '.join(targets)}")
         for t in targets:
             try:
                 res = process_release(
@@ -2693,14 +3659,20 @@ def main():
                     limit=args.limit,
                     category=args.category,
                     force=args.force,
-                    provider=args.provider,
+                    provider=effective_provider,
+                    allow_heuristic_fallback=allow_heuristic,
                 )
                 results.append(res)
                 new_extracted_clips.extend(res.clips)
                 if args.force:
+                    replace_episodes.add(t)
                     for c in res.clips:
                         if c.get("episode"):
                             replace_episodes.add(str(c["episode"]))
+                if res.status == "rate_limited":
+                    rate_limited_stop = True
+                    print("[!] Stopping batch cleanly due to free-tier AI rate limit; remaining episodes will resume next run.", flush=True)
+                    break
             except Exception as exc:
                 print(f"[!] Error processing release {t}: {exc}")
                 results.append(EpisodeResult(tag=t, status="failed", clips=[], upload_ok=False, error=str(exc)))
@@ -2713,7 +3685,13 @@ def main():
             sys.exit(2)
 
         clips, failed_slices, provider_used = process_single_episode_detailed(
-            args.json, args.audio, args.output_dir, args.limit, args.category, provider=args.provider
+            args.json,
+            args.audio,
+            args.output_dir,
+            args.limit,
+            args.category,
+            provider=effective_provider,
+            allow_heuristic_fallback=allow_heuristic,
         )
         new_extracted_clips.extend(clips)
         if args.force:
@@ -2725,7 +3703,12 @@ def main():
         ep_clips_file = out_dir_path / f"{ep_stem}_clips.json"
         atomic_write_json(ep_clips_file, clips)
         print(f"    Saved episode clips metadata: {ep_clips_file.resolve()}")
-        ep_status = "success" if (clips and failed_slices == 0) else ("partial" if clips else "failed")
+        ep_status = (
+            "rate_limited" if provider_used == "rate_limited"
+            else ("success" if (clips and failed_slices == 0) else ("partial" if clips else "failed"))
+        )
+        if ep_status == "rate_limited":
+            rate_limited_stop = True
         results.append(
             EpisodeResult(
                 tag=ep_stem,
@@ -2733,7 +3716,7 @@ def main():
                 clips=clips,
                 clips_attempted=len(clips) + failed_slices,
                 clips_failed=failed_slices,
-                upload_ok=True,
+                upload_ok=(ep_status != "failed"),
                 provider_used=provider_used,
             )
         )
@@ -2759,10 +3742,19 @@ def main():
 
             if matching_mp3:
                 clips, failed_slices, provider_used = process_single_episode_detailed(
-                    str(jf), matching_mp3, args.output_dir, args.limit, args.category, provider=args.provider
+                    str(jf),
+                    matching_mp3,
+                    args.output_dir,
+                    args.limit,
+                    args.category,
+                    provider=effective_provider,
+                    allow_heuristic_fallback=allow_heuristic,
                 )
                 new_extracted_clips.extend(clips)
-                ep_status = "success" if (clips and failed_slices == 0) else ("partial" if clips else "failed")
+                ep_status = (
+                    "rate_limited" if provider_used == "rate_limited"
+                    else ("success" if (clips and failed_slices == 0) else ("partial" if clips else "failed"))
+                )
                 results.append(
                     EpisodeResult(
                         tag=stem,
@@ -2770,10 +3762,13 @@ def main():
                         clips=clips,
                         clips_attempted=len(clips) + failed_slices,
                         clips_failed=failed_slices,
-                        upload_ok=True,
+                        upload_ok=(ep_status != "failed"),
                         provider_used=provider_used,
                     )
                 )
+                if ep_status == "rate_limited":
+                    rate_limited_stop = True
+                    break
             else:
                 print(f"[!] No matching MP3 found in {work_dir}/ for {jf.name}. Skipping.")
 
@@ -2788,7 +3783,7 @@ def main():
         catalog_md = out_dir_path / "CLIPS_CATALOG.md"
         update_markdown_catalog(str(catalog_md), all_extracted_clips)
 
-    if Path("public").exists():
+    if Path("public").exists() and new_extracted_clips:
         public_clips = Path("public") / "clips"
         sync_output_to_public_clips(
             out_dir_path,
@@ -2797,6 +3792,17 @@ def main():
             replace_episodes=replace_episodes,
         )
         print(f"    Synchronized to web UI: {public_clips.resolve()}")
+
+    gh_out = os.environ.get("GITHUB_OUTPUT")
+    if gh_out:
+        try:
+            saved_eps = sum(1 for r in results if r.status == "success")
+            with open(gh_out, "a", encoding="utf-8") as gf:
+                gf.write(f"rate_limited={'true' if rate_limited_stop else 'false'}\n")
+                gf.write(f"clips_saved={len(new_extracted_clips)}\n")
+                gf.write(f"episodes_succeeded={saved_eps}\n")
+        except Exception:
+            pass
 
     for r in results:
         print(
@@ -2810,6 +3816,10 @@ def main():
         print(f"\n[!] Run {run_id} finished with failures/partial results.")
         print(f"    Saved clips directory: {out_dir_path.resolve()}")
         sys.exit(1)
+
+    if rate_limited_stop:
+        print(f"\n[⏳] Run {run_id} stopped cleanly due to free-tier rate limit ({len(new_extracted_clips)} clip(s) saved before pause).")
+        return
 
     print(f"\n[✓] Run {run_id} completed cleanly!")
     print(f"    Saved clips directory: {out_dir_path.resolve()}")

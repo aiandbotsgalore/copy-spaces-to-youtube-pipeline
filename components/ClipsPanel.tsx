@@ -37,7 +37,7 @@ import {
   Image as ImageIcon,
   ExternalLink
 } from 'lucide-react';
-import { writeRepositoryBinaryFile, getReleases, fetchReleaseAssetText } from '../utils/github';
+import { writeRepositoryBinaryFile } from '../utils/github';
 import { usePlayerControls } from '../contexts/PlayerContext';
 import { getClipRecordedDate } from '../utils/dates';
 import { EnhancedConfig } from '../types';
@@ -46,17 +46,20 @@ import { buildClipsCatalogCandidates, normalizeClipCatalogItems } from '../hooks
 import { resizeImageToDataUrl } from '../utils/imageResize';
 import { getEpisodeSegments, fetchSummaryIndex, type SearchIndexSegment } from '../utils/transcriptData';
 import { cleanClipSpeakers, MAX_STAGE_SPEAKERS, planAvatarStage, resolveClipReleaseTag } from '../utils/avatarStage';
-import { canonicalizeSpeakerName, normalizeClipSpeakers, normalizeViralScore } from '../utils/clipScore';
+import { canonicalizeSpeakerName } from '../utils/clipScore';
 import { annotateJunkSuspects } from '../utils/junkSuspect';
 import { enrichPlaceholderClipMetadata, hasPlaceholderClipMetadata } from '../utils/clipMetadata';
 
 import { ClipItem } from "../utils/contracts/clipCatalog";
 import {
+  formatClipTimestamp,
   formatEpisodeTitle,
   normalizeCategory,
   CANONICAL_CATEGORY_ORDER,
   getCategoryColor,
   getAudioUrl,
+  getClipKey,
+  getClipEpisodeKey,
 } from "./clips/clipUtils";
 import { ClipCard } from "./clips/ClipCard";
 import { ClipFilterBar } from "./clips/ClipFilterBar";
@@ -317,201 +320,32 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   const loadClips = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      let combinedClips: ClipItem[] = [];
-
-      // 1. Fetch static/raw catalog with content-type guard (prevents Vite HTML SyntaxErrors)
+      // Single authoritative source of truth: public/clips/clips_catalog.json
+      // (synced & R2-verified by scripts/sync_clips_catalog.py + scripts/sync_clips_to_r2.py).
       const catHit = await fetchJsonCandidates<any[]>(buildClipsCatalogCandidates(owner, repo), {
         cache: 'no-store',
         signal,
         validate: d => Array.isArray(d) && d.length > 0,
       });
-      if (catHit?.data) {
-        combinedClips = normalizeClipCatalogItems(catHit.data);
-        const fastClips = annotateJunkSuspects(combinedClips.map(clip => enrichPlaceholderClipMetadata(clip)));
-        setClips(fastClips);
-        const fastExpanded: Record<string, boolean> = {};
-        const fastEps = Array.from(new Set(fastClips.map(c => c.episode).filter(Boolean)));
-        if (fastEps[0]) fastExpanded[fastEps[0]] = true;
-        if (fastEps[1]) fastExpanded[fastEps[1]] = true;
-        setExpandedEpisodes(fastExpanded);
-        setLoading(false);
-      }
 
+      const combinedClips: ClipItem[] = catHit?.data ? normalizeClipCatalogItems(catHit.data) : [];
       if (signal?.aborted) return;
 
-      // 2. Build O(1) deduplication indexes
-      const indexByFilename = new Map<string, number>();
-      const indexByTitleBucket = new Map<string, number>();
-      const registerIndex = (clip: ClipItem, idx: number) => {
-        const fname = (clip.file_path || '').split(/[\\/]/).pop()?.toLowerCase();
-        if (fname && !indexByFilename.has(fname)) indexByFilename.set(fname, idx);
-        const bucketKey = `${(clip.title || '').toLowerCase()}::${Math.round((clip.start_seconds || 0) / 10)}`;
-        if (!indexByTitleBucket.has(bucketKey)) indexByTitleBucket.set(bucketKey, idx);
-      };
-      combinedClips.forEach(registerIndex);
+      const fastClips = annotateJunkSuspects(combinedClips.map(clip => enrichPlaceholderClipMetadata(clip)));
+      setClips(fastClips);
+      const fastExpanded: Record<string, boolean> = {};
+      const fastEpKeys = Array.from(new Set(fastClips.map(c => getClipEpisodeKey(c)).filter(Boolean)));
+      if (fastEpKeys[0]) fastExpanded[fastEpKeys[0]] = true;
+      if (fastEpKeys[1]) fastExpanded[fastEpKeys[1]] = true;
+      setExpandedEpisodes(fastExpanded);
+      setLoading(false);
 
-      // 3. Fetch live clips directly from paginated GitHub Releases (throttled asset reads)
-      try {
-        const releases = await getReleases(token, owner, repo);
-        if (signal?.aborted) return;
-
-        const seenFiles = new Set(
-          combinedClips.map(c => (c.file_path ? c.file_path.split(/[\\/]/).pop()?.toLowerCase() : '')).filter(Boolean)
-        );
-        const r2Base = 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev';
-
-        // Pre-fetch *_clips.json metadata with bounded concurrency (max 6)
-        const releasesWithJson = releases
-          .map(r => ({
-            release: r,
-            clipsJsonAsset: (r.assets || []).find((a: any) =>
-              a.name && a.name.endsWith('_clips.json') && a.name !== 'clips_catalog.json'
-            ),
-          }))
-          .filter(x => Boolean(x.clipsJsonAsset));
-
-        const parsedMetaByTag = new Map<string, any[]>();
-        const CONCURRENCY = 6;
-        for (let i = 0; i < releasesWithJson.length; i += CONCURRENCY) {
-          if (signal?.aborted) return;
-          const batch = releasesWithJson.slice(i, i + CONCURRENCY);
-          await Promise.all(
-            batch.map(async ({ release: r, clipsJsonAsset }) => {
-              if (!clipsJsonAsset) return;
-              try {
-                const text = await fetchReleaseAssetText(token, clipsJsonAsset, owner, repo, r.tag_name).catch(() => null);
-                if (!text || text.trim().startsWith('<')) return;
-                const metaClips = JSON.parse(text);
-                if (Array.isArray(metaClips)) parsedMetaByTag.set(r.tag_name, metaClips);
-              } catch {
-                // ignore malformed release clip JSON
-              }
-            })
-          );
-        }
-
-        for (const r of releases) {
-          if (signal?.aborted) return;
-          const relTitle = r.name || r.tag_name || 'Space Episode';
-          const assets: any[] = r.assets || [];
-          const metaClips = parsedMetaByTag.get(r.tag_name);
-
-          if (metaClips) {
-            for (const mc of metaClips) {
-              const mcStart = Math.round(mc.start_seconds || 0);
-              const matchingMp3 = assets.find((a: any) => {
-                const aname = (a.name || '').toLowerCase();
-                if (!aname.includes('m') || !aname.includes('s')) return false;
-                const cBase = (mc.file_path || '').split(/[\\/]/).pop()?.toLowerCase() || '';
-                if (cBase && aname === cBase) return true;
-                const m = aname.match(/^(?:(\d+)h)?(\d+)m(\d+)s/);
-                if (m) {
-                  const h = parseInt(m[1] || '0', 10);
-                  const mi = parseInt(m[2] || '0', 10);
-                  const s = parseInt(m[3] || '0', 10);
-                  const aStart = h * 3600 + mi * 60 + s;
-                  return Math.abs(aStart - mcStart) <= 5;
-                }
-                return false;
-              });
-
-              const ghUrl = matchingMp3 ? matchingMp3.browser_download_url : (mc.file_path || '');
-              const cleanGhUrl = decodeURIComponent(ghUrl).replace(/\\/g, '/');
-              const fileName = cleanGhUrl.split('/').pop()?.split('?')[0]?.trim() || '';
-              const audioUrl = fileName && (fileName.toLowerCase().endsWith('.mp3') || fileName.toLowerCase().endsWith('.wav'))
-                ? `${r2Base}/${encodeURIComponent(fileName)}`
-                : ghUrl;
-
-              const matchFname = matchingMp3?.name.toLowerCase();
-              const bucketKey = `${(mc.title || '').toLowerCase()}::${Math.round(mcStart / 10)}`;
-              const existingIdx =
-                (matchFname ? indexByFilename.get(matchFname) : undefined) ??
-                indexByTitleBucket.get(bucketKey);
-
-              if (existingIdx !== undefined) {
-                combinedClips[existingIdx] = {
-                  ...combinedClips[existingIdx],
-                  ...mc,
-                  viral_score: normalizeViralScore(mc.viral_score ?? combinedClips[existingIdx].viral_score),
-                  speakers: normalizeClipSpeakers(mc.speakers ?? combinedClips[existingIdx].speakers),
-                  category: normalizeCategory(mc.category || combinedClips[existingIdx].category),
-                  episode: mc.episode || relTitle,
-                  file_path: combinedClips[existingIdx].file_path?.startsWith(r2Base)
-                    ? combinedClips[existingIdx].file_path
-                    : (audioUrl || combinedClips[existingIdx].file_path),
-                  download_url: combinedClips[existingIdx].download_url?.startsWith(r2Base)
-                    ? combinedClips[existingIdx].download_url
-                    : (audioUrl || combinedClips[existingIdx].download_url),
-                };
-              } else {
-                const nextClip: ClipItem = {
-                  ...mc,
-                  viral_score: normalizeViralScore(mc.viral_score),
-                  speakers: normalizeClipSpeakers(mc.speakers),
-                  category: normalizeCategory(mc.category),
-                  episode: mc.episode || relTitle,
-                  file_path: audioUrl,
-                  download_url: audioUrl,
-                };
-                const idx = combinedClips.length;
-                combinedClips.push(nextClip);
-                registerIndex(nextClip, idx);
-              }
-
-              if (matchingMp3) seenFiles.add(matchingMp3.name.toLowerCase());
-            }
-          }
-
-          // Standalone clip MP3s
-          for (const a of assets) {
-            const fname: string = a.name || '';
-            if (fname.endsWith('.mp3')) {
-              const stem = fname.replace(/\.mp3$/, '');
-              const match = stem.match(/^(?:(\d+)h)?(\d+)m(\d+)s_(.*)$/);
-              if (!match) continue;
-
-              const baseName = fname.toLowerCase();
-              if (!seenFiles.has(baseName)) {
-                seenFiles.add(baseName);
-                const h = parseInt(match[1] || '0', 10);
-                const m = parseInt(match[2] || '0', 10);
-                const s = parseInt(match[3] || '0', 10);
-                const startSec = h * 3600 + m * 60 + s;
-                const title = match[4].replace(/_/g, ' ').replace(/\./g, "'").trim();
-                const r2Url = `${r2Base}/${encodeURIComponent(fname)}`;
-                const standalone: ClipItem = {
-                  title,
-                  category: 'Highlights',
-                  start_seconds: startSec,
-                  end_seconds: startSec + 60,
-                  duration: 60,
-                  speakers: ['Speaker'],
-                  viral_score: 9,
-                  reason: `${title} is a 60-second highlight beginning at ${formatSec(startSec)}.`,
-                  transcript_snippet: `${title} (${formatSec(startSec)}–${formatSec(startSec + 60)})`,
-                  episode: relTitle,
-                  file_path: r2Url,
-                  download_url: r2Url,
-                };
-                const idx = combinedClips.length;
-                combinedClips.push(standalone);
-                registerIndex(standalone, idx);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        if ((err as any)?.name === 'AbortError') return;
-        console.warn('Could not fetch live GitHub release clips:', err);
-      }
-
-      if (signal?.aborted) return;
-
+      // Enrich any remaining placeholder clips from local transcript segments in the background
       const placeholderClips = combinedClips.filter(hasPlaceholderClipMetadata);
-      let displayClips = combinedClips.map(clip => enrichPlaceholderClipMetadata(clip));
       if (placeholderClips.length) {
         try {
           const summaries = await fetchSummaryIndex(owner, repo);
+          if (signal?.aborted) return;
           const releaseTags = Array.from(new Set(
             placeholderClips
               .map(clip => resolveClipReleaseTag(clip, summaries))
@@ -533,25 +367,18 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
             );
             segmentEntries.push(...resolved);
           }
+          if (signal?.aborted) return;
           const segmentsByTag = new Map(segmentEntries);
-          displayClips = displayClips.map((clip, index) => {
-            const sourceClip = combinedClips[index];
-            if (!sourceClip || !hasPlaceholderClipMetadata(sourceClip)) return clip;
+          const enrichedClips = combinedClips.map(sourceClip => {
+            if (!hasPlaceholderClipMetadata(sourceClip)) return sourceClip;
             const tag = resolveClipReleaseTag(sourceClip, summaries);
             return enrichPlaceholderClipMetadata(sourceClip, segmentsByTag.get(tag) || []);
           });
+          setClips(annotateJunkSuspects(enrichedClips));
         } catch (metadataErr) {
-          console.warn('Could not load transcript details for placeholder clips; using title-specific metadata:', metadataErr);
+          console.warn('Could not load transcript details for placeholder clips; using catalog metadata:', metadataErr);
         }
       }
-
-      if (signal?.aborted) return;
-      setClips(annotateJunkSuspects(displayClips));
-      const initialExpanded: Record<string, boolean> = {};
-      const distinctEps = Array.from(new Set(displayClips.map(c => c.episode).filter(Boolean)));
-      if (distinctEps[0]) initialExpanded[distinctEps[0]] = true;
-      if (distinctEps[1]) initialExpanded[distinctEps[1]] = true;
-      setExpandedEpisodes(initialExpanded);
     } catch (err: any) {
       if (err?.name !== 'AbortError') setClips([]);
     } finally {
@@ -584,23 +411,25 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     return ordered;
   }, [clips]);
 
-  // Unique Episodes list with clip count (sorted chronologically by true air date)
+  // Unique Episodes list with clip count (grouped by canonical episode key, sorted newest first)
   const episodeList = useMemo(() => {
-    const epMap: Record<string, { count: number; sampleClip: ClipItem }> = {};
+    const epMap: Record<string, { name: string; count: number; sampleClip: ClipItem }> = {};
     clips.forEach(c => {
-      const ep = c.episode || 'Unknown Space';
-      if (!epMap[ep]) {
-        epMap[ep] = { count: 0, sampleClip: c };
+      const epKey = getClipEpisodeKey(c);
+      const epLabel = c.episode || epKey;
+      if (!epMap[epKey]) {
+        epMap[epKey] = { name: epLabel, count: 0, sampleClip: c };
       }
-      epMap[ep].count += 1;
+      epMap[epKey].count += 1;
     });
     return Object.entries(epMap)
-      .sort(([, aData], [, bData]) => {
+      .sort(([keyA, aData], [keyB, bData]) => {
         const tA = getClipRecordedDate(aData.sampleClip).timestampMs;
         const tB = getClipRecordedDate(bData.sampleClip).timestampMs;
-        return tB - tA;
+        if (tA !== tB) return tB - tA;
+        return keyB.localeCompare(keyA);
       })
-      .map(([name, { count }]) => ({ name, count }));
+      .map(([key, { name, count }]) => ({ key, name, count }));
   }, [clips]);
 
   // Memoized speaker counts and junk suspect count (avoids O(speakers * clips) work on 4Hz audio ticks)
@@ -642,7 +471,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     return clips
       .filter(c => {
         const matchesCategory = selectedCategory === 'ALL' || normalizeCategory(c.category) === normalizeCategory(selectedCategory);
-        const matchesEpisode = selectedEpisode === 'ALL' || c.episode === selectedEpisode;
+        const matchesEpisode = selectedEpisode === 'ALL' || c.episode === selectedEpisode || getClipEpisodeKey(c) === selectedEpisode;
         const matchesSpeaker = selectedSpeaker === 'ALL' || (c.speakers && c.speakers.some(s => {
           const tokens = String(s ?? '').split(/[,;&|/]+/);
           return tokens.some(tok => {
@@ -653,7 +482,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
             return mapped === selectedSpeaker;
           });
         }));
-        const matchesTopRated = !onlyTopRated || (c.viral_score >= 9);
+        const matchesTopRated = !onlyTopRated || (c.viral_score >= 8);
 
         const query = search.toLowerCase().trim();
         if (!query) return matchesCategory && matchesEpisode && matchesSpeaker && matchesTopRated;
@@ -668,6 +497,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
             return tokens.some(tok => canonicalizeSpeakerName(tok).toLowerCase().includes(query));
           })) ||
           (c.episode && c.episode.toLowerCase().includes(query)) ||
+          (c.release_tag && c.release_tag.toLowerCase().includes(query)) ||
           epTitle.includes(query);
 
         return matchesCategory && matchesEpisode && matchesSpeaker && matchesTopRated && matchesSearch;
@@ -677,16 +507,25 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
           const tA = getClipRecordedDate(a).timestampMs;
           const tB = getClipRecordedDate(b).timestampMs;
           if (tA !== tB) return tB - tA;
+          const epCmp = getClipEpisodeKey(b).localeCompare(getClipEpisodeKey(a));
+          if (epCmp !== 0) return epCmp;
           return (a.start_seconds || 0) - (b.start_seconds || 0);
         }
         if (sortBy === 'oldest') {
           const tA = getClipRecordedDate(a).timestampMs;
           const tB = getClipRecordedDate(b).timestampMs;
+          // Push undated (timestampMs === 0) to the bottom even in oldest-first
+          if (tA === 0 && tB !== 0) return 1;
+          if (tB === 0 && tA !== 0) return -1;
           if (tA !== tB) return tA - tB;
+          const epCmp = getClipEpisodeKey(a).localeCompare(getClipEpisodeKey(b));
+          if (epCmp !== 0) return epCmp;
           return (a.start_seconds || 0) - (b.start_seconds || 0);
         }
         if (sortBy === 'viral') {
-          return (b.viral_score || 0) - (a.viral_score || 0);
+          const scoreDiff = (b.viral_score || 0) - (a.viral_score || 0);
+          if (scoreDiff !== 0) return scoreDiff;
+          return getClipRecordedDate(b).timestampMs - getClipRecordedDate(a).timestampMs;
         }
         if (sortBy === 'episode-az') {
           const epA = formatEpisodeTitle(a.episode).toLowerCase();
@@ -705,24 +544,62 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
       });
   }, [clips, selectedCategory, selectedEpisode, selectedSpeaker, onlyTopRated, search, sortBy]);
 
-  // Grouped by Episode (sorted chronologically by true air date)
-  const groupedClips = useMemo((): Record<string, ClipItem[]> => {
-    const groups: Record<string, ClipItem[]> = {};
+  // Grouped by canonical Space Episode — honors the active sortBy mode consistently
+  const groupedClips = useMemo((): Array<{ epKey: string; epTitle: string; clips: ClipItem[] }> => {
+    const groups = new Map<string, { epKey: string; epTitle: string; clips: ClipItem[] }>();
     filteredClips.forEach(c => {
-      const epKey = c.episode || 'Unknown Space';
-      if (!groups[epKey]) groups[epKey] = [];
-      groups[epKey].push(c);
+      const epKey = getClipEpisodeKey(c);
+      let entry = groups.get(epKey);
+      if (!entry) {
+        entry = { epKey, epTitle: c.episode || epKey, clips: [] };
+        groups.set(epKey, entry);
+      }
+      entry.clips.push(c);
     });
-    const sortedEntries = Object.entries(groups).sort(([, clipsA], [, clipsB]) => {
-      const tA = clipsA.length > 0 ? getClipRecordedDate(clipsA[0]).timestampMs : 0;
-      const tB = clipsB.length > 0 ? getClipRecordedDate(clipsB[0]).timestampMs : 0;
-      return tB - tA;
+    const list = Array.from(groups.values());
+    list.sort((a, b) => {
+      const tA = a.clips.length > 0 ? getClipRecordedDate(a.clips[0]).timestampMs : 0;
+      const tB = b.clips.length > 0 ? getClipRecordedDate(b.clips[0]).timestampMs : 0;
+      if (sortBy === 'oldest') {
+        if (tA === 0 && tB !== 0) return 1;
+        if (tB === 0 && tA !== 0) return -1;
+        if (tA !== tB) return tA - tB;
+        return a.epKey.localeCompare(b.epKey);
+      }
+      if (sortBy === 'viral') {
+        const maxA = Math.max(...a.clips.map(c => c.viral_score || 0));
+        const maxB = Math.max(...b.clips.map(c => c.viral_score || 0));
+        if (maxA !== maxB) return maxB - maxA;
+        const avgA = a.clips.reduce((s, c) => s + (c.viral_score || 0), 0) / a.clips.length;
+        const avgB = b.clips.reduce((s, c) => s + (c.viral_score || 0), 0) / b.clips.length;
+        if (avgA !== avgB) return avgB - avgA;
+        return tB - tA;
+      }
+      if (sortBy === 'episode-az') {
+        return formatEpisodeTitle(a.epTitle).toLowerCase().localeCompare(formatEpisodeTitle(b.epTitle).toLowerCase());
+      }
+      if (sortBy === 'duration-desc') {
+        const maxA = Math.max(...a.clips.map(c => c.duration || 0));
+        const maxB = Math.max(...b.clips.map(c => c.duration || 0));
+        return maxB - maxA;
+      }
+      if (sortBy === 'duration-asc') {
+        const minA = Math.min(...a.clips.map(c => c.duration || 0));
+        const minB = Math.min(...b.clips.map(c => c.duration || 0));
+        return minA - minB;
+      }
+      // Default: 'newest'
+      if (tA !== tB) return tB - tA;
+      return b.epKey.localeCompare(a.epKey);
     });
-    return Object.fromEntries(sortedEntries) as Record<string, ClipItem[]>;
-  }, [filteredClips]);
+    return list;
+  }, [filteredClips, sortBy]);
+
+  const activeClipKey = getClipKey(activeClip);
 
   const handlePlayClip = (clip: ClipItem) => {
-    if (activeClip && activeClip.title === clip.title && audioRef.current) {
+    const clipKey = getClipKey(clip);
+    if (activeClip && activeClipKey === clipKey && audioRef.current) {
       if (isPlaying) {
         audioRef.current.pause();
         setIsPlaying(false);
@@ -760,14 +637,14 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
   const handleNextClip = () => {
     if (!activeClip || filteredClips.length === 0) return;
-    const currIdx = filteredClips.findIndex(c => c.title === activeClip.title);
+    const currIdx = filteredClips.findIndex(c => getClipKey(c) === activeClipKey);
     const nextIdx = (currIdx + 1) % filteredClips.length;
     handlePlayClip(filteredClips[nextIdx]);
   };
 
   const handlePrevClip = () => {
     if (!activeClip || filteredClips.length === 0) return;
-    const currIdx = filteredClips.findIndex(c => c.title === activeClip.title);
+    const currIdx = filteredClips.findIndex(c => getClipKey(c) === activeClipKey);
     const prevIdx = (currIdx - 1 + filteredClips.length) % filteredClips.length;
     handlePlayClip(filteredClips[prevIdx]);
   };
@@ -807,24 +684,24 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     }
   };
 
-  const handleCopyQuote = (clipTitle: string, text: string) => {
+  const handleCopyQuote = (clipId: string, text: string) => {
     navigator.clipboard.writeText(text);
-    setCopiedId(clipTitle);
+    setCopiedId(clipId);
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const toggleEpisodeExpand = (ep: string) => {
+  const toggleEpisodeExpand = (epKey: string) => {
     setExpandedEpisodes(prev => ({
       ...prev,
-      [ep]: !prev[ep]
+      [epKey]: !prev[epKey]
     }));
   };
 
   const toggleExpandAll = () => {
-    const allExpanded = Object.values(expandedEpisodes).every(Boolean);
+    const allExpanded = groupedClips.length > 0 && groupedClips.every(g => expandedEpisodes[g.epKey]);
     const next: Record<string, boolean> = {};
-    Object.keys(groupedClips).forEach(k => {
-      next[k] = !allExpanded;
+    groupedClips.forEach(g => {
+      next[g.epKey] = !allExpanded;
     });
     setExpandedEpisodes(next);
   };
@@ -879,7 +756,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
             </span>
           </div>
           <p className="text-slate-400 text-xs sm:text-sm max-w-3xl">
-            Viral punchlines, wild stories, passionate rants, and golden moments curated by Gemini 2.5 Flash from your Space archives.
+            Viral punchlines, wild stories, passionate rants, and golden moments curated by Gemini 4 &amp; calibrated audio scoring from your Space archives.
           </p>
         </div>
 
@@ -993,19 +870,19 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
       {/* VIEW MODE 1: Grouped by Space Episode (Accordion) */}
       {!loading && viewMode === 'grouped' && (
         <div className="space-y-4">
-          {(Object.entries(groupedClips) as [string, ClipItem[]][]).map(([epName, epClips], epIdx) => {
-            const isExpanded = expandedEpisodes[epName] ?? (epIdx < 2);
-            const isPlayingThisEpisode = activeClip && activeClip.episode === epName && isPlaying;
+          {groupedClips.map(({ epKey, epTitle, clips: epClips }, epIdx) => {
+            const isExpanded = expandedEpisodes[epKey] ?? (epIdx < 2);
+            const isPlayingThisEpisode = Boolean(activeClip && getClipEpisodeKey(activeClip) === epKey && isPlaying);
 
             return (
               <div
-                key={epName}
+                key={epKey}
                 className="bg-slate-900/50 border border-slate-800/90 rounded-xl overflow-hidden transition-all shadow-sm"
               >
                 {/* Episode Accordion Header */}
                 <div className="flex items-center justify-between p-4 bg-slate-900/80 hover:bg-slate-850/90 transition-colors border-b border-slate-800/60 flex-wrap sm:flex-nowrap gap-3">
                   <div
-                    onClick={() => toggleEpisodeExpand(epName)}
+                    onClick={() => toggleEpisodeExpand(epKey)}
                     className="flex items-center gap-3 cursor-pointer flex-1 min-w-0"
                   >
                     <button
@@ -1019,7 +896,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                     </div>
                     <div className="min-w-0">
                       <h2 className="text-sm sm:text-base font-bold text-white truncate flex items-center gap-2">
-                        <span>{formatEpisodeTitle(epName)}</span>
+                        <span>{formatEpisodeTitle(epTitle)}</span>
                         {isPlayingThisEpisode && (
                           <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
                             <Volume2 size={11} className="animate-bounce" /> Playing
@@ -1060,28 +937,31 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                 {isExpanded && (
                   <div className="p-4 bg-slate-950/30 space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {(expandedAllClips[epName] ? epClips : epClips.slice(0, 16)).map((clip, idx) => (
-                        <ClipCard
-                          key={`${clip.title}-${idx}`}
-                          clip={clip}
-                          idx={idx}
-                          isThisPlaying={Boolean(activeClip && activeClip.title === clip.title && isPlaying)}
-                          viewMode={viewMode}
-                          copiedId={copiedId}
-                          onPlay={handlePlayClip}
-                          onCopyQuote={handleCopyQuote}
-                          onOpenAvatarModal={c => {
-                            setAvatarModalClip(c);
-                            setAvatarDispatchStatus(null);
-                          }}
-                          onOpenShortModal={c => setShortModalClip(c)}
-                        />
-                      ))}
+                      {(expandedAllClips[epKey] ? epClips : epClips.slice(0, 16)).map((clip, idx) => {
+                        const cKey = getClipKey(clip);
+                        return (
+                          <ClipCard
+                            key={cKey || `${clip.title}-${idx}`}
+                            clip={clip}
+                            idx={idx}
+                            isThisPlaying={Boolean(activeClip && activeClipKey === cKey && isPlaying)}
+                            viewMode={viewMode}
+                            copiedId={copiedId}
+                            onPlay={handlePlayClip}
+                            onCopyQuote={handleCopyQuote}
+                            onOpenAvatarModal={c => {
+                              setAvatarModalClip(c);
+                              setAvatarDispatchStatus(null);
+                            }}
+                            onOpenShortModal={c => setShortModalClip(c)}
+                          />
+                        );
+                      })}
                     </div>
-                    {epClips.length > 16 && !expandedAllClips[epName] && (
+                    {epClips.length > 16 && !expandedAllClips[epKey] && (
                       <div className="text-center pt-2">
                         <button
-                          onClick={() => setExpandedAllClips(prev => ({ ...prev, [epName]: true }))}
+                          onClick={() => setExpandedAllClips(prev => ({ ...prev, [epKey]: true }))}
                           className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                         >
                           Show all {epClips.length} clips (+{epClips.length - 16} more)
@@ -1100,23 +980,26 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
       {!loading && viewMode === 'grid' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredClips.slice(0, visibleLimit).map((clip, idx) => (
-              <ClipCard
-                key={`${clip.title}-${idx}`}
-                clip={clip}
-                idx={idx}
-                isThisPlaying={Boolean(activeClip && activeClip.title === clip.title && isPlaying)}
-                viewMode={viewMode}
-                copiedId={copiedId}
-                onPlay={handlePlayClip}
-                onCopyQuote={handleCopyQuote}
-                onOpenAvatarModal={c => {
-                  setAvatarModalClip(c);
-                  setAvatarDispatchStatus(null);
-                }}
-                onOpenShortModal={c => setShortModalClip(c)}
-              />
-            ))}
+            {filteredClips.slice(0, visibleLimit).map((clip, idx) => {
+              const cKey = getClipKey(clip);
+              return (
+                <ClipCard
+                  key={cKey || `${clip.title}-${idx}`}
+                  clip={clip}
+                  idx={idx}
+                  isThisPlaying={Boolean(activeClip && activeClipKey === cKey && isPlaying)}
+                  viewMode={viewMode}
+                  copiedId={copiedId}
+                  onPlay={handlePlayClip}
+                  onCopyQuote={handleCopyQuote}
+                  onOpenAvatarModal={c => {
+                    setAvatarModalClip(c);
+                    setAvatarDispatchStatus(null);
+                  }}
+                  onOpenShortModal={c => setShortModalClip(c)}
+                />
+              );
+            })}
           </div>
           {filteredClips.length > visibleLimit && (
             <div className="flex items-center justify-center gap-3 pt-2">
@@ -1156,13 +1039,13 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {filteredClips.slice(0, visibleLimit).map((clip, idx) => {
-                  const isThisPlaying = activeClip && activeClip.title === clip.title && isPlaying;
+                  const cKey = getClipKey(clip);
+                  const isThisPlaying = Boolean(activeClip && activeClipKey === cKey && isPlaying);
                   const catColor = getCategoryColor(clip.category);
-                  const starsCount = Math.min(5, Math.max(1, Math.round((clip.viral_score || 8) / 2)));
 
                   return (
                     <tr
-                      key={idx}
+                      key={cKey || idx}
                       className={`hover:bg-slate-850/70 transition-colors group ${
                         isThisPlaying ? 'bg-indigo-950/40 text-white font-medium' : ''
                       }`}
@@ -1216,7 +1099,8 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
                       {/* Duration */}
                       <td className="py-3 px-4 text-center font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                        {clip.duration ? `${clip.duration.toFixed(0)}s` : '60s'}
+                        <div>{clip.duration ? `${clip.duration.toFixed(0)}s` : '60s'}</div>
+                        <div className="text-[10px] text-slate-500">@{formatClipTimestamp(clip.start_seconds)}</div>
                       </td>
 
                       {/* Viral Score */}
@@ -1231,11 +1115,11 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => handleCopyQuote(clip.title, clip.transcript_snippet)}
+                            onClick={() => handleCopyQuote(cKey, clip.transcript_snippet)}
                             className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                             title="Copy Quote"
                           >
-                            {copiedId === clip.title ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                            {copiedId === cKey ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
                           </button>
                           <a
                             href={getAudioUrl(clip)}
@@ -1445,11 +1329,11 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
               </a>
 
               <button
-                onClick={() => handleCopyQuote(activeClip.title, activeClip.transcript_snippet)}
+                onClick={() => handleCopyQuote(activeClipKey, activeClip.transcript_snippet)}
                 className="p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-indigo-400 border border-slate-800 rounded-xl transition-colors cursor-pointer"
                 title="Copy Quote Snippet"
               >
-                {copiedId === activeClip.title ? <Check size={15} className="text-emerald-400" /> : <Copy size={15} />}
+                {copiedId === activeClipKey ? <Check size={15} className="text-emerald-400" /> : <Copy size={15} />}
               </button>
             </div>
           </div>

@@ -385,6 +385,15 @@ def generate_podcast_rss():
 
 def generate_clips_rss():
     print("\n[🎬] GENERATING CLIPS RSS FEED...")
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from clip_schema import (
+        is_excluded_clip_episode,
+        normalize_clip_timestamps,
+        sort_clips_canonical,
+    )
+
     d = get_repo_details()
     feed_url = f"{d['pages_url']}clips.xml"
     clips_title = f"{d['podcast_title']} Best Clips & Highlights"
@@ -407,16 +416,7 @@ def generate_clips_rss():
     release_date_map = {}
 
     for rel in releases:
-        pub = rel.get("published_at", "")
-        dt = None
-        if pub:
-            try:
-                dt = datetime.strptime(pub, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            except Exception:
-                pass
-        if not dt:
-            dt = datetime.now(timezone.utc)
-
+        dt = extract_recorded_datetime(rel)
         rel_name = rel.get("name", "") or rel.get("tag_name", "")
         release_date_map[rel_name.lower()] = dt
         if rel.get("tag_name"):
@@ -434,31 +434,61 @@ def generate_clips_rss():
                 asset_map[urllib.parse.unquote(fname.lower())] = asset_info
                 norm_asset_map[norm_name(fname)] = asset_info
 
+    ordered_clips = sort_clips_canonical([dict(c) for c in clips if isinstance(c, dict)])
     items = []
-    for c in clips:
-        url = c.get("download_url") or c.get("file_path")
-        if not url or not url.startswith("http"):
+    skipped_invalid = 0
+    for c in ordered_clips:
+        if is_excluded_clip_episode(str(c.get("release_tag") or ""), str(c.get("episode") or "")):
+            skipped_invalid += 1
             continue
 
-        raw_title = c.get("title", "Highlight Clip").strip()
-        category = c.get("category", "Highlights").strip()
-        duration_sec = float(c.get("duration", 60.0))
+        url = c.get("download_url") or c.get("file_path") or c.get("source_release_url")
+        if not url or not str(url).startswith("http"):
+            skipped_invalid += 1
+            continue
+
+        normalize_clip_timestamps(c)
+        duration_sec = float(c.get("duration") or 0.0)
+        # Hard guard: highlight clips must be > 0s and <= 10 minutes (never leak >12h ms-bug durations)
+        if duration_sec <= 0.0 or duration_sec > 600.0:
+            skipped_invalid += 1
+            continue
+
+        raw_title = str(c.get("title") or "Highlight Clip").strip()
+        category = str(c.get("category") or "Highlights").strip()
         minutes = int(duration_sec // 60)
         seconds = int(duration_sec % 60)
         duration_str = f"{minutes:02d}:{seconds:02d}"
 
-        asset = asset_map.get(url) or asset_map.get(urllib.parse.unquote(url))
+        src_url = str(c.get("source_release_url") or url)
+        asset = asset_map.get(src_url) or asset_map.get(urllib.parse.unquote(src_url)) or asset_map.get(url) or asset_map.get(urllib.parse.unquote(url))
         if not asset:
-            raw_fname = url.split("/")[-1]
+            raw_fname = str(url).split("/")[-1].split("?")[0]
             asset = asset_map.get(raw_fname.lower()) or asset_map.get(urllib.parse.unquote(raw_fname).lower())
         if not asset:
-            asset = norm_asset_map.get(norm_name(url.split("/")[-1]))
+            asset = norm_asset_map.get(norm_name(str(url).split("/")[-1].split("?")[0]))
 
         size = asset["size"] if asset and asset.get("size") else int(duration_sec * 16000)
-        pub_dt = asset["date"] if asset and asset.get("date") else None
+
+        # Prefer canonical recorded episode_date over release lookup or fallback
+        pub_dt = None
+        ep_date_str = str(c.get("episode_date") or "").strip()
+        if ep_date_str:
+            m_d = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", ep_date_str)
+            if m_d:
+                try:
+                    pub_dt = datetime(int(m_d.group(1)), int(m_d.group(2)), int(m_d.group(3)), 12, 0, 0, tzinfo=timezone.utc)
+                except Exception:
+                    pub_dt = None
         if not pub_dt:
-            ep_name = (c.get("episode") or "").lower()
-            pub_dt = release_date_map.get(ep_name, datetime.now(timezone.utc))
+            rtag = str(c.get("release_tag") or "").lower()
+            ep_name = str(c.get("episode") or "").lower()
+            pub_dt = (
+                release_date_map.get(rtag)
+                or (asset["date"] if asset and asset.get("date") else None)
+                or release_date_map.get(ep_name)
+                or datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+            )
 
         pub_date_str = pub_dt.strftime("%a, %d %b %Y %H:%M:%S +0000")
         speakers = ", ".join(c.get("speakers", [])) if c.get("speakers") else d["author"]
@@ -484,7 +514,7 @@ def generate_clips_rss():
         clean_title = xml_text(f"[{category}] {raw_title}")
 
         title_slug = re.sub(r'[^a-z0-9]', '', raw_title.lower())[:12]
-        stable_digest = hashlib.sha256(f"{url}|{raw_title}".encode("utf-8")).hexdigest()[:16]
+        stable_digest = hashlib.sha256(f"{c.get('id') or url}|{raw_title}".encode("utf-8")).hexdigest()[:16]
         guid = f"clip_{asset['id']}_{title_slug}" if asset and asset.get("id") else f"clip_{stable_digest}"
         tags = xml_text(f"Twitter Space,X Space,Highlights,{category},{speakers},{d['author']},viral clip")
 
@@ -532,7 +562,7 @@ def generate_clips_rss():
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
             f.write(rss_content)
-    print(f"[✓] Generated clips.xml: {len(items)} curated highlight items")
+    print(f"[✓] Generated clips.xml: {len(items)} curated highlight items (skipped {skipped_invalid} invalid/excluded)")
 
     if os.path.exists("site"):
         with open("site/clips.xml", "w", encoding="utf-8") as f:

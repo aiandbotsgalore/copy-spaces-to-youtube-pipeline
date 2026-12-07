@@ -46,20 +46,17 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Install Dependencies & Build Web App
-        run: |
-          npm ci
-          npm run build
-
-      - name: Sync Clips Catalog
+      - name: Sync Clips Catalog from Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          python3 scripts/sync_clips_catalog.py --commit || echo "[!] Clips sync notice"
+          python3 scripts/sync_clips_catalog.py || echo "[!] Clips sync notice"
 
       - name: Sync Highlight Clips to Cloudflare R2 CDN
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -68,6 +65,16 @@ jobs:
         run: |
           pip install --quiet boto3
           python3 scripts/sync_clips_to_r2.py || echo "[!] Notice: R2 clips sync completed with warnings"
+
+      - name: Commit Verified Clips Catalog (if changed)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/clips/clips_catalog.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(clips): sync verified highlight clips catalog and R2 links [skip ci]"
+            bash scripts/git_push_retry.sh || echo "[!] Notice: Catalog push skipped"
+          fi
 
       - name: Generate RSS Feeds
         env:
@@ -81,17 +88,41 @@ jobs:
         run: |
           python3 scripts/generate_rss.py --all
 
-      - name: Validate RSS Feeds
+      - name: Validate RSS Feeds & Tri-Feed Isolation
         run: |
-          for feed in podcast.xml podcast_archive.xml clips.xml; do
-            if [ -f "$feed" ]; then
-              if ! grep -q '<rss version="2.0"' "$feed"; then
-                echo "Error: $feed has invalid RSS structure"
-                exit 1
-              fi
-              echo "Valid RSS: $feed"
-            fi
-          done
+          python3 - << 'PYEOF'
+          import re, sys
+          from pathlib import Path
+
+          clip_re = re.compile(r'^(?:(\d+)h)?(\d+)m(\d+)s_|^clip_', re.I)
+          for feed in ["podcast.xml", "podcast_archive.xml", "clips.xml"]:
+              p = Path(feed)
+              if not p.exists():
+                  continue
+              txt = p.read_text(encoding="utf-8")
+              if '<rss version="2.0"' not in txt:
+                  print(f"Error: {feed} has invalid RSS structure")
+                  sys.exit(1)
+              enclosures = re.findall(r'<enclosure[^>]+url="([^"]+)"', txt)
+              if feed in ("podcast.xml", "podcast_archive.xml"):
+                  leaks = [u for u in enclosures if clip_re.match(u.split("/")[-1]) or ".r2.dev/" in u]
+                  if leaks:
+                      print(f"Error: {feed} contains {len(leaks)} leaked clip URL(s): {leaks[:3]}")
+                      sys.exit(1)
+              if feed in ("podcast.xml", "clips.xml"):
+                  for dur in re.findall(r'<itunes:duration>([^<]+)</itunes:duration>', txt):
+                      parts = [int(x) for x in dur.split(":") if x.isdigit()]
+                      sec = parts[0]*3600 + parts[1]*60 + parts[2] if len(parts)==3 else (parts[0]*60 + parts[1] if len(parts)==2 else 0)
+                      if sec > 11*3600 + 58*60:
+                          print(f"Error: {feed} has item exceeding YouTube 11h58m cap: {dur}")
+                          sys.exit(1)
+              print(f"Valid RSS & isolation OK: {feed} ({len(enclosures)} items)")
+          PYEOF
+
+      - name: Install Dependencies & Build Web App
+        run: |
+          npm ci
+          npm run build
 
       - name: Assemble Site & Deploy to Pages
         run: |

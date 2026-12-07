@@ -4,6 +4,33 @@ import { toFetchableUrl, toSliceableUrl } from '../../utils/audioUrl';
 
 export const CLOUDFLARE_R2_BASE_URL = 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev';
 
+/** Stable unique identifier for a clip across playback, copy state, and React lists. */
+export const getClipKey = (clip?: Partial<ClipItem> | null): string => {
+  if (!clip) return '';
+  if (clip.id) return clip.id;
+  const fname = (clip.file_path || clip.download_url || '').split(/[\\/]/).pop()?.split('?')[0] || '';
+  return `${clip.release_tag || clip.episode || 'clip'}::${Math.round((clip.start_seconds || 0) * 1000)}::${fname || clip.title || ''}`;
+};
+
+/** Canonical grouping key for an episode (prevents splitting the same Space under variant titles). */
+export const getClipEpisodeKey = (clip?: Partial<ClipItem> | null): string => {
+  if (!clip) return 'Unknown Space';
+  return (clip.release_tag || clip.episode || 'Unknown Space').trim();
+};
+
+/** Formats seconds into HH:MM:SS or MM:SS for clip start timestamp display. */
+export const formatClipTimestamp = (seconds?: number): string => {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${m}:${String(s).padStart(2, '0')}`;
+};
+
 export const formatEpisodeTitle = (ep?: string): string => {
   if (!ep) return 'Unknown Space';
   let clean = ep.replace(/^20\d{6}_[a-zA-Z0-9]+_/, '');

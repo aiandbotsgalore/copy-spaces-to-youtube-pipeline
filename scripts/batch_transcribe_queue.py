@@ -19,8 +19,17 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 import urllib.request
 
-# Ensure repository root is in path
+# Ensure repository root and scripts dir are in path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from clip_schema import (
+    check_snippet_alignment,
+    is_bad_heuristic_title,
+    is_excluded_clip_episode,
+    is_placeholder_metadata,
+    normalize_segments_ms_to_s,
+)
 
 try:
     sys.stdout.reconfigure(line_buffering=True)
@@ -275,8 +284,13 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
         else:
             untranscribed.append(info)
 
-    # Missing clips: transcribed episodes that have no highlight clips generated yet
-    missing_clips = [item for item in transcribed if not item["has_clips"]]
+    # Missing clips: non-excluded, non-music transcribed episodes that have no highlight clips generated yet
+    missing_clips = [
+        item for item in transcribed
+        if not item["has_clips"]
+        and not item.get("is_music_loop")
+        and not is_excluded_clip_episode(item["tag"], item["name"])
+    ]
 
     # Load known failure history to deprioritize stubborn poison pills (>= 3 failures)
     status_file = Path("public/transcripts/transcription_status.json")
@@ -394,6 +408,87 @@ def save_status_manifest(
     print(f"[✓] Status manifest updated: {status_file} ({pct}% complete, {len(active_untranscribed)} remaining{recent_msg})")
 
 
+def find_bad_clip_release_tags(
+    catalog_path: Path = Path("public/clips/clips_catalog.json"),
+    episodes_dir: Path = Path("public/transcripts/episodes"),
+) -> List[Dict[str, Any]]:
+    """
+    Scans the canonical clips catalog and returns release tags whose clips need clean
+    regeneration (heuristic 'Speaker ...' titles, drifted/cross-episode quotes, placeholders,
+    or legacy ms-bug episodes).
+    """
+    if not catalog_path.exists():
+        return []
+    try:
+        clips = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(clips, list):
+        return []
+
+    by_tag: Dict[str, Dict[str, Any]] = {}
+    tx_cache: Dict[str, List[Dict[str, Any]]] = {}
+
+    for c in clips:
+        if not isinstance(c, dict):
+            continue
+        tag = str(c.get("release_tag") or "").strip()
+        if not tag or is_excluded_clip_episode(tag, str(c.get("episode") or "")):
+            continue
+
+        reasons: List[str] = []
+        if is_bad_heuristic_title(c.get("title")):
+            reasons.append("heuristic_title")
+        if is_placeholder_metadata(c):
+            reasons.append("placeholder")
+        if c.get("needs_regeneration"):
+            reasons.append("flagged_regeneration")
+        if tag == "20260823_1YGNrbvMDlQGw":
+            reasons.append("legacy_ms_bug")
+
+        if not reasons and episodes_dir.exists():
+            if tag not in tx_cache:
+                ep_file = episodes_dir / f"{tag}.json"
+                if ep_file.exists():
+                    try:
+                        raw = json.loads(ep_file.read_text(encoding="utf-8"))
+                        segs = raw if isinstance(raw, list) else (raw.get("segments") or [])
+                        segs, _ = normalize_segments_ms_to_s(segs)
+                        tx_cache[tag] = segs
+                    except Exception:
+                        tx_cache[tag] = []
+                else:
+                    tx_cache[tag] = []
+            segs = tx_cache[tag]
+            if segs:
+                status, _, _ = check_snippet_alignment(
+                    str(c.get("transcript_snippet") or ""),
+                    segs,
+                    float(c.get("start_seconds") or 0.0),
+                    float(c.get("end_seconds") or 0.0),
+                )
+                if status in ("drifted", "mismatch"):
+                    reasons.append(f"transcript_{status}")
+
+        if reasons:
+            entry = by_tag.setdefault(tag, {
+                "tag": tag,
+                "name": str(c.get("episode") or tag),
+                "date_display": str(c.get("episode_date") or "Unknown Date"),
+                "reasons": set(),
+                "bad_clip_count": 0,
+            })
+            entry["reasons"].update(reasons)
+            entry["bad_clip_count"] += 1
+
+    out = []
+    for entry in by_tag.values():
+        entry["reasons"] = sorted(entry["reasons"])
+        out.append(entry)
+    out.sort(key=lambda x: (x["date_display"], x["tag"]), reverse=True)
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description="Batch Transcribe Episodes in order from newest to oldest")
     parser.add_argument("--repo", type=str, default="aiandbotsgalore/copy-spaces-to-youtube-pipeline", help="GitHub repo")
@@ -407,6 +502,8 @@ def main():
     )
     parser.add_argument("--since", type=str, default="2026-10-27", help="Prioritize episodes since date (YYYY-MM-DD, default: 2026-10-27). Pass 'all' to disable filter.")
     parser.add_argument("--missing-clips", action="store_true", help="Process transcribed episodes that are missing highlight clips")
+    parser.add_argument("--repair-bad-clips", action="store_true", help="Regenerate episodes whose existing clips have heuristic titles, drift, placeholders, or cross-episode corruption")
+    parser.add_argument("--free-only", action="store_true", help="Use $0 free-tier AI providers only and stop cleanly on rate limit (default for clip backfill)")
     parser.add_argument("--dry-run", action="store_true", help="Preview queue and exit without dispatching jobs")
     parser.add_argument("--emit-matrix", action="store_true", help="Outputs next batch as JSON array to GITHUB_OUTPUT for GitHub Actions matrix jobs")
     parser.add_argument("--include-music-loops", action="store_true", help="Include demoted 24/7 music loop streams")
@@ -447,7 +544,26 @@ def main():
     print("=" * 65)
 
     explicit_tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
-    if args.missing_clips:
+    is_clip_job = args.missing_clips or args.repair_bad_clips
+    if args.repair_bad_clips:
+        bad_entries = find_bad_clip_release_tags()
+        by_tag_all = {item["tag"]: item for item in (analysis["transcribed"] + analysis["untranscribed"])}
+        queue = []
+        for b in bad_entries:
+            info = dict(by_tag_all.get(b["tag"]) or {
+                "tag": b["tag"],
+                "name": b["name"],
+                "date_display": b["date_display"],
+                "total_audio_bytes": 0,
+                "mp3_count": 1,
+            })
+            info["repair_reasons"] = b["reasons"]
+            queue.append(info)
+        if not queue:
+            print("\n[🎉] No bad/drifted/heuristic clip releases found to regenerate!")
+            sys.exit(0)
+        print(f"\n[🔧] REPAIR BAD CLIPS MODE: Found {len(queue)} release(s) needing clean regeneration.")
+    elif args.missing_clips:
         queue = analysis["missing_clips"]
         if not queue:
             print("\n[🎉] All transcribed episodes already have highlight clips generated!")
@@ -527,11 +643,20 @@ def main():
     for idx, item in enumerate(to_process, 1):
         tag = item["tag"]
         name = item["name"]
-        action_verb = "Extracting clips for" if args.missing_clips else "Transcribing"
+        action_verb = "Regenerating clips for" if args.repair_bad_clips else ("Extracting clips for" if args.missing_clips else "Transcribing")
         print(f"\n>>> [{idx}/{len(to_process)}] {action_verb}: {tag} ({name})...")
 
-        if args.missing_clips:
-            cmd = [sys.executable, "scripts/find_and_cut_best_clips.py", "--release-tag", tag, "--repo", args.repo, "--limit", "5"]
+        if is_clip_job:
+            cmd = [
+                sys.executable,
+                "scripts/find_and_cut_best_clips.py",
+                "--release-tag", tag,
+                "--repo", args.repo,
+                "--limit", "5",
+                "--free-only",
+            ]
+            if args.repair_bad_clips:
+                cmd.append("--force")
         elif args.engine == "zerogpu":
             cmd = [sys.executable, "scripts/cloud_transcribe_client.py", "--release-tag", tag, "--repo", args.repo]
         elif args.engine == "modal":
@@ -560,11 +685,14 @@ def main():
                 proc.stdout.close()
             ret_code = proc.wait()
             elapsed = time.time() - start_time
+            combined_output = "\n".join(recent_lines)
+            if is_clip_job and "status=rate_limited" in combined_output:
+                print(f"[⏳] Free-tier AI provider rate-limited on {tag}; stopping batch cleanly to resume next run.", flush=True)
+                break
             if ret_code == 0:
                 print(f"[✓] Completed {tag} in {elapsed:.1f}s!", flush=True)
                 success_count += 1
             else:
-                combined_output = "\n".join(recent_lines)
                 error_summary = f"Process exited with code {ret_code}"
                 if "Modal Transcription Error" in combined_output:
                     m = re.search(r"Modal Transcription Error:\s*(.+)", combined_output)
@@ -594,7 +722,7 @@ def main():
             failed_history.pop(item["tag"], None)
 
     # Post-batch tasks: rebuild search index and sync clips
-    if args.missing_clips:
+    if is_clip_job:
         print("\n[*] Syncing highlight clips catalog...")
         try:
             subprocess.run([sys.executable, "scripts/sync_clips_catalog.py", "--repo", args.repo], check=False)

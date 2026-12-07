@@ -13,7 +13,14 @@ import {
 } from 'lucide-react';
 import { ClipItem } from '../../utils/contracts/clipCatalog';
 import { getClipRecordedDate } from '../../utils/dates';
-import { formatEpisodeTitle, getCategoryColor, normalizeCategory, getAudioUrl } from './clipUtils';
+import {
+  formatClipTimestamp,
+  formatEpisodeTitle,
+  getAudioUrl,
+  getCategoryColor,
+  getClipKey,
+  normalizeCategory,
+} from './clipUtils';
 
 export interface ClipCardProps {
   clip: ClipItem;
@@ -22,7 +29,7 @@ export interface ClipCardProps {
   viewMode: 'grouped' | 'grid' | 'list';
   copiedId: string | null;
   onPlay: (clip: ClipItem) => void;
-  onCopyQuote: (title: string, text: string) => void;
+  onCopyQuote: (clipId: string, text: string) => void;
   onOpenAvatarModal: (clip: ClipItem) => void;
   onOpenShortModal?: (clip: ClipItem) => void;
 }
@@ -41,10 +48,12 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   const catColor = getCategoryColor(clip.category);
   const starsCount = Math.min(5, Math.max(1, Math.round((clip.viral_score || 8) / 2)));
   const audioUrl = getAudioUrl(clip);
+  const clipKey = getClipKey(clip);
+  const isCopied = copiedId === clipKey;
 
   return (
     <div
-      key={`${clip.title}-${idx}`}
+      key={clipKey || `${clip.title}-${idx}`}
       className={`p-5 rounded-xl border transition-all flex flex-col justify-between relative group ${
         isThisPlaying
           ? 'bg-slate-900/95 border-indigo-500/70 shadow-xl ring-1 ring-indigo-500/50'
@@ -97,11 +106,11 @@ export const ClipCard: React.FC<ClipCardProps> = ({
             "{clip.transcript_snippet}"
           </p>
           <button
-            onClick={() => onCopyQuote(clip.title, clip.transcript_snippet)}
+            onClick={() => onCopyQuote(clipKey, clip.transcript_snippet)}
             className="absolute right-2 top-2 p-1 bg-slate-800/90 hover:bg-slate-700 text-slate-400 hover:text-white rounded opacity-0 group-hover/quote:opacity-100 transition-opacity cursor-pointer shadow-sm"
             title="Copy Quote"
           >
-            {copiedId === clip.title ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+            {isCopied ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
           </button>
         </div>
       </div>
@@ -109,10 +118,15 @@ export const ClipCard: React.FC<ClipCardProps> = ({
       {/* Bottom Metadata & Playback Controls */}
       <div>
         <div className="flex items-center gap-3 text-[11px] text-slate-400 mb-3.5 flex-wrap">
-          <span className="flex items-center gap-1 font-mono text-slate-400">
+          <span className="flex items-center gap-1 font-mono text-slate-400" title={`Episode timestamp: ${formatClipTimestamp(clip.start_seconds)}`}>
             <Clock size={11} />
-            {clip.duration ? `${clip.duration.toFixed(0)}s` : 'Clip'}
+            @{formatClipTimestamp(clip.start_seconds)} • {clip.duration ? `${clip.duration.toFixed(0)}s` : 'Clip'}
           </span>
+          {clip.part_index && clip.part_index > 1 && (
+            <span className="px-1.5 py-0.2 bg-slate-800 text-indigo-300 rounded text-[10px] font-semibold">
+              Part {clip.part_index}
+            </span>
+          )}
           {clip.speakers && clip.speakers.length > 0 && (
             <span className="flex items-center gap-1 truncate max-w-[220px]">
               <User size={11} className="text-emerald-400" />
@@ -136,11 +150,11 @@ export const ClipCard: React.FC<ClipCardProps> = ({
 
           <div className="flex items-center gap-1">
             <button
-              onClick={() => onCopyQuote(clip.title, clip.transcript_snippet)}
+              onClick={() => onCopyQuote(clipKey, clip.transcript_snippet)}
               className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
               title="Copy Quote"
             >
-              {copiedId === clip.title ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+              {isCopied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
             </button>
             <a
               href={audioUrl}

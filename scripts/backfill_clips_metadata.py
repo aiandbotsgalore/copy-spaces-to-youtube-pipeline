@@ -215,10 +215,17 @@ def main():
             if m_title:
                 clean_title = m_title.group(4).replace("_", " ").replace(".", "'").strip(" ._")
 
-            # Check if we already have rich metadata for this clip
+            # Check if we already have rich metadata for this clip IN THE SAME EPISODE
             matched_rich = None
+            rel_norm = re.sub(r"[^a-z0-9]+", " ", rel_name.lower()).strip()
             for (ep_k, s_k), rc in rich_map.items():
-                if abs(s_k - round(start_sec)) <= 5:
+                ep_norm = re.sub(r"[^a-z0-9]+", " ", str(ep_k or "").lower()).strip()
+                same_ep = (
+                    (rc.get("release_tag") and rc.get("release_tag") == tag)
+                    or (tag and tag.lower() in str(ep_k or "").lower())
+                    or (ep_norm and rel_norm and ep_norm == rel_norm)
+                )
+                if same_ep and abs(s_k - round(start_sec)) <= 5:
                     matched_rich = rc
                     break
 

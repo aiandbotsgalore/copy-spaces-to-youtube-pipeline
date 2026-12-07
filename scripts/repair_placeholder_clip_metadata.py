@@ -96,13 +96,21 @@ def repair_catalog(path: Path, segments_by_tag: dict[str, list[dict[str, Any]]])
     data = json.loads(path.read_text(encoding="utf-8"))
     changed = 0
     by_title = segments_by_tag["__by_title__"]
+    placeholder_re = re.compile(
+        r"^(?:AI selected highlight moment from\s+|.+ is a \d+-second highlight beginning at \d+:\d+\.)",
+        re.IGNORECASE,
+    )
     for clip in data:
-        if not isinstance(clip, dict) or "AI selected highlight moment from" not in str(clip.get("reason", "")):
+        if not isinstance(clip, dict):
+            continue
+        reason = str(clip.get("reason") or "").strip()
+        snippet = str(clip.get("transcript_snippet") or "").strip()
+        if not (placeholder_re.match(reason) or snippet.lower().startswith("highlight moment from")):
             continue
         title = str(clip.get("title") or "Untitled moment").strip() or "Untitled moment"
         start = number(clip.get("start_seconds"), 0) or 0
         duration = number(clip.get("duration"), 60) or 60
-        tag = by_title.get(norm(clip.get("episode")))
+        tag = str(clip.get("release_tag") or "").strip() or by_title.get(norm(clip.get("episode")))
         quote = quote_for(clip, segments_by_tag.get(tag or "", []))
         clip["reason"] = (
             f"{title} captures a {round(duration)}-second exchange: {quote}"

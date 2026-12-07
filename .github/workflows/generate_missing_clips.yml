@@ -1,0 +1,158 @@
+name: Generate & Sync Best Saved Clips (Free-Tier Only)
+run-name: Clips ${{ inputs.mode || 'missing' }} (${{ inputs.tags || format('{0} episodes', inputs.limit || '15') }})
+
+on:
+  schedule:
+    - cron: '15 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Queue mode: missing (episodes with no clips), repair (regenerate bad/heuristic/drifted clips), or tags (explicit release tags)'
+        required: false
+        default: 'missing'
+        type: choice
+        options:
+          - missing
+          - repair
+          - tags
+      limit:
+        description: 'Max episodes to process per run (default 15)'
+        required: false
+        default: '15'
+        type: string
+      tags:
+        description: 'Comma-separated release tags (used when mode=tags or passed from a transcription workflow)'
+        required: false
+        default: ''
+        type: string
+      force:
+        description: 'Force regenerate clips even if release already has clips (always true for mode=repair)'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: generate-missing-clips
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  generate_clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies & FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet requests boto3
+
+      - name: Generate Verified Clips (Free-Tier Providers Only, Zero Heuristic Fallback)
+        id: clip_batch
+        env:
+          PYTHONUNBUFFERED: "1"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_MODE: ${{ inputs.mode || 'missing' }}
+          INPUT_LIMIT: ${{ inputs.limit || '15' }}
+          INPUT_TAGS: ${{ inputs.tags || '' }}
+          INPUT_FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          FORCE_FLAG=""
+          if [ "$INPUT_FORCE" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+
+          if [ -n "$INPUT_TAGS" ] || [ "$INPUT_MODE" = "tags" ]; then
+            if [ -z "$INPUT_TAGS" ]; then
+              echo "[!] mode=tags requires non-empty tags input."
+              exit 1
+            fi
+            python3 scripts/find_and_cut_best_clips.py \
+              --tags "$INPUT_TAGS" \
+              --repo "${{ github.repository }}" \
+              --limit 5 \
+              --free-only \
+              $FORCE_FLAG
+          elif [ "$INPUT_MODE" = "repair" ]; then
+            python3 scripts/batch_transcribe_queue.py \
+              --repair-bad-clips \
+              --limit "$INPUT_LIMIT" \
+              --repo "${{ github.repository }}" \
+              --skip-index-rebuild \
+              --free-only
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            # On scheduled runs: repair up to 5 legacy broken/heuristic releases first
+            # (auto no-op once all ~40 are clean), then drain up to INPUT_LIMIT missing episodes.
+            python3 scripts/batch_transcribe_queue.py \
+              --repair-bad-clips \
+              --limit 5 \
+              --repo "${{ github.repository }}" \
+              --skip-index-rebuild \
+              --free-only
+            if ! grep -q "rate_limited=true" "$GITHUB_OUTPUT" 2>/dev/null; then
+              python3 scripts/find_and_cut_best_clips.py \
+                --batch-missing "$INPUT_LIMIT" \
+                --repo "${{ github.repository }}" \
+                --limit 5 \
+                --free-only
+            else
+              echo "[⏳] Skipping missing-clips batch this run due to free-tier rate limit; will resume next schedule."
+            fi
+          else
+            python3 scripts/find_and_cut_best_clips.py \
+              --batch-missing "$INPUT_LIMIT" \
+              --repo "${{ github.repository }}" \
+              --limit 5 \
+              --free-only
+          fi
+
+      - name: Rebuild Canonical Clips Catalog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 scripts/sync_clips_catalog.py
+
+      - name: Upload New Clips to Cloudflare R2 & Promote Verified URLs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'documentary-audio-clips' }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL || 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev' }}
+        run: |
+          python3 scripts/sync_clips_to_r2.py
+
+      - name: Commit Updated Clips Catalog (if changed)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/clips/clips_catalog.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(clips): generate and sync verified highlight clips [skip ci]"
+            bash scripts/git_push_retry.sh
+          fi
+
+      - name: Trigger Web App & RSS Deployment
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run update_rss.yml --ref master || echo "[!] Notice: Could not trigger update_rss.yml"

@@ -185,6 +185,16 @@ export interface VoiceProfilesCatalog {
 
 export interface CanonicalClip {
   id?: string;
+  schema_version?: number;
+  release_tag?: string;
+  episode_date?: string;
+  part_index?: number;
+  part_offset_sec?: number;
+  pre_roll_seconds?: number;
+  clip_start_seconds?: number;
+  clip_end_seconds?: number;
+  source_release_url?: string;
+  needs_regeneration?: boolean;
   title: string;
   category: string;
   start_seconds: number;

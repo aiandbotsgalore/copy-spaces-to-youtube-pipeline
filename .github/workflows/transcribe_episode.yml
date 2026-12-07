@@ -236,6 +236,14 @@ jobs:
             gh release upload "$INPUT_RELEASE_TAG" "${EMB_FILES[@]}" --clobber || echo "Notice: Embeddings upload to release skipped or failed"
           fi
 
+      - name: Trigger Highlight Clip Generation for Episode
+        if: inputs.mode != 'rediarize' && !cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh workflow run generate_missing_clips.yml --ref master -f mode=tags -f tags="$INPUT_RELEASE_TAG" || echo "[!] Notice: Could not trigger generate_missing_clips.yml"
+
       - name: Trigger Web App & RSS Deployment
         if: ${{ !cancelled() }}
         env:

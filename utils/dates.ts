@@ -164,55 +164,89 @@ export function sortReleasesByRecordedDate<T extends {
 
 /**
  * Extracts the true recorded air date for a ClipItem.
- * Checks:
- *  1. Release tag YYYYMMDD in file_path or download_url (e.g. 20260826_1AxRnZYBVdrxl)
- *  2. YYYYMMDD prefix in clip.episode
- *  3. Fallback to getEpisodeRecordedDate({ name: clip.episode })
+ * Priority:
+ *  1. Explicit canonical clip.episode_date (YYYY-MM-DD)
+ *  2. YYYYMMDD prefix on clip.release_tag
+ *  3. Release tag YYYYMMDD in file_path, download_url, or source_release_url
+ *  4. YYYYMMDD or YYYY-MM-DD inside clip.episode
+ * Never falls back to Date.now() — undated clips return timestampMs=0 ("Date Unknown")
+ * so old/undated items never float to the top of "Newest First".
  */
 export function getClipRecordedDate(clip?: {
   episode?: string;
+  episode_date?: string;
+  release_tag?: string;
   file_path?: string;
   download_url?: string;
+  source_release_url?: string;
 } | null): EpisodeDateInfo {
-  if (!clip) return getEpisodeRecordedDate(null);
+  const unknownDate = (): EpisodeDateInfo => ({
+    dateObj: new Date(0),
+    timestampMs: 0,
+    displayDate: 'Date Unknown',
+    rawDateStr: '',
+  });
 
-  // 1. Check file_path or download_url for tag prefix e.g. 20260826_1AxRnZYBVdrxl
-  const url = clip.file_path || clip.download_url || '';
-  const urlMatch = url.match(/(?:releases\/download\/|\/)(\d{4})(\d{2})(\d{2})_/);
-  if (urlMatch) {
-    const year = parseInt(urlMatch[1], 10);
-    const month = parseInt(urlMatch[2], 10) - 1;
-    const day = parseInt(urlMatch[3], 10);
+  if (!clip) return unknownDate();
+
+  const makeValidDate = (yStr: string, mStr: string, dStr: string): EpisodeDateInfo | null => {
+    const year = parseInt(yStr, 10);
+    const month = parseInt(mStr, 10) - 1;
+    const day = parseInt(dStr, 10);
     if (year >= 2000 && year <= 2099 && month >= 0 && month < 12 && day >= 1 && day <= 31) {
       const dateObj = new Date(Date.UTC(year, month, day, 12, 0, 0));
       return {
         dateObj,
         timestampMs: dateObj.getTime(),
         displayDate: `${MONTH_NAMES[month] ?? '???'} ${day}, ${year}`,
-        rawDateStr: `${urlMatch[1]}-${urlMatch[2]}-${urlMatch[3]}`,
+        rawDateStr: `${yStr}-${mStr}-${dStr}`,
       };
+    }
+    return null;
+  };
+
+  // 1. Canonical episode_date field
+  if (clip.episode_date) {
+    const m = clip.episode_date.match(/^(\d{4})[-/]?(\d{2})[-/]?(\d{2})/);
+    if (m) {
+      const hit = makeValidDate(m[1], m[2], m[3]);
+      if (hit) return hit;
     }
   }
 
-  // 2. Check clip.episode for YYYYMMDD or YYYY-MM-DD
+  // 2. Canonical release_tag prefix (e.g. 20260826_1AxRnZYBVdrxl)
+  if (clip.release_tag) {
+    const m = clip.release_tag.match(/^(?:v)?(\d{4})[-_]?(\d{2})[-_]?(\d{2})/);
+    if (m) {
+      const hit = makeValidDate(m[1], m[2], m[3]);
+      if (hit) return hit;
+    }
+  }
+
+  // 3. Release tag in URL fields
+  for (const url of [clip.source_release_url, clip.file_path, clip.download_url]) {
+    if (!url) continue;
+    const urlMatch = url.match(/(?:releases\/download\/|\/)(\d{4})(\d{2})(\d{2})_/);
+    if (urlMatch) {
+      const hit = makeValidDate(urlMatch[1], urlMatch[2], urlMatch[3]);
+      if (hit) return hit;
+    }
+  }
+
+  // 4. Date prefix or inline YYYY-MM-DD in clip.episode
   if (clip.episode) {
     const epMatch = clip.episode.match(/^(?:v)?(\d{4})[-_]?(\d{2})[-_]?(\d{2})/);
     if (epMatch) {
-      const year = parseInt(epMatch[1], 10);
-      const month = parseInt(epMatch[2], 10) - 1;
-      const day = parseInt(epMatch[3], 10);
-      if (year >= 2000 && year <= 2099 && month >= 0 && month < 12 && day >= 1 && day <= 31) {
-        const dateObj = new Date(Date.UTC(year, month, day, 12, 0, 0));
-        return {
-          dateObj,
-          timestampMs: dateObj.getTime(),
-          displayDate: `${MONTH_NAMES[month] ?? '???'} ${day}, ${year}`,
-          rawDateStr: `${epMatch[1]}-${epMatch[2]}-${epMatch[3]}`,
-        };
-      }
+      const hit = makeValidDate(epMatch[1], epMatch[2], epMatch[3]);
+      if (hit) return hit;
+    }
+    const inlineMatch = clip.episode.match(/\b(\d{4})[-/](\d{2})[-/](\d{2})\b/);
+    if (inlineMatch) {
+      const hit = makeValidDate(inlineMatch[1], inlineMatch[2], inlineMatch[3]);
+      if (hit) return hit;
     }
   }
 
-  return getEpisodeRecordedDate({ name: clip.episode });
+  return unknownDate();
 }
 

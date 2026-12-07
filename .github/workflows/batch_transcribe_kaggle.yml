@@ -279,6 +279,13 @@ jobs:
             exit 1
           fi
 
+      - name: Trigger Highlight Clip Generation for Newly Transcribed Episodes
+        if: inputs.rediarize_only != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run generate_missing_clips.yml --ref master -f mode=missing -f limit=10 || echo "[!] Notice: Could not trigger generate_missing_clips.yml"
+
       - name: Trigger Web App & RSS Deployment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

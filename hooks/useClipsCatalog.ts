@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ClipItem } from '../utils/contracts/clipCatalog';
+import { ClipItem, parseClipCatalog } from '../utils/contracts/clipCatalog';
 import { normalizeViralScore, normalizeClipSpeakers } from '../utils/clipScore';
 import { normalizeCategory } from '../components/clips/clipUtils';
 import { fetchJsonCandidates } from '../utils/safeFetch';
@@ -23,7 +23,8 @@ export function buildClipsCatalogCandidates(owner?: string, repo?: string): stri
 }
 
 export function normalizeClipCatalogItems(data: any[]): ClipItem[] {
-  return data.map((c: any) => ({
+  const parsed = parseClipCatalog(data);
+  return parsed.map((c) => ({
     ...c,
     viral_score: normalizeViralScore(c.viral_score),
     speakers: normalizeClipSpeakers(c.speakers),
