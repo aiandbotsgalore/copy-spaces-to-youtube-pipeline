@@ -15,7 +15,43 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
 }
 
 function sanitizeName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._ -]/g, '_').trim() || 'Speaker';
+  const cleaned = name
+    .replace(/\.\./g, '_')
+    .replace(/[^a-zA-Z0-9._ -]/g, '_')
+    .replace(/^-+/, '')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'Speaker';
+  return cleaned;
+}
+
+function isPathInsideDir(baseDir: string, candidatePath: string): boolean {
+  const base = path.resolve(baseDir);
+  const resolved = path.resolve(candidatePath);
+  if (process.platform === 'win32') {
+    const bLower = base.toLowerCase();
+    const rLower = resolved.toLowerCase();
+    return rLower === bLower || rLower.startsWith(bLower + path.sep);
+  }
+  return resolved === base || resolved.startsWith(base + path.sep);
+}
+
+function isAllowedRemoteAudioUrl(rawUrl: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  if (u.port && u.port !== '443') return false;
+  const h = u.hostname.toLowerCase();
+  return (
+    h === 'github.com' ||
+    h === 'githubusercontent.com' ||
+    h.endsWith('.githubusercontent.com') ||
+    h === 'r2.dev' ||
+    h.endsWith('.r2.dev')
+  );
 }
 
 export function createVoiceProfileAutoEnrollHandler({ rootDir, getEnv }: VoiceAutoEnrollDeps) {
@@ -101,20 +137,32 @@ export function createVoiceProfileAutoEnrollHandler({ rootDir, getEnv }: VoiceAu
             return;
           }
 
-          // Resolve relative paths if not an absolute path or HTTP URL
+          // Validate & resolve audio source (allowlisted HTTPS URL or contained local file)
           let resolvedAudioPath = filePath;
-          if (!/^https?:\/\//i.test(filePath) && !path.isAbsolute(filePath)) {
-            const cleanRelative = filePath.replace(/^[/\\]+/, '');
-            resolvedAudioPath = path.resolve(rootDir, cleanRelative);
+          if (/^https?:\/\//i.test(filePath)) {
+            if (!isAllowedRemoteAudioUrl(filePath)) {
+              sendJson(res, 403, { ok: false, error: 'Audio URL host or protocol is not allowed' });
+              return;
+            }
+          } else {
+            const candidate = path.isAbsolute(filePath)
+              ? path.resolve(filePath)
+              : path.resolve(rootDir, filePath.replace(/^[/\\]+/, ''));
+            if (!isPathInsideDir(rootDir, candidate)) {
+              sendJson(res, 403, { ok: false, error: 'Audio file path must remain inside workspace root' });
+              return;
+            }
+            resolvedAudioPath = candidate;
           }
 
+          const safeRole = role ? sanitizeName(role) : '';
           const scriptPath = path.resolve(rootDir, 'scripts', 'enroll_speaker.py');
           const args = [
             scriptPath,
-            '--speaker', speaker,
+            '--speaker', safeSpeaker,
             '--file', resolvedAudioPath,
           ];
-          if (role) args.push('--role', role);
+          if (safeRole) args.push('--role', safeRole);
           if (Number.isFinite(startSec)) args.push('--start_sec', String(startSec));
           if (Number.isFinite(endSec)) args.push('--end_sec', String(endSec));
 

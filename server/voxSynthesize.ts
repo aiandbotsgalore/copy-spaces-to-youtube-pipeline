@@ -687,20 +687,32 @@ export function createVoxApiMiddleware(deps: VoxDeps) {
       }
 
       const match = pathname.match(/\/takes\/([^/?#]+)$/);
-      const targetId = match ? decodeURIComponent(match[1]) : parsedUrl.searchParams.get('id');
+      let targetId: string | null = null;
+      try {
+        targetId = match ? decodeURIComponent(match[1]) : parsedUrl.searchParams.get('id');
+      } catch {
+        send(res, 400, { error: 'Invalid take ID encoding' });
+        return;
+      }
       if (!targetId) {
         send(res, 400, { error: 'Missing take ID to delete' });
+        return;
+      }
+      if (!/^[A-Za-z0-9._-]+$/.test(targetId) || targetId === '.' || targetId === '..' || targetId.includes('..')) {
+        send(res, 400, { error: 'Invalid take ID' });
         return;
       }
 
       let deleted = false;
       if (fs.existsSync(voxDir)) {
+        const resolvedVoxRoot = path.resolve(voxDir);
         const candidates = [
-          path.join(voxDir, `${targetId}.mp3`),
-          path.join(voxDir, `${targetId}.wav`),
-          path.join(voxDir, targetId),
+          path.resolve(resolvedVoxRoot, `${targetId}.mp3`),
+          path.resolve(resolvedVoxRoot, `${targetId}.wav`),
+          path.resolve(resolvedVoxRoot, targetId),
         ];
         for (const c of candidates) {
+          if (!c.startsWith(resolvedVoxRoot + path.sep)) continue;
           if (fs.existsSync(c)) {
             try {
               fs.unlinkSync(c);

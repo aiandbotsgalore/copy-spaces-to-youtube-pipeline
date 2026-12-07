@@ -652,6 +652,29 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
         const sandboxDir = path.resolve(rootDir, 'data');
         if (!fs.existsSync(sandboxDir)) fs.mkdirSync(sandboxDir, { recursive: true });
 
+        const resolveInsideSandbox = (rawArg: string): string | null => {
+          const resolved = path.resolve(sandboxDir, rawArg);
+          if (process.platform === 'win32') {
+            const sLower = sandboxDir.toLowerCase();
+            const rLower = resolved.toLowerCase();
+            if (rLower !== sLower && !rLower.startsWith(sLower + path.sep)) return null;
+            return resolved;
+          }
+          if (resolved !== sandboxDir && !resolved.startsWith(sandboxDir + path.sep)) return null;
+          return resolved;
+        };
+
+        // Reject any path argument that escapes sandboxDir (on Windows or POSIX)
+        for (const a of args) {
+          if (a.startsWith('-')) continue;
+          if (a.includes('..') || path.isAbsolute(a)) {
+            if (!resolveInsideSandbox(a)) {
+              sendJson(res, 403, { ok: false, error: 'Path escapes sandbox directory' });
+              return;
+            }
+          }
+        }
+
         const startTime = Date.now();
         let stdout = '';
         let stderr = '';
@@ -660,11 +683,19 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
         try {
           // On Windows, commands like 'ls' or 'wc' may not exist natively; provide built-in safe fallback
           if (process.platform === 'win32' && (baseCmd === 'ls' || baseCmd === 'dir')) {
-            const listDir = args.length > 0 ? path.resolve(sandboxDir, args[0]) : sandboxDir;
+            const listDir = args.length > 0 ? resolveInsideSandbox(args[0]) : sandboxDir;
+            if (!listDir) {
+              sendJson(res, 403, { ok: false, error: 'Path escapes sandbox directory' });
+              return;
+            }
             const items = fs.existsSync(listDir) ? fs.readdirSync(listDir) : [];
             stdout = items.join('\n');
           } else if (process.platform === 'win32' && baseCmd === 'cat') {
-            const targetFile = args.length > 0 ? path.resolve(sandboxDir, args[0]) : '';
+            const targetFile = args.length > 0 ? resolveInsideSandbox(args[0]) : '';
+            if (args.length > 0 && !targetFile) {
+              sendJson(res, 403, { ok: false, error: 'Path escapes sandbox directory' });
+              return;
+            }
             if (targetFile && fs.existsSync(targetFile)) {
               stdout = fs.readFileSync(targetFile, 'utf8');
             } else {

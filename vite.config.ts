@@ -19,7 +19,30 @@ import { createModalTranscribeHandler } from './server/modalTranscribeHandler';
 import { createAscensionApiMiddleware, createGeneratedMediaMiddleware } from './server/ascensionApi';
 import { createVoiceProfileAutoEnrollHandler } from './server/voiceProfileAutoEnroll';
 
+function isLoopbackAddr(addr?: string): boolean {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function isGitHubAuthHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return (
+    h === 'github.com' ||
+    h === 'api.github.com' ||
+    h === 'githubusercontent.com' ||
+    h.endsWith('.githubusercontent.com')
+  );
+}
+
+function isAllowedFetchAssetUrl(u: URL): boolean {
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  if (u.port && u.port !== '443') return false;
+  const h = u.hostname.toLowerCase();
+  return isGitHubAuthHost(h) || h === 'r2.dev' || h.endsWith('.r2.dev');
+}
+
 function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'development') {
+  const allowRemote = () =>
+    (env?.VITE_ALLOW_REMOTE || process.env.VITE_ALLOW_REMOTE) === '1';
   if (env) {
     if (env.HF_TOKEN && !process.env.HF_TOKEN) process.env.HF_TOKEN = env.HF_TOKEN;
     if (env.HF_BACKUP_TOKEN && !process.env.HF_BACKUP_TOKEN) process.env.HF_BACKUP_TOKEN = env.HF_BACKUP_TOKEN;
@@ -42,6 +65,11 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
   });
 
   middlewares.use('/api/fetch-asset', async (req: any, res: any) => {
+    if (!allowRemote() && !isLoopbackAddr(req.socket?.remoteAddress)) {
+      res.statusCode = 403;
+      res.end('Forbidden: loopback only');
+      return;
+    }
     const host = req.headers.host || 'localhost:5000';
     const parsedUrl = new URL(req.url || '', `http://${host}`);
     const targetUrl = parsedUrl.searchParams.get('url');
@@ -51,13 +79,51 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
       return;
     }
     try {
-      const headers: Record<string, string> = {
-        'User-Agent': 'SpacePipe-Asset-Proxy',
-      };
-      if (req.headers.authorization) {
-        headers['Authorization'] = req.headers.authorization;
+      let currentUrl = targetUrl;
+      let upstreamRes: Response | null = null;
+      for (let hop = 0; hop <= 5; hop++) {
+        let parsedTarget: URL;
+        try {
+          parsedTarget = new URL(currentUrl);
+        } catch {
+          res.statusCode = 400;
+          res.end('Invalid url query parameter');
+          return;
+        }
+        if (!isAllowedFetchAssetUrl(parsedTarget)) {
+          res.statusCode = 403;
+          res.end('Forbidden: target host or protocol is not allowed');
+          return;
+        }
+        const headers: Record<string, string> = {
+          'User-Agent': 'SpacePipe-Asset-Proxy',
+        };
+        // Forward Authorization only to trusted GitHub hosts, never across arbitrary domains
+        if (req.headers.authorization && isGitHubAuthHost(parsedTarget.hostname)) {
+          headers['Authorization'] = req.headers.authorization;
+        }
+        const hopRes = await fetch(parsedTarget.toString(), { headers, redirect: 'manual' });
+        if (hopRes.status >= 300 && hopRes.status < 400) {
+          const location = hopRes.headers.get('location');
+          try {
+            await hopRes.body?.cancel();
+          } catch {}
+          if (!location) {
+            res.statusCode = 502;
+            res.end('Upstream redirect missing Location header');
+            return;
+          }
+          currentUrl = new URL(location, parsedTarget).toString();
+          continue;
+        }
+        upstreamRes = hopRes;
+        break;
       }
-      const upstreamRes = await fetch(targetUrl, { headers });
+      if (!upstreamRes) {
+        res.statusCode = 502;
+        res.end('Too many upstream redirects');
+        return;
+      }
       res.statusCode = upstreamRes.status;
       const contentType = upstreamRes.headers.get('content-type') || 'text/plain; charset=utf-8';
       res.setHeader('Content-Type', contentType);
@@ -75,6 +141,11 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
   });
 
   middlewares.use('/api/upload-asset', async (req: any, res: any) => {
+    if (!allowRemote() && !isLoopbackAddr(req.socket?.remoteAddress)) {
+      res.statusCode = 403;
+      res.end('Forbidden: loopback only');
+      return;
+    }
     const host = req.headers.host || 'localhost:5000';
     const parsedUrl = new URL(req.url || '', `http://${host}`);
     const owner = parsedUrl.searchParams.get('owner');
@@ -84,6 +155,15 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
     if (!owner || !repo || !releaseId || !name) {
       res.statusCode = 400;
       res.end('Missing required parameters');
+      return;
+    }
+    if (
+      !/^[A-Za-z0-9._-]+$/.test(owner) ||
+      !/^[A-Za-z0-9._-]+$/.test(repo) ||
+      !/^\d+$/.test(releaseId)
+    ) {
+      res.statusCode = 400;
+      res.end('Invalid owner, repo, or releaseId parameter');
       return;
     }
     try {
@@ -195,7 +275,7 @@ export default defineConfig(({ mode }) => {
     base: './',
     server: {
       port: 5000,
-      host: '0.0.0.0',
+      host: env.VITE_ALLOW_REMOTE === '1' || process.env.VITE_ALLOW_REMOTE === '1' ? '0.0.0.0' : '127.0.0.1',
       allowedHosts: true,
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',
@@ -241,6 +321,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     preview: {
+      host: env.VITE_ALLOW_REMOTE === '1' || process.env.VITE_ALLOW_REMOTE === '1' ? '0.0.0.0' : '127.0.0.1',
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',
         'Cross-Origin-Embedder-Policy': 'credentialless',

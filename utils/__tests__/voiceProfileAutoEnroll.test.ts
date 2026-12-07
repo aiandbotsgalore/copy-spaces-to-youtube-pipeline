@@ -59,4 +59,28 @@ describe('/api/voice-profiles/auto-enroll handler', () => {
     expect(body.ok).toBe(false);
     expect(body.error).toContain('No audio file or URL provided');
   });
+
+  it('blocks local path traversal escaping rootDir with 403', async () => {
+    const base = await serve();
+    const res = await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ speaker: 'Mary', file: '../../etc/passwd' }),
+    });
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+  });
+
+  it('blocks non-allowlisted remote audio URLs with 403', async () => {
+    const base = await serve();
+    const res = await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ speaker: 'Mary', audio_url: 'http://169.254.169.254/latest/meta-data/' }),
+    });
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+  });
 });
