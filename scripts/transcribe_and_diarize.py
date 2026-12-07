@@ -1555,7 +1555,12 @@ def main():
         return (int(pm.group(1)) if pm else 0, nm)
 
     mp3_assets = sorted(
-        [a for a in assets if a["name"].endswith(".mp3") and not a["name"].startswith("clip_")],
+        [
+            a for a in assets
+            if a["name"].endswith(".mp3")
+            and not a["name"].startswith("clip_")
+            and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", a["name"], re.IGNORECASE)
+        ],
         key=_part_sort_key,
     )
     if not mp3_assets:
@@ -1645,7 +1650,12 @@ def main():
             to_upload = [p for p in [txt_path, srt_path, json_path] if p.exists() and p.stat().st_size > 0]
             if clips_dir.exists():
                 for c_file in clips_dir.glob("**/*.*"):
-                    if c_file.is_file() and c_file.suffix.lower() in [".mp3", ".json", ".md"] and c_file.stat().st_size > 0:
+                    if (
+                        c_file.is_file()
+                        and c_file.suffix.lower() in [".mp3", ".json", ".md"]
+                        and c_file.name not in ("clips_catalog.json", "CLIPS_CATALOG.md")
+                        and c_file.stat().st_size > 0
+                    ):
                         if c_file not in to_upload:
                             to_upload.append(c_file)
 

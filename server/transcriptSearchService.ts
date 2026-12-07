@@ -1092,7 +1092,10 @@ export function detectSearchIntent(userMessage: string): {
     if (episodeTag) {
       const s = loadSummaries().find(sum => sum.release_tag === episodeTag);
       if (s?.title) {
-        cleanQuery = cleanQuery.replace(new RegExp(s.title.replace(/_/g, '[_ ]'), 'gi'), ' ');
+        const escapedTitle = s.title
+          .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          .replace(/_/g, '[_ ]');
+        cleanQuery = cleanQuery.replace(new RegExp(escapedTitle, 'gi'), ' ');
       }
     }
     cleanQuery = cleanQuery

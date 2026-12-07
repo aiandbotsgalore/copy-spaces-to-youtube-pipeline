@@ -69,10 +69,12 @@ def is_quota_error(msg: str) -> bool:
 
 def format_timestamp_srt(seconds: float) -> str:
     """Formats float seconds to SRT time format: HH:MM:SS,mmm"""
-    ms = int(round((seconds - int(seconds)) * 1000))
-    s = int(seconds) % 60
-    m = (int(seconds) // 60) % 60
-    h = int(seconds) // 3600
+    total_ms = max(0, int(round(seconds * 1000)))
+    ms = total_ms % 1000
+    total_s = total_ms // 1000
+    s = total_s % 60
+    m = (total_s // 60) % 60
+    h = total_s // 3600
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
@@ -714,6 +716,7 @@ def fetch_release_details(repo: str, tag: str, token: Optional[str] = None) -> D
             audio_assets = [
                 asset for asset in details["assets"]
                 if asset.get("name", "").lower().endswith((".mp3", ".m4a", ".wav"))
+                and not asset.get("name", "").lower().startswith("clip_")
                 and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s", asset.get("name", "").lower())
             ]
             def _part_sort_key(asset_item):
@@ -877,7 +880,7 @@ def main():
     enrolled_profiles = load_verified_voice_profiles()
 
     if args.rediarize_only:
-        existing_segs = _download_existing_release_segments(rel_details, tag)
+        existing_segs = _download_existing_release_segments(rel_details, tag, token=token)
         if not existing_segs:
             print(f"[Error] No existing transcript found for --rediarize-only on {tag}.")
             sys.exit(1)
@@ -988,6 +991,19 @@ def main():
                 ps_copy = dict(ps)
                 ps_copy["start"] = round(float(ps_copy.get("start", 0.0)) + time_offset, 2)
                 ps_copy["end"] = round(float(ps_copy.get("end", 0.0)) + time_offset, 2)
+                if isinstance(ps_copy.get("words"), list) and time_offset:
+                    shifted_words = []
+                    for w in ps_copy["words"]:
+                        if isinstance(w, dict):
+                            w_copy = dict(w)
+                            if w_copy.get("start") is not None:
+                                w_copy["start"] = round(float(w_copy["start"]) + time_offset, 2)
+                            if w_copy.get("end") is not None:
+                                w_copy["end"] = round(float(w_copy["end"]) + time_offset, 2)
+                            shifted_words.append(w_copy)
+                        else:
+                            shifted_words.append(w)
+                    ps_copy["words"] = shifted_words
                 all_segments.append(ps_copy)
             if part_segs:
                 part_end = max(float(s.get("end", 0.0)) for s in part_segs)

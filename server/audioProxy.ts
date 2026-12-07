@@ -119,9 +119,30 @@ export function serveAudioFile(filePath: string, req: IncomingMessage, res: Serv
 
   if (range && /^bytes=\d*-\d*$/.test(range)) {
     const parts = range.replace(/bytes=/, '').split('-');
-    const start = parts[0] ? parseInt(parts[0], 10) : 0;
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-    if (start >= fileSize || end >= fileSize || start > end) {
+    let start: number;
+    let end: number;
+    if (fileSize === 0 || (parts[0] === '' && parts[1] === '')) {
+      res.statusCode = 416;
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      res.end();
+      return;
+    }
+    if (parts[0] === '') {
+      // RFC 7233 suffix-byte-range-spec: bytes=-N returns the final N bytes
+      const suffixLength = parseInt(parts[1], 10);
+      if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+        res.statusCode = 416;
+        res.setHeader('Content-Range', `bytes */${fileSize}`);
+        res.end();
+        return;
+      }
+      start = Math.max(0, fileSize - suffixLength);
+      end = fileSize - 1;
+    } else {
+      start = parseInt(parts[0], 10);
+      end = parts[1] ? Math.min(fileSize - 1, parseInt(parts[1], 10)) : fileSize - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= fileSize || start > end) {
       res.statusCode = 416;
       res.setHeader('Content-Range', `bytes */${fileSize}`);
       res.end();

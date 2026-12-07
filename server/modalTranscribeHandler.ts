@@ -30,6 +30,13 @@ export function createModalTranscribeHandler(options: { rootDir: string; getEnv:
         send(res, 400, { error: 'Provide at least releaseTag, audioUrl, or audioBase64.' });
         return;
       }
+      if (releaseTag !== undefined && releaseTag !== null && String(releaseTag).trim() !== '') {
+        const cleanTag = String(releaseTag).trim();
+        if (!/^[A-Za-z0-9._-]+$/.test(cleanTag) || cleanTag.includes('..')) {
+          send(res, 400, { error: 'Invalid releaseTag.' });
+          return;
+        }
+      }
 
       const env = getEnv();
       const endpoint = (env.MODAL_TRANSCRIBE_URL || '').trim();
@@ -80,20 +87,24 @@ export function createModalTranscribeHandler(options: { rootDir: string; getEnv:
       // If releaseTag provided, sync to local public/transcripts/
       if (releaseTag) {
         try {
+          const cleanTag = String(releaseTag).trim();
           const epDir = path.resolve(rootDir, 'public', 'transcripts', 'episodes');
           fs.mkdirSync(epDir, { recursive: true });
-          const epFile = path.join(epDir, `${releaseTag}.json`);
+          const epFile = path.resolve(epDir, `${cleanTag}.json`);
+          if (!epFile.startsWith(epDir + path.sep)) {
+            throw new Error('Invalid releaseTag path');
+          }
           fs.writeFileSync(epFile, JSON.stringify({
-            release_tag: releaseTag,
-            title: title || releaseTag,
+            release_tag: cleanTag,
+            title: title || cleanTag,
             audio_url: audioUrl || '',
             duration_sec: result.duration_sec || 0,
             speakers: result.speakers || [],
             segments: result.segments || []
           }, null, 2), 'utf-8');
 
-          // Update summary
-          const summaryPath = path.resolve(rootDir, 'public', 'transcripts', 'episodes_summary.json');
+          // Update canonical summary index
+          const summaryPath = path.resolve(rootDir, 'public', 'transcripts', 'transcripts_summary_index.json');
           let summaries: any[] = [];
           if (fs.existsSync(summaryPath)) {
             try {
@@ -102,10 +113,10 @@ export function createModalTranscribeHandler(options: { rootDir: string; getEnv:
               summaries = [];
             }
           }
-          const existingIdx = summaries.findIndex((s: any) => s.release_tag === releaseTag);
+          const existingIdx = summaries.findIndex((s: any) => s.release_tag === cleanTag);
           const entry = {
-            release_tag: releaseTag,
-            title: title || releaseTag,
+            release_tag: cleanTag,
+            title: title || cleanTag,
             audio_url: audioUrl || '',
             segment_count: result.segments?.length || 0,
             duration_sec: result.duration_sec || 0,

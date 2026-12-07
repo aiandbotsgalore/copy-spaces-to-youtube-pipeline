@@ -14,11 +14,6 @@ on:
         required: false
         default: 'Rose'
         type: string
-      heuristic_only:
-        description: 'Dialogue heuristic matching only (fast, skips audio streaming)'
-        required: false
-        default: false
-        type: boolean
       batch_size:
         description: 'Number of historical episodes to process (0 = all)'
         required: false
@@ -55,7 +50,6 @@ jobs:
         env:
           ALL_SPEAKERS: ${{ inputs.all_speakers }}
           SPEAKER_NAME: ${{ inputs.speaker_name || 'Rose' }}
-          HEURISTIC_ONLY: ${{ inputs.heuristic_only }}
           BATCH_SIZE: ${{ inputs.batch_size || '0' }}
           MIN_SIMILARITY: ${{ inputs.min_similarity || '0.54' }}
         run: |
@@ -64,9 +58,6 @@ jobs:
             set -- "$@" --all-speakers
           else
             set -- "$@" --speaker "$SPEAKER_NAME"
-          fi
-          if [ "$HEURISTIC_ONLY" = "true" ]; then
-            set -- "$@" --heuristic-only
           fi
           python scripts/rescan_archive_speakers.py \
             "$@" \

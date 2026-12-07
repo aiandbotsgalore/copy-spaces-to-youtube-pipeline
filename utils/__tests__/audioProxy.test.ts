@@ -213,6 +213,12 @@ describe('exact audio slicing & caching', () => {
       expect(rRange.headers.get('content-range')).toBe('bytes 4-9/16');
       expect(await rRange.text()).toBe('456789');
 
+      // Suffix byte-range request (RFC 7233 bytes=-4 -> last 4 bytes)
+      const rSuffix = await fetch(base, { headers: { Range: 'bytes=-4' } });
+      expect(rSuffix.status).toBe(206);
+      expect(rSuffix.headers.get('content-range')).toBe('bytes 12-15/16');
+      expect(await rSuffix.text()).toBe('CDEF');
+
       // Out of bounds Range request (416)
       const rOob = await fetch(base, { headers: { Range: 'bytes=99-150' } });
       expect(rOob.status).toBe(416);

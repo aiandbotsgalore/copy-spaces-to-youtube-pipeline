@@ -92,7 +92,15 @@ function mutateSpeakerCandidate(params: {
 }): { ok: boolean; candidate?: any; error?: string } {
   const candFile = path.resolve(process.cwd(), 'public', 'transcripts', 'speaker_candidates.json');
   const summaryFile = path.resolve(process.cwd(), 'public', 'transcripts', 'transcripts_summary_index.json');
-  const epFile = path.resolve(process.cwd(), 'public', 'transcripts', 'episodes', `${params.episodeId}.json`);
+  const episodesDir = path.resolve(process.cwd(), 'public', 'transcripts', 'episodes');
+  const rawEpisodeId = String(params.episodeId || '').trim();
+  if (!rawEpisodeId || !/^[A-Za-z0-9._-]+$/.test(rawEpisodeId) || rawEpisodeId.includes('..')) {
+    return { ok: false, error: 'Invalid episodeId.' };
+  }
+  const epFile = path.resolve(episodesDir, `${rawEpisodeId}.json`);
+  if (!epFile.startsWith(episodesDir + path.sep)) {
+    return { ok: false, error: 'Invalid episodeId path.' };
+  }
 
   let candData: { candidates: any[] } = { candidates: [] };
   if (fs.existsSync(candFile)) {
