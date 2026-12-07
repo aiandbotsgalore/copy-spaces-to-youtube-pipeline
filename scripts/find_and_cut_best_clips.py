@@ -1440,6 +1440,7 @@ def call_gemini_api_highlight_discovery(
 def score_clip_with_gemini_decisions(
     clip: Dict[str, Any],
     audio_path: Optional[Path] = None,
+    audio_uri: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
@@ -1476,6 +1477,13 @@ def score_clip_with_gemini_decisions(
                 audio_attached = True
         except Exception:
             pass
+    elif audio_uri and audio_uri.startswith(("https://", "http://")):
+        input_blocks.append({
+            "type": "audio",
+            "mime_type": "audio/mpeg",
+            "uri": audio_uri,
+        })
+        audio_attached = True
 
     questions: Dict[str, Any] = {
         "category": {

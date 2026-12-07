@@ -372,6 +372,19 @@ def _normalize_release_clip(
             clip["reason"] = prev.get("reason", clip.get("reason"))
             clip["transcript_snippet"] = prev.get("transcript_snippet", clip.get("transcript_snippet"))
 
+    # Preserve calibrated Gemini Decisions scores/categories across catalog rebuilds
+    # when the incoming release JSON is from an older uncalibrated run
+    if prev and prev.get("decision_judge") and not clip.get("decision_judge"):
+        if str(prev.get("release_tag") or release_tag) == release_tag:
+            clip["viral_score"] = normalize_viral_score(prev.get("viral_score"), fallback=clip["viral_score"])
+            if prev.get("category"):
+                clip["category"] = normalize_category(prev.get("category"))
+            clip["decision_judge"] = prev["decision_judge"]
+            if "decision_audio_judged" in prev:
+                clip["decision_audio_judged"] = bool(prev["decision_audio_judged"])
+            if isinstance(prev.get("decision_breakdown"), dict):
+                clip["decision_breakdown"] = prev["decision_breakdown"]
+
     # Ground speakers & placeholders from actual local transcript
     if segments:
         _repair_cross_episode_mismatch(clip, asset_name, segments)

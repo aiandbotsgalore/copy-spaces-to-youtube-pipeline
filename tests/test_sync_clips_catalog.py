@@ -356,3 +356,51 @@ def test_gemini_interactions_parser_and_decision_judge_prunes_runner_ups(monkeyp
     assert not mp3_b.exists()
     # Re-categorized winner moved to matching folder
     assert (work / "Humor_and_Banter" / mp3_a.name).is_file()
+
+
+def test_sync_clips_catalog_preserves_calibrated_decision_scores(tmp_path):
+    releases = [{
+        "tag_name": "20261110_1ep",
+        "name": "Test Show",
+        "published_at": "2026-11-10T12:00:00Z",
+        "assets": [
+            {"name": "01m00s_Moment.mp3", "size": 200_000, "browser_download_url": "https://gh/01m00s_Moment.mp3"},
+            {"name": "20261110_1ep_clips.json", "size": 500, "browser_download_url": "https://gh/clips.json"},
+        ],
+    }]
+    remote_jsons = {
+        "https://gh/clips.json": [{
+            "title": "Moment",
+            "category": "Wild Stories",
+            "start_seconds": 60.0,
+            "end_seconds": 100.0,
+            "duration": 40.0,
+            "speakers": ["Logan"],
+            "viral_score": 9,
+            "reason": "Old uncalibrated score",
+            "transcript_snippet": "Some quote",
+            "file_path": "01m00s_Moment.mp3",
+        }]
+    }
+    existing = [{
+        "release_tag": "20261110_1ep",
+        "title": "Moment",
+        "category": "Humor & Banter",
+        "viral_score": 6.8,
+        "decision_judge": "gemini-decision-1",
+        "decision_audio_judged": True,
+        "decision_breakdown": {"entertainment_0_4": 2.4},
+        "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01m00s_Moment.mp3",
+    }]
+    catalog, _ = sync_cat.build_synced_catalog(
+        releases=releases,
+        existing_clips=existing,
+        summary_by_tag={},
+        episodes_dir=tmp_path,
+        fetch_remote_json_fn=lambda url: remote_jsons[url],
+    )
+    assert len(catalog) == 1
+    assert catalog[0]["viral_score"] == 6.8
+    assert catalog[0]["category"] == "Humor & Banter"
+    assert catalog[0]["decision_judge"] == "gemini-decision-1"
+    assert catalog[0]["decision_audio_judged"] is True
