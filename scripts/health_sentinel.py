@@ -43,6 +43,35 @@ except ImportError:
 HEALTH_OUT = Path("public/pipeline_health.json")
 EPISODES_DIR = Path("public/transcripts/episodes")
 PROFILES_PATH = Path("voice_profiles.json")
+QUALITY_CACHE_PATH = Path("public/transcripts/cache/transcript_quality_audit.json")
+TRANSCRIPT_ALERT_THRESHOLD = 0.75
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+try:
+    from scripts.gemini_decisions_client import (
+        TRANSCRIPT_QUALITY_CATEGORIES,
+        audit_transcript_quality_with_decisions,
+    )
+except ImportError:
+    try:
+        from gemini_decisions_client import (
+            TRANSCRIPT_QUALITY_CATEGORIES,
+            audit_transcript_quality_with_decisions,
+        )
+    except ImportError:
+        TRANSCRIPT_QUALITY_CATEGORIES = (
+            "clean",
+            "whisper_hallucination_loop",
+            "garbled_nonsense",
+            "wrong_language_or_music",
+            "truncated_or_empty",
+        )
+
+        def audit_transcript_quality_with_decisions(*args, **kwargs):  # type: ignore
+            return None
 
 
 def is_transient_failure(root_cause: str) -> bool:
@@ -146,6 +175,130 @@ def audit_transcript_coverage(live_release_count: Optional[int] = None) -> Dict[
     }
 
 
+def audit_recent_transcript_quality(
+    *,
+    episodes_dir: Path = EPISODES_DIR,
+    cache_path: Path = QUALITY_CACHE_PATH,
+    max_new_audits: int = 25,
+    alert_threshold: float = TRANSCRIPT_ALERT_THRESHOLD,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Phase C cached transcript quality audit on newly finished or updated transcripts
+    using $0 `gemini-decision-1`. Classifies transcripts into:
+      clean | whisper_hallucination_loop | garbled_nonsense | wrong_language_or_music | truncated_or_empty
+    and flags items ONLY when `needs_retranscription >= alert_threshold` (default 0.75).
+    """
+    cache: Dict[str, Dict[str, Any]] = {}
+    if cache_path.exists():
+        try:
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("entries"), dict):
+                cache = loaded["entries"]
+        except Exception:
+            cache = {}
+
+    newly_audited = 0
+    cache_dirty = False
+
+    if episodes_dir.exists():
+        ep_files = sorted(
+            (p for p in episodes_dir.glob("*.json") if not p.name.endswith(".words.json")),
+            key=lambda p: (p.stat().st_mtime_ns, p.name),
+            reverse=True,
+        )
+        for ep_file in ep_files:
+            tag = ep_file.stem
+            try:
+                st = ep_file.stat()
+                sig = f"{st.st_mtime_ns}:{st.st_size}"
+            except OSError:
+                continue
+
+            cached_entry = cache.get(tag)
+            if isinstance(cached_entry, dict) and cached_entry.get("sig") == sig:
+                continue
+
+            if newly_audited >= max_new_audits:
+                break
+
+            try:
+                ep_data = json.loads(ep_file.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+
+            verdict = audit_transcript_quality_with_decisions(
+                ep_data,
+                release_tag=tag,
+                alert_threshold=alert_threshold,
+                api_key=api_key,
+            )
+            if verdict is None:
+                # Fail open if Decisions API or key is unavailable — don't poison cache
+                break
+
+            cache[tag] = {
+                "sig": sig,
+                "release_tag": tag,
+                "title": str(ep_data.get("title") or tag),
+                "category": verdict["category"],
+                "category_confidence": verdict["category_confidence"],
+                "needs_retranscription": verdict["needs_retranscription"],
+                "segment_count": verdict.get("stats", {}).get("segment_count", 0),
+                "total_words": verdict.get("stats", {}).get("total_words", 0),
+                "model": verdict.get("model", "gemini-decision-1"),
+                "audited_at": datetime.now(timezone.utc).isoformat(),
+            }
+            newly_audited += 1
+            cache_dirty = True
+
+    if cache_dirty:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_cache = cache_path.with_suffix(".json.tmp")
+        tmp_cache.write_text(
+            json.dumps(
+                {
+                    "version": "1.0",
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "alert_threshold": alert_threshold,
+                    "entries": cache,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp_cache, cache_path)
+
+    counts_by_category: Dict[str, int] = {cat: 0 for cat in TRANSCRIPT_QUALITY_CATEGORIES}
+    flagged: List[Dict[str, Any]] = []
+    for entry in cache.values():
+        cat = str(entry.get("category") or "clean")
+        counts_by_category[cat] = counts_by_category.get(cat, 0) + 1
+        score = float(entry.get("needs_retranscription") or 0.0)
+        if score >= alert_threshold and cat != "clean":
+            flagged.append({
+                "release_tag": entry.get("release_tag"),
+                "title": entry.get("title"),
+                "category": cat,
+                "category_confidence": entry.get("category_confidence", 0.0),
+                "needs_retranscription": score,
+                "segment_count": entry.get("segment_count", 0),
+                "audited_at": entry.get("audited_at", ""),
+            })
+
+    flagged.sort(key=lambda x: (-float(x.get("needs_retranscription") or 0.0), str(x.get("release_tag") or "")))
+
+    return {
+        "cached_audited_total": len(cache),
+        "newly_audited_this_run": newly_audited,
+        "alert_threshold": alert_threshold,
+        "flagged_count": len(flagged),
+        "flagged_for_retranscription": flagged[:25],
+        "counts_by_category": counts_by_category,
+    }
+
+
 def send_discord_alert(webhook_url: str, title: str, description: str, fields: List[Dict[str, Any]], color: int = 0x6366f1) -> bool:
     if not webhook_url or not webhook_url.startswith("http"):
         return False
@@ -229,6 +382,7 @@ def run_sentinel(
     github_token: Optional[str] = None,
     discord_webhook: Optional[str] = None,
     auto_retry_transient: bool = False,
+    max_quality_audits: int = 25,
 ) -> Dict[str, Any]:
     token = github_token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     discord_url = discord_webhook or os.environ.get("DISCORD_WEBHOOK_URL")
@@ -240,6 +394,7 @@ def run_sentinel(
     voice_audit = audit_voice_profiles()
     live_release_count = fetch_live_release_count(repo, headers)
     transcript_audit = audit_transcript_coverage(live_release_count)
+    quality_audit = audit_recent_transcript_quality(max_new_audits=max_quality_audits)
 
     # Query recent runs and group by workflow to judge latest status per workflow
     runs_failed: List[Dict[str, Any]] = []
@@ -330,7 +485,12 @@ def run_sentinel(
             "action": status_action,
         })
 
-    is_healthy = len(triaged_failures) == 0 and voice_audit.get("status") == "healthy"
+    flagged_transcripts = quality_audit.get("flagged_for_retranscription") or []
+    is_healthy = (
+        len(triaged_failures) == 0
+        and len(flagged_transcripts) == 0
+        and voice_audit.get("status") == "healthy"
+    )
     overall_status = "HEALTHY" if is_healthy else ("DEGRADED" if len(triaged_failures) <= 2 else "CRITICAL")
 
     report = {
@@ -338,6 +498,7 @@ def run_sentinel(
         "overall_status": overall_status,
         "voice_profiles": voice_audit,
         "transcript_coverage": transcript_audit,
+        "transcript_quality": quality_audit,
         "recent_failures_count": len(runs_failed),
         "triaged_failures": triaged_failures,
         "auto_retried_count": retried_count,
@@ -348,8 +509,8 @@ def run_sentinel(
     with open(HEALTH_OUT, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
 
-    # Post Discord webhook if configured and failures exist
-    if discord_url and triaged_failures:
+    # Post Discord webhook if configured and failures OR >=0.75 transcript quality alerts exist
+    if discord_url and (triaged_failures or flagged_transcripts):
         fields = [
             {"name": "Overall Status", "value": f"**{overall_status}**", "inline": True},
             {"name": "Voice Profiles", "value": f"{voice_audit.get('enrolled', 0)} / {voice_audit.get('total', 0)} Enrolled", "inline": True},
@@ -361,11 +522,26 @@ def run_sentinel(
                 "value": f"**Cause:** {tf['root_cause']}\n**Action:** {tf['action']}\n[View Run Logs]({tf['html_url']})",
                 "inline": False,
             })
+        for fq in flagged_transcripts[:3]:
+            fields.append({
+                "name": f"⚠️ Transcript Quality Alert: {fq['release_tag']}",
+                "value": (
+                    f"**Issue:** `{fq['category']}` "
+                    f"(needs_retranscription={fq['needs_retranscription']:.2f})\n"
+                    f"**Episode:** {fq.get('title', fq['release_tag'])}"
+                ),
+                "inline": False,
+            })
 
         color = 0x10b981 if is_healthy else (0xf59e0b if overall_status == "DEGRADED" else 0xef4444)
+        alert_parts = []
+        if triaged_failures:
+            alert_parts.append(f"{len(triaged_failures)} Workflow Failure(s)")
+        if flagged_transcripts:
+            alert_parts.append(f"{len(flagged_transcripts)} Transcript Retranscription Alert(s)")
         send_discord_alert(
             discord_url,
-            f"Health Audit: {overall_status} ({len(triaged_failures)} Failures Triaged)",
+            f"Health Audit: {overall_status} ({', '.join(alert_parts)})",
             "Automated audit completed by SpacePipe Sentinel.",
             fields,
             color=color,

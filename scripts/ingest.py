@@ -274,6 +274,8 @@ class Config:
     github_token: str
     github_repo: str
     max_live_record_secs: int = DEFAULT_MAX_LIVE_RECORD_SECS
+    screen_audio_quality: bool = True
+    junk_confidence_threshold: float = 0.85
 
     @classmethod
     def from_env(cls) -> Config:
@@ -297,6 +299,13 @@ class Config:
         raw_live_limit = os.environ.get("MAX_LIVE_RECORD_SECS", str(DEFAULT_MAX_LIVE_RECORD_SECS)).strip()
         max_live_record_secs = int(raw_live_limit) if raw_live_limit.isdigit() else DEFAULT_MAX_LIVE_RECORD_SECS
 
+        screen_audio_quality = os.environ.get("SCREEN_AUDIO_QUALITY", "true").strip().lower() != "false"
+        raw_junk_thresh = os.environ.get("JUNK_CONFIDENCE_THRESHOLD", "0.85").strip()
+        try:
+            junk_confidence_threshold = max(0.5, min(0.99, float(raw_junk_thresh)))
+        except ValueError:
+            junk_confidence_threshold = 0.85
+
         return cls(
             work_dir=Path(os.environ.get("WORK_DIR", "work").strip() or "work"),
             queue_file=queue_path,
@@ -317,6 +326,8 @@ class Config:
             github_token=os.environ.get("GITHUB_TOKEN", "").strip(),
             github_repo=os.environ.get("GITHUB_REPOSITORY", "").strip(),
             max_live_record_secs=max(0, max_live_record_secs),
+            screen_audio_quality=screen_audio_quality,
+            junk_confidence_threshold=junk_confidence_threshold,
         )
 
 
@@ -659,6 +670,43 @@ def validate_and_split_mp3(
     mp3_path.unlink(missing_ok=True)
     log_info(f"Successfully split into {len(parts)} parts for YouTube compliance.")
     return parts[0], parts, True
+
+
+def screen_audio_pre_upload(
+    mp3_path: Path,
+    *,
+    title: str,
+    duration_secs: float | None,
+    cfg: Config,
+) -> dict[str, Any]:
+    """
+    Phase C fast, fail-open pre-upload audio screen (30s sample: 15s early + 15s middle)
+    using $0 `gemini-decision-1` to catch music loops, dead air, or broken test streams
+    before uploading to Releases or burning GPU transcription time.
+    """
+    if not cfg.screen_audio_quality:
+        return {"screened": False, "is_junk": False, "category": "spoken_conversation", "junk_confidence": 0.0, "reason": "disabled"}
+    try:
+        repo_root_str = str(REPO_ROOT)
+        if repo_root_str not in sys.path:
+            sys.path.insert(0, repo_root_str)
+        try:
+            from scripts.gemini_decisions_client import screen_audio_for_junk_with_decisions
+        except ImportError:
+            script_dir = str(Path(__file__).resolve().parent)
+            if script_dir not in sys.path:
+                sys.path.insert(0, script_dir)
+            from gemini_decisions_client import screen_audio_for_junk_with_decisions
+
+        return screen_audio_for_junk_with_decisions(
+            mp3_path,
+            title=title,
+            duration_secs=duration_secs,
+            confidence_threshold=cfg.junk_confidence_threshold,
+        )
+    except Exception as err:
+        log_warning(f"Pre-upload audio screen failed open: {err}")
+        return {"screened": False, "is_junk": False, "category": "spoken_conversation", "junk_confidence": 0.0, "reason": "fail_open_exception"}
 
 
 # ------------------------------------------------------------------------------
@@ -1450,6 +1498,48 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
 
             log_info(f"Successfully created: {mp3_path}")
 
+            # 7.5. Phase C Pre-Upload Junk Audio Screen (30s early+middle sample via $0 gemini-decision-1, fail-open)
+            release_tag = f"{episode_date}_{space_id}" if space_id else f"{episode_date}_{int(time.time() * 1000)}"
+            mp3_duration = probe_duration_secs(mp3_path)
+            screen_res = screen_audio_pre_upload(
+                mp3_path,
+                title=space_title,
+                duration_secs=mp3_duration,
+                cfg=cfg,
+            )
+            if screen_res.get("is_junk"):
+                j_cat = str(screen_res.get("category") or "junk")
+                j_conf = float(screen_res.get("junk_confidence") or 0.0)
+                log_warning(
+                    f"Pre-upload audio screen flagged '{space_title}' ({release_tag}) as {j_cat} "
+                    f"(confidence={j_conf:.3f} >= {cfg.junk_confidence_threshold:.2f}). "
+                    "Skipping release upload and GPU transcription."
+                )
+                mp3_path.unlink(missing_ok=True)
+                write_github_outputs(
+                    {
+                        "already_exists": "true",
+                        "deferred": "false",
+                        "release_tag": release_tag,
+                        "space_title": space_title,
+                        "space_id": space_id,
+                        "host_handle": host_handle,
+                        "episode_date": episode_date,
+                        "junk_screened": "true",
+                        "junk_category": j_cat,
+                        "junk_confidence": f"{j_conf:.3f}",
+                        "needs_release_upload": "false",
+                        "ingest_status": "screened_junk",
+                        "should_dequeue": dequeue_flag,
+                    }
+                )
+                return 0
+            if screen_res.get("screened"):
+                log_info(
+                    f"Pre-upload audio screen passed: category={screen_res.get('category')} "
+                    f"(junk_prob={float(screen_res.get('junk_confidence') or 0.0):.3f})."
+                )
+
             # 8. Validate & Split if > 10h (default max_duration_secs = 36000s)
             primary_mp3, all_parts, _ = validate_and_split_mp3(
                 mp3_path,
@@ -1457,8 +1547,6 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 cfg.max_duration_secs,
                 cfg.chunk_secs,
             )
-
-            release_tag = f"{episode_date}_{space_id}" if space_id else f"{episode_date}_{int(time.time() * 1000)}"
 
             write_github_outputs(
                 {
@@ -1472,6 +1560,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     "episode_date": episode_date,
                     "already_exists": "false",
                     "deferred": "false",
+                    "junk_screened": "false",
                     "needs_release_upload": "true",
                     "delete_asset_id": "",
                     "ingest_status": "ingested",

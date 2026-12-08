@@ -4,7 +4,7 @@
   "updated_at": "2026-10-23",
   "stats": {
     "total_curated_quotes": 283,
-    "total_contradiction_pairs": 8,
+    "total_contradiction_pairs": 11,
     "total_speakers": 21,
     "total_categories": 277
   },
@@ -445,6 +445,126 @@
         "date": "Sep 2026",
         "episode_tag": "",
         "verbatim": ""
+      }
+    },
+    {
+      "pairing_id": "PAIR_b7cde752",
+      "title": "From 'little evidence' to 'heard with my own ears'",
+      "topic_anchor": "allegations_of_harm",
+      "speaker": "Angela",
+      "curated": false,
+      "contradiction_type": "narrative_shift",
+      "editorial_notes": "In Claim A (Sept 21), Angela states she has 'very little evidence' that the person called heinous things, criticizing Logan for not pursuing them. In Claim B (Sept 26), she claims she personally listened anonymously to the recordings and 'heard it with my own motherfucking ears,' which would constitute direct evidence. This is a direct reversal from admitting a lack of evidence to asserting firsthand eyewitness knowledge of the same alleged incidents. The shift is not a mere clarification or phrasing nuance; it changes the factual basis of her accusation from speculation to personal testimony. Per the editorial axioms, the underlying allegations remain disputed unless corroborated, but the contradiction between her own statements is clear.",
+      "confidence": 0.856,
+      "pre_fallout": {
+        "episode_tag": "20260918_1AxRnZMeZNYxl",
+        "date": "2026-09-21T22:43:17Z",
+        "start_sec": 10756.64,
+        "end_sec": 10768.15,
+        "segment_idx": 1054,
+        "verbatim": "Logan, you're not even a man because you didn't take up this torch and go after this person that I have very little evidence of for calling them heinous things on the Internet. God. Lost so much respect for you.",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
+        "claim_summary": "Angela alleges that Logan is 'not even a man' for failing to go after a person she claims Angela Maggard called heinous things with very little evidence."
+      },
+      "post_fallout": {
+        "episode_tag": "20260926_1OGwbnVyavLKB",
+        "date": "2026-09-26T19:29:09Z",
+        "start_sec": 9548.55,
+        "end_sec": 9561.75,
+        "segment_idx": 817,
+        "verbatim": "Okay. When you have Marie and you have fucking Ursula messaging me early in the fucking morning before I have to go to work because y'all dog and I come and listen anonymously. I was listening anonymously for a hot fucking minute before I popped in. Let's just be real. I heard it with my own motherfucking ears.",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
+        "claim_summary": "Angela claims she listened anonymously to the recordings and heard the alleged incidents with her own ears."
+      },
+      "documentary_severity": 2.41,
+      "decision_evaluation": {
+        "model": "gemini-decision-1",
+        "passed": true,
+        "is_genuine_contradiction": 0.856,
+        "contradiction_type": "narrative_shift",
+        "contradiction_type_confidence": 0.575,
+        "documentary_severity_0_4": 2.41,
+        "respects_ground_truth": 0.665
+      }
+    },
+    {
+      "pairing_id": "PAIR_76b4d69d",
+      "title": "Transparency claim vs. covert financial conduct",
+      "topic_anchor": "accountability_standards",
+      "speaker": "Angela",
+      "curated": false,
+      "contradiction_type": "narrative_shift",
+      "editorial_notes": "In Claim A, Angela presents herself as a model of disclosure: using her real government name, posting NDAs and classified/declassified records, and refusing to sign NDAs. In Claim B, she admits to collecting disability and food stamps while conducting all financial activity off the books (cash, trade, barter), routing money through intermediaries to incarcerated individuals, and claiming the ability to intercept packages. These statements do not directly contradict each other factually — one could theoretically use a real name while hiding financial activity — but they represent a stark inversion of her stated standard of transparency and disclosure. She presents herself as fully transparent in one breath while admitting to systematic concealment and potentially fraudulent benefit collection in the next. This is not a mere phrasing nuance or honest clarification; it is a fundamental inconsistency in the standard of openness she claims to uphold versus the covert behavior she admits to.",
+      "confidence": 0.728,
+      "pre_fallout": {
+        "episode_tag": "20260218_1yNGaZzPWbXJj",
+        "date": "2026-02-18T03:44:53Z",
+        "start_sec": 2608.59,
+        "end_sec": 2616.93,
+        "segment_idx": 242,
+        "verbatim": "I use my real government name, and I post nondisclosure agreements as well as classified and declassified records. Um, I tell it all. I didn't sign the NDA. They did.",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1yNGaZzPWbXJj/20260218_1yNGaZzPWbXJj_Exorcisms_-_Rising_to_the_surface_supernatural_paranormal.mp3",
+        "claim_summary": "Angela states she uses her real government name, posts NDAs and classified/declassified records, and asserts she did not sign the NDA but others did."
+      },
+      "post_fallout": {
+        "episode_tag": "20260218_1ynJOyzqLjXKR",
+        "date": "2026-02-18T05:06:42Z",
+        "start_sec": 23199.58,
+        "end_sec": 23234.28,
+        "segment_idx": 1686,
+        "verbatim": "As far as the government's concerned, I'm still collecting disability and on food stamps. Everything I do is off the fucking books, cash, trade, barter. I send money through other people to people that are incarcerated for years. I send them books. I write them letters. I teach them how to be a man. So when they get out, I have Uber drivers. I have truck drivers. I have oil delivery drivers. I have water truck drivers. I have Walmart drivers, USPS drivers. Oh, if I wanna intercept a package, it's mine. Oh.",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1ynJOyzqLjXKR/20260218_1ynJOyzqLjXKR_Music_Chill_Vibes_No_Hands.mp3",
+        "claim_summary": "Angela admits she is still collecting disability and food stamps while conducting all her financial activity off the books (cash, trade, barter), sending money through intermediaries to incarcerated individuals, and claims she can intercept packages."
+      },
+      "documentary_severity": 2.39,
+      "decision_evaluation": {
+        "model": "gemini-decision-1",
+        "passed": true,
+        "is_genuine_contradiction": 0.728,
+        "contradiction_type": "narrative_shift",
+        "contradiction_type_confidence": 0.342,
+        "documentary_severity_0_4": 2.39,
+        "respects_ground_truth": 0.673
+      }
+    },
+    {
+      "pairing_id": "PAIR_5a5044c0",
+      "title": "Angela condemns threats while planning retaliation",
+      "topic_anchor": "legal_threats",
+      "speaker": "Angela",
+      "curated": false,
+      "contradiction_type": "standard_inversion",
+      "editorial_notes": "Claim A establishes Angela's stated principle that threats of violence are never acceptable. Claim B reveals she hired someone for retaliation, which is a form of threatening or violent action. This constitutes a double standard: she condemns threats from others while engaging in similar behavior herself. This is not a factual reversal of events but a clear inversion of her stated moral standard.",
+      "confidence": 0.62,
+      "pre_fallout": {
+        "episode_tag": "20260218_1YpKkgYPjkmKj",
+        "date": "2026-02-18T09:21:09Z",
+        "start_sec": 63572.82,
+        "end_sec": 63579.86,
+        "segment_idx": 4365,
+        "verbatim": "Yeah. I think threats of violence are never cool. Okay? But I do know this, and I wanna acknowledge that he said that he would beat your boyfriend's ass, which I think",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1YpKkgYPjkmKj/20260218_1YpKkgYPjkmKj_Blame_Mellow_Demon.mp3",
+        "claim_summary": "Angela acknowledges the threat of violence against Speaker 3's boyfriend and states threats of violence are never acceptable."
+      },
+      "post_fallout": {
+        "episode_tag": "20260918_1MJgNbdaAPlGL",
+        "date": "2026-09-20T02:33:30Z",
+        "start_sec": 4041.09,
+        "end_sec": 4055.84,
+        "segment_idx": 200,
+        "verbatim": "I hired somebody for that specific retaliation just in case, and everything is legally already in the works. I just I'm hoping I don't have to follow through because real life doesn't take into consideration your emotions, what you're going through.",
+        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1MJgNbdaAPlGL/20260918_1MJgNbdaAPlGL_LOGAN_BLACK_UNMASKED_-_WEAPONIZING_WOMEN_ON_UFO_X.mp3",
+        "claim_summary": "Angela claims she hired someone for retaliation and that legal proceedings are already in the works."
+      },
+      "documentary_severity": 2.08,
+      "decision_evaluation": {
+        "model": "gemini-decision-1",
+        "passed": true,
+        "is_genuine_contradiction": 0.62,
+        "contradiction_type": "standard_inversion",
+        "contradiction_type_confidence": 0.66,
+        "documentary_severity_0_4": 2.08,
+        "respects_ground_truth": 0.617
       }
     }
   ],

@@ -21,6 +21,7 @@ import hashlib
 import random
 import argparse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple, Set
 
@@ -121,7 +122,7 @@ def format_window_for_prompt(window: Dict[str, Any], title: str, description: st
     for seg in window["segments"]:
         # Find global segment index
         idx = seg.get("_global_idx")
-        spk = seg.get("speaker", "Speaker")
+        spk = seg.get("_effective_speaker") or seg.get("speaker", "Speaker")
         txt = seg.get("text", "").strip()
         lines.append(f"[{idx}] {spk}: {txt}")
 
@@ -374,7 +375,7 @@ def call_mercury_cross_examination(
             },
             {"role": "user", "content": prompt_user}
         ],
-        "max_completion_tokens": 4096,
+        "max_completion_tokens": 8192,
         "reasoning_effort": "low",
         "temperature": 0.5,
         "response_format": {
@@ -401,31 +402,37 @@ def call_mercury_cross_examination(
         }
     }
 
-    try:
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}"
-            }
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            content = data.get("choices", [{}])[0].get("message", {}).get("content")
-            if content:
-                trimmed = content.strip()
-                if "```" in trimmed:
-                    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", trimmed)
-                    if m:
-                        trimmed = m.group(1).strip()
-                parsed = json.loads(trimmed)
-                if isinstance(parsed, list):
-                    return parsed[0] if (parsed and isinstance(parsed[0], dict)) else None
-                elif isinstance(parsed, dict):
-                    return parsed
-    except Exception:
-        pass
+    req_data = json.dumps(payload).encode("utf-8")
+    delay = 1.0
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=req_data,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {api_key}"
+                }
+            )
+            with urllib.request.urlopen(req, timeout=35) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                content = data.get("choices", [{}])[0].get("message", {}).get("content")
+                if content:
+                    trimmed = content.strip()
+                    if "```" in trimmed:
+                        m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", trimmed)
+                        if m:
+                            trimmed = m.group(1).strip()
+                    parsed = json.loads(trimmed)
+                    if isinstance(parsed, list):
+                        return parsed[0] if (parsed and isinstance(parsed[0], dict)) else None
+                    elif isinstance(parsed, dict):
+                        return parsed
+        except Exception:
+            if attempt == 2:
+                return None
+            time.sleep(delay + random.uniform(0.1, 0.5))
+            delay *= 2.0
 
     return None
 
@@ -579,6 +586,8 @@ def build_matrix(
     api_key: Optional[str] = None,
     use_decisions: bool = True,
     gemini_api_key: Optional[str] = None,
+    speaker_filter: Optional[str] = None,
+    workers: int = 1,
 ) -> Dict[str, Any]:
     """
     Executes Pass A (Claim Extraction & Hydration via free Mercury-3),
@@ -587,6 +596,9 @@ def build_matrix(
     if not api_key:
         api_key = load_api_key()
     gem_key = (gemini_api_key or load_gemini_api_key() or "").strip() if use_decisions else ""
+    spk_filt = (speaker_filter or "").strip().lower()
+    spk_slug = re.sub(r"[^a-z0-9]+", "_", spk_filt).strip("_") if spk_filt else ""
+    max_workers = max(1, int(workers or 1))
 
     # Load overlay
     if CANDIDATES_FILE.exists():
@@ -604,16 +616,35 @@ def build_matrix(
     if episode_ids:
         target_ids = set(episode_ids)
         ep_files = [f for f in ep_files if f.stem in target_ids]
+    elif spk_filt:
+        matched_files = []
+        for fpath in ep_files:
+            tag = fpath.stem
+            try:
+                with open(fpath, "r", encoding="utf-8") as f:
+                    ep_preview = json.load(f)
+            except Exception:
+                continue
+            segs = ep_preview.get("segments", [])
+            if any(
+                spk_filt in overlay.get_effective_speaker(tag, s.get("speaker", ""), segment_idx=i).lower()
+                for i, s in enumerate(segs)
+            ):
+                matched_files.append(fpath)
+        ep_files = matched_files
+
     if limit > 0:
         ep_files = ep_files[:limit]
 
-    print(f"[*] Processing {len(ep_files)} episodes for Contradiction Matrix...")
+    filt_label = f" (speaker_filter='{speaker_filter}', workers={max_workers})" if spk_filt else f" (workers={max_workers})"
+    print(f"[*] Processing {len(ep_files)} episodes for Contradiction Matrix{filt_label}...", flush=True)
     all_claims: List[Dict[str, Any]] = []
 
     # PASS A: Windowed Extraction & Disk Cache
-    for ep_file in ep_files:
+    for ep_idx, ep_file in enumerate(ep_files, 1):
         tag = ep_file.stem
-        cache_file = CLAIMS_CACHE_DIR / f"{tag}.json"
+        full_cache_file = CLAIMS_CACHE_DIR / f"{tag}.json"
+        cache_file = CLAIMS_CACHE_DIR / f"{tag}__spk_{spk_slug}.json" if spk_slug else full_cache_file
 
         try:
             with open(ep_file, "r", encoding="utf-8") as f:
@@ -622,134 +653,210 @@ def build_matrix(
             continue
 
         cached_claims = None
-        if resume and cache_file.exists():
-            try:
-                with open(cache_file, "r", encoding="utf-8") as cf:
-                    cached_claims = json.load(cf).get("claims")
-            except Exception:
-                pass
+        if resume:
+            for cand_cache in (full_cache_file, cache_file):
+                if cand_cache.exists():
+                    try:
+                        with open(cand_cache, "r", encoding="utf-8") as cf:
+                            cached_claims = json.load(cf).get("claims")
+                        if cached_claims is not None:
+                            break
+                    except Exception:
+                        pass
 
         if cached_claims is not None:
             # Rehydrate with latest CandidateOverlay and disk text!
             hydrated = hydrate_claims_from_disk(tag, ep_data, cached_claims, overlay)
+            if spk_filt:
+                hydrated = [c for c in hydrated if spk_filt in (c.get("speaker") or "").lower()]
             all_claims.extend(hydrated)
+            print(f"  [Pass A {ep_idx}/{len(ep_files)}] {tag}: loaded {len(hydrated)} cached claims.", flush=True)
             continue
 
         # Extract claims via Mercury-3
         segments = ep_data.get("segments", [])
         for idx, s in enumerate(segments):
             s["_global_idx"] = idx
+            s["_effective_speaker"] = overlay.get_effective_speaker(tag, s.get("speaker", ""), segment_idx=idx)
 
         windows = slice_transcript_windows(segments, max_segments=45, overlap=5)
-        raw_extracted_claims = []
+        if spk_filt:
+            windows = [
+                w for w in windows
+                if any(spk_filt in (s.get("_effective_speaker") or "").lower() for s in w["segments"])
+            ]
 
-        if api_key:
-            for w in windows:
-                p_text = format_window_for_prompt(w, ep_data.get("title", ""), ep_data.get("body", ""))
-                w_claims = call_mercury_claim_extraction(p_text, api_key)
-                if w_claims:
-                    raw_extracted_claims.extend(w_claims)
+        raw_extracted_claims: List[Dict[str, Any]] = []
+        ep_title = ep_data.get("title", "")
+        ep_body = ep_data.get("body", "")
+
+        if api_key and windows:
+            if max_workers == 1 or len(windows) == 1:
+                for w in windows:
+                    p_text = format_window_for_prompt(w, ep_title, ep_body)
+                    w_claims = call_mercury_claim_extraction(p_text, api_key)
+                    if w_claims:
+                        raw_extracted_claims.extend(w_claims)
+            else:
+                def _run_window(win: Dict[str, Any]) -> List[Dict[str, Any]]:
+                    p_text = format_window_for_prompt(win, ep_title, ep_body)
+                    return call_mercury_claim_extraction(p_text, api_key) or []
+
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futs = [pool.submit(_run_window, w) for w in windows]
+                    for fut in as_completed(futs):
+                        try:
+                            w_claims = fut.result()
+                            if w_claims:
+                                raw_extracted_claims.extend(w_claims)
+                        except Exception:
+                            pass
 
         # Cache raw claims
         if not dry_run and raw_extracted_claims:
-            atomic_json_write(cache_file, {"episode_id": tag, "claims": raw_extracted_claims})
+            atomic_json_write(
+                cache_file,
+                {"episode_id": tag, "speaker_filter": speaker_filter or None, "claims": raw_extracted_claims},
+            )
 
         # Hydrate
         hydrated = hydrate_claims_from_disk(tag, ep_data, raw_extracted_claims, overlay)
+        if spk_filt:
+            hydrated = [c for c in hydrated if spk_filt in (c.get("speaker") or "").lower()]
         all_claims.extend(hydrated)
-        print(f"  [Pass A] {tag}: extracted & hydrated {len(hydrated)} claims.")
+        print(
+            f"  [Pass A {ep_idx}/{len(ep_files)}] {tag}: {len(windows)} win -> extracted & hydrated {len(hydrated)} claims.",
+            flush=True,
+        )
 
-    print(f"[✓] Pass A complete. Total claims pool: {len(all_claims)}")
+    print(f"[✓] Pass A complete. Total claims pool: {len(all_claims)}", flush=True)
 
     # PASS B: Trajectory Clustering
     trajectories = group_claims_into_trajectories(all_claims)
-    print(f"[✓] Pass B complete. Clustered into {len(trajectories)} multi-year trajectories.")
+    if spk_filt:
+        trajectories = {k: v for k, v in trajectories.items() if spk_filt in k[0].lower()}
+    print(f"[✓] Pass B complete. Clustered into {len(trajectories)} multi-year trajectories.", flush=True)
 
     # PASS C: Cross-Examination (Gemini Decisions calibrated pre-filter & severity + Mercury-3 editorial notes)
-    discovered_pairs = []
-    decisions_rejected = 0
+    candidate_pairs: List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]] = []
     for (speaker, topic), claim_chain in trajectories.items():
         if len(claim_chain) < 2:
             continue
-
-        # Compare pairs across different episodes
         for i in range(len(claim_chain)):
             for j in range(i + 1, min(i + 4, len(claim_chain))):
                 ca = claim_chain[i]
                 cb = claim_chain[j]
-
-                # Only compare across different recording dates
                 if ca.get("episode_id") == cb.get("episode_id"):
                     continue
+                candidate_pairs.append((speaker, topic, ca, cb))
 
-                dec_res = None
-                if gem_key:
-                    dec_res = call_decisions_cross_examination(speaker, topic, ca, cb, api_key=gem_key)
-                    if dec_res is not None and not dec_res["passed"]:
-                        decisions_rejected += 1
-                        continue
+    print(f"[*] Pass C evaluating {len(candidate_pairs)} cross-episode candidate pair(s)...", flush=True)
 
-                eval_res = None
-                if api_key:
-                    eval_res = call_mercury_cross_examination(speaker, topic, ca, cb, api_key)
+    def _evaluate_pair(item: Tuple[str, str, Dict[str, Any], Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], bool]:
+        speaker, topic, ca, cb = item
+        dec_res = None
+        if gem_key:
+            dec_res = call_decisions_cross_examination(speaker, topic, ca, cb, api_key=gem_key)
+            if dec_res is not None and not dec_res["passed"]:
+                return None, True
 
-                mercury_ok = bool(eval_res and eval_res.get("is_contradiction") and eval_res.get("confidence", 0) >= 0.70)
-                decisions_only_ok = bool(not api_key and dec_res and dec_res["passed"] and dec_res["is_genuine_contradiction"] >= 0.70)
+        eval_res = None
+        if api_key:
+            eval_res = call_mercury_cross_examination(speaker, topic, ca, cb, api_key)
 
-                if mercury_ok or decisions_only_ok:
-                    pid = generate_pair_id(ca["episode_id"], ca["segment_idx"], cb["episode_id"], cb["segment_idx"])
-                    final_conf = (
-                        dec_res["is_genuine_contradiction"]
-                        if dec_res is not None
-                        else float((eval_res or {}).get("confidence", 0.8))
+        mercury_ok = bool(eval_res and eval_res.get("is_contradiction") and eval_res.get("confidence", 0) >= 0.70)
+        decisions_only_ok = bool(not api_key and dec_res and dec_res["passed"] and dec_res["is_genuine_contradiction"] >= 0.70)
+
+        if not (mercury_ok or decisions_only_ok):
+            return None, False
+
+        pid = generate_pair_id(ca["episode_id"], ca["segment_idx"], cb["episode_id"], cb["segment_idx"])
+        final_conf = (
+            dec_res["is_genuine_contradiction"]
+            if dec_res is not None
+            else float((eval_res or {}).get("confidence", 0.8))
+        )
+        final_type = (
+            dec_res["contradiction_type"]
+            if (dec_res is not None and dec_res["contradiction_type"] != "none")
+            else (eval_res or {}).get("contradiction_type", "factual_reversal")
+        )
+        pair_record: Dict[str, Any] = {
+            "pairing_id": pid,
+            "title": (eval_res or {}).get("title") or f"{speaker}: {topic.replace('_', ' ').title()} Reversal",
+            "topic_anchor": topic,
+            "speaker": speaker,
+            "curated": False,
+            "contradiction_type": final_type,
+            "editorial_notes": (eval_res or {}).get("editorial_notes", ""),
+            "confidence": round(float(final_conf), 3),
+            "pre_fallout": {
+                "episode_tag": ca["episode_id"],
+                "date": ca.get("date", ""),
+                "start_sec": ca.get("start_sec", 0.0),
+                "end_sec": ca.get("end_sec", 0.0),
+                "segment_idx": ca.get("segment_idx"),
+                "verbatim": ca.get("verbatim_quote", ""),
+                "audio_url": ca.get("audio_url", ""),
+                "claim_summary": ca.get("claim_summary", "")
+            },
+            "post_fallout": {
+                "episode_tag": cb["episode_id"],
+                "date": cb.get("date", ""),
+                "start_sec": cb.get("start_sec", 0.0),
+                "end_sec": cb.get("end_sec", 0.0),
+                "segment_idx": cb.get("segment_idx"),
+                "verbatim": cb.get("verbatim_quote", ""),
+                "audio_url": cb.get("audio_url", ""),
+                "claim_summary": cb.get("claim_summary", "")
+            }
+        }
+        if dec_res is not None:
+            pair_record["documentary_severity"] = dec_res["documentary_severity_0_4"]
+            pair_record["decision_evaluation"] = dec_res
+        return pair_record, False
+
+    discovered_pairs: List[Dict[str, Any]] = []
+    decisions_rejected = 0
+    if max_workers == 1 or len(candidate_pairs) <= 1:
+        for item in candidate_pairs:
+            rec, was_rej = _evaluate_pair(item)
+            if was_rej:
+                decisions_rejected += 1
+            elif rec is not None:
+                discovered_pairs.append(rec)
+                sev_tag = f" sev={rec['documentary_severity']}/4" if "documentary_severity" in rec else ""
+                print(
+                    f"  [Pass C Contradiction] {rec['pairing_id']}: {rec['title']} ({rec['speaker']}, conf={rec['confidence']:.2f}{sev_tag})",
+                    flush=True,
+                )
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futs = [pool.submit(_evaluate_pair, item) for item in candidate_pairs]
+            done_cnt = 0
+            for fut in as_completed(futs):
+                done_cnt += 1
+                try:
+                    rec, was_rej = fut.result()
+                except Exception:
+                    continue
+                if was_rej:
+                    decisions_rejected += 1
+                elif rec is not None:
+                    discovered_pairs.append(rec)
+                    sev_tag = f" sev={rec['documentary_severity']}/4" if "documentary_severity" in rec else ""
+                    print(
+                        f"  [Pass C Contradiction] {rec['pairing_id']}: {rec['title']} ({rec['speaker']}, conf={rec['confidence']:.2f}{sev_tag})",
+                        flush=True,
                     )
-                    final_type = (
-                        dec_res["contradiction_type"]
-                        if (dec_res is not None and dec_res["contradiction_type"] != "none")
-                        else (eval_res or {}).get("contradiction_type", "factual_reversal")
-                    )
-                    pair_record: Dict[str, Any] = {
-                        "pairing_id": pid,
-                        "title": (eval_res or {}).get("title") or f"{speaker}: {topic.replace('_', ' ').title()} Reversal",
-                        "topic_anchor": topic,
-                        "speaker": speaker,
-                        "curated": False,
-                        "contradiction_type": final_type,
-                        "editorial_notes": (eval_res or {}).get("editorial_notes", ""),
-                        "confidence": round(float(final_conf), 3),
-                        "pre_fallout": {
-                            "episode_tag": ca["episode_id"],
-                            "date": ca.get("date", ""),
-                            "start_sec": ca.get("start_sec", 0.0),
-                            "end_sec": ca.get("end_sec", 0.0),
-                            "segment_idx": ca.get("segment_idx"),
-                            "verbatim": ca.get("verbatim_quote", ""),
-                            "audio_url": ca.get("audio_url", ""),
-                            "claim_summary": ca.get("claim_summary", "")
-                        },
-                        "post_fallout": {
-                            "episode_tag": cb["episode_id"],
-                            "date": cb.get("date", ""),
-                            "start_sec": cb.get("start_sec", 0.0),
-                            "end_sec": cb.get("end_sec", 0.0),
-                            "segment_idx": cb.get("segment_idx"),
-                            "verbatim": cb.get("verbatim_quote", ""),
-                            "audio_url": cb.get("audio_url", ""),
-                            "claim_summary": cb.get("claim_summary", "")
-                        }
-                    }
-                    if dec_res is not None:
-                        pair_record["documentary_severity"] = dec_res["documentary_severity_0_4"]
-                        pair_record["decision_evaluation"] = dec_res
-                    discovered_pairs.append(pair_record)
-                    sev_tag = f" sev={dec_res['documentary_severity_0_4']}/4" if dec_res else ""
-                    print(f"  [Pass C Contradiction] {pid}: {pair_record['title']} ({speaker}, conf={pair_record['confidence']:.2f}{sev_tag})")
+                if done_cnt % 50 == 0:
+                    print(f"  [Pass C progress] {done_cnt}/{len(candidate_pairs)} pairs evaluated ({len(discovered_pairs)} kept, {decisions_rejected} rejected)...", flush=True)
 
     discovered_pairs.sort(
         key=lambda p: (-float(p.get("documentary_severity", 0.0) or 0.0), -float(p.get("confidence", 0.0) or 0.0))
     )
     if decisions_rejected:
-        print(f"[*] Gemini Decisions pre-filter rejected {decisions_rejected} weak/false-positive candidate pair(s).")
+        print(f"[*] Gemini Decisions pre-filter rejected {decisions_rejected} weak/false-positive candidate pair(s).", flush=True)
 
     # Update knowledge graph & evolution matrix
     if not dry_run:
@@ -802,6 +909,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Perform extraction without saving files")
     parser.add_argument("--no-resume", action="store_true", help="Force re-extraction ignoring disk cache")
     parser.add_argument("--no-decisions", action="store_true", help="Skip Gemini Decisions API Pass C pre-filter & severity calibration")
+    parser.add_argument("--speaker-filter", type=str, default="", help="Only scan windows/trajectories featuring this speaker substring (e.g. 'Angela')")
+    parser.add_argument("--workers", type=int, default=4, help="Parallel worker threads for Mercury-3 & Gemini Decisions API calls (default 4)")
     args = parser.parse_args()
 
     res = build_matrix(
@@ -810,6 +919,8 @@ def main():
         dry_run=args.dry_run,
         resume=not args.no_resume,
         use_decisions=not args.no_decisions,
+        speaker_filter=args.speaker_filter or None,
+        workers=args.workers,
     )
     print(f"[✓] Done. Extracted {res['total_claims']} claims. Discovered {res['total_contradictions']} contradiction pairs.")
 
