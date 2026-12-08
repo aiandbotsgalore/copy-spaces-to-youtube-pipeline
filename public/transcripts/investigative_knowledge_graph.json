@@ -464,7 +464,8 @@
         "segment_idx": 1054,
         "verbatim": "Logan, you're not even a man because you didn't take up this torch and go after this person that I have very little evidence of for calling them heinous things on the Internet. God. Lost so much respect for you.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela alleges that Logan is 'not even a man' for failing to go after a person she claims Angela Maggard called heinous things with very little evidence."
+        "claim_summary": "Angela alleges that Logan is 'not even a man' for failing to go after a person she claims Angela Maggard called heinous things with very little evidence.",
+        "quote_id": "PAIR_b7cde752-PRE"
       },
       "post_fallout": {
         "episode_tag": "20260926_1OGwbnVyavLKB",
@@ -474,7 +475,8 @@
         "segment_idx": 817,
         "verbatim": "Okay. When you have Marie and you have fucking Ursula messaging me early in the fucking morning before I have to go to work because y'all dog and I come and listen anonymously. I was listening anonymously for a hot fucking minute before I popped in. Let's just be real. I heard it with my own motherfucking ears.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims she listened anonymously to the recordings and heard the alleged incidents with her own ears."
+        "claim_summary": "Angela claims she listened anonymously to the recordings and heard the alleged incidents with her own ears.",
+        "quote_id": "PAIR_b7cde752-POST"
       },
       "documentary_severity": 2.41,
       "decision_evaluation": {
@@ -485,7 +487,8 @@
         "contradiction_type_confidence": 0.575,
         "documentary_severity_0_4": 2.41,
         "respects_ground_truth": 0.665
-      }
+      },
+      "number": 9
     },
     {
       "pairing_id": "PAIR_76b4d69d",
@@ -504,7 +507,8 @@
         "segment_idx": 242,
         "verbatim": "I use my real government name, and I post nondisclosure agreements as well as classified and declassified records. Um, I tell it all. I didn't sign the NDA. They did.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1yNGaZzPWbXJj/20260218_1yNGaZzPWbXJj_Exorcisms_-_Rising_to_the_surface_supernatural_paranormal.mp3",
-        "claim_summary": "Angela states she uses her real government name, posts NDAs and classified/declassified records, and asserts she did not sign the NDA but others did."
+        "claim_summary": "Angela states she uses her real government name, posts NDAs and classified/declassified records, and asserts she did not sign the NDA but others did.",
+        "quote_id": "PAIR_76b4d69d-PRE"
       },
       "post_fallout": {
         "episode_tag": "20260218_1ynJOyzqLjXKR",
@@ -514,7 +518,8 @@
         "segment_idx": 1686,
         "verbatim": "As far as the government's concerned, I'm still collecting disability and on food stamps. Everything I do is off the fucking books, cash, trade, barter. I send money through other people to people that are incarcerated for years. I send them books. I write them letters. I teach them how to be a man. So when they get out, I have Uber drivers. I have truck drivers. I have oil delivery drivers. I have water truck drivers. I have Walmart drivers, USPS drivers. Oh, if I wanna intercept a package, it's mine. Oh.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1ynJOyzqLjXKR/20260218_1ynJOyzqLjXKR_Music_Chill_Vibes_No_Hands.mp3",
-        "claim_summary": "Angela admits she is still collecting disability and food stamps while conducting all her financial activity off the books (cash, trade, barter), sending money through intermediaries to incarcerated individuals, and claims she can intercept packages."
+        "claim_summary": "Angela admits she is still collecting disability and food stamps while conducting all her financial activity off the books (cash, trade, barter), sending money through intermediaries to incarcerated individuals, and claims she can intercept packages.",
+        "quote_id": "PAIR_76b4d69d-POST"
       },
       "documentary_severity": 2.39,
       "decision_evaluation": {
@@ -525,7 +530,8 @@
         "contradiction_type_confidence": 0.342,
         "documentary_severity_0_4": 2.39,
         "respects_ground_truth": 0.673
-      }
+      },
+      "number": 10
     },
     {
       "pairing_id": "PAIR_5a5044c0",
@@ -544,7 +550,8 @@
         "segment_idx": 4365,
         "verbatim": "Yeah. I think threats of violence are never cool. Okay? But I do know this, and I wanna acknowledge that he said that he would beat your boyfriend's ass, which I think",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1YpKkgYPjkmKj/20260218_1YpKkgYPjkmKj_Blame_Mellow_Demon.mp3",
-        "claim_summary": "Angela acknowledges the threat of violence against Speaker 3's boyfriend and states threats of violence are never acceptable."
+        "claim_summary": "Angela acknowledges the threat of violence against Speaker 3's boyfriend and states threats of violence are never acceptable.",
+        "quote_id": "PAIR_5a5044c0-PRE"
       },
       "post_fallout": {
         "episode_tag": "20260918_1MJgNbdaAPlGL",
@@ -554,7 +561,8 @@
         "segment_idx": 200,
         "verbatim": "I hired somebody for that specific retaliation just in case, and everything is legally already in the works. I just I'm hoping I don't have to follow through because real life doesn't take into consideration your emotions, what you're going through.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1MJgNbdaAPlGL/20260918_1MJgNbdaAPlGL_LOGAN_BLACK_UNMASKED_-_WEAPONIZING_WOMEN_ON_UFO_X.mp3",
-        "claim_summary": "Angela claims she hired someone for retaliation and that legal proceedings are already in the works."
+        "claim_summary": "Angela claims she hired someone for retaliation and that legal proceedings are already in the works.",
+        "quote_id": "PAIR_5a5044c0-POST"
       },
       "documentary_severity": 2.08,
       "decision_evaluation": {
@@ -565,7 +573,8 @@
         "contradiction_type_confidence": 0.66,
         "documentary_severity_0_4": 2.08,
         "respects_ground_truth": 0.617
-      }
+      },
+      "number": 11
     }
   ],
   "quotes": [

@@ -555,6 +555,10 @@ def merge_contradiction_pairs_into_graph(
     pairings = out_graph.setdefault("contradiction_pairings", [])
 
     existing_by_id = {p.get("pairing_id"): p for p in pairings if p.get("pairing_id")}
+    next_number = max(
+        (int(p["number"]) for p in pairings if isinstance(p.get("number"), int)),
+        default=len(pairings),
+    ) + 1
 
     for npair in new_pairs:
         pid = npair.get("pairing_id")
@@ -566,12 +570,23 @@ def merge_contradiction_pairs_into_graph(
             # Never overwrite curated records!
             continue
 
+        enriched = copy.deepcopy(npair)
+        if isinstance(enriched.get("pre_fallout"), dict):
+            enriched["pre_fallout"].setdefault("quote_id", f"{pid}-PRE")
+        if isinstance(enriched.get("post_fallout"), dict):
+            enriched["post_fallout"].setdefault("quote_id", f"{pid}-POST")
+
         if existing:
-            # Update existing non-curated record
-            existing.update(npair)
+            # Update existing non-curated record while preserving its display number
+            if "number" in existing and "number" not in enriched:
+                enriched["number"] = existing["number"]
+            existing.update(enriched)
         else:
-            pairings.append(npair)
-            existing_by_id[pid] = npair
+            if not isinstance(enriched.get("number"), int):
+                enriched["number"] = next_number
+                next_number += 1
+            pairings.append(enriched)
+            existing_by_id[pid] = enriched
 
     # Update stats
     out_graph.setdefault("stats", {})["total_contradiction_pairs"] = len(pairings)

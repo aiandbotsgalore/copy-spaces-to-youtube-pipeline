@@ -24,22 +24,30 @@ import { usePlayerControls } from '../contexts/PlayerContext';
 import { toSliceableUrl, toFetchableUrl } from '../utils/audioUrl';
 import { fetchJsonCandidates } from '../utils/safeFetch';
 
+interface ContradictionSide {
+  quote_id?: string;
+  date: string;
+  episode_tag: string;
+  verbatim: string;
+  start_sec?: number;
+  end_sec?: number;
+  audio_url?: string;
+  claim_summary?: string;
+}
+
 interface ContradictionPairing {
   pairing_id: string;
-  number: number;
+  number?: number;
   title: string;
-  pre_fallout: {
-    quote_id: string;
-    date: string;
-    episode_tag: string;
-    verbatim: string;
-  };
-  post_fallout: {
-    quote_id: string;
-    date: string;
-    episode_tag: string;
-    verbatim: string;
-  };
+  speaker?: string;
+  topic_anchor?: string;
+  curated?: boolean;
+  contradiction_type?: string;
+  editorial_notes?: string;
+  confidence?: number;
+  documentary_severity?: number;
+  pre_fallout: ContradictionSide;
+  post_fallout: ContradictionSide;
 }
 
 interface CuratedQuote {
@@ -113,6 +121,23 @@ export function formatSecondsCompact(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function formatTimeWindowFromSecs(startSec?: number, endSec?: number): string | undefined {
+  if (typeof startSec !== 'number' || !Number.isFinite(startSec) || startSec < 0) return undefined;
+  const safeEnd = typeof endSec === 'number' && Number.isFinite(endSec) && endSec > startSec
+    ? endSec
+    : startSec + 12;
+  const fmt = (sec: number): string => {
+    const total = Math.max(0, Math.floor(sec));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return h > 0
+      ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+      : `${m}:${s.toString().padStart(2, '0')}`;
+  };
+  return `${fmt(startSec)} - ${fmt(safeEnd)}`;
+}
+
 export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, onOpenTranscript }) => {
   const [data, setData] = useState<KnowledgeGraphData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,7 +152,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
     start: number;
     end: number;
     quoteId: string;
-    nextQuote?: { quoteId: string; releaseTag: string; timeWindow?: string };
+    nextQuote?: { quoteId: string; releaseTag: string; timeWindow?: string; fallbackAudioUrl?: string };
     isSlice?: boolean;
   } | null>(null);
 
@@ -228,7 +253,8 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
       quoteId: string,
       releaseTag: string,
       timeWindow?: string,
-      nextQuote?: { quoteId: string; releaseTag: string; timeWindow?: string }
+      nextQuote?: { quoteId: string; releaseTag: string; timeWindow?: string; fallbackAudioUrl?: string },
+      fallbackAudioUrl?: string
     ) => {
       if (playingQuoteId === quoteId) {
         if (audioRef.current) audioRef.current.pause();
@@ -238,7 +264,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
         return;
       }
 
-      const audioUrl = audioMap[releaseTag];
+      const audioUrl = audioMap[releaseTag] || fallbackAudioUrl;
       const range = parseTimeWindow(timeWindow);
       if (!audioUrl) {
         onOpenTranscript?.(releaseTag, range?.start);
@@ -301,7 +327,13 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
         audio.pause();
         if (nextQuote) {
           setTimeout(() => {
-            handleTogglePlayRef.current(nextQuote.quoteId, nextQuote.releaseTag, nextQuote.timeWindow);
+            handleTogglePlayRef.current(
+              nextQuote.quoteId,
+              nextQuote.releaseTag,
+              nextQuote.timeWindow,
+              undefined,
+              nextQuote.fallbackAudioUrl
+            );
           }, 600);
         } else {
           setPlayingQuoteId(null);
@@ -349,14 +381,16 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
 
   // Play both Pre and Post quotes sequentially
   const handlePlayPairing = (pair: ContradictionPairing) => {
-    const preQ = quotesMap.get(pair.pre_fallout.quote_id);
-    const postQ = quotesMap.get(pair.post_fallout.quote_id);
+    const preId = pair.pre_fallout.quote_id || `${pair.pairing_id}-PRE`;
+    const postId = pair.post_fallout.quote_id || `${pair.pairing_id}-POST`;
+    const preQ = pair.pre_fallout.quote_id ? quotesMap.get(pair.pre_fallout.quote_id) : undefined;
+    const postQ = pair.post_fallout.quote_id ? quotesMap.get(pair.post_fallout.quote_id) : undefined;
     const preTag = preQ?.release_tag || pair.pre_fallout.episode_tag;
     const postTag = postQ?.release_tag || pair.post_fallout.episode_tag;
-    const preTW = preQ?.time_window;
-    const postTW = postQ?.time_window;
+    const preTW = preQ?.time_window || formatTimeWindowFromSecs(pair.pre_fallout.start_sec, pair.pre_fallout.end_sec);
+    const postTW = postQ?.time_window || formatTimeWindowFromSecs(pair.post_fallout.start_sec, pair.post_fallout.end_sec);
 
-    if (playingQuoteId === pair.pre_fallout.quote_id || playingQuoteId === pair.post_fallout.quote_id) {
+    if (playingQuoteId === preId || playingQuoteId === postId) {
       if (audioRef.current) audioRef.current.pause();
       setPlayingQuoteId(null);
       setPlayProgress(null);
@@ -365,10 +399,13 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
     }
 
     handleTogglePlay(
-      pair.pre_fallout.quote_id,
+      preId,
       preTag,
       preTW,
-      postTag ? { quoteId: pair.post_fallout.quote_id, releaseTag: postTag, timeWindow: postTW } : undefined
+      postTag
+        ? { quoteId: postId, releaseTag: postTag, timeWindow: postTW, fallbackAudioUrl: pair.post_fallout.audio_url }
+        : undefined,
+      pair.pre_fallout.audio_url
     );
   };
 
@@ -390,21 +427,24 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
 
   // Helper to render Pre or Post column in Matrix
   const renderQuoteColumn = (
-    meta: { quote_id: string; date: string; episode_tag: string; verbatim: string },
+    pair: ContradictionPairing,
+    meta: ContradictionSide,
     resolvedQuote: CuratedQuote | undefined,
     type: 'pre' | 'post'
   ) => {
     const isPre = type === 'pre';
-    const quoteId = meta.quote_id || resolvedQuote?.quote_id || 'AQ-????';
+    const quoteId = meta.quote_id || resolvedQuote?.quote_id || `${pair.pairing_id}-${isPre ? 'PRE' : 'POST'}`;
     const exactQuote = resolvedQuote?.exact_quote || meta.verbatim || 'Audio quote statement on record.';
-    const speaker = resolvedQuote?.speaker || 'Speaker';
-    const date = resolvedQuote?.date || meta.date;
-    const timeWindow = resolvedQuote?.time_window;
-    const whyItMatters = resolvedQuote?.why_it_matters;
-    const category = resolvedQuote?.category;
+    const speaker = resolvedQuote?.speaker || pair.speaker || 'Speaker';
+    const date = resolvedQuote?.date || (meta.date ? meta.date.slice(0, 10) : '');
+    const timeWindow = resolvedQuote?.time_window || formatTimeWindowFromSecs(meta.start_sec, meta.end_sec);
+    const whyItMatters =
+      resolvedQuote?.why_it_matters ||
+      (isPre ? meta.claim_summary : pair.editorial_notes || meta.claim_summary);
+    const category = resolvedQuote?.category || (pair.topic_anchor ? pair.topic_anchor.replace(/_/g, ' ') : undefined);
     const releaseTag = resolvedQuote?.release_tag || meta.episode_tag;
     const episodeTitle = resolvedQuote?.episode_title;
-    const audioUrl = audioMap[releaseTag];
+    const audioUrl = audioMap[releaseTag] || meta.audio_url;
     const range = parseTimeWindow(timeWindow);
     const isPlayingThis = playingQuoteId === quoteId;
     const speakerTheme = getSpeakerTheme(speaker);
@@ -482,7 +522,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
             <div className="flex items-center gap-2">
               {audioUrl ? (
                 <button
-                  onClick={() => handleTogglePlay(quoteId, releaseTag, timeWindow)}
+                  onClick={() => handleTogglePlay(quoteId, releaseTag, timeWindow, undefined, meta.audio_url)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-sm ${
                     isPlayingThis
                       ? isPre
@@ -618,11 +658,13 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
                 </div>
 
                 <div className="grid grid-cols-1 gap-6">
-                  {data.contradiction_pairings.map(pair => {
-                    const preQuote = quotesMap.get(pair.pre_fallout.quote_id);
-                    const postQuote = quotesMap.get(pair.post_fallout.quote_id);
-                    const isPairPlaying =
-                      playingQuoteId === pair.pre_fallout.quote_id || playingQuoteId === pair.post_fallout.quote_id;
+                  {data.contradiction_pairings.map((pair, idx) => {
+                    const preId = pair.pre_fallout?.quote_id || `${pair.pairing_id}-PRE`;
+                    const postId = pair.post_fallout?.quote_id || `${pair.pairing_id}-POST`;
+                    const preQuote = pair.pre_fallout?.quote_id ? quotesMap.get(pair.pre_fallout.quote_id) : undefined;
+                    const postQuote = pair.post_fallout?.quote_id ? quotesMap.get(pair.post_fallout.quote_id) : undefined;
+                    const isPairPlaying = playingQuoteId === preId || playingQuoteId === postId;
+                    const displayNumber = typeof pair.number === 'number' && Number.isFinite(pair.number) ? pair.number : idx + 1;
 
                     return (
                       <div
@@ -633,9 +675,17 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
                         <div className="px-5 py-3 border-b border-slate-800 bg-slate-800/40 flex flex-wrap items-center justify-between gap-3">
                           <div className="flex items-center gap-3">
                             <span className="px-2 py-0.5 rounded font-mono text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                              #{pair.number.toString().padStart(2, '0')}
+                              #{displayNumber.toString().padStart(2, '0')}
                             </span>
                             <h3 className="text-sm font-bold text-slate-100">{pair.title}</h3>
+                            {pair.curated === false && (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                AI-Discovered
+                                {typeof pair.documentary_severity === 'number'
+                                  ? ` · Sev ${pair.documentary_severity.toFixed(1)}/4`
+                                  : ''}
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-2">
@@ -659,8 +709,8 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
 
                         {/* Side-by-Side Dual Card */}
                         <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-800">
-                          {renderQuoteColumn(pair.pre_fallout, preQuote, 'pre')}
-                          {renderQuoteColumn(pair.post_fallout, postQuote, 'post')}
+                          {renderQuoteColumn(pair, pair.pre_fallout, preQuote, 'pre')}
+                          {renderQuoteColumn(pair, pair.post_fallout, postQuote, 'post')}
                         </div>
                       </div>
                     );
