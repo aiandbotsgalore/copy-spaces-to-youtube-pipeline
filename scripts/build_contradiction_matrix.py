@@ -15,12 +15,14 @@ import os
 import re
 import sys
 import json
+import math
 import time
 import copy
 import hashlib
 import random
 import argparse
 import urllib.request
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple, Set
@@ -333,6 +335,190 @@ def group_claims_into_trajectories(claims: List[Dict[str, Any]]) -> Dict[Tuple[s
     return trajectories
 
 
+_PAIR_STOP_WORDS = set(
+    """
+    the and for that this with you your have was were are not but they them their
+    from what when where who why how just like really know think said say says
+    about into out over there here then than would could should been being will
+    can did does doing had has him her his she its our all any one two get got
+    going want people thing things yeah okay right well dont didn doesn wont cant
+    im youre hes shes theyre ive weve youve because actually literally gonna
+    kind sort maybe stuff someone somebody something anything everything nothing
+    make made take took come came look see feel tell told talk talking mean
+    much many more most very even still back down off only also ever always
+    never some such time year years day days way put let give gave claims
+    alleges states mentions explains admits denies confirms
+    """.split()
+)
+
+_PAIR_NEG_WORDS = {
+    "never", "not", "no", "dont", "don't", "didnt", "didn't", "wont", "won't",
+    "cant", "can't", "nothing", "nobody", "none", "deny", "denied", "false",
+    "lie", "lies", "lying", "stop", "against", "wrong", "refuse", "refused",
+}
+
+
+def select_all_dates_candidate_pairs(
+    all_claims: List[Dict[str, Any]],
+    *,
+    speaker_filter: str = "",
+    max_pairs: int = 1200,
+    max_per_claim: int = 6,
+) -> List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]]:
+    """
+    Pairs claims by the same speaker across ALL dates and ALL topics (regardless of
+    pre/post fallout era), ranking candidate pairs by TF-IDF topical overlap plus
+    opposing-stance and negation-contrast boosts so genuine contradictions anywhere
+    in the archive are evaluated without O(N^2) API blowup.
+    """
+    spk_filt = (speaker_filter or "").strip().lower()
+    by_speaker: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for c in all_claims:
+        if c.get("diarization_bleed_suspected"):
+            continue
+        if c.get("context_intent") in ("sarcasm", "reading_quote"):
+            continue
+        spk = str(c.get("speaker") or "").strip()
+        if is_generic_speaker(spk):
+            continue
+        if spk_filt and spk_filt not in spk.lower():
+            continue
+        by_speaker[spk].append(c)
+
+    selected: List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]] = []
+
+    for speaker, spk_claims in by_speaker.items():
+        if len(spk_claims) < 2:
+            continue
+
+        # Sort chronologically once so every emitted pair (ca, cb) is ordered earlier -> later
+        spk_claims = sorted(spk_claims, key=lambda x: (x.get("date", ""), float(x.get("start_sec", 0.0) or 0.0)))
+
+        # Small claim pools (e.g. unit tests or short single-speaker scans): evaluate all distinct-episode pairs
+        if len(spk_claims) <= 20:
+            for i in range(len(spk_claims)):
+                for j in range(i + 1, len(spk_claims)):
+                    ca, cb = spk_claims[i], spk_claims[j]
+                    if ca.get("episode_id") == cb.get("episode_id"):
+                        continue
+                    ta = [t for t in (ca.get("topic_anchors") or []) if t != "general_dispute"]
+                    tb = [t for t in (cb.get("topic_anchors") or []) if t != "general_dispute"]
+                    shared = [t for t in ta if t in tb]
+                    topic = shared[0] if shared else (ta[0] if ta else (tb[0] if tb else "general_dispute"))
+                    selected.append((speaker, topic, ca, cb))
+            continue
+
+        spk_lower = speaker.lower().split()[0]
+        doc_counts: List[Counter] = []
+        doc_neg: List[bool] = []
+        df: Dict[str, int] = defaultdict(int)
+
+        for c in spk_claims:
+            sum_txt = str(c.get("claim_summary") or "").lower()
+            quo_txt = str(c.get("verbatim_quote") or "").lower()[:450]
+            raw_words = re.findall(r"[a-z]{3,}", sum_txt) * 2 + re.findall(r"[a-z]{3,}", quo_txt)
+            cnt = Counter(w for w in raw_words if w not in _PAIR_STOP_WORDS and w != spk_lower)
+            has_neg = bool(set(re.findall(r"[a-z']{2,}", f"{sum_txt} {quo_txt}")) & _PAIR_NEG_WORDS)
+            doc_counts.append(cnt)
+            doc_neg.append(has_neg)
+            for t in cnt:
+                df[t] += 1
+
+        n_docs = len(spk_claims)
+        idf = {t: math.log((n_docs + 1) / (cnt + 1)) + 1.0 for t, cnt in df.items() if 2 <= cnt <= max(2, int(n_docs * 0.30))}
+
+        vecs: List[Dict[str, float]] = []
+        norms: List[float] = []
+        inv: Dict[str, List[int]] = defaultdict(list)
+        for idx, cnt in enumerate(doc_counts):
+            v: Dict[str, float] = {}
+            sq = 0.0
+            for t, tf in cnt.items():
+                w = idf.get(t)
+                if w:
+                    val = (1.0 + math.log(tf)) * w
+                    v[t] = val
+                    sq += val * val
+            vecs.append(v)
+            norms.append(math.sqrt(sq) if sq > 0 else 1.0)
+            for t in v:
+                inv[t].append(idx)
+
+        dot_acc: Dict[Tuple[int, int], float] = defaultdict(float)
+        for t, idxs in inv.items():
+            for a_pos in range(len(idxs)):
+                i = idxs[a_pos]
+                vi = vecs[i][t]
+                for b_pos in range(a_pos + 1, len(idxs)):
+                    j = idxs[b_pos]
+                    dot_acc[(i, j)] += vi * vecs[j][t]
+
+        # Also seed opposing-stance pairs within the same non-generic topic anchor so synonym reversals aren't missed
+        by_topic: Dict[str, List[int]] = defaultdict(list)
+        for idx, c in enumerate(spk_claims):
+            for t in (c.get("topic_anchors") or []):
+                if t and t != "general_dispute":
+                    by_topic[t].append(idx)
+        for t, idxs in by_topic.items():
+            if len(idxs) > 80:
+                continue
+            for a_pos in range(len(idxs)):
+                i = idxs[a_pos]
+                sa = spk_claims[i].get("stance_polarity", "")
+                for b_pos in range(a_pos + 1, len(idxs)):
+                    j = idxs[b_pos]
+                    sb = spk_claims[j].get("stance_polarity", "")
+                    if ({sa, sb} & {"denial", "deflection"}) and ({sa, sb} & {"affirmation", "eyewitness"}):
+                        dot_acc.setdefault((i, j), 0.0)
+
+        ranked: List[Tuple[float, int, int, str]] = []
+        for (i, j), dot in dot_acc.items():
+            ca, cb = spk_claims[i], spk_claims[j]
+            if ca.get("episode_id") == cb.get("episode_id"):
+                if abs(float(ca.get("start_sec", 0.0) or 0.0) - float(cb.get("start_sec", 0.0) or 0.0)) < 300.0:
+                    continue
+
+            cos = dot / (norms[i] * norms[j]) if dot > 0 else 0.0
+            sa, sb = str(ca.get("stance_polarity") or ""), str(cb.get("stance_polarity") or "")
+            opposing_stance = bool(({sa, sb} & {"denial", "deflection"}) and ({sa, sb} & {"affirmation", "eyewitness"}))
+            neg_contrast = doc_neg[i] != doc_neg[j]
+
+            ta = set(ca.get("topic_anchors") or []) - {"general_dispute"}
+            tb = set(cb.get("topic_anchors") or []) - {"general_dispute"}
+            shared_topics = sorted(ta & tb)
+
+            # Skip near-identical restatements with identical polarity (reduces noise)
+            if cos >= 0.85 and not opposing_stance and not neg_contrast:
+                continue
+            # Require meaningful topical link (cosine >= 0.14, or opposing stance inside same specific topic)
+            if cos < 0.14 and not (opposing_stance and shared_topics):
+                continue
+
+            score = max(cos, 0.12 if (opposing_stance and shared_topics) else 0.0)
+            boost = 1.0
+            if opposing_stance:
+                boost += 0.45
+            if neg_contrast:
+                boost += 0.20
+            if shared_topics:
+                boost += 0.20
+            topic_label = shared_topics[0] if shared_topics else (sorted(ta)[0] if ta else (sorted(tb)[0] if tb else "general_dispute"))
+            ranked.append((score * boost, i, j, topic_label))
+
+        ranked.sort(key=lambda x: -x[0])
+        per_claim: Dict[int, int] = defaultdict(int)
+        for _, i, j, topic_label in ranked:
+            if per_claim[i] >= max_per_claim or per_claim[j] >= max_per_claim:
+                continue
+            selected.append((speaker, topic_label, spk_claims[i], spk_claims[j]))
+            per_claim[i] += 1
+            per_claim[j] += 1
+            if max_pairs > 0 and len(selected) >= max_pairs:
+                break
+
+    return selected
+
+
 def call_mercury_cross_examination(
     speaker: str,
     topic: str,
@@ -603,6 +789,7 @@ def build_matrix(
     gemini_api_key: Optional[str] = None,
     speaker_filter: Optional[str] = None,
     workers: int = 1,
+    max_pairs: int = 1200,
 ) -> Dict[str, Any]:
     """
     Executes Pass A (Claim Extraction & Hydration via free Mercury-3),
@@ -752,20 +939,14 @@ def build_matrix(
         trajectories = {k: v for k, v in trajectories.items() if spk_filt in k[0].lower()}
     print(f"[✓] Pass B complete. Clustered into {len(trajectories)} multi-year trajectories.", flush=True)
 
-    # PASS C: Cross-Examination (Gemini Decisions calibrated pre-filter & severity + Mercury-3 editorial notes)
-    candidate_pairs: List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]] = []
-    for (speaker, topic), claim_chain in trajectories.items():
-        if len(claim_chain) < 2:
-            continue
-        for i in range(len(claim_chain)):
-            for j in range(i + 1, min(i + 4, len(claim_chain))):
-                ca = claim_chain[i]
-                cb = claim_chain[j]
-                if ca.get("episode_id") == cb.get("episode_id"):
-                    continue
-                candidate_pairs.append((speaker, topic, ca, cb))
+    # PASS C: Cross-Examination across ALL dates and ALL topics (Gemini Decisions pre-filter + Mercury-3 notes)
+    candidate_pairs = select_all_dates_candidate_pairs(
+        all_claims,
+        speaker_filter=spk_filt,
+        max_pairs=max_pairs,
+    )
 
-    print(f"[*] Pass C evaluating {len(candidate_pairs)} cross-episode candidate pair(s)...", flush=True)
+    print(f"[*] Pass C evaluating {len(candidate_pairs)} all-dates cross-claim candidate pair(s)...", flush=True)
 
     def _evaluate_pair(item: Tuple[str, str, Dict[str, Any], Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], bool]:
         speaker, topic, ca, cb = item
@@ -926,6 +1107,7 @@ def main():
     parser.add_argument("--no-decisions", action="store_true", help="Skip Gemini Decisions API Pass C pre-filter & severity calibration")
     parser.add_argument("--speaker-filter", type=str, default="", help="Only scan windows/trajectories featuring this speaker substring (e.g. 'Angela')")
     parser.add_argument("--workers", type=int, default=4, help="Parallel worker threads for Mercury-3 & Gemini Decisions API calls (default 4)")
+    parser.add_argument("--max-pairs", type=int, default=1200, help="Max top-ranked all-dates candidate pairs to evaluate in Pass C (default 1200)")
     args = parser.parse_args()
 
     res = build_matrix(
@@ -936,6 +1118,7 @@ def main():
         use_decisions=not args.no_decisions,
         speaker_filter=args.speaker_filter or None,
         workers=args.workers,
+        max_pairs=args.max_pairs,
     )
     print(f"[✓] Done. Extracted {res['total_claims']} claims. Discovered {res['total_contradictions']} contradiction pairs.")
 
