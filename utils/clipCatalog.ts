@@ -11,15 +11,14 @@ let cached: Promise<ClipItem[]> | null = null;
 export const loadClipCatalog = (): Promise<ClipItem[]> => {
   if (cached) return cached;
   const base = (import.meta.env.BASE_URL || '/') as string;
-  const ts = Date.now();
   const candidates = [
-    `./clips/clips_catalog.json?t=${ts}`,
-    `/clips/clips_catalog.json?t=${ts}`,
-    `${base}clips/clips_catalog.json?t=${ts}`.replace(/\/+/g, '/'),
+    './clips/clips_catalog.json',
+    '/clips/clips_catalog.json',
+    `${base}clips/clips_catalog.json`.replace(/\/+/g, '/'),
   ];
   const pending = (async () => {
     const hit = await fetchJsonCandidates<any>(candidates, {
-      cache: 'no-store',
+      cache: 'no-cache',
       validate: d => Array.isArray(d) && d.length > 0,
     });
     if (!hit) {

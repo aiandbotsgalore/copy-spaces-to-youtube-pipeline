@@ -17,6 +17,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { AudioBoundary, StudioClip } from '../utils/scriptTypes';
 import { snapToSilence } from '../utils/trimResolver';
+import { getDurationForUrl } from './audioProxy';
 
 const execFileAsync = promisify(execFile);
 
@@ -195,6 +196,8 @@ export interface AlignDeps {
   baseCacheDir?: string;
 }
 
+const quoteAlignContentLengthCache = new Map<string, { finalUrl: string; totalBytes: number }>();
+
 const defaultCutWindow = async (root: string, audioUrl: string, off: number, durationSec: number, label: string): Promise<string> => {
   const dir = path.join(root, '.spacepipe-studio', 'clip-cache');
   fs.mkdirSync(dir, { recursive: true });
@@ -203,24 +206,107 @@ const defaultCutWindow = async (root: string, audioUrl: string, off: number, dur
   if (fs.existsSync(out)) return out;
 
   const tmp = path.join(dir, `${key}.${randomUUID().slice(0, 8)}.tmp.wav`);
-  await execFileAsync('ffmpeg', [
-    '-nostdin',
-    '-loglevel',
-    'error',
-    '-y',
-    '-ss',
-    String(off),
-    '-i',
-    audioUrl,
-    '-t',
-    String(durationSec),
-    '-vn',
-    '-acodec',
-    'pcm_s16le',
-    '-f',
-    'wav',
-    tmp,
-  ]);
+  const tmpRaw = path.join(dir, `${key}.${randomUUID().slice(0, 8)}.raw.mp3`);
+
+  // Fast path: for remote HTTP(S) MP3s with known duration, grab only the small HTTP byte range (~1s)
+  // instead of making FFmpeg linearly scan multi-hour (up to 1.8 GB) remote files.
+  let usedByteRange = false;
+  if (/^https?:\/\//i.test(audioUrl)) {
+    try {
+      const totalDur = getDurationForUrl(audioUrl);
+      if (totalDur && totalDur > 30) {
+        let meta = quoteAlignContentLengthCache.get(audioUrl);
+        if (!meta) {
+          const headCtl = new AbortController();
+          const headTimer = setTimeout(() => headCtl.abort(), 10000);
+          try {
+            const headRes = await fetch(audioUrl, {
+              method: 'HEAD',
+              headers: { 'User-Agent': 'SpacePipe-QuoteAlign/1.0' },
+              signal: headCtl.signal,
+            });
+            const cl = parseInt(headRes.headers.get('content-length') || '0', 10);
+            if (headRes.ok && cl > 0) {
+              meta = { finalUrl: headRes.url || audioUrl, totalBytes: cl };
+              quoteAlignContentLengthCache.set(audioUrl, meta);
+            }
+          } finally {
+            clearTimeout(headTimer);
+          }
+        }
+        if (meta && meta.totalBytes > 0) {
+          const bps = Math.max(4000, Math.min(64000, meta.totalBytes / totalDur));
+          const b0 = Math.max(0, Math.floor((Math.max(0, off) - 1.5) * bps));
+          const b1 = Math.min(meta.totalBytes - 1, Math.ceil((Math.max(0, off) + durationSec + 2.5) * bps));
+          if (b1 > b0 + 2048 && (b1 - b0) <= 25 * 1024 * 1024) {
+            const rangeCtl = new AbortController();
+            const rangeTimer = setTimeout(() => rangeCtl.abort(), 15000);
+            try {
+              const rangeRes = await fetch(meta.finalUrl, {
+                headers: { 'User-Agent': 'SpacePipe-QuoteAlign/1.0', Range: `bytes=${b0}-${b1}` },
+                signal: rangeCtl.signal,
+              });
+              if (rangeRes.status === 200 || rangeRes.status === 206) {
+                const buf = Buffer.from(await rangeRes.arrayBuffer());
+                if (buf.length > 2048) {
+                  fs.writeFileSync(tmpRaw, buf);
+                  await execFileAsync(
+                    'ffmpeg',
+                    [
+                      '-nostdin',
+                      '-loglevel', 'error',
+                      '-y',
+                      '-i', tmpRaw,
+                      '-t', String(durationSec),
+                      '-vn',
+                      '-acodec', 'pcm_s16le',
+                      '-f', 'wav',
+                      tmp,
+                    ],
+                    { timeout: 25000, windowsHide: true }
+                  );
+                  usedByteRange = fs.existsSync(tmp) && fs.statSync(tmp).size > 1024;
+                }
+              }
+            } finally {
+              clearTimeout(rangeTimer);
+            }
+          }
+        }
+      }
+    } catch {
+      usedByteRange = false;
+    } finally {
+      if (fs.existsSync(tmpRaw)) {
+        try { fs.unlinkSync(tmpRaw); } catch {}
+      }
+    }
+  }
+
+  if (!usedByteRange) {
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-loglevel',
+        'error',
+        '-y',
+        '-ss',
+        String(off),
+        '-i',
+        audioUrl,
+        '-t',
+        String(durationSec),
+        '-vn',
+        '-acodec',
+        'pcm_s16le',
+        '-f',
+        'wav',
+        tmp,
+      ],
+      { timeout: 45000, windowsHide: true }
+    );
+  }
   fs.renameSync(tmp, out);
   return out;
 };

@@ -261,19 +261,18 @@ export async function ensureSliceAvailable(
         fs.mkdirSync(SLICES_CACHE_DIR, { recursive: true });
       }
 
-      // 3. Check R2 CDN
+      // 3. Check R2 CDN in a single GET round-trip (instant 404 on miss, audio bytes directly on hit)
       const r2Url = `${R2_CDN_BASE}/slices/${sliceFilename}`;
       try {
-        const headRes = await f(r2Url, { method: 'HEAD' });
-        if (headRes.ok) {
-          const getRes = await f(r2Url);
-          if (getRes.ok && getRes.body) {
-            const buf = Buffer.from(await getRes.arrayBuffer());
-            if (buf.length > 1024) {
-              fs.writeFileSync(slicePath, buf);
-              return slicePath;
-            }
+        const getRes = await f(r2Url);
+        if (getRes.ok) {
+          const buf = Buffer.from(await getRes.arrayBuffer());
+          if (buf.length > 1024) {
+            fs.writeFileSync(slicePath, buf);
+            return slicePath;
           }
+        } else {
+          try { await getRes.body?.cancel(); } catch {}
         }
       } catch {
         // Fall through to FFmpeg generation

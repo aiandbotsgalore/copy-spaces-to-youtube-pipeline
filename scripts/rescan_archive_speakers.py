@@ -37,6 +37,7 @@ from scripts.gemini_decisions_client import (
     is_sensitive_review_speaker,
     load_gemini_api_key,
     load_profile_reference_audio,
+    slice_remote_audio_snippet,
     verify_speaker_with_decisions,
 )
 from scripts.resolve_archive_speakers import (
@@ -94,14 +95,61 @@ def load_profile_embedding(speaker_name: str) -> Optional[List[float]]:
     return None
 
 
-def slice_candidate_clip(audio_url: str, start_sec: float, dur_sec: float, out_wav: str) -> bool:
-    """Streams a small audio clip using FFmpeg HTTP byte-range request without downloading full MP3."""
+def slice_candidate_clip(
+    audio_url: str,
+    start_sec: float,
+    dur_sec: float,
+    out_wav: str,
+    episode_duration_sec: Optional[float] = None,
+) -> bool:
+    """
+    Streams a small audio clip via fast HTTP byte-range fetch + local FFmpeg WAV decode (~1s
+    even on 12-23h multi-gigabyte GitHub Release MP3s), falling back to direct FFmpeg seek.
+    """
     try:
+        st = max(0.0, float(start_sec))
+        dur = max(1.0, float(dur_sec))
+        # Fast path: grab only the small HTTP byte range via shared Decisions client helper
+        mp3_bytes = slice_remote_audio_snippet(
+            audio_url,
+            st,
+            st + dur,
+            episode_duration_sec=episode_duration_sec,
+            pad_before=0.5,
+            pad_after=0.5,
+            max_duration=min(35.0, dur + 1.5),
+            timeout=20.0,
+        )
+        if mp3_bytes:
+            tmp_mp3 = f"{out_wav}.tmp.mp3"
+            try:
+                Path(tmp_mp3).write_bytes(mp3_bytes)
+                r = subprocess.run(
+                    [
+                        FFMPEG_EXE, "-nostdin", "-y", "-loglevel", "error",
+                        "-i", tmp_mp3,
+                        "-t", f"{dur:.2f}",
+                        "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+                        out_wav,
+                    ],
+                    capture_output=True,
+                    timeout=15,
+                )
+                if r.returncode == 0 and os.path.exists(out_wav) and os.path.getsize(out_wav) > 4000:
+                    return True
+            finally:
+                try:
+                    os.remove(tmp_mp3)
+                except OSError:
+                    pass
+
+        # Fallback: direct FFmpeg HTTP seek
         cmd = [
-            FFMPEG_EXE, "-y",
-            "-ss", str(max(0, start_sec)),
-            "-t", str(dur_sec),
+            FFMPEG_EXE, "-nostdin", "-y", "-loglevel", "error",
+            "-ss", str(st),
+            "-t", str(dur),
             "-i", audio_url,
+            "-vn",
             "-ar", "16000",
             "-ac", "1",
             "-c:a", "pcm_s16le",
@@ -423,6 +471,7 @@ def main():
 
             # Tier 0: Acoustic Voiceprint Match (if audio available and model loaded)
             audio_url = ep.get("audio_url") or ep_data.get("audio_url")
+            ep_dur_sec = ep.get("duration_sec") or ep_data.get("duration_sec")
             if classifier and target_emb and audio_url and audio_url.startswith("http") and not args.heuristic_only:
                 # Group candidate turns per generic speaker
                 for g_spk in generic_speakers:
@@ -443,7 +492,7 @@ def main():
                         st = float(t.get("start", 0))
                         dur = float(t.get("end", st + 5.0)) - st
                         out_clip = str(tmp_dir / f"{tag}_{g_spk.replace(' ', '_')}_{idx}.wav")
-                        if slice_candidate_clip(audio_url, st, dur, out_clip):
+                        if slice_candidate_clip(audio_url, st, dur, out_clip, episode_duration_sec=ep_dur_sec):
                             if not clip_files:
                                 first_seg_idx = seg_i
                             clip_files.append(out_clip)

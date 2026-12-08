@@ -49,20 +49,48 @@ function count(hay: string, term: string): number {
   return (hay.match(termPattern(term)) || []).length;
 }
 
+interface CachedEpisodeText {
+  mtimeMs: number;
+  size: number;
+  lower: string;
+}
+
+const episodeTextCache = new Map<string, CachedEpisodeText>();
+
+function readLowerEpisodeText(fullPath: string): string | null {
+  try {
+    const stat = fs.statSync(fullPath);
+    const cached = episodeTextCache.get(fullPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.lower;
+    }
+    const lower = fs.readFileSync(fullPath, 'utf8').toLowerCase();
+    episodeTextCache.set(fullPath, { mtimeMs: stat.mtimeMs, size: stat.size, lower });
+    return lower;
+  } catch {
+    episodeTextCache.delete(fullPath);
+    return null;
+  }
+}
+
 export function searchRecordings(root: string, query: string, opts: { exclude?: string[]; limit?: number } = {}): { terms: string[]; hits: RelatedHit[]; scanned: number } {
   const terms = queryTerms(query);
   const dir = path.join(root, 'public', 'transcripts', 'episodes');
   if (!terms.length || !fs.existsSync(dir)) return { terms, hits: [], scanned: 0 };
   const exclude = new Set(opts.exclude || []);
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.words.json') && !f.endsWith('.embeddings.json'));
+  const patterns = terms.map(t => ({ term: t, re: termPattern(t, 'g') }));
   const docs: { tag: string; len: number; tf: Record<string, number> }[] = [];
   for (const f of files) {
     const tag = f.slice(0, -5);
     if (exclude.has(tag)) continue;
-    let raw: string;
-    try { raw = fs.readFileSync(path.join(dir, f), 'utf8').toLowerCase(); } catch { continue; }
+    const raw = readLowerEpisodeText(path.join(dir, f));
+    if (raw === null) continue;
     const tf: Record<string, number> = {};
-    for (const t of terms) tf[t] = count(raw, t);
+    for (const { term, re } of patterns) {
+      re.lastIndex = 0;
+      tf[term] = (raw.match(re) || []).length;
+    }
     docs.push({ tag, len: raw.length, tf });
   }
   const N = docs.length || 1;
