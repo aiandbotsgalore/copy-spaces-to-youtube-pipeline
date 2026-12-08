@@ -81,6 +81,29 @@ export function apostropheAlternate(href: string): string | null {
   }
 }
 
+export function buildSliceFfmpegArgs(
+  target: string,
+  startSec: number,
+  durationSec: number,
+  outputPath: string
+): string[] {
+  return [
+    '-nostdin',
+    '-hide_banner',
+    '-loglevel', 'error',
+    '-ss', startSec.toFixed(2),
+    '-i', target,
+    '-t', durationSec.toFixed(2),
+    '-vn',
+    '-sn',
+    '-dn',
+    '-c:a', 'libmp3lame',
+    '-b:a', '128k',
+    '-y',
+    outputPath,
+  ];
+}
+
 export function getSliceKey(target: string, startSec: number, endSec: number): string {
   return crypto
     .createHash('sha256')
@@ -256,21 +279,11 @@ export async function ensureSliceAvailable(
         // Fall through to FFmpeg generation
       }
 
-      // 4. Generate with FFmpeg (timeout 30s)
+      // 4. Generate with FFmpeg (timeout 30s; -vn strips embedded cover art so FFmpeg never hangs re-encoding attached_pic)
       await execFileAsync(
         'ffmpeg',
-        [
-          '-hide_banner',
-          '-loglevel', 'error',
-          '-ss', safeStart.toFixed(2),
-          '-i', target,
-          '-t', duration.toFixed(2),
-          '-c:a', 'libmp3lame',
-          '-b:a', '128k',
-          '-y',
-          tempPath,
-        ],
-        { timeout: 30000 }
+        buildSliceFfmpegArgs(target, safeStart, duration, tempPath),
+        { timeout: 30000, windowsHide: true }
       );
 
       if (fs.existsSync(tempPath) && fs.statSync(tempPath).size > 1024) {
@@ -284,7 +297,7 @@ export async function ensureSliceAvailable(
             const child = spawn(
               pythonBin,
               [uploaderScript, '--file', slicePath, '--key', `slices/${sliceFilename}`],
-              { stdio: 'ignore', detached: true, shell: process.platform === 'win32' }
+              { stdio: 'ignore', detached: true, windowsHide: true }
             );
             child.unref();
           }

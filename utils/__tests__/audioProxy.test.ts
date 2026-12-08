@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   apostropheAlternate,
+  buildSliceFfmpegArgs,
   createAudioProxy,
   isAllowedAudioUrl,
   isAllowedAudioHost,
@@ -176,6 +177,18 @@ describe('proxy', () => {
 });
 
 describe('exact audio slicing & caching', () => {
+  it('builds ffmpeg slice args that strip embedded cover art and seek before input', () => {
+    const args = buildSliceFfmpegArgs('https://github.com/o/r/releases/download/t/ep.mp3', 104.9, 6.12, '/tmp/out.mp3');
+    expect(args).toContain('-nostdin');
+    expect(args).toContain('-vn');
+    expect(args).toContain('-sn');
+    expect(args).toContain('-dn');
+    expect(args.indexOf('-ss')).toBeLessThan(args.indexOf('-i'));
+    expect(args[args.indexOf('-ss') + 1]).toBe('104.90');
+    expect(args[args.indexOf('-t') + 1]).toBe('6.12');
+    expect(args[args.length - 1]).toBe('/tmp/out.mp3');
+  });
+
   it('generates consistent deterministic slice keys', () => {
     const k1 = getSliceKey('https://github.com/test.mp3', 266.6, 275.6);
     const k2 = getSliceKey('https://github.com/test.mp3', 266.6, 275.6);
