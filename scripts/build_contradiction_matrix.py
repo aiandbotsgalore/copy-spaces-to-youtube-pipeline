@@ -36,6 +36,15 @@ from scripts.resolve_archive_speakers import (
     load_api_key,
     CANDIDATES_FILE
 )
+from scripts.gemini_decisions_client import (
+    DEFAULT_DECISION_MODEL,
+    build_input_blocks,
+    call_gemini_decisions,
+    get_choice,
+    get_noul,
+    get_score,
+    load_gemini_api_key,
+)
 
 EPISODES_DIR = Path("public/transcripts/episodes")
 CLAIMS_CACHE_DIR = Path("public/transcripts/cache/claims")
@@ -137,8 +146,9 @@ def call_mercury_claim_extraction(prompt_text: str, api_key: str, max_retries: i
             },
             {"role": "user", "content": prompt_text}
         ],
-        "max_tokens": 1500,
-        "temperature": 0.0,
+        "max_completion_tokens": 8192,
+        "reasoning_effort": "low",
+        "temperature": 0.5,
         "response_format": {
             "type": "json_schema",
             "json_schema": {
@@ -204,7 +214,12 @@ def call_mercury_claim_extraction(prompt_text: str, api_key: str, max_retries: i
                 data = json.loads(resp.read().decode("utf-8"))
                 content = data.get("choices", [{}])[0].get("message", {}).get("content")
                 if content:
-                    parsed = json.loads(content)
+                    trimmed = content.strip()
+                    if "```" in trimmed:
+                        m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", trimmed)
+                        if m:
+                            trimmed = m.group(1).strip()
+                    parsed = json.loads(trimmed)
                     if isinstance(parsed, list):
                         if parsed and isinstance(parsed[0], dict) and "claims" in parsed[0]:
                             return parsed[0].get("claims", [])
@@ -359,8 +374,9 @@ def call_mercury_cross_examination(
             },
             {"role": "user", "content": prompt_user}
         ],
-        "max_tokens": 512,
-        "temperature": 0.0,
+        "max_completion_tokens": 4096,
+        "reasoning_effort": "low",
+        "temperature": 0.5,
         "response_format": {
             "type": "json_schema",
             "json_schema": {
@@ -398,7 +414,12 @@ def call_mercury_cross_examination(
             data = json.loads(resp.read().decode("utf-8"))
             content = data.get("choices", [{}])[0].get("message", {}).get("content")
             if content:
-                parsed = json.loads(content)
+                trimmed = content.strip()
+                if "```" in trimmed:
+                    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", trimmed)
+                    if m:
+                        trimmed = m.group(1).strip()
+                parsed = json.loads(trimmed)
                 if isinstance(parsed, list):
                     return parsed[0] if (parsed and isinstance(parsed[0], dict)) else None
                 elif isinstance(parsed, dict):
@@ -407,6 +428,112 @@ def call_mercury_cross_examination(
         pass
 
     return None
+
+
+def call_decisions_cross_examination(
+    speaker: str,
+    topic: str,
+    claim_a: Dict[str, Any],
+    claim_b: Dict[str, Any],
+    api_key: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Uses Google's Gemini Decisions API (gemini-decision-1) to return calibrated probabilities
+    for whether (claim_a, claim_b) is a genuine, ground-truth-compliant contradiction and
+    rates its documentary severity for THE PAPER TRAIL.
+    """
+    key = (api_key or load_gemini_api_key() or "").strip()
+    if not key:
+        return None
+
+    pair_text = (
+        f"THE PAPER TRAIL — Contradiction Cross-Examination\n"
+        f"Speaker: {speaker}\n"
+        f"Topic: {topic}\n\n"
+        f"{GROUND_TRUTH_AXIOMS}\n"
+        f"CLAIM A (Earlier — {claim_a.get('date', 'Unknown')}, Episode {claim_a.get('episode_id')}):\n"
+        f"Verbatim Quote: \"{claim_a.get('verbatim_quote', '')}\"\n"
+        f"Summary: {claim_a.get('claim_summary', '')}\n"
+        f"Stance: {claim_a.get('stance_polarity', '')}\n\n"
+        f"CLAIM B (Later — {claim_b.get('date', 'Unknown')}, Episode {claim_b.get('episode_id')}):\n"
+        f"Verbatim Quote: \"{claim_b.get('verbatim_quote', '')}\"\n"
+        f"Summary: {claim_b.get('claim_summary', '')}\n"
+        f"Stance: {claim_b.get('stance_polarity', '')}\n"
+    )
+
+    questions: Dict[str, Dict[str, Any]] = {
+        "is_genuine_contradiction": {
+            "type": "noul",
+            "instructions": (
+                "Does Claim B represent a genuine factual reversal, broken confidentiality/accountability standard, "
+                "or meaningful narrative shift compared to Claim A by the same speaker?"
+            ),
+            "criteria": {
+                "true_description": "Clear factual contradiction, inverted standard of disclosure/accountability, or unmistakable goalpost shift.",
+                "false_description": "Consistent statements, minor phrasing difference, honest clarification, or unrelated fragments.",
+            },
+        },
+        "contradiction_type": {
+            "type": "choice",
+            "instructions": "Classify the exact relationship between Claim A and Claim B.",
+            "criteria": {
+                "factual_reversal": "Direct factual conflict (affirming X earlier, denying X later, or vice versa).",
+                "standard_inversion": "Double standard or reversed principle (e.g. condemning recording/disclosure earlier, justifying or doing it later).",
+                "narrative_shift": "Materially reframing or moving goalposts on the same event across audiences/dates.",
+                "none": "No genuine contradiction exists.",
+            },
+        },
+        "documentary_severity": {
+            "type": "score",
+            "instructions": (
+                "Rate how consequential this contradiction is for THE PAPER TRAIL documentary "
+                "(investigating Angela Maggard's documented conduct around trust, private info, confidentiality, and disclosure)."
+            ),
+            "criteria": [
+                "Not a contradiction or completely trivial.",
+                "Minor inconsistency with low documentary impact.",
+                "Notable discrepancy worth keeping as supporting research.",
+                "Strong documented contradiction directly illuminating Angela's conduct or standards.",
+                "Centerpiece documentary reversal exposing a major contradiction between words and conduct.",
+            ],
+        },
+        "respects_ground_truth": {
+            "type": "noul",
+            "instructions": (
+                "Does treating this pair as a contradiction strictly respect the Editorial Ground Truth Axioms "
+                "(not treating Angela's eviction fundraiser messages as financial help, not manufacturing contradictions out of context)?"
+            ),
+            "criteria": {
+                "true_description": "Fair, context-preserving comparison consistent with all editorial axioms.",
+                "false_description": "Violates an editorial axiom, relies on out-of-context framing, or misattributes facts.",
+            },
+        },
+    }
+
+    answers = call_gemini_decisions(build_input_blocks(pair_text), questions, api_key=key)
+    if not answers:
+        return None
+
+    gen_prob = get_noul(answers, "is_genuine_contradiction", 0.0)
+    ctype, ctype_conf = get_choice(answers, "contradiction_type", "none")
+    sev_raw, _ = get_score(answers, "documentary_severity", max_level=4.0, default=0.0)
+    axioms_prob = get_noul(answers, "respects_ground_truth", 0.5)
+
+    passed = (
+        gen_prob >= 0.55
+        and axioms_prob >= 0.50
+        and not (ctype == "none" and ctype_conf >= 0.55)
+    )
+
+    return {
+        "model": DEFAULT_DECISION_MODEL,
+        "passed": bool(passed),
+        "is_genuine_contradiction": round(gen_prob, 3),
+        "contradiction_type": ctype,
+        "contradiction_type_confidence": round(ctype_conf, 3),
+        "documentary_severity_0_4": round(sev_raw, 2),
+        "respects_ground_truth": round(axioms_prob, 3),
+    }
 
 
 def merge_contradiction_pairs_into_graph(
@@ -449,14 +576,17 @@ def build_matrix(
     episode_ids: Optional[List[str]] = None,
     dry_run: bool = False,
     resume: bool = True,
-    api_key: Optional[str] = None
+    api_key: Optional[str] = None,
+    use_decisions: bool = True,
+    gemini_api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Executes Pass A (Claim Extraction & Hydration), Pass B (Trajectory Clustering),
-    and Pass C (Cross-Examination Judge).
+    Executes Pass A (Claim Extraction & Hydration via free Mercury-3),
+    Pass B (Trajectory Clustering), and Pass C (Gemini Decisions calibrated judge + Mercury-3 editorial notes).
     """
     if not api_key:
         api_key = load_api_key()
+    gem_key = (gemini_api_key or load_gemini_api_key() or "").strip() if use_decisions else ""
 
     # Load overlay
     if CANDIDATES_FILE.exists():
@@ -535,8 +665,9 @@ def build_matrix(
     trajectories = group_claims_into_trajectories(all_claims)
     print(f"[✓] Pass B complete. Clustered into {len(trajectories)} multi-year trajectories.")
 
-    # PASS C: Cross-Examination
+    # PASS C: Cross-Examination (Gemini Decisions calibrated pre-filter & severity + Mercury-3 editorial notes)
     discovered_pairs = []
+    decisions_rejected = 0
     for (speaker, topic), claim_chain in trajectories.items():
         if len(claim_chain) < 2:
             continue
@@ -551,21 +682,41 @@ def build_matrix(
                 if ca.get("episode_id") == cb.get("episode_id"):
                     continue
 
+                dec_res = None
+                if gem_key:
+                    dec_res = call_decisions_cross_examination(speaker, topic, ca, cb, api_key=gem_key)
+                    if dec_res is not None and not dec_res["passed"]:
+                        decisions_rejected += 1
+                        continue
+
                 eval_res = None
                 if api_key:
                     eval_res = call_mercury_cross_examination(speaker, topic, ca, cb, api_key)
 
-                if eval_res and eval_res.get("is_contradiction") and eval_res.get("confidence", 0) >= 0.75:
+                mercury_ok = bool(eval_res and eval_res.get("is_contradiction") and eval_res.get("confidence", 0) >= 0.70)
+                decisions_only_ok = bool(not api_key and dec_res and dec_res["passed"] and dec_res["is_genuine_contradiction"] >= 0.70)
+
+                if mercury_ok or decisions_only_ok:
                     pid = generate_pair_id(ca["episode_id"], ca["segment_idx"], cb["episode_id"], cb["segment_idx"])
-                    pair_record = {
+                    final_conf = (
+                        dec_res["is_genuine_contradiction"]
+                        if dec_res is not None
+                        else float((eval_res or {}).get("confidence", 0.8))
+                    )
+                    final_type = (
+                        dec_res["contradiction_type"]
+                        if (dec_res is not None and dec_res["contradiction_type"] != "none")
+                        else (eval_res or {}).get("contradiction_type", "factual_reversal")
+                    )
+                    pair_record: Dict[str, Any] = {
                         "pairing_id": pid,
-                        "title": eval_res.get("title") or f"{speaker}: {topic.replace('_', ' ').title()} Reversal",
+                        "title": (eval_res or {}).get("title") or f"{speaker}: {topic.replace('_', ' ').title()} Reversal",
                         "topic_anchor": topic,
                         "speaker": speaker,
                         "curated": False,
-                        "contradiction_type": eval_res.get("contradiction_type", "factual_reversal"),
-                        "editorial_notes": eval_res.get("editorial_notes", ""),
-                        "confidence": eval_res.get("confidence", 0.8),
+                        "contradiction_type": final_type,
+                        "editorial_notes": (eval_res or {}).get("editorial_notes", ""),
+                        "confidence": round(float(final_conf), 3),
                         "pre_fallout": {
                             "episode_tag": ca["episode_id"],
                             "date": ca.get("date", ""),
@@ -587,8 +738,18 @@ def build_matrix(
                             "claim_summary": cb.get("claim_summary", "")
                         }
                     }
+                    if dec_res is not None:
+                        pair_record["documentary_severity"] = dec_res["documentary_severity_0_4"]
+                        pair_record["decision_evaluation"] = dec_res
                     discovered_pairs.append(pair_record)
-                    print(f"  [Pass C Contradiction] {pid}: {pair_record['title']} ({speaker})")
+                    sev_tag = f" sev={dec_res['documentary_severity_0_4']}/4" if dec_res else ""
+                    print(f"  [Pass C Contradiction] {pid}: {pair_record['title']} ({speaker}, conf={pair_record['confidence']:.2f}{sev_tag})")
+
+    discovered_pairs.sort(
+        key=lambda p: (-float(p.get("documentary_severity", 0.0) or 0.0), -float(p.get("confidence", 0.0) or 0.0))
+    )
+    if decisions_rejected:
+        print(f"[*] Gemini Decisions pre-filter rejected {decisions_rejected} weak/false-positive candidate pair(s).")
 
     # Update knowledge graph & evolution matrix
     if not dry_run:
@@ -640,13 +801,15 @@ def main():
     parser.add_argument("--episode-ids", nargs="*", help="Specific episode tags to process")
     parser.add_argument("--dry-run", action="store_true", help="Perform extraction without saving files")
     parser.add_argument("--no-resume", action="store_true", help="Force re-extraction ignoring disk cache")
+    parser.add_argument("--no-decisions", action="store_true", help="Skip Gemini Decisions API Pass C pre-filter & severity calibration")
     args = parser.parse_args()
 
     res = build_matrix(
         limit=args.limit,
         episode_ids=args.episode_ids,
         dry_run=args.dry_run,
-        resume=not args.no_resume
+        resume=not args.no_resume,
+        use_decisions=not args.no_decisions,
     )
     print(f"[✓] Done. Extracted {res['total_claims']} claims. Discovered {res['total_contradictions']} contradiction pairs.")
 

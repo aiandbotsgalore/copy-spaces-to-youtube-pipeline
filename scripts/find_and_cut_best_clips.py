@@ -1817,8 +1817,9 @@ def call_inception_highlight_discovery(
         payload={
             "model": "mercury-3",
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.3,
-            "max_tokens": 4096,
+            "temperature": 0.5,
+            "reasoning_effort": "low",
+            "max_completion_tokens": 8192,
         },
         connect_timeout=cfg.http_connect_timeout,
         read_timeout=cfg.http_read_timeout,
