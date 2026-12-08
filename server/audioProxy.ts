@@ -279,12 +279,81 @@ export async function ensureSliceAvailable(
         // Fall through to FFmpeg generation
       }
 
-      // 4. Generate with FFmpeg (timeout 30s; -vn strips embedded cover art so FFmpeg never hangs re-encoding attached_pic)
-      await execFileAsync(
-        'ffmpeg',
-        buildSliceFfmpegArgs(target, safeStart, duration, tempPath),
-        { timeout: 30000, windowsHide: true }
-      );
+      // 4. Generate with FFmpeg: prefer fast HTTP byte-range fetch + local FFmpeg re-encode (~1-2s even on 23h 1.8GB MP3s)
+      //    so FFmpeg never stalls linearly scanning gigabytes over HTTP; fall back to direct FFmpeg seek if needed.
+      const tempRawPath = path.join(SLICES_CACHE_DIR, `tmp_raw_${sliceKey}_${process.pid}_${Date.now()}.mp3`);
+      let usedByteRange = false;
+      try {
+        const totalDur = getDurationForUrl(target);
+        if (totalDur && totalDur > 30) {
+          let totalBytes = contentLengthCache.get(target);
+          let resolvedUrl = target;
+          const headCtl = new AbortController();
+          const headTimer = setTimeout(() => headCtl.abort(), 10000);
+          try {
+            const headRes = await fetchFollowing(target, { 'User-Agent': 'SpacePipe-Audio-Proxy' }, 'HEAD', headCtl.signal, f);
+            if ('res' in headRes && headRes.res.ok) {
+              resolvedUrl = headRes.res.url || target;
+              const cl = parseInt(headRes.res.headers.get('content-length') || '0', 10);
+              if (cl > 0) {
+                totalBytes = cl;
+                contentLengthCache.set(target, cl);
+              }
+              try { await headRes.res.body?.cancel(); } catch {}
+            }
+          } finally {
+            clearTimeout(headTimer);
+          }
+
+          if (totalBytes && totalBytes > 0) {
+            const bps = Math.max(4000, Math.min(64000, totalBytes / totalDur));
+            const b0 = Math.max(0, Math.floor((safeStart - 1.0) * bps));
+            const b1 = Math.min(totalBytes - 1, Math.ceil((safeEnd + 2.0) * bps));
+            if (b1 > b0 + 2048 && (b1 - b0) <= 25 * 1024 * 1024) {
+              const rangeCtl = new AbortController();
+              const rangeTimer = setTimeout(() => rangeCtl.abort(), 15000);
+              try {
+                const rangeRes = await fetchFollowing(
+                  resolvedUrl,
+                  { 'User-Agent': 'SpacePipe-Audio-Proxy', Range: `bytes=${b0}-${b1}` },
+                  'GET',
+                  rangeCtl.signal,
+                  f
+                );
+                if ('res' in rangeRes && (rangeRes.res.status === 200 || rangeRes.res.status === 206)) {
+                  const chunkBuf = Buffer.from(await rangeRes.res.arrayBuffer());
+                  if (chunkBuf.length > 2048) {
+                    fs.writeFileSync(tempRawPath, chunkBuf);
+                    await execFileAsync(
+                      'ffmpeg',
+                      buildSliceFfmpegArgs(tempRawPath, 0, duration, tempPath),
+                      { timeout: 25000, windowsHide: true }
+                    );
+                    usedByteRange = fs.existsSync(tempPath) && fs.statSync(tempPath).size > 1024;
+                  }
+                }
+              } finally {
+                clearTimeout(rangeTimer);
+              }
+            }
+          }
+        }
+      } catch {
+        usedByteRange = false;
+      } finally {
+        if (fs.existsSync(tempRawPath)) {
+          try { fs.unlinkSync(tempRawPath); } catch {}
+        }
+      }
+
+      if (!usedByteRange) {
+        // Fallback: direct FFmpeg seek (timeout 30s; -vn strips embedded cover art so FFmpeg never hangs re-encoding attached_pic)
+        await execFileAsync(
+          'ffmpeg',
+          buildSliceFfmpegArgs(target, safeStart, duration, tempPath),
+          { timeout: 30000, windowsHide: true }
+        );
+      }
 
       if (fs.existsSync(tempPath) && fs.statSync(tempPath).size > 1024) {
         fs.renameSync(tempPath, slicePath);

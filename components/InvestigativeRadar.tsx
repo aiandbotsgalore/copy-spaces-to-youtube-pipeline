@@ -146,8 +146,10 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
 
   // Audio snippet playback state
   const [playingQuoteId, setPlayingQuoteId] = useState<string | null>(null);
+  const [bufferingQuoteId, setBufferingQuoteId] = useState<string | null>(null);
   const [playProgress, setPlayProgress] = useState<{ current: number; duration: number } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const prefetchedUrlsRef = useRef<Set<string>>(new Set());
   const currentRangeRef = useRef<{
     start: number;
     end: number;
@@ -259,6 +261,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
       if (playingQuoteId === quoteId) {
         if (audioRef.current) audioRef.current.pause();
         setPlayingQuoteId(null);
+        setBufferingQuoteId(null);
         setPlayProgress(null);
         currentRangeRef.current = null;
         return;
@@ -276,9 +279,26 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
       }
       const audio = audioRef.current;
 
+      // Pre-warm the next chained clip (e.g., Post-Fallout during "Play Both") in the background
+      // so there is zero pause between Pre-Fallout and Post-Fallout!
+      if (nextQuote) {
+        const nextUrl = audioMap[nextQuote.releaseTag] || nextQuote.fallbackAudioUrl;
+        const nextRange = parseTimeWindow(nextQuote.timeWindow);
+        if (nextUrl && nextRange) {
+          const prewarmUrl = toSliceableUrl(nextUrl, nextRange.start, nextRange.end);
+          if (prewarmUrl && !prefetchedUrlsRef.current.has(prewarmUrl)) {
+            prefetchedUrlsRef.current.add(prewarmUrl);
+            fetch(prewarmUrl, { method: 'HEAD' }).catch(() => {
+              prefetchedUrlsRef.current.delete(prewarmUrl);
+            });
+          }
+        }
+      }
+
       if (!range) {
         currentRangeRef.current = { start: 0, end: 999999, quoteId, nextQuote, isSlice: false };
         setPlayingQuoteId(quoteId);
+        setBufferingQuoteId(quoteId);
         audio.src = toFetchableUrl(audioUrl);
         audio.currentTime = 0;
         audio.play().catch(console.error);
@@ -287,6 +307,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
 
       currentRangeRef.current = { start: range.start, end: range.end, quoteId, nextQuote, isSlice: true };
       setPlayingQuoteId(quoteId);
+      setBufferingQuoteId(quoteId);
       const clipDuration = Math.max(1, range.end - range.start);
       setPlayProgress({ current: 0, duration: clipDuration });
 
@@ -361,18 +382,25 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
       }
     };
 
+    const onPlaying = () => {
+      setBufferingQuoteId(null);
+    };
+
     const onError = () => {
       setPlayingQuoteId(null);
+      setBufferingQuoteId(null);
       setPlayProgress(null);
       currentRangeRef.current = null;
     };
 
     audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('playing', onPlaying);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('error', onError);
 
     return () => {
       audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('playing', onPlaying);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
       audio.pause();
@@ -393,6 +421,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
     if (playingQuoteId === preId || playingQuoteId === postId) {
       if (audioRef.current) audioRef.current.pause();
       setPlayingQuoteId(null);
+      setBufferingQuoteId(null);
       setPlayProgress(null);
       currentRangeRef.current = null;
       return;
@@ -534,9 +563,17 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
                   }`}
                   title={isPlayingThis ? 'Pause audio snippet' : 'Play isolated audio snippet'}
                 >
-                  {isPlayingThis ? <Pause size={12} className="fill-current" /> : <Play size={12} className="fill-current" />}
+                  {isPlayingThis && bufferingQuoteId === quoteId ? (
+                    <RefreshCw size={12} className="animate-spin" />
+                  ) : isPlayingThis ? (
+                    <Pause size={12} className="fill-current" />
+                  ) : (
+                    <Play size={12} className="fill-current" />
+                  )}
                   <span>
-                    {isPlayingThis && playProgress
+                    {isPlayingThis && bufferingQuoteId === quoteId
+                      ? 'Loading clip...'
+                      : isPlayingThis && playProgress
                       ? `${formatSecondsCompact(playProgress.current)} / ${formatSecondsCompact(playProgress.duration)}`
                       : `Play Clip ${range ? `(${formatSecondsCompact(range.end - range.start)})` : ''}`}
                   </span>
