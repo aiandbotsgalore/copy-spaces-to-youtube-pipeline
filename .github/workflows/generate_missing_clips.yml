@@ -3,15 +3,16 @@ run-name: Clips ${{ inputs.mode || 'missing' }} (${{ inputs.tags || format('{0} 
 
 on:
   schedule:
-    - cron: '15 */2 * * *'
+    - cron: '37 */2 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Queue mode: missing (episodes with no clips), repair (regenerate bad/heuristic/drifted clips), or tags (explicit release tags)'
+        description: 'Queue mode: both (5 repairs + missing), missing (episodes with no clips), repair (regenerate bad/heuristic/drifted clips), or tags (explicit release tags)'
         required: false
-        default: 'missing'
+        default: 'both'
         type: choice
         options:
+          - both
           - missing
           - repair
           - tags
@@ -95,8 +96,8 @@ jobs:
               --repo "${{ github.repository }}" \
               --skip-index-rebuild \
               --free-only
-          elif [ "${{ github.event_name }}" = "schedule" ]; then
-            # On scheduled runs: repair up to 5 legacy broken/heuristic releases first
+          elif [ "${{ github.event_name }}" = "schedule" ] || [ "$INPUT_MODE" = "both" ]; then
+            # Scheduled / both mode: repair up to 5 legacy broken/heuristic releases first
             # (auto no-op once all ~40 are clean), then drain up to INPUT_LIMIT missing episodes.
             python3 scripts/batch_transcribe_queue.py \
               --repair-bad-clips \
