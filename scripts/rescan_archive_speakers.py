@@ -37,7 +37,6 @@ from scripts.gemini_decisions_client import (
     is_sensitive_review_speaker,
     load_gemini_api_key,
     load_profile_reference_audio,
-    slice_remote_audio_snippet,
     verify_speaker_with_decisions,
 )
 from scripts.resolve_archive_speakers import (
@@ -102,60 +101,20 @@ def slice_candidate_clip(
     out_wav: str,
     episode_duration_sec: Optional[float] = None,
 ) -> bool:
-    """
-    Streams a small audio clip via fast HTTP byte-range fetch + local FFmpeg WAV decode (~1s
-    even on 12-23h multi-gigabyte GitHub Release MP3s), falling back to direct FFmpeg seek.
-    """
+    """Streams a frame-accurate small audio clip via FFmpeg without VBR byte-range drift."""
     try:
-        st = max(0.0, float(start_sec))
-        dur = max(1.0, float(dur_sec))
-        # Fast path: grab only the small HTTP byte range via shared Decisions client helper
-        mp3_bytes = slice_remote_audio_snippet(
-            audio_url,
-            st,
-            st + dur,
-            episode_duration_sec=episode_duration_sec,
-            pad_before=0.5,
-            pad_after=0.5,
-            max_duration=min(35.0, dur + 1.5),
-            timeout=20.0,
-        )
-        if mp3_bytes:
-            tmp_mp3 = f"{out_wav}.tmp.mp3"
-            try:
-                Path(tmp_mp3).write_bytes(mp3_bytes)
-                r = subprocess.run(
-                    [
-                        FFMPEG_EXE, "-nostdin", "-y", "-loglevel", "error",
-                        "-i", tmp_mp3,
-                        "-t", f"{dur:.2f}",
-                        "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-                        out_wav,
-                    ],
-                    capture_output=True,
-                    timeout=15,
-                )
-                if r.returncode == 0 and os.path.exists(out_wav) and os.path.getsize(out_wav) > 4000:
-                    return True
-            finally:
-                try:
-                    os.remove(tmp_mp3)
-                except OSError:
-                    pass
-
-        # Fallback: direct FFmpeg HTTP seek
         cmd = [
             FFMPEG_EXE, "-nostdin", "-y", "-loglevel", "error",
-            "-ss", str(st),
-            "-t", str(dur),
+            "-ss", str(max(0.0, float(start_sec))),
             "-i", audio_url,
+            "-t", str(max(1.0, float(dur_sec))),
             "-vn",
             "-ar", "16000",
             "-ac", "1",
             "-c:a", "pcm_s16le",
             out_wav
         ]
-        r = subprocess.run(cmd, capture_output=True, timeout=40)
+        r = subprocess.run(cmd, capture_output=True, timeout=60)
         return r.returncode == 0 and os.path.exists(out_wav) and os.path.getsize(out_wav) > 4000
     except Exception:
         return False

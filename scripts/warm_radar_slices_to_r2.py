@@ -156,109 +156,91 @@ def collect_radar_slice_jobs(include_all_quotes: bool = False) -> List[Dict[str,
     return list(jobs_by_key.values())
 
 
-_META_CACHE: Dict[str, Tuple[str, int]] = {}
-
-
-def _resolve_audio_meta(url: str) -> Optional[Tuple[str, int]]:
-    if url in _META_CACHE:
-        return _META_CACHE[url]
+def _download_episode_mp3(url: str, dest: Path) -> bool:
+    """Downloads a remote episode MP3 once to a local temp path for exact frame-accurate slicing."""
     try:
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            final_url = resp.geturl() or url
-            cl = int(resp.headers.get("Content-Length") or 0)
-            if cl > 0:
-                _META_CACHE[url] = (final_url, cl)
-                return final_url, cl
+        req = urllib.request.Request(url, headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
+        with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as fh:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                fh.write(chunk)
+        return dest.is_file() and dest.stat().st_size > 4096
     except Exception:
-        pass
-    return None
+        dest.unlink(missing_ok=True)
+        return False
 
 
-def _download_byte_range_chunk(url: str, start_sec: float, duration_sec: float, ep_duration: Optional[float]) -> Optional[bytes]:
-    meta = _resolve_audio_meta(url)
-    if not meta:
-        return None
-    final_url, total_bytes = meta
-    if ep_duration and ep_duration > 30.0:
-        bps = max(4000.0, min(64000.0, total_bytes / float(ep_duration)))
-    else:
-        bps = 20000.0
-    b0 = max(0, int((start_sec - 1.0) * bps))
-    b1 = min(total_bytes - 1, int((start_sec + duration_sec + 2.0) * bps))
-    if b1 <= b0 + 2048:
-        return None
-    try:
-        req = urllib.request.Request(
-            final_url,
-            headers={
-                "User-Agent": "SpacePipe-WarmCache/1.0",
-                "Range": f"bytes={b0}-{b1}",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = resp.read()
-        return data if len(data) > 2048 else None
-    except Exception:
-        return None
-
-
-def warm_single_slice(job: Dict[str, Any], ffmpeg_bin: str, force: bool = False) -> Tuple[str, str]:
+def warm_episode_group(
+    url: str,
+    jobs: List[Dict[str, Any]],
+    ffmpeg_bin: str,
+    force: bool = False,
+) -> List[Tuple[str, str]]:
+    """
+    Downloads an episode MP3 ONCE to a local temp file, cuts every needed slice using
+    100% frame-accurate output-seeking (`-i local.mp3 -ss <start> -t <dur>` — zero VBR drift),
+    uploads each slice to Cloudflare R2, and deletes the temp MP3.
+    """
     SLICES_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    filename = job["filename"]
-    local_path = SLICES_CACHE_DIR / filename
-    r2_key = f"slices/{filename}"
+    results: List[Tuple[str, str]] = []
+    need_cut: List[Dict[str, Any]] = []
 
-    has_local = local_path.is_file() and local_path.stat().st_size > 1024
-    has_r2 = False if force else r2_slice_exists(filename)
+    for job in jobs:
+        filename = job["filename"]
+        local_path = SLICES_CACHE_DIR / filename
+        r2_key = f"slices/{filename}"
+        has_local = local_path.is_file() and local_path.stat().st_size > 1024
+        has_r2 = False if force else r2_slice_exists(filename)
 
-    if has_local and has_r2:
-        return job["label"], "already_warm"
+        if has_local and has_r2:
+            results.append((job["label"], "already_warm"))
+            continue
+        if not has_local and has_r2:
+            try:
+                req = urllib.request.Request(f"{R2_CDN_BASE}/{r2_key}", headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    data = resp.read()
+                if len(data) > 1024:
+                    local_path.write_bytes(data)
+                    results.append((job["label"], "pulled_from_r2"))
+                    continue
+            except Exception:
+                pass
+        if has_local and not has_r2:
+            ok = upload_slice(str(local_path), r2_key, bucket=DEFAULT_BUCKET)
+            results.append((job["label"], "uploaded_existing" if ok else "r2_failed"))
+            continue
+        need_cut.append(job)
 
-    if not has_local and has_r2:
-        # Pull from R2 into local cache so localhost hits disk in 0ms
-        try:
-            req = urllib.request.Request(f"{R2_CDN_BASE}/{r2_key}", headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                data = resp.read()
-            if len(data) > 1024:
-                local_path.write_bytes(data)
-                return job["label"], "pulled_from_r2"
-        except Exception:
-            pass
+    if not need_cut:
+        return results
 
-    if not has_local:
-        tmp_raw = SLICES_CACHE_DIR / f"tmp_raw_{job['key']}_{os.getpid()}.mp3"
-        tmp_path = SLICES_CACHE_DIR / f"tmp_warm_{job['key']}_{os.getpid()}.mp3"
-        try:
-            raw_chunk = _download_byte_range_chunk(
-                job["url"], job["start"], job["duration"], job.get("episode_duration")
-            )
-            if raw_chunk:
-                tmp_raw.write_bytes(raw_chunk)
+    url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+    ep_tmp = SLICES_CACHE_DIR / f"tmp_ep_{url_hash}_{os.getpid()}.mp3"
+    try:
+        print(f"  [↓] Downloading source episode once for {len(need_cut)} exact slice(s): {url.split('/')[-1]}", flush=True)
+        if not _download_episode_mp3(url, ep_tmp):
+            for job in need_cut:
+                results.append((job["label"], "download_failed"))
+            return results
+
+        for job in need_cut:
+            filename = job["filename"]
+            local_path = SLICES_CACHE_DIR / filename
+            r2_key = f"slices/{filename}"
+            tmp_out = SLICES_CACHE_DIR / f"tmp_warm_{job['key']}_{os.getpid()}.mp3"
+            try:
+                # Output-seeking (-ss AFTER -i) on the local MP3 counts exact audio frames:
+                # 100% sample-accurate with ZERO VBR MP3 drift!
                 cmd = [
                     ffmpeg_bin,
                     "-nostdin",
                     "-hide_banner",
                     "-loglevel", "error",
-                    "-i", str(tmp_raw),
-                    "-t", f"{job['duration']:.2f}",
-                    "-vn",
-                    "-sn",
-                    "-dn",
-                    "-c:a", "libmp3lame",
-                    "-b:a", "128k",
-                    "-y",
-                    str(tmp_path),
-                ]
-            else:
-                cmd = [
-                    ffmpeg_bin,
-                    "-nostdin",
-                    "-hide_banner",
-                    "-loglevel", "error",
+                    "-i", str(ep_tmp),
                     "-ss", f"{job['start']:.2f}",
-                    "-i", job["url"],
                     "-t", f"{job['duration']:.2f}",
                     "-vn",
                     "-sn",
@@ -266,48 +248,56 @@ def warm_single_slice(job: Dict[str, Any], ffmpeg_bin: str, force: bool = False)
                     "-c:a", "libmp3lame",
                     "-b:a", "128k",
                     "-y",
-                    str(tmp_path),
+                    str(tmp_out),
                 ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            if res.returncode != 0 or not tmp_path.is_file() or tmp_path.stat().st_size <= 1024:
-                err_msg = (res.stderr or "").strip()[:160]
-                return job["label"], f"ffmpeg_failed ({err_msg or f'rc={res.returncode}'})"
-            os.replace(tmp_path, local_path)
-        except Exception as err:
-            return job["label"], f"ffmpeg_error ({err})"
-        finally:
-            tmp_raw.unlink(missing_ok=True)
-            tmp_path.unlink(missing_ok=True)
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                if res.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 1024:
+                    err_msg = (res.stderr or "").strip()[:160]
+                    results.append((job["label"], f"ffmpeg_failed ({err_msg or f'rc={res.returncode}'})"))
+                    continue
+                os.replace(tmp_out, local_path)
+                ok = upload_slice(str(local_path), r2_key, bucket=DEFAULT_BUCKET)
+                results.append((job["label"], "warmed_exact_and_uploaded" if ok else "cut_local_only_r2_failed"))
+            except Exception as err:
+                results.append((job["label"], f"ffmpeg_error ({err})"))
+            finally:
+                tmp_out.unlink(missing_ok=True)
+    finally:
+        ep_tmp.unlink(missing_ok=True)
 
-    if not has_r2:
-        ok = upload_slice(str(local_path), r2_key, bucket=DEFAULT_BUCKET)
-        if not ok:
-            return job["label"], "cut_local_only_r2_failed"
-
-    return job["label"], "warmed_and_uploaded"
+    return results
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Pre-warm Investigative Radar audio slices into local cache + Cloudflare R2")
+    parser = argparse.ArgumentParser(description="Pre-warm exact frame-accurate Investigative Radar slices into local cache + Cloudflare R2")
     parser.add_argument("--all-quotes", action="store_true", help="Also warm Tab 2 curated quotes (not just Tab 1 pairings)")
-    parser.add_argument("--workers", type=int, default=4, help="Parallel FFmpeg/R2 workers (default 4)")
+    parser.add_argument("--workers", type=int, default=2, help="Parallel episode download/slice workers (default 2)")
     parser.add_argument("--force", action="store_true", help="Re-check and re-upload even if present in R2")
     args = parser.parse_args()
 
     ffmpeg_bin = find_ffmpeg()
     jobs = collect_radar_slice_jobs(include_all_quotes=args.all_quotes)
-    print(f"[*] Warming {len(jobs)} Investigative Radar audio slice(s) using {args.workers} workers...", flush=True)
+
+    # Group jobs by source episode URL so each multi-hour MP3 is downloaded at most once
+    by_url: Dict[str, List[Dict[str, Any]]] = {}
+    for job in jobs:
+        by_url.setdefault(job["url"], []).append(job)
+
+    print(
+        f"[*] Warming {len(jobs)} exact frame-accurate Radar slice(s) across {len(by_url)} source episode(s)...",
+        flush=True,
+    )
 
     counts: Dict[str, int] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futs = [pool.submit(warm_single_slice, job, ffmpeg_bin, args.force) for job in jobs]
+        futs = [pool.submit(warm_episode_group, url, ep_jobs, ffmpeg_bin, args.force) for url, ep_jobs in by_url.items()]
         for fut in concurrent.futures.as_completed(futs):
-            label, status = fut.result()
-            bucket = status.split(" ", 1)[0]
-            counts[bucket] = counts.get(bucket, 0) + 1
-            print(f"  [{status}] {label}", flush=True)
+            for label, status in fut.result():
+                bucket = status.split(" ", 1)[0]
+                counts[bucket] = counts.get(bucket, 0) + 1
+                print(f"  [{status}] {label}", flush=True)
 
-    print(f"[✓] Warm-up complete: {counts}", flush=True)
+    print(f"[✓] Exact warm-up complete: {counts}", flush=True)
     return 0
 
 

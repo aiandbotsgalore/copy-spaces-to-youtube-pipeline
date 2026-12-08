@@ -143,6 +143,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [audioMap, setAudioMap] = useState<Record<string, string>>({});
+  const [masterClipMap, setMasterClipMap] = useState<Record<string, string>>({});
 
   // Audio snippet playback state
   const [playingQuoteId, setPlayingQuoteId] = useState<string | null>(null);
@@ -238,6 +239,31 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
     return () => controller.abort();
   }, [owner, repo]);
 
+  // 2b. Load Pre-Cut Master Clips Manifest (instant, human-verified audio for curated AQ-* quotes)
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchJsonCandidates<any[]>(
+      ['./clips/angela/manifest.json', '/clips/angela/manifest.json'],
+      { signal: controller.signal, validate: d => Array.isArray(d) }
+    )
+      .then(hit => {
+        if (!hit || controller.signal.aborted) return;
+        const map: Record<string, string> = {};
+        hit.data.forEach(item => {
+          const fn = String(item?.filename || '');
+          const rawUrl = String(item?.url || '').trim();
+          const m = fn.match(/^(AQ-\d+)/i);
+          if (m && rawUrl) {
+            const qid = m[1].toUpperCase();
+            map[qid] = rawUrl.startsWith('/') || /^https?:\/\//i.test(rawUrl) ? rawUrl : `/${rawUrl.replace(/^\.?\//, '')}`;
+          }
+        });
+        setMasterClipMap(map);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
   // Map of Quote ID -> Curated Quote
   const quotesMap = useMemo(() => {
     const map = new Map<string, CuratedQuote>();
@@ -267,9 +293,10 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
         return;
       }
 
+      const masterUrl = masterClipMap[quoteId.toUpperCase()];
       const audioUrl = audioMap[releaseTag] || fallbackAudioUrl;
       const range = parseTimeWindow(timeWindow);
-      if (!audioUrl) {
+      if (!masterUrl && !audioUrl) {
         onOpenTranscript?.(releaseTag, range?.start);
         return;
       }
@@ -282,9 +309,10 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
       // Pre-warm the next chained clip (e.g., Post-Fallout during "Play Both") in the background
       // so there is zero pause between Pre-Fallout and Post-Fallout!
       if (nextQuote) {
+        const nextMaster = masterClipMap[nextQuote.quoteId.toUpperCase()];
         const nextUrl = audioMap[nextQuote.releaseTag] || nextQuote.fallbackAudioUrl;
         const nextRange = parseTimeWindow(nextQuote.timeWindow);
-        if (nextUrl && nextRange) {
+        if (!nextMaster && nextUrl && nextRange) {
           const prewarmUrl = toSliceableUrl(nextUrl, nextRange.start, nextRange.end);
           if (prewarmUrl && !prefetchedUrlsRef.current.has(prewarmUrl)) {
             prefetchedUrlsRef.current.add(prewarmUrl);
@@ -293,6 +321,23 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
             });
           }
         }
+      }
+
+      if (masterUrl) {
+        const clipDuration = range ? Math.max(1, range.end - range.start) : 15;
+        currentRangeRef.current = { start: 0, end: 999999, quoteId, nextQuote, isSlice: true };
+        setPlayingQuoteId(quoteId);
+        setBufferingQuoteId(quoteId);
+        setPlayProgress({ current: 0, duration: clipDuration });
+        audio.src = masterUrl;
+        audio.currentTime = 0;
+        audio.play().catch(console.error);
+        return;
+      }
+
+      if (!audioUrl) {
+        onOpenTranscript?.(releaseTag, range?.start);
+        return;
       }
 
       if (!range) {
@@ -316,7 +361,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
       audio.currentTime = 0;
       audio.play().catch(console.error);
     },
-    [audioMap, onOpenTranscript, playingQuoteId]
+    [audioMap, masterClipMap, onOpenTranscript, playingQuoteId]
   );
 
   // Auto-pause local snippet if global player starts
@@ -341,8 +386,11 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
       if (!currentRangeRef.current) return;
       const { start, end, nextQuote, isSlice } = currentRangeRef.current;
       const curr = audio.currentTime;
-      const clipDuration = Math.max(1, end - start);
-      const isFinished = isSlice ? (curr >= clipDuration - 0.05) : (curr >= end);
+      const clipDuration =
+        isSlice && end >= 900000 && Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : Math.max(1, end - start);
+      const isFinished = isSlice ? (end < 900000 && curr >= clipDuration - 0.05) : (curr >= end);
 
       if (isFinished) {
         audio.pause();
