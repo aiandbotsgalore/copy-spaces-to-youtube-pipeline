@@ -65,7 +65,7 @@ jobs:
           PY
           )
           if [ "$CHANGED" = "yes" ]; then
-            git add public/pipeline_health.json
+            git add public/pipeline_health.json public/pipeline_health_note.md
             git commit -m "chore(sentinel): update pipeline health telemetry [skip ci]"
             bash scripts/git_push_retry.sh || echo "::warning::Could not push health telemetry"
           else

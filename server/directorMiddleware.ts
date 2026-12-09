@@ -89,8 +89,12 @@ function mutateSpeakerCandidate(params: {
   resolvedName?: string;
   scope?: 'cluster' | 'segment';
   segmentIdx?: number;
+  startSec?: number;
+  endSec?: number;
 }): { ok: boolean; candidate?: any; error?: string } {
   const candFile = path.resolve(process.cwd(), 'public', 'transcripts', 'speaker_candidates.json');
+  const overridesFile = path.resolve(process.cwd(), 'public', 'transcripts', 'speaker_overrides.json');
+  const auditFile = path.resolve(process.cwd(), 'public', 'transcripts', 'speaker_label_audit.jsonl');
   const summaryFile = path.resolve(process.cwd(), 'public', 'transcripts', 'transcripts_summary_index.json');
   const episodesDir = path.resolve(process.cwd(), 'public', 'transcripts', 'episodes');
   const rawEpisodeId = String(params.episodeId || '').trim();
@@ -163,6 +167,130 @@ function mutateSpeakerCandidate(params: {
   const tmpCand = path.resolve(process.cwd(), 'public', 'transcripts', `.tmp_cand_${Date.now()}`);
   fs.writeFileSync(tmpCand, JSON.stringify(candData, null, 2), 'utf8');
   fs.renameSync(tmpCand, candFile);
+
+  // Persist permanent protected human override ledger (`speaker_overrides.json`), lock segments in `episodes/<tag>.json`,
+  // and append a record to `speaker_label_audit.jsonl` so NO automated run can ever overwrite human corrections.
+  try {
+    const nowIso = new Date().toISOString();
+    const isSegmentScope = (params.scope || 'cluster') === 'segment';
+    const resolvedName = String(params.resolvedName || target?.resolved_name || '').trim();
+
+    let ovData: { version: number; updated_at: string; episodes: Record<string, { clusters: Record<string, string>; segments: Record<string, string>; timestamps: Array<{ start: number; end: number; speaker: string }> }> } = {
+      version: 1,
+      updated_at: nowIso,
+      episodes: {},
+    };
+    if (fs.existsSync(overridesFile)) {
+      try {
+        const parsedOv = JSON.parse(fs.readFileSync(overridesFile, 'utf8'));
+        if (parsedOv && typeof parsedOv === 'object' && parsedOv.episodes && typeof parsedOv.episodes === 'object') {
+          ovData = parsedOv;
+        }
+      } catch {}
+    }
+    const epOv = ovData.episodes[rawEpisodeId] || { clusters: {}, segments: {}, timestamps: [] };
+    if (!epOv.clusters) epOv.clusters = {};
+    if (!epOv.segments) epOv.segments = {};
+    if (!Array.isArray(epOv.timestamps)) epOv.timestamps = [];
+    ovData.episodes[rawEpisodeId] = epOv;
+
+    let resolvedSegIdx: number | undefined = typeof params.segmentIdx === 'number' ? params.segmentIdx : undefined;
+    let epDataForWrite: any = null;
+    if (fs.existsSync(epFile)) {
+      try {
+        epDataForWrite = JSON.parse(fs.readFileSync(epFile, 'utf8'));
+      } catch {
+        epDataForWrite = null;
+      }
+    }
+    const epSegs: any[] = Array.isArray(epDataForWrite?.segments) ? epDataForWrite.segments : [];
+    if (isSegmentScope && resolvedSegIdx === undefined && typeof params.startSec === 'number' && Number.isFinite(params.startSec)) {
+      const matchIdx = epSegs.findIndex(
+        (s: any) => typeof s?.start === 'number' && Math.abs(s.start - params.startSec!) <= 0.6
+      );
+      if (matchIdx >= 0) resolvedSegIdx = matchIdx;
+    }
+
+    if (params.action === 'undo') {
+      if (isSegmentScope) {
+        if (resolvedSegIdx !== undefined) delete epOv.segments[String(resolvedSegIdx)];
+        if (typeof params.startSec === 'number' && Number.isFinite(params.startSec)) {
+          epOv.timestamps = epOv.timestamps.filter(t => Math.abs(t.start - params.startSec!) > 0.6);
+        }
+      } else if (params.rawSpeaker) {
+        delete epOv.clusters[params.rawSpeaker];
+      }
+    } else if (resolvedName) {
+      if (isSegmentScope) {
+        if (resolvedSegIdx !== undefined) epOv.segments[String(resolvedSegIdx)] = resolvedName;
+        const st = typeof params.startSec === 'number' && Number.isFinite(params.startSec)
+          ? params.startSec
+          : (resolvedSegIdx !== undefined && typeof epSegs[resolvedSegIdx]?.start === 'number' ? epSegs[resolvedSegIdx].start : undefined);
+        const en = typeof params.endSec === 'number' && Number.isFinite(params.endSec)
+          ? params.endSec
+          : (resolvedSegIdx !== undefined && typeof epSegs[resolvedSegIdx]?.end === 'number' ? epSegs[resolvedSegIdx].end : st);
+        if (st !== undefined && en !== undefined) {
+          epOv.timestamps = epOv.timestamps.filter(t => !(Math.abs(t.start - st) <= 0.6 && Math.abs(t.end - en) <= 0.6));
+          epOv.timestamps.push({ start: Number(st.toFixed(2)), end: Number(en.toFixed(2)), speaker: resolvedName });
+        }
+      } else if (params.rawSpeaker) {
+        epOv.clusters[params.rawSpeaker] = resolvedName;
+      }
+    }
+
+    ovData.updated_at = nowIso;
+    const tmpOv = path.resolve(process.cwd(), 'public', 'transcripts', `.tmp_ov_${Date.now()}`);
+    fs.writeFileSync(tmpOv, JSON.stringify(ovData, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmpOv, overridesFile);
+
+    // Stamp lock/unlock directly onto the episode transcript JSON on disk
+    let touchedTurns = 0;
+    if (epDataForWrite && epSegs.length > 0) {
+      for (let i = 0; i < epSegs.length; i++) {
+        const seg = epSegs[i];
+        if (!seg || typeof seg !== 'object') continue;
+        const matches = isSegmentScope
+          ? (resolvedSegIdx !== undefined
+              ? i === resolvedSegIdx
+              : (typeof params.startSec === 'number' && typeof seg.start === 'number' && Math.abs(seg.start - params.startSec) <= 0.6))
+          : (seg.raw_speaker === params.rawSpeaker || seg.speaker === params.rawSpeaker);
+        if (!matches) continue;
+
+        if (params.action === 'undo') {
+          if (seg.raw_speaker) seg.speaker = seg.raw_speaker;
+          delete seg.speaker_verified;
+          if (seg.attribution?.method === 'human_verified') delete seg.attribution;
+          touchedTurns++;
+        } else if (resolvedName) {
+          if (!seg.raw_speaker && seg.speaker) seg.raw_speaker = seg.speaker;
+          seg.speaker = resolvedName;
+          seg.speaker_verified = true;
+          seg.attribution = { method: 'human_verified', source: 'studio_ui', locked_at: nowIso };
+          touchedTurns++;
+        }
+      }
+      if (touchedTurns > 0) {
+        epDataForWrite.speakers = Array.from(new Set(epSegs.map((s: any) => String(s?.speaker || '').trim()).filter(Boolean))).sort();
+        const tmpEp = path.resolve(episodesDir, `.tmp_ep_${rawEpisodeId}_${Date.now()}`);
+        fs.writeFileSync(tmpEp, JSON.stringify(epDataForWrite, null, 2), 'utf8');
+        fs.renameSync(tmpEp, epFile);
+      }
+    }
+
+    const auditEntry = {
+      timestamp: nowIso,
+      actor: 'human_ui',
+      episode_id: rawEpisodeId,
+      action: params.action === 'undo' ? 'human_undo' : 'human_lock',
+      scope: isSegmentScope ? 'segment' : 'cluster',
+      raw_speaker: params.rawSpeaker,
+      new_speaker: params.action === 'undo' ? params.rawSpeaker : resolvedName,
+      turns: touchedTurns,
+    };
+    fs.appendFileSync(auditFile, JSON.stringify(auditEntry) + '\n', 'utf8');
+  } catch (ovErr) {
+    console.warn('[Director] Failed to persist protected speaker override:', ovErr);
+  }
 
   // Sync transcripts_summary_index.json
   if (fs.existsSync(summaryFile) && fs.existsSync(epFile)) {
@@ -1837,6 +1965,8 @@ export function createDirectorMiddleware(opts: DirectorMiddlewareOptions) {
             resolvedName: parsed.resolvedName,
             scope: parsed.scope,
             segmentIdx: parsed.segmentIdx,
+            startSec: typeof parsed.startSec === 'number' ? parsed.startSec : undefined,
+            endSec: typeof parsed.endSec === 'number' ? parsed.endSec : undefined,
           })
         );
         return send(res, 200, outcome);
@@ -1857,6 +1987,8 @@ export function createDirectorMiddleware(opts: DirectorMiddlewareOptions) {
             rawSpeaker: parsed.rawSpeaker,
             scope: parsed.scope,
             segmentIdx: parsed.segmentIdx,
+            startSec: typeof parsed.startSec === 'number' ? parsed.startSec : undefined,
+            endSec: typeof parsed.endSec === 'number' ? parsed.endSec : undefined,
           })
         );
         return send(res, 200, outcome);
@@ -1878,6 +2010,8 @@ export function createDirectorMiddleware(opts: DirectorMiddlewareOptions) {
             resolvedName: parsed.resolvedName,
             scope: parsed.scope,
             segmentIdx: parsed.segmentIdx,
+            startSec: typeof parsed.startSec === 'number' ? parsed.startSec : undefined,
+            endSec: typeof parsed.endSec === 'number' ? parsed.endSec : undefined,
           })
         );
         return send(res, 200, outcome);

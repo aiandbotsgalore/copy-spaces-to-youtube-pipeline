@@ -21,8 +21,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     from scripts.clean_transcript_index import clean_episode_segments
+    from scripts.speaker_protection import (
+        load_protected_overrides,
+        protect_and_log_episode_speakers,
+    )
 except ImportError:
     from clean_transcript_index import clean_episode_segments
+    from speaker_protection import (
+        load_protected_overrides,
+        protect_and_log_episode_speakers,
+    )
 
 INDEX_PATH = Path("public/transcripts/transcripts_search_index.json")
 DIST_INDEX_PATH = Path("dist/transcripts/transcripts_search_index.json")
@@ -500,6 +508,7 @@ def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | 
     existing_summary_by_tag = existing_summary_by_tag or {}
     summary = []
     total_segments = 0
+    overrides_by_episode = load_protected_overrides()
 
     EPISODES_DIR.mkdir(parents=True, exist_ok=True)
     if DIST_EPISODES_DIR.parent.exists():
@@ -509,8 +518,28 @@ def _write_summary_and_episodes(episodes: list, existing_summary_by_tag: dict | 
         tag = ep["release_tag"]
         existing_meta = existing_summary_by_tag.get(tag, {})
         segs = ep.get("segments", [])
+
+        existing_segs = None
+        existing_ep_file = EPISODES_DIR / f"{tag}.json"
+        if existing_ep_file.exists():
+            try:
+                existing_payload = json.loads(existing_ep_file.read_text(encoding="utf-8"))
+                if isinstance(existing_payload, dict) and isinstance(existing_payload.get("segments"), list):
+                    existing_segs = existing_payload["segments"]
+            except Exception:
+                existing_segs = None
+
+        protect_and_log_episode_speakers(
+            tag,
+            segs,
+            existing_segments=existing_segs,
+            actor="build_transcripts_index",
+            overrides_by_episode=overrides_by_episode,
+        )
+
         total_segments += len(segs)
         ep_spks = sorted({s.get("speaker", "").strip() for s in segs if s.get("speaker", "").strip()})
+        ep["speakers"] = ep_spks
         written = write_split_episode(
             EPISODES_DIR,
             tag,

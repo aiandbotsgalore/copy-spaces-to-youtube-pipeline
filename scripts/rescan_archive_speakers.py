@@ -264,14 +264,44 @@ def update_episode_speaker(
 ) -> int:
     """Updates speaker label across an episode JSON and summary index, never touching human_verified segments."""
     try:
+        from scripts.speaker_protection import (
+            append_speaker_audit_entries,
+            is_segment_human_locked,
+            load_protected_overrides,
+        )
+    except ImportError:
+        from speaker_protection import (
+            append_speaker_audit_entries,
+            is_segment_human_locked,
+            load_protected_overrides,
+        )
+
+    try:
         with open(ep_file, "r", encoding="utf-8") as f:
             data = json.load(f)
+        tag = ep_file.stem
+        overrides = load_protected_overrides().get(tag) or {"clusters": {}, "segments": {}, "timestamps": []}
+        protected_clusters = overrides.get("clusters") or {}
+        protected_segments = overrides.get("segments") or {}
         segs = data.get("segments", [])
         updated_turns = 0
-        for s in segs:
-            if s.get("speaker_verified") or s.get("attribution", {}).get("method") == "human_verified":
-                continue
+        blocked_turns = 0
+        blocked_human_names: set[str] = set()
+        for idx, s in enumerate(segs):
+            raw_cur = s.get("raw_speaker") or s.get("speaker")
+            human_locked = (
+                is_segment_human_locked(s)
+                or idx in protected_segments
+                or (raw_cur in protected_clusters)
+                or (s.get("speaker") in protected_clusters)
+            )
             if s.get("speaker") == old_spk or s.get("raw_speaker") == old_spk:
+                if human_locked:
+                    kept = protected_segments.get(idx) or protected_clusters.get(raw_cur) or s.get("speaker") or old_spk
+                    if kept != new_name:
+                        blocked_turns += 1
+                        blocked_human_names.add(str(kept))
+                    continue
                 s.setdefault("raw_speaker", s.get("speaker"))
                 s["speaker"] = new_name
                 attr: Dict[str, Any] = {"method": "acoustic", "model": "speechbrain/spkrec-ecapa-voxceleb"}
@@ -287,6 +317,30 @@ def update_episode_speaker(
                         word["speaker"] = new_name
                 updated_turns += 1
 
+        if not dry_run:
+            audit_rows = []
+            if blocked_turns > 0:
+                audit_rows.append({
+                    "actor": "rescan_archive_speakers",
+                    "episode_id": tag,
+                    "action": "blocked_overwrite_preserved_human",
+                    "human_speaker": ", ".join(sorted(blocked_human_names)),
+                    "attempted_speaker": new_name,
+                    "turns": blocked_turns,
+                    "reason": "Human-verified speaker correction is protected from automated rescan.",
+                })
+            if updated_turns > 0:
+                audit_rows.append({
+                    "actor": "rescan_archive_speakers",
+                    "episode_id": tag,
+                    "action": "automated_change",
+                    "old_speaker": old_spk,
+                    "new_speaker": new_name,
+                    "turns": updated_turns,
+                })
+            if audit_rows:
+                append_speaker_audit_entries(audit_rows)
+
         if updated_turns > 0:
             distinct = sorted(list({s.get("speaker", "") for s in segs if s.get("speaker")}))
             data["speakers"] = distinct
@@ -294,7 +348,6 @@ def update_episode_speaker(
                 with open(ep_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
 
-                tag = ep_file.stem
                 if tag in summary_map:
                     summary_map[tag]["speakers"] = distinct
             return updated_turns

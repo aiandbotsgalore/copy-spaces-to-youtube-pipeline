@@ -6,11 +6,12 @@ const args = new Set(process.argv.slice(2));
 const steps = [
   ['Typecheck', 'npm', ['run', 'typecheck']],
   ['Data & RSS invariants', 'python', ['scripts/verify_data.py']],
+  ['4-Area Pipeline E2E (tiny sample)', 'python', ['scripts/verify_pipeline_e2e.py']],
   ['JS/TS tests (fast)', 'npm', ['run', 'test:fast']],
   ['Python tests', 'python', ['-m', 'pytest', 'tests', '-p', 'no:cacheprovider', '-q']],
 ];
 if (!args.has('--skip-studios') && !args.has('--quick')) steps.push(['All studios browser crawl', 'node', ['scripts/verify_studios.mjs']]);
-if (args.has('--quick')) steps.splice(3, 1);
+if (args.has('--quick')) steps.splice(4, 1);
 
 const results = [];
 for (const [name, cmd, cmdArgs] of steps) {

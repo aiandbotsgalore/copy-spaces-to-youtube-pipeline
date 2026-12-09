@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-09T03:17:35.635641+00:00",
+  "timestamp": "2026-12-09T03:48:22.006774+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 14,
@@ -26,18 +26,65 @@
       "truncated_or_empty": 0
     }
   },
-  "recent_failures_count": 1,
-  "triaged_failures": [
-    {
-      "run_id": 48210341979,
-      "name": "Clips missing (15 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48210341979",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
+  "speaker_labels_audit": {
+    "checked_recent_episodes": 15,
+    "zero_named_episodes": [
+      "20261201_1peRqRJLqgLPqd",
+      "20261130_1vyMKAYZeqBrJa",
+      "20261129_1zkpJYBEomXOqq",
+      "20261129_1vyMmnVgNBVjbk",
+      "20261129_1qVBPkJOWnkZKE",
+      "20261129_1brQvLrKeMqEEK",
+      "20261128_1zkpaerBbVEQBE",
+      "20261128_1zkpZbJravQOqZ",
+      "20261128_1gqMAOvoZjEKAv"
+    ],
+    "speaker_explosion_episodes": [
+      {
+        "episode": "20261205_1ZByyddXekXrMY",
+        "generic_speakers": 34
+      },
+      {
+        "episode": "20261202_1XyMVdZbOrNWdZ",
+        "generic_speakers": 88
+      },
+      {
+        "episode": "20261129_1brQvLrKeMqEEK",
+        "generic_speakers": 28
+      },
+      {
+        "episode": "20261128_1lgdQpMkyKEZXp",
+        "generic_speakers": 139
+      }
+    ],
+    "recent_automated_label_changes": 0,
+    "recent_human_labels_protected": 0
+  },
+  "four_areas": {
+    "tracking": {
+      "status": "ok",
+      "what_broke": "",
+      "why": "Tracking ran cleanly recently."
+    },
+    "downloading": {
+      "status": "ok",
+      "what_broke": "",
+      "why": "Recent Space downloads succeeded."
+    },
+    "transcribing": {
+      "status": "ok",
+      "what_broke": "",
+      "why": "Transcription healthy (927 transcripts on disk)."
+    },
+    "speaker_labels": {
+      "status": "warning",
+      "what_broke": "9 recent episode(s) have 0 named speakers (all generic Speaker N); 4 recent episode(s) split into >20 generic Speaker labels.",
+      "why": "Voice matching did not identify speakers or diarization over-split voices. Your manual corrections remain locked and protected."
     }
-  ],
-  "auto_retried_count": 1,
-  "quarantined_count": 0
+  },
+  "recent_failures_count": 0,
+  "triaged_failures": [],
+  "auto_retried_count": 0,
+  "quarantined_count": 0,
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-09 03:48:22 UTC_\n\n## What Broke and Why\n- **Speaker Labels (NEEDS ATTENTION):** 9 recent episode(s) have 0 named speakers (all generic Speaker N); 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Voice matching did not identify speakers or diarization over-split voices. Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading, Transcribing.\n"
 }

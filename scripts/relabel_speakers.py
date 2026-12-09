@@ -42,6 +42,10 @@ from scripts.gemini_decisions_client import (
 )
 from scripts.rescan_archive_speakers import queue_speaker_review_candidate
 from scripts.resolve_archive_speakers import CANDIDATES_FILE, CandidateOverlay
+from scripts.speaker_protection import (
+    append_speaker_audit_entries,
+    load_protected_overrides,
+)
 from scripts.transcribe_and_diarize import (
     analyze_conversational_heuristics,
     resolve_speakers_llm,
@@ -305,9 +309,21 @@ def verify_and_apply_relabel(
 
         action = verdict["action"]
         if action == "auto_apply":
+            ep_ov = load_protected_overrides(candidates_path=candidates_path).get(episode_id) or {}
+            protected_clusters = ep_ov.get("clusters") or {}
+            protected_segments = ep_ov.get("segments") or {}
             turns = 0
-            for s in segments:
-                if is_segment_human_verified(s):
+            blocked_turns = 0
+            for idx, s in enumerate(segments):
+                raw_cur = s.get("raw_speaker") or s.get("speaker")
+                if (
+                    is_segment_human_verified(s)
+                    or idx in protected_segments
+                    or raw_cur in protected_clusters
+                    or s.get("speaker") in protected_clusters
+                ):
+                    if s.get("speaker") == raw_spk or raw_cur == raw_spk:
+                        blocked_turns += 1
                     continue
                 if s.get("speaker") == raw_spk:
                     turns += 1
@@ -325,6 +341,30 @@ def verify_and_apply_relabel(
                             if w.get("speaker") == raw_spk:
                                 w.setdefault("raw_speaker", raw_spk)
                                 w["speaker"] = canonical_name
+            if not dry_run:
+                audit_rows = []
+                if blocked_turns > 0:
+                    audit_rows.append({
+                        "actor": "relabel_speakers",
+                        "episode_id": episode_id,
+                        "action": "blocked_overwrite_preserved_human",
+                        "human_speaker": str(protected_clusters.get(raw_spk) or raw_spk),
+                        "attempted_speaker": canonical_name,
+                        "turns": blocked_turns,
+                        "reason": "Human-verified speaker label protected from automated relabel.",
+                    })
+                if turns > 0:
+                    audit_rows.append({
+                        "actor": "relabel_speakers",
+                        "episode_id": episode_id,
+                        "action": "automated_change",
+                        "old_speaker": raw_spk,
+                        "new_speaker": canonical_name,
+                        "turns": turns,
+                        "voice_score": verdict.get("same_speaker"),
+                    })
+                if audit_rows:
+                    append_speaker_audit_entries(audit_rows)
             if turns > 0:
                 result["auto_applied"][raw_spk] = {
                     "resolved_name": canonical_name,

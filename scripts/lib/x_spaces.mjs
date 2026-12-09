@@ -122,20 +122,36 @@ export function resolveXactionsRunner() {
   }
 }
 
+function sleepSync(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.round(ms));
+}
+
 export function runXactions(args, opts = {}) {
   const { cmd, prefixArgs } = resolveXactionsRunner();
-  return execFileSync(cmd, [...prefixArgs, ...args], {
-    encoding: 'utf-8',
-    timeout: opts.timeout || 60000,
-    env: opts.env || { ...process.env, CI: '1' },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  const attempts = Math.max(1, Number(opts.attempts || 2));
+  const backoffMs = Math.max(0, Number(opts.backoffMs ?? 2000));
+  let lastErr;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      return execFileSync(cmd, [...prefixArgs, ...args], {
+        encoding: 'utf-8',
+        timeout: opts.timeout || 60000,
+        env: opts.env || { ...process.env, CI: '1' },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts) sleepSync(backoffMs * i);
+    }
+  }
+  throw lastErr;
 }
 
 /**
- * Fetches all release tags via `gh release list --limit 5000` (fails closed on API errors).
+ * Fetches all release tags via `gh release list --limit 5000` with retries (fails closed on persistent API errors).
  */
-export function getExistingReleaseTags({ repo = null, token = null } = {}) {
+export function getExistingReleaseTags({ repo = null, token = null, attempts = 3, backoffMs = 2000 } = {}) {
   const env = { ...process.env };
   if (token) {
     env.GITHUB_TOKEN = token;
@@ -144,20 +160,29 @@ export function getExistingReleaseTags({ repo = null, token = null } = {}) {
   const args = ['release', 'list', '--limit', '5000', '--json', 'tagName'];
   if (repo) args.push('--repo', repo);
 
-  const raw = execFileSync('gh', args, {
-    encoding: 'utf-8',
-    env,
-    timeout: 45000,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  const parsed = JSON.parse(raw || '[]');
-  const tags = new Set();
-  for (const item of parsed) {
-    if (item && typeof item.tagName === 'string' && item.tagName) {
-      tags.add(item.tagName);
+  let lastErr;
+  for (let i = 1; i <= Math.max(1, attempts); i++) {
+    try {
+      const raw = execFileSync('gh', args, {
+        encoding: 'utf-8',
+        env,
+        timeout: 45000,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const parsed = JSON.parse(raw || '[]');
+      const tags = new Set();
+      for (const item of parsed) {
+        if (item && typeof item.tagName === 'string' && item.tagName) {
+          tags.add(item.tagName);
+        }
+      }
+      return tags;
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts) sleepSync(backoffMs * i);
     }
   }
-  return tags;
+  throw lastErr;
 }
 
 export function isSpaceArchived(releaseTagsSet, spaceId) {
@@ -245,20 +270,22 @@ export function extractSpacesFromTweets(tweets, handle) {
   return discoveredSpaces;
 }
 
-export function probeSpaceWithYtDlp(url, { cookiesPath = null, timeout = 25000 } = {}) {
-  const args = [];
-  if (existsSync(YT_DLP_PLUGIN_DIR)) {
-    args.push('--plugin-dirs', YT_DLP_PLUGIN_DIR);
-  }
-  if (cookiesPath && existsSync(cookiesPath)) {
-    args.push('--cookies', cookiesPath);
-  }
-  args.push(
-    '--print', '%(live_status)s|||%(uploader_id)s|||%(uploader)s|||%(title)s|||%(description)s',
-    '--no-warnings',
-    url
-  );
-  try {
+const PERMANENT_PROBE_ERR_RE = /denied by access control|replay is disabled|no longer available|not found/i;
+
+export function probeSpaceWithYtDlp(url, { cookiesPath = null, timeout = 25000, attempts = 2 } = {}) {
+  const runOnce = (useCookies) => {
+    const args = [];
+    if (existsSync(YT_DLP_PLUGIN_DIR)) {
+      args.push('--plugin-dirs', YT_DLP_PLUGIN_DIR);
+    }
+    if (useCookies && cookiesPath && existsSync(cookiesPath)) {
+      args.push('--cookies', cookiesPath);
+    }
+    args.push(
+      '--print', '%(live_status)s|||%(uploader_id)s|||%(uploader)s|||%(title)s|||%(description)s',
+      '--no-warnings',
+      url
+    );
     const output = execFileSync('yt-dlp', args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       timeout,
@@ -275,8 +302,18 @@ export function probeSpaceWithYtDlp(url, { cookiesPath = null, timeout = 25000 }
       title: parts[3] || '',
       description: parts[4] || '',
     };
-  } catch (err) {
-    const stderr = (err.stderr || err.stdout || err.message || '').toString();
-    return { ok: false, error: stderr };
+  };
+
+  let lastErr = '';
+  for (let i = 1; i <= Math.max(1, attempts); i++) {
+    try {
+      // On retry 2, drop cookies if cookies were provided (recovers from stale X cookie on public replays)
+      return runOnce(i === 1);
+    } catch (err) {
+      lastErr = (err.stderr || err.stdout || err.message || '').toString();
+      if (PERMANENT_PROBE_ERR_RE.test(lastErr)) break;
+      if (i < attempts) sleepSync(1500 * i);
+    }
   }
+  return { ok: false, error: lastErr };
 }

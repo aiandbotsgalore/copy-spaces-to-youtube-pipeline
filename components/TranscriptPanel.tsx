@@ -1135,6 +1135,31 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setTurnSpeakerEdits({ releaseId: selectedId, entries: turnEntries });
   }, [selectedId, selectedRelease?.tag_name]);
 
+  const persistSpeakerOverrideToDisk = (payload: {
+    action: 'relabel' | 'undo';
+    rawSpeaker: string;
+    resolvedName?: string;
+    scope: 'cluster' | 'segment';
+    startSec?: number;
+    endSec?: number;
+  }) => {
+    const epTag = selectedRelease?.tag_name || (typeof selectedId === 'string' ? selectedId : '');
+    if (!epTag || !payload.rawSpeaker) return;
+    const endpoint = payload.action === 'undo' ? '/api/speakers/undo' : '/api/speakers/relabel';
+    void fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        episodeId: epTag,
+        rawSpeaker: payload.rawSpeaker,
+        ...(payload.resolvedName ? { resolvedName: payload.resolvedName } : {}),
+        scope: payload.scope,
+        ...(typeof payload.startSec === 'number' && Number.isFinite(payload.startSec) ? { startSec: payload.startSec } : {}),
+        ...(typeof payload.endSec === 'number' && Number.isFinite(payload.endSec) ? { endSec: payload.endSec } : {}),
+      }),
+    }).catch(() => { /* static hosting or offline: localStorage fallback still applies */ });
+  };
+
   const saveSpeakerRename = (rawSpeaker: string, newName: string, profileId?: string) => {
     const name = newName.trim();
     if (!selectedId) return;
@@ -1147,6 +1172,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       localStorage.setItem(`spk_names_${selectedId}`, data);
       if (selectedRelease?.tag_name) localStorage.setItem(`spk_names_${selectedRelease.tag_name}`, data);
     } catch { /* the edit is still available for this session */ }
+    persistSpeakerOverrideToDisk(
+      name && name !== rawSpeaker
+        ? { action: 'relabel', rawSpeaker, resolvedName: name, scope: 'cluster' }
+        : { action: 'undo', rawSpeaker, scope: 'cluster' }
+    );
   };
 
   const saveTurnSpeakerRename = (turnKey: string, newName: string, profileId?: string) => {
@@ -1166,6 +1196,20 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         if (selectedRelease?.tag_name) localStorage.removeItem(`spk_turn_names_${selectedRelease.tag_name}`);
       }
     } catch { /* the edit is still available for this session */ }
+    // turnKey format: "<start>_<end>_<rawSpeaker>"
+    const parts = turnKey.split('_');
+    if (parts.length >= 3) {
+      const startSec = Number.parseFloat(parts[0]);
+      const endSec = parts[1] ? Number.parseFloat(parts[1]) : undefined;
+      const rawSpeaker = parts.slice(2).join('_');
+      if (rawSpeaker && Number.isFinite(startSec)) {
+        persistSpeakerOverrideToDisk(
+          name
+            ? { action: 'relabel', rawSpeaker, resolvedName: name, scope: 'segment', startSec, endSec }
+            : { action: 'undo', rawSpeaker, scope: 'segment', startSec, endSec }
+        );
+      }
+    }
   };
 
   const resetAllSpeakerNames = () => {

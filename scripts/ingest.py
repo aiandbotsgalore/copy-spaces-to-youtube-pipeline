@@ -1218,6 +1218,82 @@ def run_ytdlp_download(
         path_marker.unlink(missing_ok=True)
 
 
+def download_media_with_fallbacks(
+    *,
+    url: str,
+    cookie_args: list[str],
+    work_dir: Path,
+    live_status: str,
+    concurrent_fragments: int,
+    episode_date: str,
+    space_id: str,
+    info_json_path: Path | None,
+    max_live_record_secs: int,
+    runner=None,
+    sleep_fn=time.sleep,
+) -> tuple[int, Path | None, str]:
+    """
+    3-tier automatic retry & fallback ladder for outside-service download glitches:
+      1. Fast path: cached info.json + high fragment concurrency + cookies.
+      2. Transient fallback A: fresh URL (drop stale signed URLs) + reduced concurrency (4) after 3s backoff.
+      3. Transient fallback B: sequential mode (concurrency=1) + cookie-less retry (recovers from expired X cookies
+         on public replays) after 6s backoff.
+    Stops immediately without retrying on permanent errors (deleted/private/access-denied Spaces).
+    """
+    dl_runner = runner or run_ytdlp_download
+    used_cached_info = bool(info_json_path and info_json_path.is_file() and live_status != "is_live")
+    rc, media_path, dl_error = dl_runner(
+        url=url,
+        cookie_args=cookie_args,
+        work_dir=work_dir,
+        live_status=live_status,
+        concurrent_fragments=concurrent_fragments,
+        episode_date=episode_date,
+        space_id=space_id,
+        info_json_path=info_json_path if used_cached_info else None,
+        max_live_record_secs=max_live_record_secs,
+    )
+    if (rc == 0 and media_path is not None) or PERMANENT_ERROR_RE.search(dl_error or ""):
+        return rc, media_path, dl_error
+
+    # Attempt 2: drop cached info.json + step down fragment concurrency to survive CDN throttling
+    low_conc = min(4, max(1, concurrent_fragments))
+    log_warning(f"Download attempt 1 failed transiently; retrying fresh URL with concurrent_fragments={low_conc}...")
+    sleep_fn(3)
+    rc, media_path, dl_error = dl_runner(
+        url=url,
+        cookie_args=cookie_args,
+        work_dir=work_dir,
+        live_status=live_status,
+        concurrent_fragments=low_conc,
+        episode_date=episode_date,
+        space_id=space_id,
+        info_json_path=None,
+        max_live_record_secs=max_live_record_secs,
+    )
+    if (rc == 0 and media_path is not None) or PERMANENT_ERROR_RE.search(dl_error or ""):
+        return rc, media_path, dl_error
+
+    # Attempt 3: sequential download (and drop cookies if cookies were used, in case X session expired)
+    fallback_cookies = [] if cookie_args else cookie_args
+    log_warning(
+        "Download attempt 2 failed transiently; retrying sequential mode"
+        + (" without cookies..." if cookie_args else "...")
+    )
+    sleep_fn(6)
+    return dl_runner(
+        url=url,
+        cookie_args=fallback_cookies,
+        work_dir=work_dir,
+        live_status=live_status,
+        concurrent_fragments=1,
+        episode_date=episode_date,
+        space_id=space_id,
+        info_json_path=None,
+        max_live_record_secs=max_live_record_secs,
+    )
+
+
 def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
     is_queue_run = not bool(cfg.manual_url)
     dequeue_flag = "true" if is_queue_run else "false"
@@ -1408,8 +1484,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
             episode_date = resolve_episode_date(meta)
 
             log_info(f"Starting download (concurrent_fragments={cfg.concurrent_fragments})...")
-            used_cached_info = info_json_path.is_file() and live_status != "is_live"
-            rc, raw_media_path, dl_error = run_ytdlp_download(
+            rc, raw_media_path, dl_error = download_media_with_fallbacks(
                 url=target_url,
                 cookie_args=cookie_args,
                 work_dir=cfg.work_dir,
@@ -1417,24 +1492,9 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 concurrent_fragments=cfg.concurrent_fragments,
                 episode_date=episode_date,
                 space_id=space_id,
-                info_json_path=info_json_path if used_cached_info else None,
+                info_json_path=info_json_path,
                 max_live_record_secs=cfg.max_live_record_secs,
             )
-
-            # Fallback once without cached info.json if a signed stream URL expired or failed transiently
-            if (rc != 0 or raw_media_path is None) and used_cached_info and not PERMANENT_ERROR_RE.search(dl_error):
-                log_warning("Download from cached metadata failed; retrying directly with target URL...")
-                rc, raw_media_path, dl_error = run_ytdlp_download(
-                    url=target_url,
-                    cookie_args=cookie_args,
-                    work_dir=cfg.work_dir,
-                    live_status=live_status,
-                    concurrent_fragments=cfg.concurrent_fragments,
-                    episode_date=episode_date,
-                    space_id=space_id,
-                    info_json_path=None,
-                    max_live_record_secs=cfg.max_live_record_secs,
-                )
 
             # 6. Verify Output & Auto-Quarantine Permanent Failures
             if rc != 0 or raw_media_path is None:

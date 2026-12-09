@@ -41,10 +41,14 @@ except ImportError:
         return ("Unclassified Execution Failure", fallback_error[:100])
 
 HEALTH_OUT = Path("public/pipeline_health.json")
+HEALTH_NOTE_OUT = Path("public/pipeline_health_note.md")
 EPISODES_DIR = Path("public/transcripts/episodes")
 PROFILES_PATH = Path("voice_profiles.json")
+TRANSCRIPTION_STATUS_PATH = Path("public/transcripts/transcription_status.json")
+SPEAKER_AUDIT_LOG_PATH = Path("public/transcripts/speaker_label_audit.jsonl")
 QUALITY_CACHE_PATH = Path("public/transcripts/cache/transcript_quality_audit.json")
 TRANSCRIPT_ALERT_THRESHOLD = 0.75
+GENERIC_SPEAKER_RE = re.compile(r"^(?:speaker|caller|guest|host|unknown|unidentified|unassigned)(?:[\s_#-]*\d+)?$", re.I)
 
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
@@ -389,6 +393,241 @@ def fetch_run_failure_context(repo: str, run_id: int, headers: Dict[str, str]) -
     return tmp_log_path, step_summary
 
 
+def audit_recent_speaker_labels(
+    episodes_dir: Path = EPISODES_DIR,
+    *,
+    limit: int = 15,
+    audit_log_path: Path = SPEAKER_AUDIT_LOG_PATH,
+) -> Dict[str, Any]:
+    """Audits the newest episode transcripts for missing speaker names or speaker-count explosion."""
+    zero_named: List[str] = []
+    exploded: List[Dict[str, Any]] = []
+    checked = 0
+
+    if episodes_dir.exists():
+        ep_files = sorted(
+            (p for p in episodes_dir.glob("*.json") if not p.name.endswith(".words.json")),
+            key=lambda p: p.name,
+            reverse=True,
+        )[:limit]
+        for p in ep_files:
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            segs = data.get("segments") if isinstance(data, dict) else None
+            if not isinstance(segs, list) or len(segs) < 50:
+                continue
+            checked += 1
+            generic_labels = set()
+            named_turns = 0
+            for s in segs:
+                spk = str((s or {}).get("speaker") or "").strip()
+                if not spk or GENERIC_SPEAKER_RE.match(spk):
+                    if spk:
+                        generic_labels.add(spk)
+                else:
+                    named_turns += 1
+            if named_turns == 0:
+                zero_named.append(p.stem)
+            if len(generic_labels) > 20:
+                exploded.append({"episode": p.stem, "generic_speakers": len(generic_labels)})
+
+    auto_changes = 0
+    blocked_overwrites = 0
+    if audit_log_path.exists():
+        try:
+            for line in audit_log_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-200:]:
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                act = rec.get("action")
+                if act == "automated_change":
+                    auto_changes += int(rec.get("turns") or 1)
+                elif act == "blocked_overwrite_preserved_human":
+                    blocked_overwrites += int(rec.get("turns") or 1)
+        except Exception:
+            pass
+
+    return {
+        "checked_recent_episodes": checked,
+        "zero_named_episodes": zero_named,
+        "speaker_explosion_episodes": exploded,
+        "recent_automated_label_changes": auto_changes,
+        "recent_human_labels_protected": blocked_overwrites,
+    }
+
+
+def build_four_area_summary(
+    *,
+    latest_by_workflow: Dict[str, Dict[str, Any]],
+    transcript_audit: Dict[str, Any],
+    speaker_audit: Dict[str, Any],
+    transcription_status_path: Path = TRANSCRIPTION_STATUS_PATH,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Builds plain-language health status for Tracking, Downloading, Transcribing, and Speaker Labels."""
+    now = now_utc or datetime.now(timezone.utc)
+
+    def _find_wf(*needles: str) -> Optional[Dict[str, Any]]:
+        for run in latest_by_workflow.values():
+            hay = f"{run.get('name', '')} {run.get('path', '')}".lower()
+            if any(n in hay for n in needles):
+                return run
+        return None
+
+    def _age_hours(run: Optional[Dict[str, Any]]) -> Optional[float]:
+        if not run:
+            return None
+        ts = run.get("updated_at") or run.get("created_at") or ""
+        try:
+            dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            return max(0.0, (now - dt).total_seconds() / 3600.0)
+        except Exception:
+            return None
+
+    ad_run = _find_wf("auto-detect", "auto_detect_spaces")
+    ad_age = _age_hours(ad_run)
+    if ad_run and ad_run.get("conclusion") == "failure":
+        tracking = {
+            "status": "broken",
+            "what_broke": "Finding new Spaces failed on the last Auto-Detect run.",
+            "why": "Twitter/X scan (xactions) or GitHub release check failed. Check Auto-Detect logs or X auth cookie.",
+        }
+    elif ad_age is not None and ad_age > 12.0:
+        tracking = {
+            "status": "warning",
+            "what_broke": f"Auto-Detect has not finished in {ad_age:.0f} hours.",
+            "why": "Scheduled GitHub cron may be delayed or paused.",
+        }
+    else:
+        tracking = {
+            "status": "ok",
+            "what_broke": "",
+            "why": "Tracking ran cleanly recently.",
+        }
+
+    ing_run = None
+    for run in latest_by_workflow.values():
+        r_name = str(run.get("name") or "").strip().lower()
+        r_path = str(run.get("path") or "").strip().lower()
+        if r_path.endswith("ingest.yml") or (r_name == "ingest space"):
+            ing_run = run
+            break
+    if ing_run and ing_run.get("conclusion") == "failure":
+        downloading = {
+            "status": "broken",
+            "what_broke": "The latest Space download (Ingest) failed.",
+            "why": "yt-dlp hit an error from X/Twitter or a dead Space; check if the Space expired or X cookies need refresh.",
+        }
+    else:
+        downloading = {
+            "status": "ok",
+            "what_broke": "",
+            "why": "Recent Space downloads succeeded.",
+        }
+
+    kag_run = _find_wf("kaggle", "batch_transcribe_kaggle")
+    tr_run = _find_wf("transcribe or re-diarize", "transcribe_episode.yml")
+    recent_untranscribed = 0
+    if transcription_status_path.exists():
+        try:
+            ts_data = json.loads(transcription_status_path.read_text(encoding="utf-8"))
+            recent_untranscribed = int(ts_data.get("recent_untranscribed_count") or 0)
+        except Exception:
+            pass
+    if kag_run and kag_run.get("conclusion") == "failure":
+        transcribing = {
+            "status": "broken",
+            "what_broke": "The scheduled Kaggle transcription batch failed or stalled in queue.",
+            "why": "Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered).",
+        }
+    elif tr_run and tr_run.get("conclusion") == "failure":
+        transcribing = {
+            "status": "warning",
+            "what_broke": "The latest single-episode transcription job failed.",
+            "why": "Cloud GPU worker timed out or hit a transient error.",
+        }
+    elif recent_untranscribed > 0:
+        transcribing = {
+            "status": "warning",
+            "what_broke": f"{recent_untranscribed} recent episode(s) are still waiting for a transcript.",
+            "why": "Episodes downloaded cleanly and are waiting for the next free GPU batch slot.",
+        }
+    else:
+        transcribing = {
+            "status": "ok",
+            "what_broke": "",
+            "why": f"Transcription healthy ({transcript_audit.get('on_disk_transcripts', 0)} transcripts on disk).",
+        }
+
+    zero_eps = speaker_audit.get("zero_named_episodes") or []
+    exploded_eps = speaker_audit.get("speaker_explosion_episodes") or []
+    if zero_eps or exploded_eps:
+        parts = []
+        if zero_eps:
+            parts.append(f"{len(zero_eps)} recent episode(s) have 0 named speakers (all generic Speaker N)")
+        if exploded_eps:
+            parts.append(f"{len(exploded_eps)} recent episode(s) split into >20 generic Speaker labels")
+        speaker_labels = {
+            "status": "warning",
+            "what_broke": "; ".join(parts) + ".",
+            "why": "Voice matching did not identify speakers or diarization over-split voices. Your manual corrections remain locked and protected.",
+        }
+    else:
+        speaker_labels = {
+            "status": "ok",
+            "what_broke": "",
+            "why": "Recent transcripts have clean speaker labels and human overrides are protected.",
+        }
+
+    return {
+        "tracking": tracking,
+        "downloading": downloading,
+        "transcribing": transcribing,
+        "speaker_labels": speaker_labels,
+    }
+
+
+def render_plain_language_note(report: Dict[str, Any]) -> str:
+    """Renders a short plain-English 'What Broke and Why' note for Logan."""
+    status = report.get("overall_status", "UNKNOWN")
+    ts = str(report.get("timestamp") or "")[:19].replace("T", " ")
+    areas = report.get("four_areas") or {}
+    lines = [
+        f"# SpacePipe Pipeline Health — {status}",
+        f"_Updated: {ts} UTC_",
+        "",
+    ]
+
+    broken_or_warn = [(k, v) for k, v in areas.items() if v.get("status") != "ok"]
+    if not broken_or_warn and not report.get("triaged_failures"):
+        lines.append("Everything is working normally across tracking, downloading, transcribing, and speaker labels.")
+    else:
+        lines.append("## What Broke and Why")
+        for key, info in broken_or_warn:
+            label = key.replace("_", " ").title()
+            badge = "BROKEN" if info.get("status") == "broken" else "NEEDS ATTENTION"
+            lines.append(f"- **{label} ({badge}):** {info.get('what_broke')} — _{info.get('why')}_")
+        for tf in (report.get("triaged_failures") or [])[:3]:
+            lines.append(
+                f"- **Workflow failed ({tf.get('name')}):** {tf.get('root_cause')} — _{tf.get('advice')}_"
+            )
+
+    ok_areas = [k.replace("_", " ").title() for k, v in areas.items() if v.get("status") == "ok"]
+    if ok_areas:
+        lines.append("")
+        lines.append(f"**Working fine:** {', '.join(ok_areas)}.")
+
+    spk = report.get("speaker_labels_audit") or {}
+    if spk.get("recent_automated_label_changes") or spk.get("recent_human_labels_protected"):
+        lines.append(
+            f"**Speaker protection log:** {spk.get('recent_automated_label_changes', 0)} automated turn change(s) logged, "
+            f"{spk.get('recent_human_labels_protected', 0)} human-corrected turn(s) protected from overwrite."
+        )
+    return "\n".join(lines).strip() + "\n"
+
+
 def run_sentinel(
     repo: str = "aiandbotsgalore/copy-spaces-to-youtube-pipeline",
     github_token: Optional[str] = None,
@@ -498,12 +737,22 @@ def run_sentinel(
         })
 
     flagged_transcripts = quality_audit.get("flagged_for_retranscription") or []
+    speaker_audit = audit_recent_speaker_labels(EPISODES_DIR)
+    four_areas = build_four_area_summary(
+        latest_by_workflow=latest_by_workflow,
+        transcript_audit=transcript_audit,
+        speaker_audit=speaker_audit,
+    )
+    any_area_broken = any(v.get("status") == "broken" for v in four_areas.values())
+    any_area_warning = any(v.get("status") == "warning" for v in four_areas.values())
     is_healthy = (
         len(triaged_failures) == 0
         and len(flagged_transcripts) == 0
         and voice_audit.get("status") == "healthy"
+        and not any_area_broken
+        and not any_area_warning
     )
-    overall_status = "HEALTHY" if is_healthy else ("DEGRADED" if len(triaged_failures) <= 2 else "CRITICAL")
+    overall_status = "HEALTHY" if is_healthy else ("CRITICAL" if (len(triaged_failures) > 2 or any_area_broken) else "DEGRADED")
 
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -511,15 +760,20 @@ def run_sentinel(
         "voice_profiles": voice_audit,
         "transcript_coverage": transcript_audit,
         "transcript_quality": quality_audit,
+        "speaker_labels_audit": speaker_audit,
+        "four_areas": four_areas,
         "recent_failures_count": len(runs_failed),
         "triaged_failures": triaged_failures,
         "auto_retried_count": retried_count,
         "quarantined_count": quarantined_count,
     }
+    plain_note = render_plain_language_note(report)
+    report["plain_language_note"] = plain_note
 
     HEALTH_OUT.parent.mkdir(parents=True, exist_ok=True)
     with open(HEALTH_OUT, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
+    HEALTH_NOTE_OUT.write_text(plain_note, encoding="utf-8")
 
     # Post Discord webhook if configured and failures OR >=0.75 transcript quality alerts exist
     if discord_url and (triaged_failures or flagged_transcripts):
@@ -566,11 +820,16 @@ def main():
     parser = argparse.ArgumentParser(description="SpacePipe Pipeline Sentinel & Incident Alerting")
     parser.add_argument("--repo", default="aiandbotsgalore/copy-spaces-to-youtube-pipeline", help="GitHub repo")
     parser.add_argument("--auto-retry", action="store_true", help="Automatically dispatch rerun for transient failures")
+    parser.add_argument("--max-quality-audits", type=int, default=25, help="Max new LLM transcript audits (0 = offline/no LLM)")
     args = parser.parse_args()
 
     print("[*] Running SpacePipe Health Sentinel audit...")
-    res = run_sentinel(repo=args.repo, auto_retry_transient=args.auto_retry)
-    print(f"[✓] Sentinel status: {res['overall_status']}. Written to {HEALTH_OUT}")
+    res = run_sentinel(
+        repo=args.repo,
+        auto_retry_transient=args.auto_retry,
+        max_quality_audits=max(0, int(args.max_quality_audits)),
+    )
+    print(f"[✓] Sentinel status: {res['overall_status']}. Written to {HEALTH_OUT} & {HEALTH_NOTE_OUT}")
 
 
 if __name__ == "__main__":

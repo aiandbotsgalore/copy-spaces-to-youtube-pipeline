@@ -303,6 +303,74 @@ class TestIngestEngine(unittest.TestCase):
             finally:
                 os.chdir(prev_cwd)
 
+    def test_download_fallback_ladder_retries_transient_errors_and_steps_down_concurrency(self):
+        with tempfile.TemporaryDirectory() as td:
+            work_dir = Path(td)
+            info_json = work_dir / "space.info.json"
+            info_json.write_text("{}", encoding="utf-8")
+            final_mp3 = work_dir / "out.m4a"
+            final_mp3.write_bytes(b"AUDIO")
+            calls = []
+
+            def fake_runner(**kw):
+                calls.append({
+                    "info": kw["info_json_path"],
+                    "conc": kw["concurrent_fragments"],
+                    "cookies": list(kw["cookie_args"]),
+                })
+                if len(calls) < 3:
+                    return 1, None, "ERROR: HTTP Error 429: Too Many Requests"
+                return 0, final_mp3, ""
+
+            rc, out, err = ingest_mod.download_media_with_fallbacks(
+                url="https://x.com/i/spaces/1abcde1234567",
+                cookie_args=["--cookies", "cookies.txt"],
+                work_dir=work_dir,
+                live_status="was_live",
+                concurrent_fragments=24,
+                episode_date="20261208",
+                space_id="1abcde1234567",
+                info_json_path=info_json,
+                max_live_record_secs=18900,
+                runner=fake_runner,
+                sleep_fn=lambda _s: None,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, final_mp3)
+            self.assertEqual(err, "")
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[0]["conc"], 24)
+            self.assertIsNotNone(calls[0]["info"])
+            self.assertEqual(calls[1]["conc"], 4)
+            self.assertIsNone(calls[1]["info"])
+            self.assertEqual(calls[2]["conc"], 1)
+            self.assertEqual(calls[2]["cookies"], [])
+
+    def test_download_fallback_ladder_stops_immediately_on_permanent_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            calls = []
+
+            def fake_runner(**kw):
+                calls.append(kw)
+                return 1, None, "ERROR: This Space is no longer available (replay is disabled)"
+
+            rc, out, _ = ingest_mod.download_media_with_fallbacks(
+                url="https://x.com/i/spaces/1abcde1234567",
+                cookie_args=["--cookies", "cookies.txt"],
+                work_dir=Path(td),
+                live_status="was_live",
+                concurrent_fragments=24,
+                episode_date="20261208",
+                space_id="1abcde1234567",
+                info_json_path=None,
+                max_live_record_secs=18900,
+                runner=fake_runner,
+                sleep_fn=lambda _s: None,
+            )
+            self.assertEqual(rc, 1)
+            self.assertIsNone(out)
+            self.assertEqual(len(calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

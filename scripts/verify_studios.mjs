@@ -97,16 +97,21 @@ for (const id of ids) {
   await page.waitForTimeout(1500);
   const m = await page.evaluate(() => {
     const text = document.body.innerText || '';
+    const brokenImgs = Array.from(document.querySelectorAll('img'))
+      .filter(i => i.complete && i.naturalWidth === 0)
+      .map(i => i.getAttribute('src') || '');
     return {
       textLen: text.length,
       nodes: document.querySelectorAll('*').length,
       stuckLibrary: /Fetching releases…/i.test(text),
-      brokenImgs: Array.from(document.querySelectorAll('img')).filter(i => i.complete && i.naturalWidth === 0).length,
+      brokenAppImgs: brokenImgs.filter(src => !/unavatar\.io/i.test(src)),
+      brokenThirdPartyImgs: brokenImgs.filter(src => /unavatar\.io/i.test(src)),
     };
   });
   if (m.textLen < 300) note(`view rendered almost nothing (${m.textLen} chars)`);
   if (m.nodes > 8000) note(`DOM too heavy: ${m.nodes} elements (limit 8000)`);
-  if (m.brokenImgs > 0) note(`${m.brokenImgs} broken image(s)`);
+  if (m.brokenAppImgs.length > 0) note(`${m.brokenAppImgs.length} broken app image(s): ${m.brokenAppImgs[0]}`);
+  if (m.brokenThirdPartyImgs.length > 0) warnings.push(`#${id}: optional third-party avatar failed (${m.brokenThirdPartyImgs[0]})`);
   if (id === 'library' && m.stuckLibrary) note('Episode Library stuck on "Fetching releases…"');
   console.log(`  ${(problems[id]?.length ? 'FAIL' : 'ok  ').padEnd(5)} #${id.padEnd(20)} ${String(m.nodes).padStart(5)} elements`);
 }

@@ -197,12 +197,25 @@ jobs:
             elif [ "$HAS_STARTED" = "false" ] && [[ "$STATUS" == *"QUEUED"* ]]; then
               QUEUED_POLLS=$((QUEUED_POLLS + 1))
               if [ "$QUEUED_POLLS" -ge "$MAX_QUEUED_POLLS" ]; then
-                echo "::warning::Kaggle GPU kernel stayed QUEUED for 20+ minutes (cluster busy or weekly quota exhausted). Releasing concurrency lock cleanly."
-                if [ -n "$TARGET_TAGS" ] && [[ "$TARGET_TAGS" != *","* ]] && [ "$REDIARIZE_ONLY" != "true" ]; then
-                  echo "[*] Falling back single-tag dispatch ($TARGET_TAGS) to Modal (transcribe_episode.yml)..."
-                  gh workflow run transcribe_episode.yml -f release_tag="$TARGET_TAGS" -f engine="modal" || true
+                echo "::error::Kaggle GPU kernel stayed QUEUED for 20+ minutes (cluster busy or weekly free GPU quota exhausted). Dispatching free ZeroGPU fallback and failing loudly so Health Sentinel reports the stall."
+                if [ "$REDIARIZE_ONLY" != "true" ]; then
+                  if [ -n "$TARGET_TAGS" ] && [[ "$TARGET_TAGS" != *","* ]]; then
+                    echo "[*] Falling back single-tag dispatch ($TARGET_TAGS) to free ZeroGPU (transcribe_episode.yml)..."
+                    gh workflow run transcribe_episode.yml -f release_tag="$TARGET_TAGS" -f engine="zerogpu" || true
+                  elif [ -f public/transcripts/transcription_status.json ]; then
+                    FALLBACK_TAGS=$(python3 -c '
+import json
+d = json.load(open("public/transcripts/transcription_status.json", encoding="utf-8"))
+tags = [x.get("tag") or x.get("release_tag") or x for x in (d.get("next_in_queue") or [])[:2]]
+print("\n".join(str(t) for t in tags if isinstance(t, str) and t))
+' 2>/dev/null || true)
+                    for ftag in $FALLBACK_TAGS; do
+                      echo "[*] Auto-fallback: dispatching untranscribed episode $ftag to free ZeroGPU..."
+                      gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" || true
+                    done
+                  fi
                 fi
-                break
+                exit 1
               fi
             fi
             sleep 30
