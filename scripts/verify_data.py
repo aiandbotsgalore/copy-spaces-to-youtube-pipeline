@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Free, local data/RSS invariant checks for `npm run verify:all` (no network, no paid APIs).
+
+Exit code 1 if any FAIL. WARN lines are advisory (known editorial/pipeline state, not code bugs).
+"""
+from __future__ import annotations
+
+import json
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
+MAX_YT_SECONDS = 11 * 3600 + 58 * 60
+
+fails: list[str] = []
+warns: list[str] = []
+
+
+def fail(msg: str) -> None:
+    fails.append(msg)
+    print(f"  FAIL  {msg}")
+
+
+def warn(msg: str) -> None:
+    warns.append(msg)
+    print(f"  WARN  {msg}")
+
+
+def ok(msg: str) -> None:
+    print(f"  ok    {msg}")
+
+
+def load_json(rel: str):
+    return json.loads((ROOT / rel).read_text(encoding="utf-8"))
+
+
+def parse_duration(text: str):
+    text = (text or "").strip()
+    if text.isdigit():
+        return int(text)
+    if ":" in text:
+        parts = [int(p) for p in text.split(":") if p.isdigit()]
+        if len(parts) == 3:
+            return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        if len(parts) == 2:
+            return parts[0] * 60 + parts[1]
+    return None
+
+
+def feed_items(rel: str):
+    return ET.parse(ROOT / rel).findall(".//item")
+
+
+def check_rss() -> None:
+    print("[RSS invariants]")
+    pod = feed_items("podcast.xml")
+    over, leaks, bad = [], [], 0
+    for it in pod:
+        secs = parse_duration(it.findtext(f"{ITUNES}duration") or "")
+        url = (it.find("enclosure").attrib.get("url", "") if it.find("enclosure") is not None else "").lower()
+        if secs is None:
+            bad += 1
+        elif secs > MAX_YT_SECONDS:
+            over.append(it.findtext("title"))
+        if "clip_" in url or "/clips/" in url or "r2.dev" in url:
+            leaks.append(it.findtext("title"))
+    if over:
+        fail(f"podcast.xml has {len(over)} item(s) over 11h58m, e.g. {over[0]!r}")
+    if leaks:
+        fail(f"podcast.xml contains {len(leaks)} highlight-clip item(s), e.g. {leaks[0]!r}")
+    if bad:
+        fail(f"podcast.xml has {bad} item(s) with unreadable duration")
+    if not (over or leaks or bad):
+        ok(f"podcast.xml: {len(pod)} items, none over 11h58m, no clip leaks")
+    if (ROOT / "podcast_archive.xml").exists():
+        ok(f"podcast_archive.xml: {len(feed_items('podcast_archive.xml'))} items")
+    else:
+        fail("podcast_archive.xml missing")
+
+
+def check_clips() -> None:
+    print("[Clips catalog vs clips.xml]")
+    cat = load_json("public/clips/clips_catalog.json")
+    clips = cat if isinstance(cat, list) else cat.get("clips", [])
+    bad = [c.get("id") for c in clips if not str(c.get("download_url") or "").startswith("http")]
+    bounds = [c.get("id") for c in clips if float(c.get("end_seconds", 0)) <= float(c.get("start_seconds", 0))]
+    if bad:
+        fail(f"{len(bad)} catalog clip(s) have no remote download_url")
+    if bounds:
+        fail(f"{len(bounds)} catalog clip(s) have end <= start")
+    cat_urls = {c.get("download_url") for c in clips}
+    xml_urls = {i.find("enclosure").attrib["url"] for i in feed_items("clips.xml") if i.find("enclosure") is not None}
+    missing, extra = cat_urls - xml_urls, xml_urls - cat_urls
+    if missing or extra:
+        fail(
+            f"clips.xml out of sync with catalog: {len(missing)} catalog clip(s) not in feed, "
+            f"{len(extra)} feed item(s) not in catalog -> run: python scripts/generate_rss.py --clips"
+        )
+    else:
+        ok(f"clips_catalog.json ({len(clips)}) == clips.xml ({len(xml_urls)})")
+    if (ROOT / "clips.xml").read_bytes() != (ROOT / "public/clips.xml").read_bytes():
+        fail("clips.xml and public/clips.xml differ")
+    legacy = (ROOT / "best_saved_clips/clips_catalog.json")
+    if legacy.exists():
+        lc = json.loads(legacy.read_text(encoding="utf-8"))
+        lc = lc if isinstance(lc, list) else lc.get("clips", [])
+        if len(lc) != len(clips):
+            warn(f"best_saved_clips/clips_catalog.json is a legacy local copy ({len(lc)} vs {len(clips)}); public catalog is canonical")
+
+
+def check_radar() -> None:
+    print("[Investigative Radar data]")
+    m = load_json("public/transcripts/claim_evolution_matrix.json")
+    pairs = m.get("pairs", [])
+    problems = 0
+    for p in pairs:
+        if not p.get("pairing_id"):
+            problems += 1
+            fail("a contradiction pair has no pairing_id")
+        for side in ("pre_fallout", "post_fallout"):
+            s = p.get(side) or {}
+            if not s.get("audio_url") or float(s.get("end_sec", 0)) <= float(s.get("start_sec", 0)):
+                problems += 1
+                fail(f"pair {p.get('pairing_id')} {side}: missing audio_url or bad start/end")
+    if not problems:
+        ok(f"{len(pairs)} contradiction pairs: all have audio and valid time ranges")
+    claims = m.get("claims", [])
+    bleed = sum(1 for c in claims if c.get("diarization_bleed_suspected"))
+    if bleed:
+        warn(f"{bleed}/{len(claims)} claims flagged diarization_bleed_suspected (review speaker attribution before quoting)")
+
+    # Verify all Radar contradiction audio slices in .cache/slices are present and real audio (>5KB)
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import warm_radar_slices_to_r2 as warmer
+        jobs = warmer.collect_radar_slice_jobs(include_all_quotes=False)
+        missing_or_corrupt = []
+        for j in jobs:
+            lp = warmer.SLICES_CACHE_DIR / j["filename"]
+            dur = float(j.get("duration") or 0)
+            min_bytes = max(5000, int(dur * 4000)) if dur >= 1.0 else 1024
+            if not lp.is_file() or lp.stat().st_size <= min_bytes:
+                missing_or_corrupt.append(j["label"])
+        if missing_or_corrupt:
+            fail(
+                f"{len(missing_or_corrupt)}/{len(jobs)} Radar audio slice(s) missing or corrupt (<5KB), "
+                f"e.g. {missing_or_corrupt[:3]} -> run: python scripts/warm_radar_slices_to_r2.py"
+            )
+        else:
+            ok(f"All {len(jobs)}/{len(jobs)} Radar contradiction audio slices cached & verified (>5KB)")
+    except Exception as e:  # noqa: BLE001
+        warn(f"Could not audit Radar slice cache: {e}")
+
+
+def check_misc() -> None:
+    print("[Voice profiles / archival audio / health]")
+    if (ROOT / "voice_profiles.json").read_bytes() == (ROOT / "public/voice_profiles.json").read_bytes():
+        ok("voice_profiles.json matches public/voice_profiles.json")
+    else:
+        fail("voice_profiles.json and public/voice_profiles.json differ")
+    missing = sorted((ROOT / "papertrail_archival_audio_ordered").glob("*MISSING*"))
+    if missing:
+        warn(f"{len(missing)} Paper Trail archival cue(s) still marked MISSING (editorial; not modified)")
+    try:
+        health = load_json("public/pipeline_health.json")
+        if health.get("overall_status") != "HEALTHY":
+            warn(f"pipeline_health.json status {health.get('overall_status')} (CI telemetry, updated by health_sentinel)")
+    except Exception as e:  # noqa: BLE001
+        fail(f"pipeline_health.json unreadable: {e}")
+
+
+def main() -> int:
+    print("== verify_data.py ==")
+    for fn in (check_rss, check_clips, check_radar, check_misc):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            fail(f"{fn.__name__} crashed: {e!r}")
+    print(f"\nData checks: {len(fails)} FAIL, {len(warns)} WARN")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

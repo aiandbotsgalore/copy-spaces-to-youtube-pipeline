@@ -8,6 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "verify:all": "node scripts/verify_all.mjs",
+    "verify:quick": "node scripts/verify_all.mjs --quick",
     "test": "vitest run",
     "acceptance": "vitest run --config vitest.acceptance.config.ts",
     "test:fast": "vitest run --project fast",

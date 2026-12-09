@@ -12,6 +12,7 @@ import { fixtureTranscriptPath } from './helpers/transcriptFixtures';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createScriptStudioMiddleware } from '../../server/scriptStudioMiddleware';
+import { createPaperTrailBridge } from '../../server/paperTrailBridge';
 import { FULL_EPISODE_URL, makeFakeCli, releaseResponse, type CliCall, type Responder } from './helpers/fakeCli';
 
 const T1 = '20260826_1AxRnZYBVdrxl';   // Oor and the cake (no Logan)
@@ -74,6 +75,9 @@ beforeAll(async () => {
   fs.copyFileSync(path.join(__dirname, '..', '..', 'speaker_samples', 'Logan', 'narration_examples', 'gary_mckinnon_narration.txt'), path.join(nx, 'gary_mckinnon_narration.txt'));
   const mw = createScriptStudioMiddleware({
     root, getEnv: () => ({ PATH: '/bin' }), runner: makeFakeCli(responder, calls),
+    // Hermetic: point the bridge at a script that does not exist so the test never launches the real
+    // PaperTrail research process (D:\PaperTrail-Knowledge) and falls straight to Studio's keyword search.
+    paperTrailBridge: createPaperTrailBridge({ script: path.join(root, 'no-papertrail-bridge.py') }),
     fetchImpl: (async () => releaseResponse()) as unknown as typeof fetch,
     resolveOverride: async name => ({ ok: true, file: `/usr/local/bin/${name}`, prefixArgs: [], via: 'path', found: `/usr/local/bin/${name}` }),
   });

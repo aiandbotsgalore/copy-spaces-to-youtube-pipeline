@@ -92,6 +92,21 @@ def format_time_window_from_secs(start_sec: Any, end_sec: Any) -> Optional[str]:
     return f"{fmt(float(start_sec))} - {fmt(safe_end)}"
 
 
+MARATHON_PART_SECONDS = 36000.0
+
+
+def resolve_marathon_part_target(url: str, start_sec: float) -> Tuple[str, float]:
+    """Remaps >=10h offsets on `_Part1.mp3` marathon releases to `_PartN.mp3` + local offset."""
+    if start_sec < MARATHON_PART_SECONDS:
+        return url, start_sec
+    if not re.search(r"_Part1\.mp3(?:[?#].*)?$", url, re.I):
+        return url, start_sec
+    part_idx = int(start_sec // MARATHON_PART_SECONDS) + 1
+    local_start = start_sec - (part_idx - 1) * MARATHON_PART_SECONDS
+    rewritten = re.sub(r"_Part1(\.mp3)(?=[?#]|$)", f"_Part{part_idx}\\1", url, flags=re.I)
+    return rewritten, local_start
+
+
 def get_slice_key(target: str, safe_start: float, safe_end: float) -> str:
     raw = f"{target}_{safe_start:.2f}_{safe_end:.2f}".encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:16]
@@ -121,11 +136,14 @@ def collect_radar_slice_jobs(include_all_quotes: bool = False) -> List[Dict[str,
         dur = min(MAX_SLICE_DURATION, max(0.2, float(rng[1]) - safe_start))
         safe_end = safe_start + dur
         key = get_slice_key(url, safe_start, safe_end)
+        dl_url, local_start = resolve_marathon_part_target(url, safe_start)
         if key not in jobs_by_key:
             jobs_by_key[key] = {
                 "label": label,
                 "url": url,
+                "download_url": dl_url,
                 "start": safe_start,
+                "local_start": local_start,
                 "end": safe_end,
                 "duration": dur,
                 "episode_duration": ep_duration,
@@ -263,8 +281,9 @@ def warm_episode_group(
         filename = job["filename"]
         local_path = SLICES_CACHE_DIR / filename
         r2_key = f"slices/{filename}"
-        has_local = local_path.is_file() and local_path.stat().st_size > 1024
-        has_r2 = False if force else r2_slice_exists(filename)
+        min_valid_bytes = max(5000, int(float(job.get("duration") or 0) * 4000)) if float(job.get("duration") or 0) >= 1.0 else 1024
+        has_local = local_path.is_file() and local_path.stat().st_size > min_valid_bytes
+        has_r2 = False if (force or (local_path.is_file() and not has_local)) else r2_slice_exists(filename)
 
         if has_local and has_r2:
             results.append((job["label"], "already_warm"))
@@ -274,7 +293,7 @@ def warm_episode_group(
                 req = urllib.request.Request(f"{R2_CDN_BASE}/{r2_key}", headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     data = resp.read()
-                if len(data) > 1024:
+                if len(data) > min_valid_bytes:
                     local_path.write_bytes(data)
                     results.append((job["label"], "pulled_from_r2"))
                     continue
@@ -312,7 +331,7 @@ def warm_episode_group(
                     "-hide_banner",
                     "-loglevel", "error",
                     "-i", str(ep_tmp),
-                    "-ss", f"{job['start']:.2f}",
+                    "-ss", f"{job.get('local_start', job['start']):.2f}",
                     "-t", f"{job['duration']:.2f}",
                     "-vn",
                     "-sn",
@@ -323,7 +342,8 @@ def warm_episode_group(
                     str(tmp_out),
                 ]
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
-                if res.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 1024:
+                min_valid_bytes = max(5000, int(float(job.get("duration") or 0) * 4000)) if float(job.get("duration") or 0) >= 1.0 else 1024
+                if res.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= min_valid_bytes:
                     err_msg = (res.stderr or "").strip()[:160]
                     results.append((job["label"], f"ffmpeg_failed ({err_msg or f'rc={res.returncode}'})"))
                     continue
@@ -350,10 +370,10 @@ def main() -> int:
     ffmpeg_bin = find_ffmpeg()
     jobs = collect_radar_slice_jobs(include_all_quotes=args.all_quotes)
 
-    # Group jobs by source episode URL and sort shortest episodes first for fast progress
+    # Group jobs by source episode download_url and sort shortest episodes first for fast progress
     by_url: Dict[str, List[Dict[str, Any]]] = {}
     for job in jobs:
-        by_url.setdefault(job["url"], []).append(job)
+        by_url.setdefault(job.get("download_url") or job["url"], []).append(job)
 
     sorted_groups = sorted(
         by_url.items(),

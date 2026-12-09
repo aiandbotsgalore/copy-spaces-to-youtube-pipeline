@@ -201,6 +201,12 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('ALL');
   const [hideBlacklisted, setHideBlacklisted] = useState(false);
+  // DOM memory safeguard (ARCHITECTURE.md §4): render clip cards in chunks, never all hundreds at once.
+  const CLIP_PAGE_SIZE = 60;
+  const [visibleClipCount, setVisibleClipCount] = useState(CLIP_PAGE_SIZE);
+  useEffect(() => {
+    setVisibleClipCount(CLIP_PAGE_SIZE);
+  }, [searchQuery, selectedCategory, selectedStatusFilter, hideBlacklisted]);
 
   // Solo clip preview player state
   const [previewClipId, setPreviewClipId] = useState<string | null>(null);
@@ -1163,7 +1169,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
                 <p className="text-xs">No clips match your search query and filters.</p>
               </div>
             ) : (
-              filteredClips.map(clip => {
+              filteredClips.slice(0, visibleClipCount).map(clip => {
                 const isHardExcluded = clip.quote && clip.quote.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase());
                 const isExcluded = isHardExcluded || isBlacklisted(clip.quoteId || '') || isBlacklisted(clip.id) || isBlacklisted(clip.quote);
                 const isAlreadyInTimeline = timelineIdSet.has(clip.id) || Boolean(clip.quote && timelineQuoteSet.has(clip.quote));
@@ -1185,6 +1191,15 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
                   />
                 );
               })
+            )}
+            {!loadingClips && filteredClips.length > visibleClipCount && (
+              <button
+                type="button"
+                onClick={() => setVisibleClipCount(n => n + CLIP_PAGE_SIZE)}
+                className="w-full py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:text-white hover:border-indigo-500 transition-colors cursor-pointer"
+              >
+                Show {Math.min(CLIP_PAGE_SIZE, filteredClips.length - visibleClipCount)} more ({filteredClips.length - visibleClipCount} remaining)
+              </button>
             )}
           </div>
         </section>

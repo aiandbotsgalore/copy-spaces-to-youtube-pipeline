@@ -30,6 +30,37 @@ export const R2_CDN_BASE = (process.env.R2_PUBLIC_BASE_URL || 'https://pub-b4922
 
 const inFlightSlices = new Map<string, Promise<string>>();
 
+const FFMPEG_FALLBACK_PATHS = [
+  'C:\\Program Files\\ShareX\\ffmpeg.exe',
+  'C:\\Users\\Logan\\Downloads\\ytdlp-gui-windows-64\\ffmpeg.exe',
+  'C:\\Users\\Logan\\Documents\\twitterspacedownloader\\ffmpeg.exe',
+];
+let cachedFfmpegBinary: string | null = null;
+
+/**
+ * Finds a usable ffmpeg: FFMPEG_PATH env override, then a real file on PATH, then known local installs.
+ * Falls back to plain 'ffmpeg'. Prevents ENOENT when a stale PATH entry points at a deleted folder.
+ */
+export function resolveFfmpegBinary(): string {
+  if (cachedFfmpegBinary) return cachedFfmpegBinary;
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const candidates: string[] = [];
+  if (process.env.FFMPEG_PATH) candidates.push(process.env.FFMPEG_PATH);
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (dir) candidates.push(path.join(dir, exe));
+  }
+  if (process.platform === 'win32') candidates.push(...FFMPEG_FALLBACK_PATHS);
+  for (const c of candidates) {
+    try {
+      if (fs.statSync(c).isFile()) {
+        cachedFfmpegBinary = c;
+        return c;
+      }
+    } catch {}
+  }
+  return 'ffmpeg';
+}
+
 export function getDurationForUrl(targetUrl: string): number | null {
   if (!durationIndexCache) {
     durationIndexCache = new Map();
@@ -81,6 +112,29 @@ export function apostropheAlternate(href: string): string | null {
   }
 }
 
+const MARATHON_PART_SECONDS = 36000; // 10-hour YouTube marathon chunk length (ARCHITECTURE.md Invariant 1)
+
+/**
+ * Maps an absolute marathon timestamp (>= 10h) targeting a `_Part1.mp3` release URL onto the
+ * corresponding `_PartN.mp3` chunk with its local offset, preventing FFmpeg EOF empty slices.
+ */
+export function resolveMarathonPartTarget(
+  target: string,
+  startSec: number
+): { url: string; startSec: number } {
+  if (!Number.isFinite(startSec) || startSec < MARATHON_PART_SECONDS) {
+    return { url: target, startSec };
+  }
+  const partMatch = target.match(/_Part1(\.mp3)(?:[?#].*)?$/i);
+  if (!partMatch) {
+    return { url: target, startSec };
+  }
+  const partIndex = Math.floor(startSec / MARATHON_PART_SECONDS) + 1;
+  const localStart = startSec - (partIndex - 1) * MARATHON_PART_SECONDS;
+  const rewritten = target.replace(/_Part1(\.mp3)(?=[?#]|$)/i, `_Part${partIndex}$1`);
+  return { url: rewritten, startSec: localStart };
+}
+
 export function buildSliceFfmpegArgs(
   target: string,
   startSec: number,
@@ -91,6 +145,7 @@ export function buildSliceFfmpegArgs(
     '-nostdin',
     '-hide_banner',
     '-loglevel', 'error',
+    '-usetoc', '1',
     '-ss', startSec.toFixed(2),
     '-i', target,
     '-t', durationSec.toFixed(2),
@@ -238,6 +293,8 @@ export async function ensureSliceAvailable(
   const sliceFilename = `slice_${sliceKey}.mp3`;
   const slicePath = path.join(SLICES_CACHE_DIR, sliceFilename);
 
+  const minGeneratedBytes = duration >= 1 ? 4800 : 1024;
+
   // 1. Check local disk cache
   if (fs.existsSync(slicePath)) {
     try {
@@ -280,13 +337,15 @@ export async function ensureSliceAvailable(
 
       // 4. Generate frame-accurate slice with FFmpeg (never use linear byte-range math on VBR MP3s,
       //    which drifts by minutes on multi-hour episodes; -vn strips embedded cover art so FFmpeg never hangs).
+      //    For multi-part marathon episodes (>= 10h), remap _Part1.mp3 to the right _PartN.mp3 + local offset.
+      const resolved = resolveMarathonPartTarget(target, safeStart);
       await execFileAsync(
-        'ffmpeg',
-        buildSliceFfmpegArgs(target, safeStart, duration, tempPath),
+        resolveFfmpegBinary(),
+        buildSliceFfmpegArgs(resolved.url, resolved.startSec, duration, tempPath),
         { timeout: 120000, windowsHide: true }
       );
 
-      if (fs.existsSync(tempPath) && fs.statSync(tempPath).size > 1024) {
+      if (fs.existsSync(tempPath) && fs.statSync(tempPath).size > minGeneratedBytes) {
         fs.renameSync(tempPath, slicePath);
 
         // 5. Asynchronous background upload to R2

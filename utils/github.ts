@@ -609,6 +609,8 @@ export async function getReleases(token: string, owner: string, repo: string, fo
   }
 
   const run = (async (): Promise<Release[]> => {
+    const MAX_RELEASES_REST_PAGES = 10; // GitHub REST API hard ceiling: 1,000 results (10 * per_page=100); page 11+ returns HTTP 422
+
     const fetchPage = async (pageNum: number) => {
       const res = await ghFetch(token, `/repos/${owner}/${repo}/releases?per_page=100&page=${pageNum}`);
       if (res.status === 403 || res.status === 429) {
@@ -618,12 +620,15 @@ export async function getReleases(token: string, owner: string, repo: string, fo
       }
       assertNotRateLimited(res);
       if (!res.ok) {
-        if (res.status === 404) return { batch: [] as Release[], lastPage: 1, notFound: true };
+        if (res.status === 404) return { batch: [] as Release[], lastPage: 1, notFound: true, limitReached: false };
+        if (res.status === 422 && pageNum > 1) {
+          return { batch: [] as Release[], lastPage: pageNum - 1, notFound: false, limitReached: true };
+        }
         throw new Error('Could not fetch releases.');
       }
       const batch: Release[] = await res.json();
       const lastPage = parseLastPageFromLinkHeader(res.headers?.get?.('Link') ?? null);
-      return { batch, lastPage, notFound: false };
+      return { batch, lastPage, notFound: false, limitReached: false };
     };
 
     const first = await fetchPage(1);
@@ -632,20 +637,24 @@ export async function getReleases(token: string, owner: string, repo: string, fo
     const all: Release[] = [...first.batch];
     if (first.batch.length === 100) {
       if (first.lastPage && first.lastPage > 1) {
-        const remainingPages = Array.from({ length: first.lastPage - 1 }, (_, i) => i + 2);
+        const cappedLastPage = Math.min(first.lastPage, MAX_RELEASES_REST_PAGES);
+        const remainingPages = Array.from({ length: cappedLastPage - 1 }, (_, i) => i + 2);
         const CONCURRENCY = 4;
         for (let i = 0; i < remainingPages.length; i += CONCURRENCY) {
           const chunk = remainingPages.slice(i, i + CONCURRENCY);
           const results = await Promise.all(chunk.map(p => fetchPage(p)));
+          let hitLimit = false;
           for (const r of results) {
             if (r.batch.length) all.push(...r.batch);
+            if (r.limitReached) hitLimit = true;
           }
+          if (hitLimit) break;
         }
       } else {
         let page = 2;
-        while (true) {
+        while (page <= MAX_RELEASES_REST_PAGES) {
           const next = await fetchPage(page);
-          if (!next.batch.length) break;
+          if (!next.batch.length || next.limitReached) break;
           all.push(...next.batch);
           if (next.batch.length < 100) break;
           page++;

@@ -8,6 +8,7 @@ import {
   isAllowedAudioUrl,
   isAllowedAudioHost,
   getSliceKey,
+  resolveMarathonPartTarget,
   serveAudioFile,
   ensureSliceAvailable,
   SLICES_CACHE_DIR,
@@ -26,11 +27,28 @@ function mkFetch(routes: Record<string, () => Response>, log: { url: string; hea
 }
 
 let server: http.Server | null = null;
+// fetch() (undici) refuses to connect to "bad ports" (e.g. 6000, 6566, 6665-6669, 10080). A random OS-assigned
+// test port can land on one and fail with "bad port", so re-roll until we get a fetch-safe port.
+const FETCH_BAD_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110,
+  111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+  540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
+  6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+
 async function serve(fetchImpl: typeof fetch) {
   const proxy = createAudioProxy({ fetchImpl });
-  server = http.createServer((req, res) => void proxy(req, res));
-  await new Promise<void>(r => server!.listen(0, '127.0.0.1', r));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = http.createServer((req, res) => void proxy(req, res));
+    await new Promise<void>(r => candidate.listen(0, '127.0.0.1', r));
+    const port = (candidate.address() as AddressInfo).port;
+    if (!FETCH_BAD_PORTS.has(port)) {
+      server = candidate;
+      return `http://127.0.0.1:${port}`;
+    }
+    await new Promise<void>(resolve => candidate.close(() => resolve()));
+  }
+  throw new Error('Could not obtain a fetch-safe test port');
 }
 afterEach(async () => {
   if (server) {
@@ -196,6 +214,16 @@ describe('exact audio slicing & caching', () => {
     expect(k1).toBe(k2);
     expect(k1).toHaveLength(16);
     expect(k1).not.toBe(k3);
+  });
+
+  it('remaps >=10h timestamps on _Part1.mp3 marathon URLs to the right _PartN.mp3 chunk', () => {
+    const part1 = 'https://github.com/o/r/releases/download/tag/Ep_Part1.mp3';
+    expect(resolveMarathonPartTarget(part1, 1200)).toEqual({ url: part1, startSec: 1200 });
+    expect(resolveMarathonPartTarget(part1, 177607)).toEqual({
+      url: 'https://github.com/o/r/releases/download/tag/Ep_Part5.mp3',
+      startSec: 33607,
+    });
+    expect(resolveMarathonPartTarget(GH, 80493)).toEqual({ url: GH, startSec: 80493 });
   });
 
   it('serves local slice file with byte range support', async () => {

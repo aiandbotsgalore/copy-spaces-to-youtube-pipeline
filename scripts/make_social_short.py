@@ -215,7 +215,7 @@ def main():
     parser.add_argument("--quote", type=str, default="", help="Quote text overlay")
     
     # Catalog mode
-    parser.add_argument("--catalog", type=str, default="best_saved_clips/clips_catalog.json", help="Path to clips_catalog.json")
+    parser.add_argument("--catalog", type=str, default="public/clips/clips_catalog.json", help="Path to clips_catalog.json")
     parser.add_argument("--output-dir", type=str, default="social_shorts", help="Output directory for generated shorts")
     parser.add_argument("--limit", type=int, default=3, help="Max shorts to generate from catalog")
 

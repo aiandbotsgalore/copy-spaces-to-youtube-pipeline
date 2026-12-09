@@ -131,6 +131,18 @@ def fetch_live_release_count(repo: str, headers: Dict[str, str]) -> Optional[int
             return len(first_page)
         last_url = last_match.group(1)
         last_page_num = int(last_match.group(2))
+        # GitHub REST API rejects page > 10 (1,000-item ceiling) with HTTP 422 on some tokens/endpoints.
+        if last_page_num > 10:
+            try:
+                req_last = urllib.request.Request(last_url, headers=headers)
+                with urllib.request.urlopen(req_last, timeout=15.0) as resp_last:
+                    last_page = json.loads(resp_last.read().decode("utf-8"))
+                if isinstance(last_page, list):
+                    return (last_page_num - 1) * 100 + len(last_page)
+            except urllib.error.HTTPError as he:
+                if he.code == 422:
+                    return 1000
+                raise
         req_last = urllib.request.Request(last_url, headers=headers)
         with urllib.request.urlopen(req_last, timeout=15.0) as resp_last:
             last_page = json.loads(resp_last.read().decode("utf-8"))
