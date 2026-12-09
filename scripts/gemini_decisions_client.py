@@ -15,6 +15,7 @@ Supports:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import random
@@ -30,6 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 DECISIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
 DEFAULT_DECISION_MODEL = "gemini-decision-1"
 MAX_INLINE_AUDIO_BYTES = 12 * 1024 * 1024  # 12 MB safety ceiling
+R2_SLICE_CDN_BASE = (os.environ.get("R2_PUBLIC_BASE_URL") or "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev").rstrip("/")
 
 
 def _load_dotenv_value(keys: Tuple[str, ...], repo_root: Optional[Path] = None) -> str:
@@ -108,6 +110,43 @@ def _resolve_remote_audio_meta(audio_url: str, timeout: float = 10.0) -> Optiona
     return None
 
 
+def _check_cached_slice_bytes(audio_url: str, start_sec: float, end_sec: float) -> Optional[bytes]:
+    """
+    Checks local `.cache/slices/` and Cloudflare R2 for an already-cut exact slice matching
+    `server/audioProxy.ts`'s SHA-256 slice key before invoking FFmpeg over HTTP.
+    """
+    safe_start = max(0.0, float(start_sec))
+    dur = min(300.0, max(0.2, float(end_sec) - safe_start))
+    safe_end = safe_start + dur
+    key = hashlib.sha256(f"{audio_url}_{safe_start:.2f}_{safe_end:.2f}".encode("utf-8")).hexdigest()[:16]
+    fname = f"slice_{key}.mp3"
+
+    repo_root = Path(__file__).resolve().parent.parent
+    local_path = repo_root / ".cache" / "slices" / fname
+    if local_path.is_file():
+        try:
+            data = local_path.read_bytes()
+            if 1024 <= len(data) <= MAX_INLINE_AUDIO_BYTES:
+                return data
+        except Exception:
+            pass
+
+    try:
+        req = urllib.request.Request(
+            f"{R2_SLICE_CDN_BASE}/slices/{fname}",
+            headers={"User-Agent": "SpacePipe-DecisionsClient/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            if resp.status == 200:
+                data = resp.read()
+                if 1024 <= len(data) <= MAX_INLINE_AUDIO_BYTES:
+                    return data
+    except Exception:
+        pass
+
+    return None
+
+
 def slice_remote_audio_snippet(
     audio_url: str,
     start_sec: float,
@@ -117,16 +156,23 @@ def slice_remote_audio_snippet(
     pad_before: float = 1.5,
     pad_after: float = 1.5,
     max_duration: float = 35.0,
-    timeout: float = 15.0,
+    timeout: float = 45.0,
 ) -> Optional[bytes]:
     """
-    Fetches a short MP3 snippet (up to max_duration seconds) around [start_sec, end_sec]
-    using fast HTTP byte-range requests (~1s) + local FFmpeg frame cleanup so we never
-    download multi-hour episode MP3s or trigger slow FFmpeg linear HTTP scanning.
+    Fetches an accurate short MP3 snippet (up to max_duration seconds) around [start_sec, end_sec].
+    1. Checks local `.cache/slices/` and Cloudflare R2 first for an instant exact cache hit.
+    2. Otherwise uses accurate FFmpeg seeking (`-ss` + `-i` + `-vn` to strip cover art) — NEVER
+       naive linear byte-range math, which drifts by minutes on multi-hour VBR MP3s!
     Returns raw MP3 bytes, or None if unavailable.
     """
     if not audio_url or not audio_url.startswith(("http://", "https://")):
         return None
+
+    # 1. Instant cache check against exact server/audioProxy.ts slice keys
+    cached = _check_cached_slice_bytes(audio_url, start_sec, end_sec)
+    if cached:
+        return cached
+
     ffmpeg_exe = find_ffmpeg_bin()
     if not ffmpeg_exe:
         return None
@@ -135,56 +181,25 @@ def slice_remote_audio_snippet(
     raw_dur = max(4.0, (float(end_sec) - float(start_sec)) + pad_before + pad_after)
     clip_dur = min(max_duration, raw_dur)
 
-    meta = _resolve_remote_audio_meta(audio_url, timeout=min(10.0, timeout))
-    if not meta:
-        return None
-    final_url, total_bytes = meta
-
-    # Estimate bytes/sec from episode duration when known, else default 160kbps (~20 KB/s)
-    if episode_duration_sec and episode_duration_sec > 30.0:
-        bps = total_bytes / float(episode_duration_sec)
-        bps = max(4000.0, min(64000.0, bps))
-    else:
-        bps = 20000.0
-
-    # Add small byte margin on both sides so MP3 frame sync is always clean
-    b0 = max(0, int((clip_start - 1.0) * bps))
-    b1 = min(total_bytes - 1, int((clip_start + clip_dur + 2.0) * bps))
-    if b1 <= b0 + 2048:
-        return None
-
-    try:
-        req = urllib.request.Request(
-            final_url,
-            headers={
-                "User-Agent": "SpacePipe-DecisionsClient/1.0",
-                "Range": f"bytes={b0}-{b1}",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw_chunk = resp.read()
-        if len(raw_chunk) < 2048:
-            return None
-    except Exception:
-        return None
-
-    fd1, raw_name = tempfile.mkstemp(prefix="spacepipe_dec_raw_", suffix=".mp3")
-    fd2, out_name = tempfile.mkstemp(prefix="spacepipe_dec_out_", suffix=".mp3")
-    os.close(fd1)
-    os.close(fd2)
-    raw_path = Path(raw_name)
+    fd, out_name = tempfile.mkstemp(prefix="spacepipe_dec_out_", suffix=".mp3")
+    os.close(fd)
     out_path = Path(out_name)
     try:
-        raw_path.write_bytes(raw_chunk)
         cmd = [
             ffmpeg_exe,
+            "-nostdin",
             "-y",
             "-loglevel",
             "error",
+            "-ss",
+            f"{clip_start:.2f}",
             "-i",
-            str(raw_path),
+            audio_url,
             "-t",
             f"{clip_dur:.2f}",
+            "-vn",
+            "-sn",
+            "-dn",
             "-ac",
             "1",
             "-ar",
@@ -195,7 +210,7 @@ def slice_remote_audio_snippet(
             "64k",
             str(out_path),
         ]
-        res = subprocess.run(cmd, capture_output=True, timeout=min(12.0, timeout))
+        res = subprocess.run(cmd, capture_output=True, timeout=max(15.0, float(timeout)))
         if res.returncode != 0 or not out_path.is_file():
             return None
         data = out_path.read_bytes()
@@ -205,11 +220,10 @@ def slice_remote_audio_snippet(
     except Exception:
         return None
     finally:
-        for p in (raw_path, out_path):
-            try:
-                p.unlink(missing_ok=True)
-            except Exception:
-                pass
+        try:
+            out_path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 def build_input_blocks(

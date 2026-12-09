@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -156,9 +157,80 @@ def collect_radar_slice_jobs(include_all_quotes: bool = False) -> List[Dict[str,
     return list(jobs_by_key.values())
 
 
-def _download_episode_mp3(url: str, dest: Path) -> bool:
-    """Downloads a remote episode MP3 once to a local temp path for exact frame-accurate slicing."""
+def _download_episode_mp3(url: str, dest: Path, connections: int = 8) -> bool:
+    """
+    Downloads a remote episode MP3 once to a local temp path using parallel HTTP Range
+    chunks (bit-for-bit identical full MP3, ~6-10x faster than single-stream GitHub Release download).
+    """
     try:
+        head_req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
+        with urllib.request.urlopen(head_req, timeout=20) as hresp:
+            final_url = hresp.geturl() or url
+            total_bytes = int(hresp.headers.get("Content-Length") or 0)
+            accept_ranges = str(hresp.headers.get("Accept-Ranges") or "").lower()
+
+        if total_bytes >= 8 * 1024 * 1024 and "bytes" in accept_ranges and connections > 1:
+            chunk_size = 8 * 1024 * 1024  # 8 MB ranges
+            ranges: List[Tuple[int, int]] = []
+            offset = 0
+            while offset < total_bytes:
+                end = min(total_bytes - 1, offset + chunk_size - 1)
+                ranges.append((offset, end))
+                offset = end + 1
+
+            # Pre-allocate file cleanly
+            with open(dest, "wb") as fh:
+                fh.truncate(total_bytes)
+
+            url_holder = [final_url]
+
+            def _refresh_signed_url() -> str:
+                r = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
+                with urllib.request.urlopen(r, timeout=20) as hr:
+                    fresh = hr.geturl() or url
+                url_holder[0] = fresh
+                return fresh
+
+            def _fetch_range(r: Tuple[int, int]) -> int:
+                b0, b1 = r
+                expected = (b1 - b0) + 1
+                for attempt in range(4):
+                    try:
+                        req = urllib.request.Request(
+                            url_holder[0],
+                            headers={"User-Agent": "SpacePipe-WarmCache/1.0", "Range": f"bytes={b0}-{b1}"},
+                        )
+                        with urllib.request.urlopen(req, timeout=60) as resp:
+                            data = resp.read()
+                        if len(data) == expected:
+                            with open(dest, "r+b") as fh:
+                                fh.seek(b0)
+                                fh.write(data)
+                            return expected
+                    except urllib.error.HTTPError as herr:
+                        if herr.code in (401, 403, 410) and attempt < 3:
+                            try:
+                                _refresh_signed_url()
+                                continue
+                            except Exception:
+                                pass
+                        if attempt == 3:
+                            raise
+                    except Exception:
+                        if attempt == 3:
+                            raise
+                raise RuntimeError(f"Short read on range {b0}-{b1}")
+
+            written = 0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=connections) as pool:
+                futs = [pool.submit(_fetch_range, r) for r in ranges]
+                for fut in concurrent.futures.as_completed(futs):
+                    written += fut.result()
+
+            if written == total_bytes and dest.stat().st_size == total_bytes:
+                return True
+
+        # Fallback: single-stream download
         req = urllib.request.Request(url, headers={"User-Agent": "SpacePipe-WarmCache/1.0"})
         with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as fh:
             while True:
@@ -250,7 +322,7 @@ def warm_episode_group(
                     "-y",
                     str(tmp_out),
                 ]
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
                 if res.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 1024:
                     err_msg = (res.stderr or "").strip()[:160]
                     results.append((job["label"], f"ffmpeg_failed ({err_msg or f'rc={res.returncode}'})"))
@@ -278,19 +350,24 @@ def main() -> int:
     ffmpeg_bin = find_ffmpeg()
     jobs = collect_radar_slice_jobs(include_all_quotes=args.all_quotes)
 
-    # Group jobs by source episode URL so each multi-hour MP3 is downloaded at most once
+    # Group jobs by source episode URL and sort shortest episodes first for fast progress
     by_url: Dict[str, List[Dict[str, Any]]] = {}
     for job in jobs:
         by_url.setdefault(job["url"], []).append(job)
 
+    sorted_groups = sorted(
+        by_url.items(),
+        key=lambda item: float(item[1][0].get("episode_duration") or 999999.0),
+    )
+
     print(
-        f"[*] Warming {len(jobs)} exact frame-accurate Radar slice(s) across {len(by_url)} source episode(s)...",
+        f"[*] Warming {len(jobs)} exact frame-accurate Radar slice(s) across {len(sorted_groups)} source episode(s)...",
         flush=True,
     )
 
     counts: Dict[str, int] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futs = [pool.submit(warm_episode_group, url, ep_jobs, ffmpeg_bin, args.force) for url, ep_jobs in by_url.items()]
+        futs = [pool.submit(warm_episode_group, url, ep_jobs, ffmpeg_bin, args.force) for url, ep_jobs in sorted_groups]
         for fut in concurrent.futures.as_completed(futs):
             for label, status in fut.result():
                 bucket = status.split(" ", 1)[0]
