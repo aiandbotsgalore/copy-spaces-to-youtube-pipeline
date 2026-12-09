@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-08T17:43:58.169288+00:00",
+  "timestamp": "2026-12-09T03:17:35.635641+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 14,
@@ -9,21 +9,35 @@
   "transcript_coverage": {
     "on_disk_transcripts": 927,
     "indexed_transcripts": 927,
-    "expected_releases_live": 1009,
-    "gap_estimate": 82
+    "expected_releases_live": 1011,
+    "gap_estimate": 84
+  },
+  "transcript_quality": {
+    "cached_audited_total": 0,
+    "newly_audited_this_run": 0,
+    "alert_threshold": 0.75,
+    "flagged_count": 0,
+    "flagged_for_retranscription": [],
+    "counts_by_category": {
+      "clean": 0,
+      "whisper_hallucination_loop": 0,
+      "garbled_nonsense": 0,
+      "wrong_language_or_music": 0,
+      "truncated_or_empty": 0
+    }
   },
   "recent_failures_count": 1,
   "triaged_failures": [
     {
-      "run_id": 47770397581,
-      "name": "Transcribe 20261205_1ybWQzqAQbZzzR via modal",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/47770397581",
+      "run_id": 48210341979,
+      "name": "Clips missing (15 episodes)",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48210341979",
       "root_cause": "Transient Network / Rate Limit or Timeout",
       "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
       "is_transient": true,
-      "action": "retry_recommended"
+      "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 0,
+  "auto_retried_count": 1,
   "quarantined_count": 0
 }
