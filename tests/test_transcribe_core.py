@@ -197,6 +197,44 @@ class TestSpacePipeTranscribeCore(unittest.TestCase):
         updated_hash = core.compute_transcript_text_hash(updated_segments)
         self.assertEqual(original_hash, updated_hash)
 
+    def test_reconcile_chunk_speakers_merges_realistic_ecapa_drift_without_chaining(self):
+        """
+        Regression test for 35-97 speaker chunk explosions:
+        - Same speaker across 6 chunks with realistic cross-chunk ECAPA cosine similarity (~0.66-0.73,
+          below the old 0.75 complete-linkage wall) must collapse into ONE speaker.
+        - A transitive chaining bridge (A~B, B~C, but A and C distant with sim < 0.50) must NEVER merge.
+        """
+        # 6 chunks of one voice drifting smoothly around a common ECAPA direction (pairwise sims ~0.64-0.96,
+        # all pairs >= 0.62, below the old 0.75 complete-linkage wall that caused 35-97 speaker explosions)
+        turns = [{"speaker": f"C{i}_SPEAKER_00", "start": i * 1800.0, "end": i * 1800.0 + 10.0} for i in range(6)]
+        angles = [-0.42, -0.25, -0.08, 0.08, 0.25, 0.42]  # max angular spread 0.84 rad -> cos(0.84)=0.667 < 0.75
+        embs = {
+            f"C{i}_SPEAKER_00": [math.cos(a), math.sin(a), 0.0]
+            for i, a in enumerate(angles)
+        }
+        reconciled, centroids = core.reconcile_chunk_speakers(turns, embs)
+        unique_spks = {t["speaker"] for t in reconciled}
+        self.assertEqual(len(unique_spks), 1, f"Same-speaker chunks failed to merge: {unique_spks}")
+        self.assertEqual(len(centroids), 1)
+
+        # Anti-chaining safety test: A~B (sim=0.75) and B~C (sim=0.80) but A vs C has sim=0.20 (< 0.50 floor)
+        chain_turns = [
+            {"speaker": "C0_SPEAKER_00", "start": 0.0, "end": 5.0},
+            {"speaker": "C1_SPEAKER_00", "start": 100.0, "end": 105.0},
+            {"speaker": "C2_SPEAKER_00", "start": 200.0, "end": 205.0},
+        ]
+        chain_embs = {
+            "C0_SPEAKER_00": [1.0, 0.0],
+            "C1_SPEAKER_00": [0.75, 0.6614],
+            "C2_SPEAKER_00": [0.20, 0.9798],
+        }
+        chain_out, _ = core.reconcile_chunk_speakers(chain_turns, chain_embs)
+        self.assertNotEqual(
+            chain_out[0]["speaker"],
+            chain_out[2]["speaker"],
+            "Anti-chaining floor violated: distant speakers A and C (sim=0.20) merged via bridge B",
+        )
+
     def test_reexport_shim(self):
         """
         Verify that scripts/spacepipe_transcribe_core.py can import and re-export

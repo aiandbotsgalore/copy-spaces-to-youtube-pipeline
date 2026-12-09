@@ -600,11 +600,23 @@ def _run_gpu_pipeline_on_chunks(
     print(f"    • Total Segments: {len(final_segments)}")
     print(f"    • Identified Speakers: {sorted(list(all_unique_speakers))}")
 
+    unmatched_centroids = {
+        canonical: vec
+        for canonical, vec in (centroids or {}).items()
+        if canonical not in biometric_matches and isinstance(vec, list)
+    }
+
     return {
         "title": title,
         "release_tag": release_tag,
         "duration_sec": total_duration,
         "speakers": sorted(list(all_unique_speakers)),
+        "speaker_centroids": unmatched_centroids,
+        "voice_matching": {
+            "status": "completed" if enrolled_profiles else "no_profiles",
+            "checked_profiles": len(enrolled_profiles or {}),
+            "matched_speakers": sorted(set(biometric_matches.values())),
+        },
         "segments": final_segments,
         "srt_content": "\n".join(srt_lines),
         "txt_content": "".join(txt_lines),

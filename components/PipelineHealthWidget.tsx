@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ShieldCheck, AlertCircle, CheckCircle2, Clock, RefreshCw,
   ExternalLink, Loader, Activity, Key, Server, Check, X, AlertTriangle, FileText, RotateCcw
@@ -7,7 +7,97 @@ import { EnhancedConfig, WorkflowRun, DeadLetterJob } from '../types';
 import { useWorkflowRuns, isActiveRun } from '../hooks/useWorkflowRuns';
 import { getCachedRateLimit, onRateLimitChange, GitHubRateLimitInfo, validateToken, rerunWorkflowRun } from '../utils/github';
 import { loadHealedRunIds, loadDeadLetterQueue, removeFromDeadLetterQueue, markRunHealed } from '../utils/storage';
+import { fetchJsonCandidates } from '../utils/safeFetch';
 import { appDialog } from '../contexts/DialogContext';
+
+export type FourAreaKey = 'tracking' | 'downloading' | 'transcribing' | 'speaker_labels';
+
+export interface FourAreaStatus {
+  status: 'ok' | 'warning' | 'broken' | string;
+  what_broke?: string;
+  why?: string;
+}
+
+export interface PipelineHealthSnapshot {
+  timestamp?: string;
+  overall_status?: string;
+  transcript_coverage?: {
+    on_disk_transcripts?: number;
+    indexed_transcripts?: number;
+    expected_releases_live?: number;
+    gap_estimate?: number;
+  };
+  speaker_labels_audit?: {
+    checked_recent_episodes?: number;
+    zero_named_episodes?: string[];
+    zero_named_enrolled_or_failed_episodes?: string[];
+    zero_named_unenrolled_episodes?: string[];
+    speaker_explosion_episodes?: Array<{ episode: string; generic_speakers: number }>;
+    recent_automated_label_changes?: number;
+    recent_human_labels_protected?: number;
+  };
+  four_areas?: Partial<Record<FourAreaKey, FourAreaStatus>>;
+  plain_language_note?: string;
+}
+
+export interface FourAreaDisplayItem {
+  key: FourAreaKey;
+  label: string;
+  subtitle: string;
+  status: 'ok' | 'warning' | 'broken';
+  whatBroke: string;
+  why: string;
+}
+
+const FOUR_AREA_META: Array<{ key: FourAreaKey; label: string; subtitle: string }> = [
+  { key: 'tracking', label: 'Tracking', subtitle: 'Finding new Spaces' },
+  { key: 'downloading', label: 'Downloading', subtitle: 'Saving Space audio' },
+  { key: 'transcribing', label: 'Transcribing', subtitle: 'Speech to text' },
+  { key: 'speaker_labels', label: 'Speaker Labels', subtitle: 'Naming voices' },
+];
+
+export function extractFourAreaItems(snapshot: PipelineHealthSnapshot | null): FourAreaDisplayItem[] {
+  const areas = snapshot?.four_areas;
+  if (!areas) return [];
+  return FOUR_AREA_META
+    .filter(({ key }) => Boolean(areas[key]))
+    .map(({ key, label, subtitle }) => {
+      const raw = areas[key]!;
+      const normalizedStatus: 'ok' | 'warning' | 'broken' =
+        raw.status === 'broken' ? 'broken' : raw.status === 'warning' ? 'warning' : 'ok';
+      return {
+        key,
+        label,
+        subtitle,
+        status: normalizedStatus,
+        whatBroke: (raw.what_broke || '').trim(),
+        why: (raw.why || '').trim(),
+      };
+    });
+}
+
+export function isDeprecatedWorkflowRun(run: Pick<WorkflowRun, 'name' | 'path'>): boolean {
+  const label = `${run.name} ${run.path || ''}`.toLowerCase();
+  return label.includes('echomimic') || label.includes('generate_avatar_short');
+}
+
+export function formatCoverageSummary(snapshot: PipelineHealthSnapshot | null): {
+  transcribed: number;
+  expected: number;
+  percent: number;
+  gaps: number;
+  hasLiveData: boolean;
+} {
+  const cov = snapshot?.transcript_coverage;
+  if (!cov || typeof cov.on_disk_transcripts !== 'number') {
+    return { transcribed: 0, expected: 0, percent: 0, gaps: 0, hasLiveData: false };
+  }
+  const transcribed = Math.max(0, cov.on_disk_transcripts);
+  const expected = Math.max(transcribed, cov.expected_releases_live ?? cov.indexed_transcripts ?? transcribed);
+  const gaps = Math.max(0, cov.gap_estimate ?? (expected - transcribed));
+  const percent = expected > 0 ? Math.round((transcribed / expected) * 100) : 100;
+  return { transcribed, expected, percent, gaps, hasLiveData: true };
+}
 
 interface Props {
   config: EnhancedConfig;
@@ -28,6 +118,8 @@ export const PipelineHealthWidget: React.FC<Props> = ({
   const [expanded, setExpanded] = useState(false);
   const [retryingRunId, setRetryingRunId] = useState<number | null>(null);
   const [retryStatus, setRetryStatus] = useState<string | null>(null);
+  const [sentinelHealth, setSentinelHealth] = useState<PipelineHealthSnapshot | null>(null);
+  const [sentinelLoading, setSentinelLoading] = useState(false);
   const [dismissedRunId, setDismissedRunId] = useState<number | null>(() => {
     try {
       return Number(localStorage.getItem('spacepipe_dismissed_failed_run')) || null;
@@ -45,6 +137,38 @@ export const PipelineHealthWidget: React.FC<Props> = ({
   useEffect(() => {
     return onRateLimitChange(info => setRateLimit(info));
   }, []);
+
+  // Load plain-language Health Sentinel checkup (public/pipeline_health.json)
+  const loadSentinelHealth = useCallback(async (signal?: AbortSignal) => {
+    setSentinelLoading(true);
+    try {
+      const res = await fetchJsonCandidates<PipelineHealthSnapshot>(
+        ['./pipeline_health.json', '/pipeline_health.json'],
+        {
+          signal,
+          cache: 'no-store',
+          validate: d => Boolean(d && typeof d === 'object' && ('four_areas' in d || 'plain_language_note' in d || 'overall_status' in d)),
+        }
+      );
+      if (res?.data && !signal?.aborted) {
+        setSentinelHealth(res.data);
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Could not load pipeline_health.json:', err);
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setSentinelLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadSentinelHealth(controller.signal);
+    return () => controller.abort();
+  }, [loadSentinelHealth]);
 
   // Check token validity
   useEffect(() => {
@@ -81,10 +205,7 @@ export const PipelineHealthWidget: React.FC<Props> = ({
   const isTranscribeWorkflow = (run: WorkflowRun) =>
     run.name.toLowerCase().includes('transcribe') || (!!run.path && run.path.includes('transcribe'));
 
-  const isDeprecatedWorkflow = (run: WorkflowRun) => {
-    const label = `${run.name} ${run.path || ''}`.toLowerCase();
-    return label.includes('echomimic') || label.includes('kaggle') || label.includes('generate_avatar_short');
-  };
+  const isDeprecatedWorkflow = (run: WorkflowRun) => isDeprecatedWorkflowRun(run);
 
   const unacknowledgedFailedRuns = failedRuns.filter(r => {
     if (r.id === dismissedRunId) return false;
@@ -125,13 +246,23 @@ export const PipelineHealthWidget: React.FC<Props> = ({
     return 'Open the Actions log for the first failed step and retry after correcting its reported input or secret.';
   };
 
+  const fourAreas = extractFourAreaItems(sentinelHealth);
+  const sentinelIssues = fourAreas.filter(item => item.status !== 'ok');
+  const sentinelBroken = sentinelIssues.filter(item => item.status === 'broken');
+  const coverage = formatCoverageSummary(sentinelHealth);
+  const speakerAudit = sentinelHealth?.speaker_labels_audit;
+  const sentinelUpdatedLabel = sentinelHealth?.timestamp
+    ? new Date(sentinelHealth.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : null;
+
   // Overall Health Assessment
-  const isHealthy = hasToken && tokenValid && !runsError && unacknowledgedFailedRuns.length === 0 && (rateLimit ? rateLimit.remaining > 50 : true);
-  const isWarning = !!runsError || (hasToken && (unacknowledgedFailedRuns.length > 0 || dlqJobs.length > 0)) || (rateLimit ? rateLimit.remaining <= 100 : false);
-  const isCritical = !hasToken || tokenValid === false;
+  const isHealthy = hasToken && tokenValid && !runsError && unacknowledgedFailedRuns.length === 0 && sentinelIssues.length === 0 && (rateLimit ? rateLimit.remaining > 50 : true);
+  const isWarning = !!runsError || sentinelIssues.length > 0 || (hasToken && (unacknowledgedFailedRuns.length > 0 || dlqJobs.length > 0)) || (rateLimit ? rateLimit.remaining <= 100 : false);
+  const isCritical = !hasToken || tokenValid === false || sentinelBroken.length > 0;
 
   const handleManualRefresh = () => {
     refreshRuns(false);
+    loadSentinelHealth();
     if (hasToken) {
       validateToken(config.githubToken)
         .then(u => { setTokenValid(true); setTokenUser(u.login); })
@@ -170,10 +301,12 @@ export const PipelineHealthWidget: React.FC<Props> = ({
   };
 
   const getStatusText = () => {
+    if (sentinelBroken.length > 0) return `${sentinelBroken.length} Area${sentinelBroken.length === 1 ? '' : 's'} Broken`;
     if (isCritical) return 'Pipeline Alert';
     if (runsError) return 'Telemetry Error';
     if (unacknowledgedFailedRuns.length > 0) return `${unacknowledgedFailedRuns.length} Failed Run${unacknowledgedFailedRuns.length === 1 ? '' : 's'}`;
     if (dlqJobs.length > 0) return `${dlqJobs.length} Quarantined (DLQ)`;
+    if (sentinelIssues.length > 0) return `${sentinelIssues.length} Checkup Warning${sentinelIssues.length === 1 ? '' : 's'}`;
     if (recentEnrollments.length > 0) return 'Healthy / Enrolled';
     return 'Pipeline Healthy';
   };
@@ -212,6 +345,22 @@ export const PipelineHealthWidget: React.FC<Props> = ({
               </div>
 
               <div className="space-y-2 text-[11px]">
+                {sentinelIssues.length > 0 && (
+                  <div className={`p-2.5 rounded-lg border space-y-1.5 ${
+                    sentinelBroken.length > 0
+                      ? 'bg-rose-950/40 border-rose-500/35 text-rose-200'
+                      : 'bg-amber-950/40 border-amber-500/35 text-amber-200'
+                  }`}>
+                    <p className="font-bold">What Broke and Why</p>
+                    {sentinelIssues.map(item => (
+                      <div key={item.key} className="text-[10px] leading-snug">
+                        <span className="font-semibold text-white">{item.label}:</span>{' '}
+                        <span>{item.whatBroke || item.why}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {runsError && (
                   <div className="p-2.5 bg-amber-950/40 border border-amber-500/30 rounded-lg text-amber-200">
                     <p className="font-bold">Workflow telemetry unavailable</p>
@@ -410,6 +559,122 @@ export const PipelineHealthWidget: React.FC<Props> = ({
         </button>
       </div>
 
+      {/* Plain-Language "What Broke and Why" Checkup (from public/pipeline_health.json) */}
+      {(fourAreas.length > 0 || sentinelHealth?.plain_language_note) && (
+        <div
+          data-testid="pipeline-what-broke-card"
+          className={`p-4 rounded-xl border space-y-3 ${
+            sentinelBroken.length > 0
+              ? 'bg-rose-950/30 border-rose-500/40'
+              : sentinelIssues.length > 0
+              ? 'bg-amber-950/25 border-amber-500/35'
+              : 'bg-emerald-950/20 border-emerald-500/25'
+          }`}
+        >
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              {sentinelBroken.length > 0 ? (
+                <AlertCircle size={15} className="text-rose-400 flex-shrink-0" />
+              ) : sentinelIssues.length > 0 ? (
+                <AlertTriangle size={15} className="text-amber-400 flex-shrink-0" />
+              ) : (
+                <CheckCircle2 size={15} className="text-emerald-400 flex-shrink-0" />
+              )}
+              <span className="text-xs font-bold text-white">
+                {sentinelIssues.length > 0 ? 'What Broke and Why' : 'All 4 Core Areas Working Normally'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              {sentinelUpdatedLabel && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock size={11} /> Checked {sentinelUpdatedLabel}
+                </span>
+              )}
+              {sentinelLoading && <Loader size={11} className="animate-spin text-indigo-400" />}
+            </div>
+          </div>
+
+          {sentinelIssues.length > 0 ? (
+            <div className="space-y-2">
+              {sentinelIssues.map(issue => (
+                <div
+                  key={issue.key}
+                  className={`p-3 rounded-lg border text-xs space-y-1 ${
+                    issue.status === 'broken'
+                      ? 'bg-slate-950/70 border-rose-500/30 text-rose-100'
+                      : 'bg-slate-950/70 border-amber-500/30 text-amber-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-white">{issue.label}</span>
+                    <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${
+                      issue.status === 'broken'
+                        ? 'bg-rose-500/25 text-rose-200'
+                        : 'bg-amber-500/25 text-amber-200'
+                    }`}>
+                      {issue.status === 'broken' ? 'Broken' : 'Needs Attention'}
+                    </span>
+                  </div>
+                  {issue.whatBroke && (
+                    <p className="text-xs text-slate-100 leading-relaxed">{issue.whatBroke}</p>
+                  )}
+                  {issue.why && (
+                    <p className="text-[11px] text-slate-300 leading-relaxed">{issue.why}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-emerald-200/90 leading-relaxed">
+              Tracking, downloading, transcribing, and speaker labels all checked out cleanly on the latest automated checkup.
+            </p>
+          )}
+
+          {fourAreas.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+              {fourAreas.map(area => {
+                const badgeCls =
+                  area.status === 'broken'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/35'
+                    : area.status === 'warning'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+                const statusLabel =
+                  area.status === 'broken' ? 'Broken' : area.status === 'warning' ? 'Check' : 'OK';
+                return (
+                  <div
+                    key={area.key}
+                    className="p-2.5 bg-slate-950/60 border border-slate-800/80 rounded-lg space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-200">{area.label}</span>
+                      <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${badgeCls}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-snug line-clamp-2" title={area.whatBroke || area.why}>
+                      {area.whatBroke || area.why || area.subtitle}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {speakerAudit && (
+            ((speakerAudit.recent_human_labels_protected ?? 0) > 0 || (speakerAudit.recent_automated_label_changes ?? 0) > 0) && (
+              <div className="flex items-center gap-2 text-[11px] text-slate-300 pt-0.5">
+                <ShieldCheck size={13} className="text-emerald-400 flex-shrink-0" />
+                <span>
+                  Speaker protection log: {speakerAudit.recent_human_labels_protected ?? 0} manual correction(s) protected from overwrite,{' '}
+                  {speakerAudit.recent_automated_label_changes ?? 0} automated label change(s) logged.
+                </span>
+              </div>
+            )
+          )}
+        </div>
+      )}
+
       {/* Diagnostics Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Token Status */}
@@ -487,15 +752,25 @@ export const PipelineHealthWidget: React.FC<Props> = ({
             <FileText size={13} className="text-indigo-400" />
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-white font-mono">
-              721 <span className="text-slate-400 text-[11px]">/ 793 (91%)</span>
-            </span>
-            <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-bold">
-              72 Gaps
-            </span>
+            {coverage.hasLiveData ? (
+              <>
+                <span className="text-xs font-bold text-white font-mono">
+                  {coverage.transcribed} <span className="text-slate-400 text-[11px]">/ {coverage.expected} ({coverage.percent}%)</span>
+                </span>
+                {coverage.gaps > 0 && (
+                  <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-bold">
+                    {coverage.gaps} Waiting
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="text-xs font-bold text-slate-300">Loading checkup…</span>
+            )}
           </div>
           <p className="text-[11px] text-slate-400">
-            Automated batch ingestion ready
+            {coverage.hasLiveData
+              ? (coverage.gaps > 0 ? 'Queued for free GPU batch transcription' : 'All archived Spaces transcribed')
+              : 'Reading pipeline_health.json'}
           </p>
         </div>
       </div>

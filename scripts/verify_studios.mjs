@@ -104,6 +104,7 @@ for (const id of ids) {
       textLen: text.length,
       nodes: document.querySelectorAll('*').length,
       stuckLibrary: /Fetching releases…/i.test(text),
+      hasHealthCard: Boolean(document.querySelector('[data-testid="pipeline-what-broke-card"]')),
       brokenAppImgs: brokenImgs.filter(src => !/unavatar\.io/i.test(src)),
       brokenThirdPartyImgs: brokenImgs.filter(src => /unavatar\.io/i.test(src)),
     };
@@ -113,6 +114,7 @@ for (const id of ids) {
   if (m.brokenAppImgs.length > 0) note(`${m.brokenAppImgs.length} broken app image(s): ${m.brokenAppImgs[0]}`);
   if (m.brokenThirdPartyImgs.length > 0) warnings.push(`#${id}: optional third-party avatar failed (${m.brokenThirdPartyImgs[0]})`);
   if (id === 'library' && m.stuckLibrary) note('Episode Library stuck on "Fetching releases…"');
+  if (id === 'dashboard' && !m.hasHealthCard) note('Command Center missing plain-language pipeline checkup card');
   console.log(`  ${(problems[id]?.length ? 'FAIL' : 'ok  ').padEnd(5)} #${id.padEnd(20)} ${String(m.nodes).padStart(5)} elements`);
 }
 await browser.close();

@@ -502,7 +502,7 @@ _GENERIC_CLUSTER_RE = re.compile(r"^Speaker\s+\d+$")
 
 def reconcile_multipart_speakers(
     part_bundles: List[Tuple[int, List[Dict[str, Any]], Dict[str, List[float]]]],
-    min_similarity: float = 0.68,
+    min_similarity: float = 0.62,
 ) -> List[Dict[str, Any]]:
     """
     Reconciles unmatched generic 'Speaker N' labels across independently processed parts using
@@ -965,9 +965,11 @@ def main():
     else:
         print(f"[*] Calling ZeroGPU Space endpoint for {tag} ({len(audio_urls)} audio part(s))...")
         all_segments: List[Dict[str, Any]] = []
+        part_bundles: List[Tuple[int, List[Dict[str, Any]], Dict[str, List[float]]]] = []
         turns: List[Dict[str, Any]] = []
         time_offset = 0.0
         fallback_needed = False
+        any_part_resolved_via_zerogpu = False
 
         for idx_p, p_url in enumerate(audio_urls, 1):
             try:
@@ -987,6 +989,37 @@ def main():
                 sys.exit(1)
 
             part_segs = res.get("segments", [])
+            part_centroids: Dict[str, List[float]] = {}
+            part_has_generic = any(str(s.get("speaker", "")).strip().lower().startswith("speaker") for s in part_segs)
+            if part_segs and part_has_generic and enrolled_profiles:
+                print(
+                    f"[*] Matching part {idx_p}/{len(audio_urls)} diarized clusters against "
+                    f"{len(enrolled_profiles)} verified voice profile(s) via /rediarize..."
+                )
+                try:
+                    redi = call_zerogpu_space(
+                        action="rediarize",
+                        audio_url=p_url,
+                        existing_segments=part_segs,
+                        enrolled_profiles=enrolled_profiles,
+                        endpoint=args.endpoint,
+                    )
+                    if isinstance(redi, dict) and not redi.get("error") and redi.get("segments"):
+                        part_segs = redi["segments"]
+                        if redi.get("turns"):
+                            res["turns"] = redi["turns"]
+                        raw_clusters = redi.get("clusters") or {}
+                        matched = redi.get("matched_speakers") or {}
+                        part_centroids = {
+                            k: v for k, v in raw_clusters.items()
+                            if k not in matched and isinstance(v, list)
+                        }
+                        any_part_resolved_via_zerogpu = True
+                        print(f"[✓] Part {idx_p} biometric speaker matching resolved: {matched or 'no confident matches'}")
+                except Exception as e:
+                    print(f"[Warning] Biometric ZeroGPU /rediarize skipped on part {idx_p}: {e}")
+
+            shifted_part_segs: List[Dict[str, Any]] = []
             for ps in part_segs:
                 ps_copy = dict(ps)
                 ps_copy["start"] = round(float(ps_copy.get("start", 0.0)) + time_offset, 2)
@@ -1004,7 +1037,9 @@ def main():
                         else:
                             shifted_words.append(w)
                     ps_copy["words"] = shifted_words
+                shifted_part_segs.append(ps_copy)
                 all_segments.append(ps_copy)
+            part_bundles.append((idx_p, shifted_part_segs, part_centroids))
             if part_segs:
                 part_end = max(float(s.get("end", 0.0)) for s in part_segs)
                 time_offset += max(part_end, float(res.get("duration_seconds") or 0.0))
@@ -1059,29 +1094,12 @@ def main():
             )
             return
 
-        segments = all_segments
+        if len(part_bundles) > 1:
+            segments = reconcile_multipart_speakers(part_bundles)
+        else:
+            segments = all_segments
         has_generic_speakers = any(str(s.get("speaker", "")).strip().lower().startswith("speaker") for s in segments)
-        resolved_via_zerogpu = False
-        if segments and has_generic_speakers and enrolled_profiles and len(audio_urls) == 1:
-            print(f"[*] Matching diarized clusters against {len(enrolled_profiles)} verified voice profile(s) via /rediarize...")
-            try:
-                redi = call_zerogpu_space(
-                    action="rediarize",
-                    audio_url=audio_url,
-                    existing_segments=segments,
-                    enrolled_profiles=enrolled_profiles,
-                    endpoint=args.endpoint,
-                )
-                if isinstance(redi, dict) and not redi.get("error") and redi.get("segments"):
-                    segments = redi["segments"]
-                    turns = redi.get("turns") or turns
-                    matched = redi.get("matched_speakers") or {}
-                    resolved_via_zerogpu = True
-                    print(f"[✓] Biometric speaker matching resolved: {matched or 'no confident matches'}")
-            except Exception as e:
-                print(f"[Warning] Biometric ZeroGPU /rediarize skipped: {e}")
-
-        if segments and not resolved_via_zerogpu and (has_generic_speakers or len({s.get("speaker") for s in segments}) <= 1):
+        if segments and not any_part_resolved_via_zerogpu and len(audio_urls) == 1 and (has_generic_speakers or len({s.get("speaker") for s in segments}) <= 1):
             try:
                 segments = _ensure_speaker_resolution_cpu(segments, audio_url, title, tag)
             except Exception as cpu_err:

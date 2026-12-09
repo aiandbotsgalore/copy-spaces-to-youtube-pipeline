@@ -425,8 +425,7 @@ def _transcribe_single(
     if is_multipart:
         print(f"\n[*] Multi-part marathon episode detected ({len(target_audio_assets)} parts). Transcribing sequentially...")
         cumulative_offset = 0.0
-        combined_segments = []
-        combined_speakers = set()
+        part_bundles = []
         total_dur = 0.0
 
         for idx, part_asset in enumerate(target_audio_assets, 1):
@@ -442,6 +441,7 @@ def _transcribe_single(
                 language=language
             )
             part_dur = float(part_res.get("duration_sec", 0.0))
+            part_segs = []
             for seg in part_res.get("segments", []):
                 seg_copy = dict(seg)
                 seg_copy["start"] = round(float(seg_copy.get("start", 0.0)) + cumulative_offset, 2)
@@ -454,12 +454,15 @@ def _transcribe_single(
                         w_copy["end"] = round(float(w_copy.get("end", 0.0)) + cumulative_offset, 2)
                         updated_words.append(w_copy)
                     seg_copy["words"] = updated_words
-                combined_segments.append(seg_copy)
-                if seg_copy.get("speaker"):
-                    combined_speakers.add(seg_copy["speaker"])
+                part_segs.append(seg_copy)
 
+            part_bundles.append((idx, part_segs, part_res.get("speaker_centroids") or {}))
             cumulative_offset += part_dur
             total_dur += part_dur
+
+        import cloud_transcribe_client as cloud
+        combined_segments = cloud.reconcile_multipart_speakers(part_bundles) if part_bundles else []
+        combined_speakers = {s["speaker"] for s in combined_segments if s.get("speaker")}
 
         srt_lines = []
         txt_lines = []
@@ -474,6 +477,11 @@ def _transcribe_single(
             "release_tag": release_tag,
             "duration_sec": total_dur,
             "speakers": sorted(list(combined_speakers)),
+            "voice_matching": {
+                "status": "completed" if post_data.get("enrolled_profiles") else "no_profiles",
+                "checked_profiles": len(post_data.get("enrolled_profiles") or {}),
+                "matched_speakers": sorted(s for s in combined_speakers if not s.lower().startswith("speaker")),
+            },
             "segments": combined_segments,
             "srt_content": "\n".join(srt_lines),
             "txt_content": "".join(txt_lines),

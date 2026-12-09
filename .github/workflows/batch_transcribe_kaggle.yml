@@ -203,12 +203,7 @@ jobs:
                     echo "[*] Falling back single-tag dispatch ($TARGET_TAGS) to free ZeroGPU (transcribe_episode.yml)..."
                     gh workflow run transcribe_episode.yml -f release_tag="$TARGET_TAGS" -f engine="zerogpu" || true
                   elif [ -f public/transcripts/transcription_status.json ]; then
-                    FALLBACK_TAGS=$(python3 -c '
-import json
-d = json.load(open("public/transcripts/transcription_status.json", encoding="utf-8"))
-tags = [x.get("tag") or x.get("release_tag") or x for x in (d.get("next_in_queue") or [])[:2]]
-print("\n".join(str(t) for t in tags if isinstance(t, str) and t))
-' 2>/dev/null || true)
+                    FALLBACK_TAGS=$(python3 -c 'import json; d = json.load(open("public/transcripts/transcription_status.json", encoding="utf-8")); tags = [x.get("tag") or x.get("release_tag") if isinstance(x, dict) else x for x in (d.get("next_in_queue") or [])[:2]]; print("\n".join(str(t) for t in tags if isinstance(t, str) and t))' 2>/dev/null || true)
                     for ftag in $FALLBACK_TAGS; do
                       echo "[*] Auto-fallback: dispatching untranscribed episode $ftag to free ZeroGPU..."
                       gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" || true

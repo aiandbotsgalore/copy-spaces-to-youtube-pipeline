@@ -1040,6 +1040,85 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertIn(spk_b, sub_embs)
         self.assertIn("C1_SPEAKER_01", sub_embs)
 
+    def test_zerogpu_multipart_matches_each_part_and_reconciles_generic_speakers(self):
+        import tempfile, os
+
+        v_guest_a = [1.0] + [0.0] * 191
+        v_guest_b = [0.0, 1.0] + [0.0] * 190
+        mock_details = {
+            "release_id": 777,
+            "title": "Two Part ZeroGPU Test",
+            "published_at": "2026-12-08T00:00:00Z",
+            "body": "",
+            "audio_url": "https://example.com/p1.mp3",
+            "audio_urls": ["https://example.com/p1.mp3", "https://example.com/p2.mp3"],
+            "assets": [],
+        }
+        rediar_urls = []
+
+        def fake_call(action, audio_url, **kwargs):
+            if action == "transcribe":
+                if audio_url.endswith("p1.mp3"):
+                    return {
+                        "duration_seconds": 10.0,
+                        "segments": [
+                            {"start": 0.0, "end": 4.0, "speaker": "Speaker 1", "text": "Part 1 Logan"},
+                            {"start": 5.0, "end": 9.0, "speaker": "Speaker 2", "text": "Part 1 Guest A"},
+                        ],
+                    }
+                return {
+                    "duration_seconds": 10.0,
+                    "segments": [
+                        {"start": 0.0, "end": 4.0, "speaker": "Speaker 1", "text": "Part 2 Guest B"},
+                        {"start": 5.0, "end": 9.0, "speaker": "Speaker 2", "text": "Part 2 Guest A"},
+                    ],
+                }
+            rediar_urls.append(audio_url)
+            if audio_url.endswith("p1.mp3"):
+                return {
+                    "segments": [
+                        {"start": 0.0, "end": 4.0, "speaker": "Logan", "text": "Part 1 Logan"},
+                        {"start": 5.0, "end": 9.0, "speaker": "Speaker 2", "text": "Part 1 Guest A"},
+                    ],
+                    "matched_speakers": {"Speaker 1": "Logan"},
+                    "clusters": {"Speaker 1": [0.0, 0.0, 1.0] + [0.0] * 189, "Speaker 2": v_guest_a},
+                }
+            return {
+                "segments": [
+                    {"start": 0.0, "end": 4.0, "speaker": "Speaker 1", "text": "Part 2 Guest B"},
+                    {"start": 5.0, "end": 9.0, "speaker": "Speaker 2", "text": "Part 2 Guest A"},
+                ],
+                "matched_speakers": {},
+                "clusters": {"Speaker 1": v_guest_b, "Speaker 2": v_guest_a},
+            }
+
+        with tempfile.TemporaryDirectory() as td:
+            orig_cwd = os.getcwd()
+            os.chdir(td)
+            try:
+                Path("public/transcripts/episodes").mkdir(parents=True, exist_ok=True)
+                with patch.object(sys, "argv", [
+                        "cloud_transcribe_client.py",
+                        "--release-tag", "20261208_mp_zg",
+                        "--no-upload",
+                     ]), \
+                     patch.object(client_mod, "fetch_release_details", return_value=mock_details), \
+                     patch.object(client_mod, "load_verified_voice_profiles", return_value={"Logan": {"embedding": [0.0, 0.0, 1.0] + [0.0] * 189}}), \
+                     patch.object(client_mod, "call_zerogpu_space", side_effect=fake_call):
+                    client_mod.main()
+
+                saved = json.loads(Path("public/transcripts/episodes/20261208_mp_zg.json").read_text(encoding="utf-8"))
+            finally:
+                os.chdir(orig_cwd)
+
+        # Both parts went through /rediarize biometric matching
+        self.assertEqual(rediar_urls, ["https://example.com/p1.mp3", "https://example.com/p2.mp3"])
+        segs = saved["segments"]
+        self.assertEqual(segs[0]["speaker"], "Logan")
+        # Guest A in Part 1 and Part 2 collapsed into the SAME Speaker label; Guest B stayed distinct
+        self.assertEqual(segs[1]["speaker"], segs[3]["speaker"])
+        self.assertNotEqual(segs[1]["speaker"], segs[2]["speaker"])
+
 
 if __name__ == "__main__":
     unittest.main()

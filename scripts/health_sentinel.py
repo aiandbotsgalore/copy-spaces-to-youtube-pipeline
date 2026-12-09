@@ -393,16 +393,65 @@ def fetch_run_failure_context(repo: str, run_id: int, headers: Dict[str, str]) -
     return tmp_log_path, step_summary
 
 
+def _load_enrolled_speaker_tokens(profiles_path: Path = PROFILES_PATH) -> set[str]:
+    """Builds normalized name/alias/handle tokens for enrolled voice profiles."""
+    tokens: set[str] = set()
+    if profiles_path.exists():
+        try:
+            raw = json.loads(profiles_path.read_text(encoding="utf-8"))
+            for name, p in (raw.get("profiles") or {}).items():
+                if not isinstance(p, dict) or not p.get("embedding"):
+                    continue
+                for val in [name, p.get("name"), p.get("handle"), p.get("twitter_handle"), p.get("x_handle")] + list(p.get("aliases") or []):
+                    cleaned = re.sub(r"[^a-z0-9]", "", str(val or "").lower())
+                    if len(cleaned) >= 3:
+                        tokens.add(cleaned)
+        except Exception:
+            pass
+    # Known primary X handles for enrolled regulars
+    tokens.update({"loganblack", "loganblack0", "angelamaggard", "erichecker"})
+    return tokens
+
+
+def _load_summary_host_map(summary_path: Path = Path("public/transcripts/transcripts_summary_index.json")) -> Dict[str, str]:
+    """Maps release_tag -> host_handle from transcripts_summary_index.json when present."""
+    hosts: Dict[str, str] = {}
+    if summary_path.exists():
+        try:
+            rows = json.loads(summary_path.read_text(encoding="utf-8"))
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("release_tag"):
+                        host = str(row.get("host_handle") or "").strip().lstrip("@")
+                        if not host:
+                            m = re.search(r"METADATA::HOST::@?([A-Za-z0-9_.\-]+)", str(row.get("body") or ""))
+                            if m:
+                                host = m.group(1)
+                        if host:
+                            hosts[str(row["release_tag"])] = host
+        except Exception:
+            pass
+    return hosts
+
+
 def audit_recent_speaker_labels(
     episodes_dir: Path = EPISODES_DIR,
     *,
     limit: int = 15,
     audit_log_path: Path = SPEAKER_AUDIT_LOG_PATH,
+    profiles_path: Path = PROFILES_PATH,
+    summary_path: Path = Path("public/transcripts/transcripts_summary_index.json"),
 ) -> Dict[str, Any]:
     """Audits the newest episode transcripts for missing speaker names or speaker-count explosion."""
     zero_named: List[str] = []
+    zero_named_enrolled_or_failed: List[str] = []
+    zero_named_unenrolled: List[str] = []
+    diarization_collapsed: List[str] = []
     exploded: List[Dict[str, Any]] = []
     checked = 0
+
+    enrolled_tokens = _load_enrolled_speaker_tokens(profiles_path)
+    host_by_tag = _load_summary_host_map(summary_path)
 
     if episodes_dir.exists():
         ep_files = sorted(
@@ -421,15 +470,29 @@ def audit_recent_speaker_labels(
             checked += 1
             generic_labels = set()
             named_turns = 0
+            not_diarized = False
             for s in segs:
+                if (s or {}).get("diarization_status") == "not_performed":
+                    not_diarized = True
                 spk = str((s or {}).get("speaker") or "").strip()
                 if not spk or GENERIC_SPEAKER_RE.match(spk):
                     if spk:
                         generic_labels.add(spk)
                 else:
                     named_turns += 1
+            vm = data.get("voice_matching") if isinstance(data.get("voice_matching"), dict) else {}
+            vm_failed = vm.get("status") in ("no_profiles", "error")
+            if not_diarized or (len(segs) >= 100 and named_turns == 0 and len(generic_labels) <= 1):
+                diarization_collapsed.append(p.stem)
             if named_turns == 0:
                 zero_named.append(p.stem)
+                host = str(data.get("host_handle") or host_by_tag.get(p.stem) or "").strip().lstrip("@")
+                host_norm = re.sub(r"[^a-z0-9]", "", host.lower())
+                host_is_enrolled = bool(host_norm and any(tok in host_norm or host_norm in tok for tok in enrolled_tokens))
+                if vm_failed or host_is_enrolled or (not host and not host_by_tag):
+                    zero_named_enrolled_or_failed.append(p.stem)
+                else:
+                    zero_named_unenrolled.append(p.stem)
             if len(generic_labels) > 20:
                 exploded.append({"episode": p.stem, "generic_speakers": len(generic_labels)})
 
@@ -452,6 +515,9 @@ def audit_recent_speaker_labels(
     return {
         "checked_recent_episodes": checked,
         "zero_named_episodes": zero_named,
+        "zero_named_enrolled_or_failed_episodes": zero_named_enrolled_or_failed,
+        "zero_named_unenrolled_episodes": zero_named_unenrolled,
+        "diarization_collapsed_episodes": diarization_collapsed,
         "speaker_explosion_episodes": exploded,
         "recent_automated_label_changes": auto_changes,
         "recent_human_labels_protected": blocked_overwrites,
@@ -562,23 +628,50 @@ def build_four_area_summary(
         }
 
     zero_eps = speaker_audit.get("zero_named_episodes") or []
+    has_breakdown = "zero_named_enrolled_or_failed_episodes" in speaker_audit or "zero_named_unenrolled_episodes" in speaker_audit
+    zero_failed_eps = (
+        (speaker_audit.get("zero_named_enrolled_or_failed_episodes") or [])
+        if has_breakdown
+        else zero_eps
+    )
+    zero_unenrolled_eps = speaker_audit.get("zero_named_unenrolled_episodes") or []
+    collapsed_eps = speaker_audit.get("diarization_collapsed_episodes") or []
+    checked_recent = int(speaker_audit.get("checked_recent_episodes") or 0)
+    systemic_zero = checked_recent >= 3 and len(zero_eps) == checked_recent
     exploded_eps = speaker_audit.get("speaker_explosion_episodes") or []
-    if zero_eps or exploded_eps:
+
+    if zero_failed_eps or collapsed_eps or systemic_zero or exploded_eps:
         parts = []
-        if zero_eps:
-            parts.append(f"{len(zero_eps)} recent episode(s) have 0 named speakers (all generic Speaker N)")
+        if zero_failed_eps or systemic_zero:
+            n_zero = len(zero_failed_eps) if zero_failed_eps else len(zero_eps)
+            parts.append(f"{n_zero} recent episode(s) have 0 named speakers where voice matching was expected")
+        if collapsed_eps:
+            parts.append(f"{len(collapsed_eps)} recent episode(s) collapsed into a single generic speaker")
         if exploded_eps:
             parts.append(f"{len(exploded_eps)} recent episode(s) split into >20 generic Speaker labels")
+        why_bits = []
+        if exploded_eps:
+            why_bits.append("Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones).")
+        if zero_failed_eps or systemic_zero or collapsed_eps:
+            why_bits.append("Voice matching or diarization missed speakers on an enrolled-host recording.")
+        if zero_unenrolled_eps and not systemic_zero:
+            why_bits.append(f"({len(zero_unenrolled_eps)} other recent Spaces were hosted by unenrolled voices, which is normal.)")
+        why_bits.append("Your manual corrections remain locked and protected.")
         speaker_labels = {
             "status": "warning",
             "what_broke": "; ".join(parts) + ".",
-            "why": "Voice matching did not identify speakers or diarization over-split voices. Your manual corrections remain locked and protected.",
+            "why": " ".join(why_bits),
         }
     else:
+        note_extra = (
+            f" ({len(zero_unenrolled_eps)} recent Space(s) were hosted by unenrolled people, so generic Speaker labels are expected there.)"
+            if zero_unenrolled_eps
+            else ""
+        )
         speaker_labels = {
             "status": "ok",
             "what_broke": "",
-            "why": "Recent transcripts have clean speaker labels and human overrides are protected.",
+            "why": f"Recent transcripts have clean speaker labels and human overrides are protected.{note_extra}",
         }
 
     return {

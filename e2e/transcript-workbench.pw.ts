@@ -80,7 +80,11 @@ test('approved inspector modules and panels work against real indexed recordings
   await page.goto('/');
   await page.getByRole('button', { name: 'Transcripts', exact: true }).click();
 
-  const episodes = page.locator('.sp-rail-card');
+  const readyFilter = page.getByRole('button', { name: /^Ready\s*\(/ });
+  await expect(readyFilter).toBeVisible({ timeout: 30_000 });
+  await readyFilter.click();
+
+  const episodes = page.locator('.sp-rail-card', { hasText: 'Transcript Ready' });
   await expect(episodes.first()).toBeVisible({ timeout: 30_000 });
   const firstName = await episodes.first().locator('p').first().innerText();
   await episodes.filter({ hasText: firstName }).first().click();

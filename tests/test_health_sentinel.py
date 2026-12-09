@@ -96,3 +96,61 @@ def test_plain_language_note_reports_what_broke_and_why(tmp_path: Path):
     assert "Transcribing (BROKEN)" in note
     assert "0 named speakers" in note
     assert "3 human-corrected turn(s) protected" in note
+
+
+def test_speaker_audit_separates_unenrolled_hosts_from_enrolled_failures(tmp_path: Path):
+    ep_dir = tmp_path / "episodes"
+    ep_dir.mkdir()
+    summary = tmp_path / "transcripts_summary_index.json"
+    summary.write_text(
+        json.dumps([
+            {"release_tag": "20261208_stranger", "host_handle": "MagicBawls"},
+            {"release_tag": "20261207_logan_ok", "host_handle": "LoganBlack"},
+        ]),
+        encoding="utf-8",
+    )
+    # Unenrolled host with 3 generic speakers -> normal, not a pipeline failure
+    (ep_dir / "20261208_stranger.json").write_text(
+        json.dumps({"segments": [{"speaker": f"Speaker {i % 3 + 1}", "text": "hi"} for i in range(60)]}),
+        encoding="utf-8",
+    )
+    # Enrolled host with named speakers -> healthy
+    (ep_dir / "20261207_logan_ok.json").write_text(
+        json.dumps({"segments": [{"speaker": "Logan" if i % 2 == 0 else "Speaker 2", "text": "hi"} for i in range(60)]}),
+        encoding="utf-8",
+    )
+
+    audit = audit_recent_speaker_labels(ep_dir, limit=10, summary_path=summary)
+    assert audit["zero_named_unenrolled_episodes"] == ["20261208_stranger"]
+    assert audit["zero_named_enrolled_or_failed_episodes"] == []
+
+    areas = build_four_area_summary(
+        latest_by_workflow={},
+        transcript_audit={"on_disk_transcripts": 2},
+        speaker_audit=audit,
+        transcription_status_path=tmp_path / "missing_status.json",
+    )
+    assert areas["speaker_labels"]["status"] == "ok"
+
+    # Now add an enrolled-host episode that failed to name anyone -> MUST trigger warning!
+    summary.write_text(
+        json.dumps([
+            {"release_tag": "20261209_logan_broken", "host_handle": "LoganBlack"},
+            {"release_tag": "20261208_stranger", "host_handle": "MagicBawls"},
+            {"release_tag": "20261207_logan_ok", "host_handle": "LoganBlack"},
+        ]),
+        encoding="utf-8",
+    )
+    (ep_dir / "20261209_logan_broken.json").write_text(
+        json.dumps({"segments": [{"speaker": f"Speaker {i % 3 + 1}", "text": "hi"} for i in range(60)]}),
+        encoding="utf-8",
+    )
+    audit2 = audit_recent_speaker_labels(ep_dir, limit=10, summary_path=summary)
+    assert audit2["zero_named_enrolled_or_failed_episodes"] == ["20261209_logan_broken"]
+    areas2 = build_four_area_summary(
+        latest_by_workflow={},
+        transcript_audit={"on_disk_transcripts": 3},
+        speaker_audit=audit2,
+        transcription_status_path=tmp_path / "missing_status.json",
+    )
+    assert areas2["speaker_labels"]["status"] == "warning"

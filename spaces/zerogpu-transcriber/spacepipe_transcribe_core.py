@@ -476,30 +476,57 @@ def valid_embedding(value):
     return vec / np.linalg.norm(vec)
 
 
-def reconcile_chunk_speakers(turns, embeddings, min_similarity=0.75):
-    """Complete-link acoustic reconciliation with a same-chunk cannot-link constraint.
+def reconcile_chunk_speakers(turns, embeddings, min_similarity=0.62, min_pair_similarity=0.50):
+    """Centroid-linked cross-chunk acoustic reconciliation with anti-chaining floor and
+    a strict same-chunk cannot-link constraint.
 
-    Missing/invalid embeddings keep their own stable generic cluster. IDs alone
-    never merge voices. Threshold is conservative and must be evaluated on audio.
+    Merging two cross-chunk groups requires:
+    - No shared chunk prefix (same-chunk clusters never merge)
+    - Group centroid cosine similarity >= min_similarity (default 0.62 for ECAPA-TDNN)
+    - Minimum pairwise cosine similarity across all members >= pair_floor (prevents transitive chaining)
+
+    Missing/invalid embeddings keep their own stable generic cluster. IDs alone never merge voices.
     """
     ids = list(dict.fromkeys(t["speaker"] for t in turns))
     vectors = {key: valid_embedding(embeddings.get(key)) for key in ids}
     groups = [{key} for key in ids]
+    pair_floor = min(float(min_similarity), float(min_pair_similarity))
+
     def similarity(a, b):
         va, vb = vectors[a], vectors[b]
         if va is None or vb is None or va.shape != vb.shape:
             return -1.0
         return float(np.dot(va, vb))
+
+    def group_centroid(group):
+        vecs = [vectors[key] for key in sorted(group) if vectors[key] is not None]
+        if not vecs or len(vecs) != len(group):
+            return None
+        return valid_embedding(np.mean(vecs, axis=0))
+
     while True:
         best = None
+        centroids_cache = [group_centroid(g) for g in groups]
         for i, left in enumerate(groups):
+            c_left = centroids_cache[i]
+            if c_left is None:
+                continue
+            left_chunks = {x.split("_", 1)[0] for x in left}
             for j in range(i + 1, len(groups)):
-                right = groups[j]
-                if {x.split("_", 1)[0] for x in left} & {x.split("_", 1)[0] for x in right}:
+                c_right = centroids_cache[j]
+                if c_right is None or c_left.shape != c_right.shape:
                     continue
-                score = min(similarity(a, b) for a in left for b in right)
-                if score >= min_similarity and (best is None or score > best[0]):
-                    best = (score, i, j)
+                right = groups[j]
+                if left_chunks & {x.split("_", 1)[0] for x in right}:
+                    continue
+                centroid_score = float(np.dot(c_left, c_right))
+                if centroid_score < min_similarity:
+                    continue
+                worst_pair = min(similarity(a, b) for a in left for b in right)
+                if worst_pair < pair_floor:
+                    continue
+                if best is None or centroid_score > best[0]:
+                    best = (centroid_score, i, j)
         if best is None:
             break
         _, i, j = best

@@ -171,9 +171,41 @@ def check_misc() -> None:
         fail(f"pipeline_health.json unreadable: {e}")
 
 
+def check_workflow_yamls() -> None:
+    print("[GitHub Actions workflow YAML]")
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        fail("PyYAML is not installed; cannot validate .github/workflows/*.yml")
+        return
+    wf_dir = ROOT / ".github" / "workflows"
+    files = sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml")))
+    if not files:
+        fail("No workflow YAML files found under .github/workflows/")
+        return
+    bad = 0
+    for wf in files:
+        try:
+            doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                bad += 1
+                fail(f"{wf.name}: YAML root is not a mapping")
+                continue
+            has_on = ("on" in doc) or (True in doc)
+            has_jobs = isinstance(doc.get("jobs"), dict) and len(doc["jobs"]) > 0
+            if not has_on or not has_jobs:
+                bad += 1
+                fail(f"{wf.name}: missing required 'on' or 'jobs' block")
+        except Exception as e:  # noqa: BLE001
+            bad += 1
+            fail(f"{wf.name}: invalid YAML ({e})")
+    if not bad:
+        ok(f"All {len(files)} GitHub Actions workflow YAML files parse cleanly")
+
+
 def main() -> int:
     print("== verify_data.py ==")
-    for fn in (check_rss, check_clips, check_radar, check_misc):
+    for fn in (check_workflow_yamls, check_rss, check_clips, check_radar, check_misc):
         try:
             fn()
         except Exception as e:  # noqa: BLE001

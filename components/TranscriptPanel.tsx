@@ -1534,14 +1534,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         }
       }
     } else if (effectiveReleases.length > 0 && selectedId === null) {
-      const first = effectiveReleases.find(r => !!pickTranscriptAsset(r)) || effectiveReleases[0];
+      const first = effectiveReleases.find(r => transcriptAvailable(r)) || effectiveReleases[0];
       if (first && currentLoadedIdRef.current !== first.id) {
         currentLoadedIdRef.current = first.id;
         setSelectedPartNum(1);
         loadTranscript(first, undefined, 1);
       }
     }
-  }, [effectiveReleases, selectedId, loadTranscript]);
+  }, [effectiveReleases, selectedId, loadTranscript, transcriptAvailable]);
 
   const parsedUtterances = transcriptPayload?.utterances ?? [];
 

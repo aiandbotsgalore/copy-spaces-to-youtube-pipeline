@@ -1035,7 +1035,7 @@ def _diarize_segments_speechbrain(
         )
 
         # Keep remaining significant clusters (scaling gently on multi-hour parts) and map micro-fragments
-        min_major_turns = max(2, min(5, len(emb_seg_indices) // 400))
+        min_major_turns = max(2, min(10, len(emb_seg_indices) // 350))
         major_cids = [cid for cid, members in cluster_members.items() if len(members) >= min_major_turns]
         if len(major_cids) < 2 and min_major_turns > 2:
             major_cids = [cid for cid, members in cluster_members.items() if len(members) >= 2]
@@ -1286,6 +1286,7 @@ def process_audio_file(
 
     # 2. Marathon Space Chunking: If duration > 2 hours or file_size > 120 MB
     all_segments: List[Dict[str, Any]] = []
+    chunk_generic_centroids: Dict[str, List[float]] = {}
 
     is_marathon = duration_sec > 7200.0 or file_size > 120 * (1024 ** 2)
     if is_marathon:
@@ -1342,7 +1343,16 @@ def process_audio_file(
                                 time_offset=current_offset,
                                 audio_path=c_file,
                                 cached_model=cached_whisper,
+                                clear_encoder_cache=False,
                             )
+                            raw_chunk_centroids = extract_generic_speaker_centroids(
+                                chunk_segs,
+                                predecoded_audio=decoded_c,
+                                time_offset=current_offset,
+                                clear_encoder_cache=True,
+                            )
+                            for c_spk_lbl, c_vec in raw_chunk_centroids.items():
+                                chunk_generic_centroids[f"Chunk{idx}_{c_spk_lbl}"] = c_vec
                         else:
                             chunk_segs = transcribe_audio_chunk_whisper(c_file, time_offset=current_offset, title=title)
                             exact_pcm_dur = c_dur if c_dur > 0 else float(chunk_seconds)
@@ -1414,7 +1424,7 @@ def process_audio_file(
     all_segments = merged
 
     # AI Contextual & Acoustic Speaker Resolution
-    all_segments, _ = resolve_speakers_intelligently(
+    all_segments, resolved_mappings = resolve_speakers_intelligently(
         segments=all_segments,
         title=title,
         gemini_key=gemini_key,
@@ -1423,11 +1433,29 @@ def process_audio_file(
         audio_path=input_audio
     )
 
-    # Renumber any remaining chunk-prefixed generic labels (Chunk2_Speaker 3 -> Speaker N) cleanly
+    # Reconcile remaining chunk-prefixed generic labels across 2-hour chunks using ECAPA centroids
+    # before falling back to non-colliding sequential renumbering.
+    chunk_turns = [
+        {"speaker": str(s.get("speaker") or ""), "start": float(s.get("start", 0.0)), "end": float(s.get("end", 0.0))}
+        for s in all_segments
+        if re.match(r"^Chunk\d+_Speaker\b", str(s.get("speaker") or ""), re.IGNORECASE)
+    ]
     chunk_generic_map: Dict[str, str] = {}
+    if chunk_turns and chunk_generic_centroids:
+        try:
+            from spacepipe_transcribe_core import reconcile_chunk_speakers
+            rec_turns, _ = reconcile_chunk_speakers(chunk_turns, chunk_generic_centroids)
+            chunk_generic_map = {t["raw_speaker"]: t["speaker"] for t in rec_turns}
+        except Exception as rec_err:
+            print(f"[!] Notice: Cross-chunk centroid reconciliation skipped ({rec_err})")
+
     used_generic_nums = set()
     for s in all_segments:
         m_num = re.match(r"^Speaker\s+(\d+)$", str(s.get("speaker") or ""))
+        if m_num:
+            used_generic_nums.add(int(m_num.group(1)))
+    for mapped_lbl in chunk_generic_map.values():
+        m_num = re.match(r"^Speaker\s+(\d+)$", str(mapped_lbl or ""))
         if m_num:
             used_generic_nums.add(int(m_num.group(1)))
     next_generic_num = 1
@@ -1498,6 +1526,10 @@ def process_audio_file(
         "model": resolved_model_name,
         "speakers_detected": list(speaker_talk_time.keys()),
         "speaker_talk_time": speaker_talk_time,
+        "voice_matching": {
+            "status": "completed",
+            "matched_speakers": sorted(set(resolved_mappings.values())),
+        },
         "segments": all_segments
     }
     with open(json_path, "w", encoding="utf-8") as f:

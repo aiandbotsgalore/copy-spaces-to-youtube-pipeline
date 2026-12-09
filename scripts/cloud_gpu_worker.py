@@ -145,6 +145,7 @@ def _match_part_speakers_in_memory(
     """
     profiles = client_mod.load_verified_voice_profiles()
     if not profiles:
+        print("[!] Warning: 0 verified voice profiles loaded; keeping generic Speaker N labels.", flush=True)
         for orig_s in segments:
             orig_s.setdefault("raw_speaker", orig_s.get("speaker", "Speaker 1"))
         return segments
@@ -409,6 +410,11 @@ def process_episode_gpu(
                 talk_time[spk] = round(talk_time.get(spk, 0.0) + max(0.0, float(s.get("end", 0)) - float(s.get("start", 0))), 2)
             ordered_spks = [k for k, _ in sorted(talk_time.items(), key=lambda x: -x[1])]
 
+            loaded_profiles = client_mod.load_verified_voice_profiles()
+            matched_named = sorted(
+                spk for spk in ordered_spks
+                if not _GENERIC_SPEAKER_RE.match(spk) and spk.lower() not in ("unknown", "multiple speakers")
+            )
             payload = {
                 "title": title,
                 "release_tag": tag,
@@ -418,6 +424,11 @@ def process_episode_gpu(
                 "diarization_method": "speechbrain_ecapa_tdnn_gpu",
                 "speakers_detected": ordered_spks,
                 "speaker_talk_time": talk_time,
+                "voice_matching": {
+                    "status": "completed" if loaded_profiles else "no_profiles",
+                    "checked_profiles": len(loaded_profiles),
+                    "matched_speakers": matched_named,
+                },
                 "segments": all_segments,
             }
             json_p.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
