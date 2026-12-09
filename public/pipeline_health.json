@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-09T03:48:22.006774+00:00",
-  "overall_status": "DEGRADED",
+  "timestamp": "2026-12-09T20:00:55.647209+00:00",
+  "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 14,
     "enrolled": 14,
@@ -72,9 +72,9 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "ok",
-      "what_broke": "",
-      "why": "Transcription healthy (927 transcripts on disk)."
+      "status": "broken",
+      "what_broke": "The scheduled Kaggle transcription batch failed or stalled in queue.",
+      "why": "Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)."
     },
     "speaker_labels": {
       "status": "warning",
@@ -82,9 +82,46 @@
       "why": "Voice matching did not identify speakers or diarization over-split voices. Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 0,
-  "triaged_failures": [],
-  "auto_retried_count": 0,
-  "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-09 03:48:22 UTC_\n\n## What Broke and Why\n- **Speaker Labels (NEEDS ATTENTION):** 9 recent episode(s) have 0 named speakers (all generic Speaker N); 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Voice matching did not identify speakers or diarization over-split voices. Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading, Transcribing.\n"
+  "recent_failures_count": 13,
+  "triaged_failures": [
+    {
+      "run_id": 48336675893,
+      "name": "Clips missing (15 episodes)",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48336675893",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    },
+    {
+      "run_id": 48284533664,
+      "name": "Claude usage guard checks",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48284533664",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    },
+    {
+      "run_id": 48284476359,
+      "name": ".github/workflows/batch_transcribe_kaggle.yml",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48284476359",
+      "root_cause": "Execution Error: Run 48284476359 failed in .github/workflows/batch_transcribe_kaggle.yml",
+      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 48225809004,
+      "name": "Transcript Workbench Validation",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48225809004",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    }
+  ],
+  "auto_retried_count": 3,
+  "quarantined_count": 1,
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-09 20:00:55 UTC_\n\n## What Broke and Why\n- **Transcribing (BROKEN):** The scheduled Kaggle transcription batch failed or stalled in queue. \u2014 _Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)._\n- **Speaker Labels (NEEDS ATTENTION):** 9 recent episode(s) have 0 named speakers (all generic Speaker N); 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Voice matching did not identify speakers or diarization over-split voices. Your manual corrections remain locked and protected._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Claude usage guard checks):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (.github/workflows/batch_transcribe_kaggle.yml):** Execution Error: Run 48284476359 failed in .github/workflows/batch_transcribe_kaggle.yml \u2014 _Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue._\n\n**Working fine:** Tracking, Downloading.\n"
 }
