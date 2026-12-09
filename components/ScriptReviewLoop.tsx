@@ -38,6 +38,7 @@ export function ReviewLoopPanel({ project, act }: { project: ScriptProject; act:
   const [maxCalls, setMaxCalls] = useState(40);
   const [maxUsd, setMaxUsd] = useState(1);
   const [maxRounds, setMaxRounds] = useState(12);
+  const [allowClaude, setAllowClaude] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [run, setRun] = useState<{ run: ReviewRun; active: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export function ReviewLoopPanel({ project, act }: { project: ScriptProject; act:
     <div className="space-y-1.5 pt-2 border-t border-slate-800/80 text-[11px]">
       <div className="text-[11px] uppercase tracking-wide text-slate-500 font-bold flex items-center gap-1"><RefreshCw size={12} /> Review loop</div>
       <div className="text-slate-400">
-        Gemini and ChatGPT each review the same full script on their own. Then the body (never the intro) is revised from both reviews: Claude fixes small, local problems seeing only those paragraphs, and ChatGPT does full rewrites. It repeats until both score the same revised draft {state?.threshold ?? 90} or higher with nothing that must be fixed, and the changed quotes and facts check out against the sources.
+        Gemini and ChatGPT review the manuscript. ChatGPT handles full rewrites. Claude is optional for small local fixes, and Script Studio pauses before every Claude request so you can inspect and approve the exact prompt. Nothing is sent to Claude without that approval.
       </div>
 
       {/* Intro lock */}
@@ -128,9 +129,10 @@ export function ReviewLoopPanel({ project, act }: { project: ScriptProject; act:
           <label className="text-slate-400">Paid APIs ($)<input type="number" min={0} step={0.25} className={cx(input, 'w-full')} value={maxUsd} onChange={e => setMaxUsd(Number(e.target.value))} /></label>
           <label className="text-slate-400">Rounds<input type="number" min={2} className={cx(input, 'w-full')} value={maxRounds} onChange={e => setMaxRounds(Number(e.target.value))} /></label>
         </div>
-        <div className="text-[10px] text-slate-500">Each round: Gemini and ChatGPT review the whole script, then one rewrite. Small, local problems go to Claude with only the paragraphs involved; anything bigger is a full rewrite by ChatGPT (gpt-6.2-sol, high). Claude never gets the whole script. Paid APIs (Mercury 3, Cohere) run only when needed. At the limit the run stops, keeps its strongest draft and is labelled unfinished.</div>
+        <label className="flex items-start gap-2 text-slate-300"><input type="checkbox" className="mt-0.5" checked={allowClaude} onChange={e => setAllowClaude(e.target.checked)} /> <span>Allow one optional Claude Pro targeted fix in this run (requires separate approval before sending).</span></label>
+        <div className="text-[10px] text-slate-500">Claude is never called automatically. If enabled and a small local fix is suitable, the run pauses and shows the exact system prompt, user prompt, excerpts and JSON schema. Hard limits: one Claude call per run, 24,000 prompt characters maximum, one CLI turn, no tools, no MCP and no saved session. Declining or exceeding the size limit sends the revision to ChatGPT instead. Script Studio cannot see your total Claude Pro allowance or usage in other apps; it records the tokens Claude reports for its own calls. Paid APIs (Mercury 3, Cohere) run only when needed.</div>
         <button className={cx(btnPrimary, 'max-w-full')} title={lock?.sourceFile} disabled={!lock || !!running} onClick={() => void act('Starting the review loop', async () => {
-          const res = await scriptApi.reviewStart({ projectId: project.id, file: lock?.sourceFile, maxCalls, maxUsd, maxRounds });
+          const res = await scriptApi.reviewStart({ projectId: project.id, file: lock?.sourceFile, maxCalls, maxUsd, maxRounds, targetedReviser: allowClaude ? 'claude_cli:sonnet' : '' });
           setSelected(res.run.id);
           refresh();
         })}><Play size={11} className="shrink-0" /> <span className="truncate">Start review loop</span></button>
@@ -152,6 +154,30 @@ export function ReviewLoopPanel({ project, act }: { project: ScriptProject; act:
             <span className="ml-auto text-slate-500">{r.calls}/{r.config.maxCalls} calls · ${r.spentUsd.toFixed(2)}/${r.config.maxUsd.toFixed(2)}</span>
           </div>
           {r.message && <div className="text-slate-400">{r.message}</div>}
+          {r.claudeApproval && <div className="rounded border border-amber-700/60 bg-amber-950/20 p-2 space-y-1.5">
+            <div className="text-amber-200 font-semibold">Claude usage guard · {r.claudeApproval.status.replace(/_/g, ' ')}</div>
+            <div className="text-slate-300">{r.claudeApproval.model} · {r.claudeApproval.promptChars.toLocaleString()} prompt characters · approximately {fmtTok(r.claudeApproval.estimatedInputTokens)} input tokens · maximum one call per run.</div>
+            {r.claudeApproval.status === 'pending' ? <>
+              <div className="text-amber-100/90">Claude has not been called. Review the exact application-supplied request below before deciding.</div>
+              <details className="rounded border border-slate-700 bg-slate-950/70 p-1.5">
+                <summary className="cursor-pointer text-slate-200">Inspect exact prompt, excerpts and output schema</summary>
+                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[10px] leading-relaxed text-slate-300">{`SYSTEM PROMPT\n${r.claudeApproval.system || ''}\n\nUSER PROMPT\n${r.claudeApproval.user || ''}\n\nJSON SCHEMA\n${JSON.stringify(r.claudeApproval.schema || {}, null, 2)}`}</pre>
+              </details>
+              <div className="flex flex-wrap gap-1">
+                <button className={btnPrimary} onClick={() => void act('Approving one Claude request', async () => {
+                  await scriptApi.reviewClaudeDecision({ projectId: project.id, runId: r.id, requestId: r.claudeApproval!.id, decision: 'approve' });
+                  const latest = await scriptApi.reviewRun(project.id, r.id);
+                  setRun(latest);
+                })}>Approve this one Claude call</button>
+                <button className={btnGhost} onClick={() => void act('Declining Claude request', async () => {
+                  await scriptApi.reviewClaudeDecision({ projectId: project.id, runId: r.id, requestId: r.claudeApproval!.id, decision: 'decline' });
+                  const latest = await scriptApi.reviewRun(project.id, r.id);
+                  setRun(latest);
+                })}>Decline · use ChatGPT instead</button>
+              </div>
+            </> : <div className="text-slate-300">{r.claudeApproval.message}</div>}
+            {r.claudeApproval.actualUsage && <div className="text-[10px] text-slate-400">Actual Claude usage reported: {fmtTok(r.claudeApproval.actualUsage.inTok)} input / {fmtTok(r.claudeApproval.actualUsage.outTok)} output tokens.</div>}
+          </div>}
           {r.usage && Object.keys(r.usage).length > 0 && <div className="text-[10px] text-slate-500">
             Usage so far: {Object.entries(r.usage).map(([k, u]) => `${SERVICE_NAME[k] || k} ${u.calls} call${u.calls === 1 ? '' : 's'}${u.inTok || u.outTok ? `, ${fmtTok(u.inTok)} in / ${fmtTok(u.outTok)} out` : ''}`).join(' · ')}
           </div>}
