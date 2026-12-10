@@ -137,6 +137,7 @@ jobs:
           [ -f public/clips/clips_catalog.json ] && cp public/clips/clips_catalog.json site/clips/ || true
           [ -f public/transcripts/transcription_status.json ] && cp public/transcripts/transcription_status.json site/transcripts/ || true
           [ -f public/transcripts/transcripts_summary_index.json ] && cp public/transcripts/transcripts_summary_index.json site/transcripts/ || true
+          [ -d public/logan_mentions ] && cp -r public/logan_mentions site/logan_mentions || true
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3

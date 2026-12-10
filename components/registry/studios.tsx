@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   LayoutDashboard, PlusCircle, Library, FileSearch, Scale, Flame,
-  Film, FileText, AudioWaveform, Mic2, Video, Bot,
+  Film, FileText, AudioWaveform, Mic2, Video, Bot, UserSearch,
   History, Eye, Settings, Zap, Rocket, Github
 } from 'lucide-react';
 import { EnhancedConfig } from '../../types';
@@ -47,6 +47,15 @@ export const STUDIO_REGISTRY: StudioPlugin[] = [
     tier: 'studio',
     icon: <FileSearch size={15} />,
     description: 'Speaker diarized interactive transcripts & quote extraction',
+  },
+  {
+    id: 'logan',
+    label: 'Logan',
+    tier: 'studio',
+    icon: <UserSearch size={15} />,
+    badge: 'Timeline',
+    badgeColor: 'bg-sky-500/20 text-sky-300 border border-sky-500/30',
+    description: 'Chronological archive of every mention of Logan across all Spaces',
   },
   {
     id: 'investigative-radar',

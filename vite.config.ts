@@ -323,6 +323,7 @@ export default defineConfig(({ mode }) => {
           '**/real_avatar_output/**',
           '**/output_transcripts/**',
           '**/transcripts/**',
+          '**/logan_mentions/**',
           '**/samples/**',
           '**/kaggle_logs/**',
           '**/echomimic/**',

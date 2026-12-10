@@ -4,7 +4,7 @@ import {
   Terminal, Settings, FolderGit2, FileText, Zap,
   Github, Eye, History, Rocket, ChevronRight, ChevronDown,
   Mic2, BookOpen, FlaskConical, Clock, Library, FileSearch, PlusCircle, LayoutDashboard, Flame, AudioWaveform,
-  Film, Loader2, Archive, Bookmark, AlertCircle, CheckCircle2, Bot, Scale, Video,
+  Film, Loader2, Archive, Bookmark, AlertCircle, CheckCircle2, Bot, Scale, Video, UserSearch,
   PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import PlayerBar from './components/PlayerBar';
@@ -32,6 +32,7 @@ const LibraryPanel = React.lazy(() => import('./components/LibraryPanel'));
 const TranscriptPanel = React.lazy(() => import('./components/TranscriptPanel'));
 const ClipsPanel = React.lazy(() => import('./components/ClipsPanel').then(m => ({ default: m.ClipsPanel })));
 const InvestigativeRadar = React.lazy(() => import('./components/InvestigativeRadar').then(m => ({ default: m.InvestigativeRadar })));
+const LoganMentionsPanel = React.lazy(() => import('./components/LoganMentionsPanel').then(m => ({ default: m.LoganMentionsPanel })));
 const MontageStudio = React.lazy(() => import('./components/MontageStudio'));
 const ScriptStudio = React.lazy(() => import('./components/ScriptStudio'));
 const VoiceProfileLibrary = React.lazy(() => import('./components/VoiceProfileLibrary'));
@@ -175,6 +176,7 @@ type Panel =
   | 'deploy'
   | 'library'
   | 'transcripts'
+  | 'logan'
   | 'investigative-radar'
   | 'clips'
   | 'montage'
@@ -301,8 +303,12 @@ function AppContent() {
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, [dialog]);
-  const [transcriptSelection, setTranscriptSelection] = useState<{ id: number | string | null; seconds?: number }>({ id: null });
-  const setSelectedTranscriptId = useCallback((id: number | string | null, seconds?: number) => setTranscriptSelection({ id, seconds }), []);
+  const [transcriptSelection, setTranscriptSelection] = useState<{ id: number | string | null; seconds?: number; nonce: number }>({ id: null, nonce: 0 });
+  const setSelectedTranscriptId = useCallback(
+    (id: number | string | null, seconds?: number) =>
+      setTranscriptSelection(prev => ({ id, seconds, nonce: prev.nonce + 1 })),
+    []
+  );
   const [preRenderTranscripts, setPreRenderTranscripts] = useState(false);
   useEffect(() => {
     const win = window as Window & {
@@ -500,6 +506,15 @@ function AppContent() {
                 label="Transcripts"
                 active={activePanel === 'transcripts'}
                 onClick={() => setActivePanel('transcripts')}
+                collapsed={isSidebarRail}
+              />
+              <NavItem
+                icon={<UserSearch size={15} />}
+                label="Logan"
+                active={activePanel === 'logan'}
+                onClick={() => setActivePanel('logan')}
+                badge="Timeline"
+                badgeColor="bg-sky-500/20 text-sky-300 border border-sky-500/30"
                 collapsed={isSidebarRail}
               />
               <NavItem
@@ -812,6 +827,7 @@ function AppContent() {
               config={config}
               initialReleaseId={transcriptSelection.id}
               initialStartSec={transcriptSelection.seconds}
+              initialJumpNonce={transcriptSelection.nonce}
             />
           </Activity>
         )}
@@ -826,6 +842,16 @@ function AppContent() {
 
         {activePanel === 'script-studio' && (
           <ScriptStudio onOpenMontage={() => setActivePanel('montage')} />
+        )}
+
+        {activePanel === 'logan' && (
+          <LoganMentionsPanel
+            config={config}
+            onOpenTranscript={(id, seconds) => {
+              setSelectedTranscriptId(id, seconds);
+              setActivePanel('transcripts');
+            }}
+          />
         )}
 
         {activePanel === 'investigative-radar' && (

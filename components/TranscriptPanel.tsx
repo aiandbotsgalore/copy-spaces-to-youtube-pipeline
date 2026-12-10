@@ -89,6 +89,7 @@ interface Props {
   config: EnhancedConfig;
   initialReleaseId?: number | string | null;
   initialStartSec?: number;
+  initialJumpNonce?: number;
 }
 
 export {
@@ -511,7 +512,7 @@ const GlobalSearchLiveText: React.FC<{
 // Component
 // ─────────────────────────────────────────────────────────────────────────────
 
-const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialStartSec }) => {
+const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialStartSec, initialJumpNonce }) => {
   const [releases, setReleases] = useState<Release[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -904,12 +905,24 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     return [r.name || '', r.tag_name, sumEp?.host_handle || ''].some(v => v.toLowerCase().includes(q));
   }), [effectiveReleases, episodeFilter, episodeQuery, summaryIndexMap, transcriptAvailable]);
   const selectedRelease = useMemo(() => effectiveReleases.find(r => r.id === selectedId), [effectiveReleases, selectedId]);
-  // Open an episode requested by tag (e.g. from Investigative Radar) once releases are loaded
+  // Open an episode requested by tag or id (e.g. from Logan Timeline or Investigative Radar) and sync deep-link timestamp
   useEffect(() => {
-    if (typeof initialReleaseId !== 'string') return;
+    if (initialReleaseId == null) return;
+    if (initialStartSec !== undefined) {
+      targetScrollRef.current = {
+        releaseId: typeof initialReleaseId === 'number' ? initialReleaseId : -1,
+        tag: typeof initialReleaseId === 'string' ? initialReleaseId : undefined,
+        sec: initialStartSec,
+      };
+      targetScrollSecRef.current = initialStartSec;
+    }
+    if (typeof initialReleaseId === 'number') {
+      setSelectedId(initialReleaseId);
+      return;
+    }
     const match = effectiveReleases.find(r => r.tag_name === initialReleaseId);
     if (match) setSelectedId(match.id);
-  }, [initialReleaseId, effectiveReleases]);
+  }, [initialReleaseId, initialStartSec, initialJumpNonce, effectiveReleases]);
 
   const getEpisodeHost = useCallback((release?: Release | null): string | null => {
     if (!release) return null;

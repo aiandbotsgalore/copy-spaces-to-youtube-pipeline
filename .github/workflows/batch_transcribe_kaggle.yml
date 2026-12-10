@@ -251,12 +251,13 @@ jobs:
           python scripts/build_transcripts_index.py
           python scripts/speaker_tool.py scan-candidates || true
           python scripts/batch_transcribe_queue.py --dry-run --limit 20
+          python scripts/build_logan_mentions.py || true
 
       - name: Commit & Push Updated Index
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/transcripts/ public/clips/
+          git add public/transcripts/ public/clips/ public/logan_mentions/
           git diff --staged --quiet || git commit -m "chore(transcripts): finalize Kaggle GPU batch index and status [skip ci]"
 
           PUSH_OK=false
@@ -277,7 +278,8 @@ jobs:
             python scripts/build_transcripts_index.py
             python scripts/speaker_tool.py scan-candidates || true
             python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
-            git add public/transcripts/ public/clips/
+            python scripts/build_logan_mentions.py || true
+            git add public/transcripts/ public/clips/ public/logan_mentions/
             git diff --staged --quiet || git commit -m "chore(transcripts): finalize Kaggle GPU batch index and status [skip ci]"
             sleep $((attempt * 2))
           done
