@@ -1,58 +1,68 @@
 {
-  "timestamp": "2026-12-09T20:02:59.985001+00:00",
-  "overall_status": "CRITICAL",
+  "timestamp": "2026-12-10T07:02:05.342472+00:00",
+  "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 14,
     "enrolled": 14,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 927,
-    "indexed_transcripts": 927,
-    "expected_releases_live": 1011,
-    "gap_estimate": 84
+    "on_disk_transcripts": 933,
+    "indexed_transcripts": 933,
+    "expected_releases_live": 1014,
+    "gap_estimate": 81
   },
   "transcript_quality": {
-    "cached_audited_total": 0,
-    "newly_audited_this_run": 0,
+    "cached_audited_total": 25,
+    "newly_audited_this_run": 25,
     "alert_threshold": 0.75,
-    "flagged_count": 0,
-    "flagged_for_retranscription": [],
+    "flagged_count": 1,
+    "flagged_for_retranscription": [
+      {
+        "release_tag": "20260202_1770117309",
+        "title": "xW_.",
+        "category": "truncated_or_empty",
+        "category_confidence": 0.99,
+        "needs_retranscription": 0.98,
+        "segment_count": 1,
+        "audited_at": "2026-12-10T07:01:53.895471+00:00"
+      }
+    ],
     "counts_by_category": {
-      "clean": 0,
+      "clean": 24,
       "whisper_hallucination_loop": 0,
       "garbled_nonsense": 0,
       "wrong_language_or_music": 0,
-      "truncated_or_empty": 0
+      "truncated_or_empty": 1
     }
   },
   "speaker_labels_audit": {
     "checked_recent_episodes": 15,
     "zero_named_episodes": [
+      "20261208_1vyaqPVyQkvdBY",
       "20261201_1peRqRJLqgLPqd",
       "20261130_1vyMKAYZeqBrJa",
       "20261129_1zkpJYBEomXOqq",
-      "20261129_1vyMmnVgNBVjbk",
-      "20261129_1qVBPkJOWnkZKE",
-      "20261129_1brQvLrKeMqEEK",
-      "20261128_1zkpaerBbVEQBE",
-      "20261128_1zkpZbJravQOqZ",
-      "20261128_1gqMAOvoZjEKAv"
+      "20261129_1vyMmnVgNBVjbk"
     ],
     "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
+      "20261208_1vyaqPVyQkvdBY",
       "20261201_1peRqRJLqgLPqd",
       "20261130_1vyMKAYZeqBrJa",
       "20261129_1zkpJYBEomXOqq",
-      "20261129_1vyMmnVgNBVjbk",
-      "20261129_1qVBPkJOWnkZKE",
-      "20261129_1brQvLrKeMqEEK",
-      "20261128_1zkpaerBbVEQBE",
-      "20261128_1zkpZbJravQOqZ",
-      "20261128_1gqMAOvoZjEKAv"
+      "20261129_1vyMmnVgNBVjbk"
     ],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
+      {
+        "episode": "20261208_1vyaqPVyQkvdBY",
+        "generic_speakers": 28
+      },
+      {
+        "episode": "20261208_1WXpzqkyjyWQnQ",
+        "generic_speakers": 39
+      },
       {
         "episode": "20261205_1ZByyddXekXrMY",
         "generic_speakers": 34
@@ -60,14 +70,6 @@
       {
         "episode": "20261202_1XyMVdZbOrNWdZ",
         "generic_speakers": 88
-      },
-      {
-        "episode": "20261129_1brQvLrKeMqEEK",
-        "generic_speakers": 28
-      },
-      {
-        "episode": "20261128_1lgdQpMkyKEZXp",
-        "generic_speakers": 139
       }
     ],
     "recent_automated_label_changes": 0,
@@ -85,47 +87,19 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "broken",
-      "what_broke": "The scheduled Kaggle transcription batch failed or stalled in queue.",
-      "why": "Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)."
+      "status": "warning",
+      "what_broke": "3 recent episode(s) are still waiting for a transcript.",
+      "why": "Episodes downloaded cleanly and are waiting for the next free GPU batch slot."
     },
     "speaker_labels": {
       "status": "warning",
       "what_broke": "4 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (9 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 12,
-  "triaged_failures": [
-    {
-      "run_id": 48392669506,
-      "name": ".github/workflows/batch_transcribe_kaggle.yml",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48392669506",
-      "root_cause": "Execution Error: Run 48392669506 failed in .github/workflows/batch_transcribe_kaggle.yml",
-      "advice": "Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue.",
-      "is_transient": false,
-      "action": "quarantined"
-    },
-    {
-      "run_id": 48284533664,
-      "name": "Claude usage guard checks",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48284533664",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "retry_recommended"
-    },
-    {
-      "run_id": 48210341979,
-      "name": "Clips missing (15 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48210341979",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "retry_recommended"
-    }
-  ],
+  "recent_failures_count": 3,
+  "triaged_failures": [],
   "auto_retried_count": 0,
-  "quarantined_count": 1,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-09 20:02:59 UTC_\n\n## What Broke and Why\n- **Transcribing (BROKEN):** The scheduled Kaggle transcription batch failed or stalled in queue. \u2014 _Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)._\n- **Speaker Labels (NEEDS ATTENTION):** 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (9 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (.github/workflows/batch_transcribe_kaggle.yml):** Execution Error: Run 48392669506 failed in .github/workflows/batch_transcribe_kaggle.yml \u2014 _Review workflow execution log in GitHub Actions to determine root cause, then comment `/retry` on this issue._\n- **Workflow failed (Claude usage guard checks):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking, Downloading.\n"
+  "quarantined_count": 0,
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-10 07:02:05 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 3 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for the next free GPU batch slot._\n- **Speaker Labels (NEEDS ATTENTION):** 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n"
 }

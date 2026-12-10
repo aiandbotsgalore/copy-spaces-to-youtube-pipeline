@@ -602,7 +602,14 @@ def build_four_area_summary(
             recent_untranscribed = int(ts_data.get("recent_untranscribed_count") or 0)
         except Exception:
             pass
-    if kag_run and kag_run.get("conclusion") == "failure":
+    kag_failed = bool(kag_run and kag_run.get("conclusion") == "failure")
+    tr_ok_after_kag = bool(
+        kag_failed
+        and tr_run
+        and tr_run.get("conclusion") == "success"
+        and str(tr_run.get("created_at") or "") >= str(kag_run.get("created_at") or "")
+    )
+    if kag_failed and not tr_ok_after_kag:
         transcribing = {
             "status": "broken",
             "what_broke": "The scheduled Kaggle transcription batch failed or stalled in queue.",
@@ -618,13 +625,23 @@ def build_four_area_summary(
         transcribing = {
             "status": "warning",
             "what_broke": f"{recent_untranscribed} recent episode(s) are still waiting for a transcript.",
-            "why": "Episodes downloaded cleanly and are waiting for the next free GPU batch slot.",
+            "why": (
+                "Episodes downloaded cleanly and are waiting for transcription "
+                "(Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)."
+                if tr_ok_after_kag
+                else "Episodes downloaded cleanly and are waiting for the next free GPU batch slot."
+            ),
         }
     else:
         transcribing = {
             "status": "ok",
             "what_broke": "",
-            "why": f"Transcription healthy ({transcript_audit.get('on_disk_transcripts', 0)} transcripts on disk).",
+            "why": (
+                f"Transcription healthy via ZeroGPU / Cloud CPU fallback while Kaggle weekly quota resets "
+                f"({transcript_audit.get('on_disk_transcripts', 0)} transcripts on disk)."
+                if tr_ok_after_kag
+                else f"Transcription healthy ({transcript_audit.get('on_disk_transcripts', 0)} transcripts on disk)."
+            ),
         }
 
     zero_eps = speaker_audit.get("zero_named_episodes") or []
