@@ -163,8 +163,9 @@ jobs:
       - name: Rebuild Transcript Index & Refresh Discovered Speaker Candidates
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          python scripts/build_transcripts_index.py
+          python scripts/build_transcripts_index.py --local-split --include-tag "$INPUT_RELEASE_TAG"
           python scripts/speaker_tool.py scan-candidates || true
           python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
 
@@ -193,7 +194,7 @@ jobs:
               git merge -X theirs origin/master --no-edit || true
               git stash pop || true
             fi
-            python scripts/build_transcripts_index.py
+            python scripts/build_transcripts_index.py --local-split --include-tag "$INPUT_RELEASE_TAG"
             python scripts/speaker_tool.py scan-candidates || true
             python scripts/batch_transcribe_queue.py --dry-run --limit 20 || true
             git add public/transcripts/ public/clips/

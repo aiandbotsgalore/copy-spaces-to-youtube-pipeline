@@ -268,18 +268,14 @@ def _gh_env() -> dict:
     return env
 
 
-def _load_or_download_transcript(rel_tag: str, transcript_asset: dict, is_txt_format: bool, env: dict):
+def _ensure_cached_transcript(rel_tag: str, transcript_asset: dict, is_txt_format: bool, env: dict) -> Path | None:
+    """Ensures a transcript asset exists in CACHE_DIR and returns its Path without holding contents in RAM."""
     asset_id = transcript_asset.get("id")
     cache_ext = "txt" if is_txt_format else "json"
     cache_file = CACHE_DIR / f"{rel_tag}_{asset_id}.{cache_ext}"
 
-    if cache_file.exists():
-        try:
-            raw_str = cache_file.read_text(encoding="utf-8")
-            if raw_str:
-                return raw_str
-        except Exception:
-            pass
+    if cache_file.exists() and cache_file.stat().st_size > 0:
+        return cache_file
 
     print(f"[*] Downloading transcript for {rel_tag} ({transcript_asset.get('name', '')})...", flush=True)
     dl = subprocess.run(
@@ -296,11 +292,21 @@ def _load_or_download_transcript(rel_tag: str, transcript_asset: dict, is_txt_fo
         errors="replace",
         env=env,
     )
-    if dl.returncode == 0:
+    if dl.returncode == 0 and dl.stdout:
         cache_file.write_text(dl.stdout, encoding="utf-8")
-        return dl.stdout
+        return cache_file
     print(f"[!] Could not download asset {asset_id}: {dl.stderr}")
     return None
+
+
+def _load_or_download_transcript(rel_tag: str, transcript_asset: dict, is_txt_format: bool, env: dict):
+    cache_file = _ensure_cached_transcript(rel_tag, transcript_asset, is_txt_format, env)
+    if cache_file is None:
+        return None
+    try:
+        return cache_file.read_text(encoding="utf-8")
+    except Exception:
+        return None
 
 
 def _parse_raw_segments(raw_str: str, is_txt_format: bool, rel_tag: str) -> list:
@@ -720,39 +726,147 @@ def main():
         if transcript_asset:
             tasks.append((idx_pos, r, transcript_asset, is_txt_format))
 
-    raw_by_pos = {}
+    cache_by_pos: dict[int, Path | None] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
         future_map = {
-            pool.submit(_load_or_download_transcript, r.get("tag_name", ""), asset, is_txt, env): pos_i
+            pool.submit(_ensure_cached_transcript, r.get("tag_name", ""), asset, is_txt, env): pos_i
             for pos_i, r, asset, is_txt in tasks
         }
         for fut in as_completed(future_map):
             pos_i = future_map[fut]
             try:
-                raw_by_pos[pos_i] = fut.result()
+                cache_by_pos[pos_i] = fut.result()
             except Exception as exc:
                 print(f"[!] Asset download worker error: {exc}")
 
-    index = []
-    total_segments = 0
-    for pos_i, r, transcript_asset, is_txt_format in tasks:
-        raw_str = raw_by_pos.get(pos_i)
-        if not raw_str:
-            continue
-        record = _build_episode_record(r, raw_str, transcript_asset, is_txt_format)
-        if record:
-            total_segments += len(record["segments"])
-            index.append(record)
-            print(f"  [✓] {record['title'][:36]:36} : {len(record['segments'])} turns", flush=True)
+    # Stream episodes one at a time so GitHub Actions (7 GB RAM) never OOMs on 960+ transcripts.
+    existing_summary_by_tag: dict[str, dict] = {}
+    if SUMMARY_INDEX_PATH.exists():
+        try:
+            for item in json.loads(SUMMARY_INDEX_PATH.read_text(encoding="utf-8")):
+                if isinstance(item, dict) and item.get("release_tag"):
+                    existing_summary_by_tag[item["release_tag"]] = item
+        except Exception:
+            pass
 
+    overrides_by_episode = load_protected_overrides()
+    EPISODES_DIR.mkdir(parents=True, exist_ok=True)
+    if DIST_EPISODES_DIR.parent.exists():
+        DIST_EPISODES_DIR.mkdir(parents=True, exist_ok=True)
     INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(INDEX_PATH, "w", encoding="utf-8") as f:
-        json.dump(index, f, ensure_ascii=False)
 
+    summary = []
+    total_segments = 0
+    ep_count = 0
+    tmp_index_path = INDEX_PATH.with_suffix(".json.tmp")
+    with open(tmp_index_path, "w", encoding="utf-8") as idx_out:
+        idx_out.write("[")
+        first_item = True
+        for pos_i, r, transcript_asset, is_txt_format in tasks:
+            cache_file = cache_by_pos.pop(pos_i, None)
+            if cache_file is None or not cache_file.exists():
+                continue
+            try:
+                raw_str = cache_file.read_text(encoding="utf-8")
+            except Exception as exc:
+                print(f"[!] Could not read cached transcript {cache_file.name}: {exc}")
+                continue
+            if not raw_str:
+                continue
+            record = _build_episode_record(r, raw_str, transcript_asset, is_txt_format)
+            del raw_str
+            if not record:
+                continue
+
+            tag = record["release_tag"]
+            existing_meta = existing_summary_by_tag.get(tag, {})
+            segs = record.get("segments", [])
+
+            existing_segs = None
+            existing_ep_file = EPISODES_DIR / f"{tag}.json"
+            if existing_ep_file.exists():
+                try:
+                    existing_payload = json.loads(existing_ep_file.read_text(encoding="utf-8"))
+                    if isinstance(existing_payload, dict) and isinstance(existing_payload.get("segments"), list):
+                        existing_segs = existing_payload["segments"]
+                except Exception:
+                    existing_segs = None
+
+            protect_and_log_episode_speakers(
+                tag,
+                segs,
+                existing_segments=existing_segs,
+                actor="build_transcripts_index",
+                overrides_by_episode=overrides_by_episode,
+            )
+
+            total_segments += len(segs)
+            ep_spks = sorted({s.get("speaker", "").strip() for s in segs if s.get("speaker", "").strip()})
+            record["speakers"] = ep_spks
+            written = write_split_episode(
+                EPISODES_DIR,
+                tag,
+                {
+                    "release_id": record.get("release_id") or existing_meta.get("release_id"),
+                    "release_tag": tag,
+                    "title": record.get("title") or existing_meta.get("title") or tag,
+                    "published_at": record.get("published_at") or existing_meta.get("published_at"),
+                    "audio_url": record.get("audio_url") or existing_meta.get("audio_url", ""),
+                    "speakers": ep_spks,
+                    "segments": segs,
+                },
+            )
+            if DIST_EPISODES_DIR.exists():
+                shutil.copyfile(written["episode_file"], DIST_EPISODES_DIR / f"{tag}.json")
+                if written["sidecar_file"] is not None:
+                    shutil.copyfile(written["sidecar_file"], DIST_EPISODES_DIR / f"{tag}.words.json")
+
+            summary.append(_build_summary_entry(record, existing_meta))
+
+            # Write slimmed episode record (words live in .words.json sidecar) to search index.
+            slim_record = {
+                **record,
+                "segments": [{k: v for k, v in s.items() if k != "words"} for s in segs],
+            }
+            if not first_item:
+                idx_out.write(",")
+            json.dump(slim_record, idx_out, ensure_ascii=False, separators=(",", ":"))
+            first_item = False
+            ep_count += 1
+            print(f"  [✓] {record['title'][:36]:36} : {len(segs)} turns", flush=True)
+            del record, slim_record, segs, existing_segs
+        idx_out.write("]")
+
+    os.replace(tmp_index_path, INDEX_PATH)
     if DIST_INDEX_PATH.parent.exists():
         shutil.copyfile(INDEX_PATH, DIST_INDEX_PATH)
 
-    ep_count, _ = _write_summary_and_episodes(index)
+    allow_summary_write = True
+    if SUMMARY_INDEX_PATH.exists():
+        try:
+            existing_rows = json.loads(SUMMARY_INDEX_PATH.read_text(encoding="utf-8"))
+            if isinstance(existing_rows, list) and len(existing_rows) >= 10 and len(summary) * 2 < len(existing_rows):
+                print(
+                    f"[!] Guardrail: refusing to overwrite {SUMMARY_INDEX_PATH} "
+                    f"({len(existing_rows)} episodes) with a much smaller list ({len(summary)})."
+                )
+                allow_summary_write = False
+            elif isinstance(existing_rows, list) and len(existing_rows) > 0 and not summary:
+                print(
+                    f"[!] Guardrail: refusing to overwrite non-empty {SUMMARY_INDEX_PATH} "
+                    f"({len(existing_rows)} episodes) with empty summary list."
+                )
+                allow_summary_write = False
+        except Exception:
+            pass
+
+    if allow_summary_write:
+        SUMMARY_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(SUMMARY_INDEX_PATH, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2, ensure_ascii=False)
+        if DIST_SUMMARY_INDEX_PATH.parent.exists():
+            shutil.copyfile(SUMMARY_INDEX_PATH, DIST_SUMMARY_INDEX_PATH)
+
     print(f"\n[🎉] Complete! Saved {ep_count} episodes ({total_segments} total spoken turns) to {INDEX_PATH}.")
     print(f"Full search index size: {INDEX_PATH.stat().st_size / (1024*1024):.2f} MB")
     print(f"Summary index size: {SUMMARY_INDEX_PATH.stat().st_size / 1024:.1f} KB")
