@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-10T07:00:48.833457+00:00",
-  "total_episodes_with_audio": 969,
-  "transcribed_count": 965,
-  "untranscribed_count": 4,
+  "last_updated": "2026-12-10T07:08:00.221896+00:00",
+  "total_episodes_with_audio": 968,
+  "transcribed_count": 966,
+  "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 3,
+  "recent_untranscribed_count": 2,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.6,
+  "percent_complete": 99.8,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -23,18 +23,6 @@
       "tag": "20261209_1ZBnKayRAgQkNR",
       "name": "CALM DOWN",
       "date": "Dec 9, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261209_1nQXYnloEQPQQa",
-      "name": "EVERYONE NEEDS TO CALM DOWN",
-      "date": "Dec 9, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261125_1NgyBENnpqyMkz",
-      "name": "24_7_WANT_A_SLOT_DM_US_MUSIC_TILL_NEXT_SHOW_SPACES_TOKEN_LIVE",
-      "date": "Nov 25, 2026",
       "is_recent": true
     }
   ]
