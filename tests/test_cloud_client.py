@@ -117,6 +117,94 @@ class TestCloudTranscribeClient(unittest.TestCase):
         self.assertTrue(client.is_quota_error(msg_429))
         self.assertFalse(client.is_quota_error("Audio decoding failed"))
 
+    def test_transient_zerogpu_error_detection(self):
+        self.assertTrue(client.is_transient_zerogpu_error("'Expired ZeroGPU proxy token'"))
+        self.assertTrue(client.is_transient_zerogpu_error("httpx.ReadTimeout: timed out"))
+        self.assertTrue(client.is_transient_zerogpu_error("502 Bad Gateway"))
+        self.assertFalse(client.is_transient_zerogpu_error("Unauthorized: invalid SPACE_API_KEY"))
+
+    def test_chunked_zerogpu_rotates_tokens_and_retries_expired_proxy_token(self):
+        from unittest.mock import patch
+        import spacepipe_transcribe_core as core
+
+        v_logan = [1.0] + [0.0] * 191
+        v_guest = [0.0, 1.0] + [0.0] * 190
+        call_log = []
+
+        def fake_download(url, dest_path):
+            with open(dest_path, "wb") as f:
+                f.write(b"fake")
+
+        def fake_condition(src, dst):
+            with open(dst, "wb") as f:
+                f.write(b"RIFF")
+            return dst
+
+        def fake_subproc(cmd, **kwargs):
+            with open(cmd[-1], "wb") as f:
+                f.write(b"fLaC")
+            class _R:
+                returncode = 0
+            return _R()
+
+        def fake_chunk_invoke(chunk_path, target_endpoint, token, api_key, min_speakers=1, max_speakers=15):
+            call_log.append((os.path.basename(chunk_path), token))
+            if len(call_log) == 1:
+                return {"error": "'Expired ZeroGPU proxy token'"}
+            if os.path.basename(chunk_path) == "chunk_0.flac":
+                return {
+                    "status": "success",
+                    "segments": [{"start": 1.0, "end": 4.0, "text": "Hello from chunk zero", "words": []}],
+                    "turns": [{"speaker": "SPEAKER_00", "start": 1.0, "end": 4.0}],
+                    "embeddings": {"SPEAKER_00": v_logan},
+                }
+            if token == "tok_primary":
+                return {"error": "You have exceeded your free ZeroGPU quota"}
+            return {
+                "status": "success",
+                "segments": [{"start": 2.0, "end": 5.0, "text": "Chunk one speaking", "words": []}],
+                "turns": [{"speaker": "SPEAKER_00", "start": 2.0, "end": 5.0}],
+                "embeddings": {"SPEAKER_00": v_guest},
+            }
+
+        profiles = {
+            "Logan": {
+                "identity_verified": True,
+                "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+                "embedding": v_logan,
+            }
+        }
+        with patch.object(client, "_download_audio_for_chunking", side_effect=fake_download), \
+             patch.object(core, "condition_audio_to_16k_mono", side_effect=fake_condition), \
+             patch.object(core, "detect_silence_cut_points", return_value=[600.0, 1200.0]), \
+             patch.object(client.subprocess, "run", side_effect=fake_subproc), \
+             patch.object(client.time, "sleep", return_value=None), \
+             patch.object(client, "_invoke_zerogpu_chunk_once", side_effect=fake_chunk_invoke):
+            res = client._transcribe_audio_url_chunked(
+                audio_url="https://github.com/test/audio.mp3",
+                target_endpoint="loganblack0/spacepipe-transcriber",
+                tokens=["tok_primary", "tok_backup"],
+                api_key="key123",
+                enrolled_profiles=profiles,
+                max_chunk_sec=720.0,
+            )
+
+        self.assertEqual(res.get("status"), "success")
+        self.assertTrue(res.get("resolved_biometrics"))
+        self.assertEqual(len(res["segments"]), 2)
+        self.assertEqual(res["segments"][0]["speaker"], "Logan")
+        self.assertAlmostEqual(res["segments"][1]["start"], 602.0)
+        self.assertNotEqual(res["segments"][1]["speaker"], "Logan")
+        self.assertEqual(
+            call_log,
+            [
+                ("chunk_0.flac", "tok_primary"),
+                ("chunk_0.flac", "tok_primary"),
+                ("chunk_1.flac", "tok_primary"),
+                ("chunk_1.flac", "tok_backup"),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

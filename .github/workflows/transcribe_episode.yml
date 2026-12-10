@@ -122,7 +122,7 @@ jobs:
             gh workflow run batch_transcribe_kaggle.yml -f tags="$INPUT_RELEASE_TAG"
             echo "delegated_to_kaggle=true" >> "$GITHUB_OUTPUT"
           elif [ "$ENGINE" = "zerogpu" ]; then
-            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG"
+            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --fallback-engine whisper
           elif [ "$ENGINE" = "modal" ]; then
             pip install --quiet modal
             python scripts/modal_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG"

@@ -62,8 +62,29 @@ def is_quota_error(msg: str) -> bool:
         "quota_exceeded",
         "zerogpu quota",
         "exceeded your gpu quota",
+        "exceeded your free zerogpu quota",
         "rate limit",
         "too many requests"
+    ])
+
+
+def is_transient_zerogpu_error(msg: str) -> bool:
+    """Detects transient proxy-token or transport errors safe to retry with a fresh client."""
+    if not msg:
+        return False
+    lower = msg.lower()
+    return any(p in lower for p in [
+        "expired zerogpu proxy token",
+        "readtimeout",
+        "timed out",
+        "connection reset",
+        "connection aborted",
+        "remoteprotocolerror",
+        "server disconnected",
+        "502 bad gateway",
+        "503 service unavailable",
+        "504 gateway timeout",
+        "gpu task aborted",
     ])
 
 
@@ -296,7 +317,7 @@ def create_gradio_client(endpoint, token=None):
     params = inspect.signature(Client).parameters
     kwargs = {}
     if "httpx_kwargs" in params:
-        kwargs["httpx_kwargs"] = {"timeout": 180.0}
+        kwargs["httpx_kwargs"] = {"timeout": 300.0}
     if token:
         if "token" in params:
             kwargs["token"] = token
@@ -633,6 +654,243 @@ def _invoke_zerogpu_once(
     return result
 
 
+def _invoke_zerogpu_chunk_once(
+    chunk_path: str,
+    target_endpoint: str,
+    token: Optional[str],
+    api_key: str,
+    min_speakers: int = 1,
+    max_speakers: int = 15,
+) -> Dict[str, Any]:
+    from gradio_client import handle_file
+    client = create_gradio_client(target_endpoint, token)
+    result = client.predict(
+        audio_file=handle_file(chunk_path),
+        api_key=api_key,
+        min_speakers=min_speakers,
+        max_speakers=max_speakers,
+        api_name="/transcribe_chunk",
+    )
+    if isinstance(result, str):
+        return json.loads(result)
+    return result
+
+
+def _download_audio_for_chunking(audio_url: str, dest_path: str) -> None:
+    """Streams remote audio to local disk for exact sample-accurate silence chunking."""
+    headers = {"User-Agent": "SpacePipe-ZeroGPUClient/2.0"}
+    gh_tok = (os.environ.get("RELEASE_UPLOAD_PAT") or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    if gh_tok and ("github.com" in audio_url or "githubusercontent.com" in audio_url):
+        headers["Authorization"] = f"token {gh_tok}"
+    req = urllib.request.Request(audio_url, headers=headers)
+    with urllib.request.urlopen(req, timeout=180) as resp, open(dest_path, "wb") as f_out:
+        shutil.copyfileobj(resp, f_out, length=1024 * 1024)
+
+
+def _transcribe_audio_url_chunked(
+    audio_url: str,
+    target_endpoint: str,
+    tokens: List[Optional[str]],
+    api_key: str,
+    enrolled_profiles: Optional[Dict[str, Any]] = None,
+    max_chunk_sec: float = 720.0,
+) -> Dict[str, Any]:
+    """
+    Downloads and silence-chunks an episode locally on CPU, sending each bounded chunk
+    (<=12 min lossless 16kHz mono FLAC) as its own /transcribe_chunk request so every
+    chunk gets a fresh ZeroGPU proxy token and supports mid-episode HF token rotation.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from spacepipe_transcribe_core import (
+        condition_audio_to_16k_mono,
+        detect_silence_cut_points,
+        find_ffmpeg,
+        match_biometrics_1to1,
+        project_diarization_onto_segments,
+        reconcile_chunk_speakers,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="sp_zg_chunks_") as tmp_dir:
+        raw_audio = os.path.join(tmp_dir, "input_audio")
+        conditioned_wav = os.path.join(tmp_dir, "conditioned.wav")
+
+        print(f"[ZeroGPU] Downloading audio for silence-aligned chunking...")
+        _download_audio_for_chunking(audio_url, raw_audio)
+        condition_audio_to_16k_mono(raw_audio, conditioned_wav)
+        try:
+            os.remove(raw_audio)
+        except OSError:
+            pass
+
+        cut_points = detect_silence_cut_points(conditioned_wav, max_chunk_sec=max_chunk_sec)
+        total_dur = float(cut_points[-1]) if cut_points else 0.0
+        chunk_specs: List[Tuple[float, float]] = []
+        curr = 0.0
+        for ct in cut_points:
+            if (ct - curr) > 0.5:
+                chunk_specs.append((curr, ct))
+            curr = ct
+
+        print(f"[ZeroGPU] Split {total_dur / 60.0:.1f} min audio into {len(chunk_specs)} chunk(s) (<= {int(max_chunk_sec // 60)} min each).")
+
+        all_segments: List[Dict[str, Any]] = []
+        all_turns: List[Dict[str, Any]] = []
+        cluster_embs: Dict[str, List[float]] = {}
+        ffmpeg_bin = find_ffmpeg()
+        token_idx = 0
+
+        for i, (start_sec, end_sec) in enumerate(chunk_specs):
+            chunk_len = end_sec - start_sec
+            chunk_flac = os.path.join(tmp_dir, f"chunk_{i}.flac")
+            subprocess.run(
+                [
+                    ffmpeg_bin, "-nostdin", "-y",
+                    "-ss", f"{start_sec:.3f}",
+                    "-t", f"{chunk_len:.3f}",
+                    "-i", conditioned_wav,
+                    "-c:a", "flac",
+                    chunk_flac,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=True,
+            )
+
+            t0 = time.monotonic()
+            chunk_res: Optional[Dict[str, Any]] = None
+            last_err_msg = ""
+
+            try:
+                while token_idx < len(tokens):
+                    tok = tokens[token_idx]
+                    transient_retries = 0
+                    rotated = False
+                    while transient_retries <= 2:
+                        try:
+                            res = _invoke_zerogpu_chunk_once(
+                                chunk_path=chunk_flac,
+                                target_endpoint=target_endpoint,
+                                token=tok,
+                                api_key=api_key,
+                            )
+                            if isinstance(res, dict) and res.get("error"):
+                                err_str = str(res["error"])
+                                last_err_msg = err_str
+                                if is_quota_error(err_str):
+                                    if token_idx + 1 < len(tokens):
+                                        print(f"[!] ZeroGPU quota hit on HF token #{token_idx + 1} at chunk {i + 1}/{len(chunk_specs)}; rotating to backup HF token...")
+                                        token_idx += 1
+                                        rotated = True
+                                        break
+                                    return {"error": err_str}
+                                if is_transient_zerogpu_error(err_str) and transient_retries < 2:
+                                    transient_retries += 1
+                                    print(f"[!] Transient ZeroGPU error on chunk {i + 1}/{len(chunk_specs)} ({err_str[:120]}); retrying ({transient_retries}/2) with fresh client...")
+                                    time.sleep(3 * transient_retries)
+                                    continue
+                                return {"error": err_str}
+                            chunk_res = res
+                            break
+                        except Exception as exc:
+                            err_str = f"{type(exc).__name__}: {exc}"
+                            last_err_msg = err_str
+                            if "cannot find a function with `api_name`" in err_str.lower() or "invalid api_name" in err_str.lower():
+                                raise NotImplementedError(err_str) from exc
+                            if is_quota_error(err_str):
+                                if token_idx + 1 < len(tokens):
+                                    print(f"[!] ZeroGPU quota hit on HF token #{token_idx + 1} at chunk {i + 1}/{len(chunk_specs)}; rotating to backup HF token...")
+                                    token_idx += 1
+                                    rotated = True
+                                    break
+                                return {"error": err_str}
+                            if is_transient_zerogpu_error(err_str) and transient_retries < 2:
+                                transient_retries += 1
+                                print(f"[!] Transient ZeroGPU exception on chunk {i + 1}/{len(chunk_specs)} ({err_str[:120]}); retrying ({transient_retries}/2) with fresh client...")
+                                time.sleep(3 * transient_retries)
+                                continue
+                            return {"error": err_str}
+                    if chunk_res is not None:
+                        break
+                    if not rotated:
+                        return {"error": last_err_msg or f"ZeroGPU chunk {i + 1} failed"}
+            finally:
+                try:
+                    os.remove(chunk_flac)
+                except OSError:
+                    pass
+
+            if chunk_res is None:
+                return {"error": last_err_msg or f"ZeroGPU chunk {i + 1} returned no data"}
+
+            c_segs = chunk_res.get("segments", [])
+            for s in c_segs:
+                s_copy = dict(s)
+                s_copy["start"] = float(s_copy.get("start", 0.0)) + start_sec
+                s_copy["end"] = float(s_copy.get("end", 0.0)) + start_sec
+                if isinstance(s_copy.get("words"), list):
+                    s_copy["words"] = [
+                        dict(w, start=float(w["start"]) + start_sec, end=float(w["end"]) + start_sec)
+                        if isinstance(w, dict) and w.get("start") is not None and w.get("end") is not None
+                        else w
+                        for w in s_copy["words"]
+                    ]
+                all_segments.append(s_copy)
+
+            for t in chunk_res.get("turns", []):
+                t_copy = dict(t)
+                t_copy["speaker"] = f"chunk{i}_{t_copy['speaker']}"
+                t_copy["start"] = float(t_copy.get("start", 0.0)) + start_sec
+                t_copy["end"] = float(t_copy.get("end", 0.0)) + start_sec
+                all_turns.append(t_copy)
+
+            for spk, emb in (chunk_res.get("embeddings") or {}).items():
+                cluster_embs[f"chunk{i}_{spk}"] = emb
+
+            elapsed = time.monotonic() - t0
+            print(f"[ZeroGPU] Chunk {i + 1}/{len(chunk_specs)} ({start_sec / 60.0:.1f}m-{end_sec / 60.0:.1f}m) done in {elapsed:.1f}s ({len(c_segs)} segments)")
+
+    centroids: Dict[str, List[float]] = {}
+    matched_speakers: Dict[str, str] = {}
+    if all_turns:
+        all_turns, centroids = reconcile_chunk_speakers(all_turns, cluster_embs)
+        all_segments = project_diarization_onto_segments(all_segments, all_turns)
+    else:
+        for seg in all_segments:
+            seg.setdefault("speaker", "Speaker 1")
+
+    resolved_biometrics = False
+    if enrolled_profiles and centroids:
+        matched_speakers = match_biometrics_1to1(
+            centroids,
+            enrolled_profiles,
+            min_similarity=0.54,
+            min_margin=0.06,
+        )
+        for seg in all_segments:
+            raw_spk = seg.get("speaker", "Speaker 1")
+            seg.setdefault("raw_speaker", raw_spk)
+            if raw_spk in matched_speakers:
+                seg["speaker"] = matched_speakers[raw_spk]
+                seg["attribution"] = {"method": "acoustic", "model": "speechbrain/spkrec-ecapa-voxceleb"}
+            for word in seg.get("words", []):
+                if isinstance(word, dict):
+                    w_raw = word.get("speaker", raw_spk)
+                    word["raw_speaker"] = w_raw
+                    word["speaker"] = matched_speakers.get(w_raw, w_raw)
+        resolved_biometrics = True
+        print(f"[✓] Local biometric matching on ZeroGPU embeddings: {matched_speakers or 'no confident matches'}")
+
+    return {
+        "status": "success",
+        "segments": all_segments,
+        "turns": all_turns,
+        "matched_speakers": matched_speakers,
+        "clusters": centroids,
+        "duration_seconds": total_dur,
+        "resolved_biometrics": resolved_biometrics,
+    }
+
+
 def call_zerogpu_space(
     action: str,
     audio_url: str,
@@ -644,7 +902,8 @@ def call_zerogpu_space(
 ) -> Dict[str, Any]:
     """
     Calls the Hugging Face ZeroGPU Space endpoint with HF_TOKEN -> HF_BACKUP_TOKEN rotation.
-    Passes SPACE_API_KEY as an explicit api_key parameter to the endpoint function.
+    For action='transcribe', chunks audio locally into <=12 min silence-aligned FLAC slices
+    so each chunk runs under a fresh ZeroGPU proxy token in a single GPU lease.
     """
     api_key = space_api_key or os.environ.get("SPACE_API_KEY", "")
     target_endpoint = (endpoint or DEFAULT_SPACE_ENDPOINT or "").strip() or "loganblack0/spacepipe-transcriber"
@@ -655,6 +914,19 @@ def call_zerogpu_space(
         raise RuntimeError("gradio_client is required to connect to SpacePipe ZeroGPU Space.")
 
     tokens = _candidate_hf_tokens(hf_token)
+
+    if action == "transcribe":
+        try:
+            return _transcribe_audio_url_chunked(
+                audio_url=audio_url,
+                target_endpoint=target_endpoint,
+                tokens=tokens,
+                api_key=api_key,
+                enrolled_profiles=enrolled_profiles,
+            )
+        except NotImplementedError:
+            print("[!] Space does not expose /transcribe_chunk yet; falling back to legacy /transcribe endpoint...")
+
     last_err: Optional[Exception] = None
     last_res: Optional[Dict[str, Any]] = None
 
@@ -973,7 +1245,12 @@ def main():
 
         for idx_p, p_url in enumerate(audio_urls, 1):
             try:
-                res = call_zerogpu_space(action="transcribe", audio_url=p_url, endpoint=args.endpoint)
+                res = call_zerogpu_space(
+                    action="transcribe",
+                    audio_url=p_url,
+                    endpoint=args.endpoint,
+                    enrolled_profiles=enrolled_profiles,
+                )
             except Exception as exc:
                 res = {"error": f"ZeroGPU call raised {type(exc).__name__}: {exc}"}
             if res.get("error"):
@@ -990,34 +1267,43 @@ def main():
 
             part_segs = res.get("segments", [])
             part_centroids: Dict[str, List[float]] = {}
-            part_has_generic = any(str(s.get("speaker", "")).strip().lower().startswith("speaker") for s in part_segs)
-            if part_segs and part_has_generic and enrolled_profiles:
-                print(
-                    f"[*] Matching part {idx_p}/{len(audio_urls)} diarized clusters against "
-                    f"{len(enrolled_profiles)} verified voice profile(s) via /rediarize..."
-                )
-                try:
-                    redi = call_zerogpu_space(
-                        action="rediarize",
-                        audio_url=p_url,
-                        existing_segments=part_segs,
-                        enrolled_profiles=enrolled_profiles,
-                        endpoint=args.endpoint,
+            if res.get("resolved_biometrics"):
+                raw_clusters = res.get("clusters") or {}
+                matched = res.get("matched_speakers") or {}
+                part_centroids = {
+                    k: v for k, v in raw_clusters.items()
+                    if k not in matched and isinstance(v, list)
+                }
+                any_part_resolved_via_zerogpu = True
+            else:
+                part_has_generic = any(str(s.get("speaker", "")).strip().lower().startswith("speaker") for s in part_segs)
+                if part_segs and part_has_generic and enrolled_profiles:
+                    print(
+                        f"[*] Matching part {idx_p}/{len(audio_urls)} diarized clusters against "
+                        f"{len(enrolled_profiles)} verified voice profile(s) via /rediarize..."
                     )
-                    if isinstance(redi, dict) and not redi.get("error") and redi.get("segments"):
-                        part_segs = redi["segments"]
-                        if redi.get("turns"):
-                            res["turns"] = redi["turns"]
-                        raw_clusters = redi.get("clusters") or {}
-                        matched = redi.get("matched_speakers") or {}
-                        part_centroids = {
-                            k: v for k, v in raw_clusters.items()
-                            if k not in matched and isinstance(v, list)
-                        }
-                        any_part_resolved_via_zerogpu = True
-                        print(f"[✓] Part {idx_p} biometric speaker matching resolved: {matched or 'no confident matches'}")
-                except Exception as e:
-                    print(f"[Warning] Biometric ZeroGPU /rediarize skipped on part {idx_p}: {e}")
+                    try:
+                        redi = call_zerogpu_space(
+                            action="rediarize",
+                            audio_url=p_url,
+                            existing_segments=part_segs,
+                            enrolled_profiles=enrolled_profiles,
+                            endpoint=args.endpoint,
+                        )
+                        if isinstance(redi, dict) and not redi.get("error") and redi.get("segments"):
+                            part_segs = redi["segments"]
+                            if redi.get("turns"):
+                                res["turns"] = redi["turns"]
+                            raw_clusters = redi.get("clusters") or {}
+                            matched = redi.get("matched_speakers") or {}
+                            part_centroids = {
+                                k: v for k, v in raw_clusters.items()
+                                if k not in matched and isinstance(v, list)
+                            }
+                            any_part_resolved_via_zerogpu = True
+                            print(f"[✓] Part {idx_p} biometric speaker matching resolved: {matched or 'no confident matches'}")
+                    except Exception as e:
+                        print(f"[Warning] Biometric ZeroGPU /rediarize skipped on part {idx_p}: {e}")
 
             shifted_part_segs: List[Dict[str, Any]] = []
             for ps in part_segs:

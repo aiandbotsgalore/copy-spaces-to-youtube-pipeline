@@ -243,6 +243,189 @@ def _gpu_diarize_chunk(
     }
 
 
+@spaces.GPU(duration=120)
+def _gpu_transcribe_and_diarize_chunk(
+    chunk_path: str,
+    model_size: str = "large-v3-turbo",
+    min_speakers: int = 1,
+    max_speakers: int = 15,
+) -> Dict[str, Any]:
+    """
+    Single-GPU-lease worker that runs faster-whisper + PyAnnote 3.1 + SpeechBrain ECAPA
+    on one bounded audio chunk (~10-15 min) so each Gradio request uses a fresh ZeroGPU
+    proxy token and completes in one GPU allocation without token expiry.
+    """
+    global _WHISPER_MODEL, _DIARIZATION_PIPELINE, _SPEECHBRAIN_MODEL
+    hf_token = os.environ.get("HF_TOKEN")
+
+    try:
+        import torch
+        import soundfile as sf
+        from faster_whisper import WhisperModel
+        from pyannote.audio import Pipeline
+        from speechbrain.inference.speaker import EncoderClassifier
+    except ImportError as exc:
+        raise RuntimeError(f"Transcription/diarization dependencies unavailable: {exc}") from exc
+
+    if not hf_token:
+        raise RuntimeError("HF_TOKEN is required for the gated diarization model")
+
+    device = os.environ.get("SPACEPIPE_DIARIZATION_DEVICE", "cuda")
+    if device not in ("cpu", "cuda"):
+        raise ValueError("SPACEPIPE_DIARIZATION_DEVICE must be cpu or cuda")
+
+    audio_data, sr = sf.read(chunk_path, dtype="float32")
+    if audio_data.ndim > 1:
+        audio_data = np.mean(audio_data, axis=1).astype(np.float32)
+    audio_seconds = float(len(audio_data)) / float(sr) if sr else 0.0
+
+    try:
+        if _WHISPER_MODEL is None:
+            compute_type = "float16" if device == "cuda" else "int8"
+            _WHISPER_MODEL = WhisperModel(model_size, device=device, compute_type=compute_type)
+
+        segments_gen, _info = _WHISPER_MODEL.transcribe(
+            audio_data,
+            beam_size=5,
+            word_timestamps=True,
+            vad_filter=True,
+        )
+
+        segments: List[Dict[str, Any]] = []
+        for s in segments_gen:
+            words = []
+            if s.words:
+                for w in s.words:
+                    words.append({
+                        "word": w.word,
+                        "start": float(w.start),
+                        "end": float(w.end),
+                        "score": float(w.probability),
+                    })
+            segments.append({
+                "start": float(s.start),
+                "end": float(s.end),
+                "text": s.text,
+                "words": words,
+            })
+
+        if _DIARIZATION_PIPELINE is None:
+            _DIARIZATION_PIPELINE = Pipeline.from_pretrained(
+                "pyannote/speaker-diarization-3.1",
+                token=hf_token,
+            ).to(torch.device(device))
+
+        if _SPEECHBRAIN_MODEL is None:
+            _SPEECHBRAIN_MODEL = EncoderClassifier.from_hparams(
+                source="speechbrain/spkrec-ecapa-voxceleb",
+                savedir=os.environ.get("SPACEPIPE_ECAPA_CACHE", "tmp_speechbrain"),
+                run_opts={"device": device},
+            )
+
+        diarization_input = {"waveform": torch.from_numpy(audio_data).unsqueeze(0), "sample_rate": sr}
+        diarization = _DIARIZATION_PIPELINE(
+            diarization_input,
+            min_speakers=int(min_speakers),
+            max_speakers=int(max_speakers),
+        )
+        annotation = getattr(diarization, "speaker_diarization", diarization)
+
+        turns: List[Dict[str, Any]] = []
+        for turn, _, speaker in annotation.itertracks(yield_label=True):
+            turns.append({
+                "speaker": speaker,
+                "start": float(turn.start),
+                "end": float(turn.end),
+            })
+
+        clean_intervals = subtract_crosstalk_intervals(turns, min_duration_sec=1.5)
+        speaker_embs: Dict[str, List[List[float]]] = {}
+        for item in clean_intervals:
+            spk = item["speaker"]
+            s_idx = int(item["start"] * sr)
+            e_idx = int(item["end"] * sr)
+            wav_slice = audio_data[s_idx:e_idx]
+            if len(wav_slice) < int(1.5 * sr):
+                continue
+
+            wav_t = torch.tensor(wav_slice, dtype=torch.float32).unsqueeze(0).to(device)
+            emb = _SPEECHBRAIN_MODEL.encode_batch(wav_t)
+            emb_cpu = emb.squeeze().detach().cpu().numpy().tolist()
+            speaker_embs.setdefault(spk, []).append(emb_cpu)
+
+        averaged_embs: Dict[str, List[float]] = {}
+        for spk, embs in speaker_embs.items():
+            arr = np.array(embs, dtype=np.float32)
+            mean_vec = np.mean(arr, axis=0)
+            norm = np.linalg.norm(mean_vec)
+            if norm > 0:
+                mean_vec = mean_vec / norm
+            averaged_embs[spk] = mean_vec.tolist()
+
+        return {
+            "segments": segments,
+            "turns": turns,
+            "embeddings": averaged_embs,
+            "audio_seconds": audio_seconds,
+        }
+    finally:
+        try:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+def transcribe_chunk_endpoint(
+    audio_file: Any,
+    api_key: str = "",
+    min_speakers: int = 1,
+    max_speakers: int = 15,
+) -> str:
+    """
+    Bounded single-chunk endpoint (/transcribe_chunk).
+    Validates API key on CPU, normalizes audio to 16kHz mono if needed, and runs
+    transcription + diarization + ECAPA embedding extraction in ONE ZeroGPU lease.
+    """
+    if not validate_api_key(api_key):
+        return json.dumps({"error": "Unauthorized: invalid SPACE_API_KEY"}, indent=2)
+
+    try:
+        if isinstance(audio_file, dict):
+            src_path = audio_file.get("path") or audio_file.get("name") or ""
+        elif hasattr(audio_file, "name"):
+            src_path = str(audio_file.name)
+        else:
+            src_path = str(audio_file or "")
+        if not src_path or not os.path.exists(src_path):
+            raise ValueError("Missing or unreadable audio chunk file")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            prepared_path = src_path
+            needs_condition = False
+            try:
+                import soundfile as sf
+                info = sf.info(src_path)
+                if info.samplerate != 16000 or info.channels != 1:
+                    needs_condition = True
+            except Exception:
+                needs_condition = True
+
+            if needs_condition:
+                prepared_path = os.path.join(temp_dir, "chunk_16k.wav")
+                condition_audio_to_16k_mono(src_path, prepared_path)
+
+            res = _gpu_transcribe_and_diarize_chunk(
+                prepared_path,
+                min_speakers=int(min_speakers),
+                max_speakers=int(max_speakers),
+            )
+            res["status"] = "success"
+            return json.dumps(res)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, indent=2)
+
+
 # ==========================================
 # Top-Level CPU Orchestrators
 # ==========================================
@@ -293,9 +476,13 @@ def transcribe_endpoint(
                 ]
                 subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
 
-                # Run GPU transcribe chunk
-                chunk_segs = _gpu_transcribe_chunk(chunk_wav)
-                for s in chunk_segs:
+                # Run combined GPU transcribe + diarize in a single ZeroGPU lease
+                chunk_res = _gpu_transcribe_and_diarize_chunk(
+                    chunk_wav,
+                    min_speakers=int(min_speakers),
+                    max_speakers=int(max_speakers),
+                )
+                for s in chunk_res.get("segments", []):
                     s["start"] += curr_offset
                     s["end"] += curr_offset
                     for w in s.get("words", []):
@@ -303,15 +490,13 @@ def transcribe_endpoint(
                         w["end"] += curr_offset
                     all_segments.append(s)
 
-                # Run GPU diarize chunk
-                diar_res = _gpu_diarize_chunk(chunk_wav, min_speakers, max_speakers)
-                for t in diar_res.get("turns", []):
+                for t in chunk_res.get("turns", []):
                     t["speaker"] = f"chunk{i}_{t['speaker']}"
                     t["start"] += curr_offset
                     t["end"] += curr_offset
                     all_turns.append(t)
 
-                for spk, emb in diar_res.get("embeddings", {}).items():
+                for spk, emb in chunk_res.get("embeddings", {}).items():
                     scoped_spk = f"chunk{i}_{spk}"
                     cluster_embs[scoped_spk] = emb
 
@@ -523,6 +708,21 @@ try:
                 inputs=[audio_url_input, api_key_input, min_spk, max_spk],
                 outputs=[transcribe_output],
                 api_name="transcribe"
+            )
+
+        with gr.Tab("Transcribe Chunk"):
+            chunk_file_input = gr.File(label="Audio Chunk (16kHz Mono FLAC/WAV)", type="filepath")
+            chunk_api_key = gr.Textbox(label="Space API Key", type="password")
+            chunk_min_spk = gr.Number(label="Min Speakers", value=1)
+            chunk_max_spk = gr.Number(label="Max Speakers", value=15)
+            chunk_btn = gr.Button("Transcribe Chunk", variant="primary")
+            chunk_output = gr.Code(label="Chunk Output (JSON)", language="json")
+
+            chunk_btn.click(
+                fn=transcribe_chunk_endpoint,
+                inputs=[chunk_file_input, chunk_api_key, chunk_min_spk, chunk_max_spk],
+                outputs=[chunk_output],
+                api_name="transcribe_chunk"
             )
 
         with gr.Tab("Re-Diarize"):
