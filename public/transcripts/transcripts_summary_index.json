@@ -55,6 +55,36 @@
     ]
   },
   {
+    "release_id": 472622113,
+    "release_tag": "20261207_1aWMgPoElbWdJK",
+    "title": "[Testing:KeepOut][NotASafeSpace] 2026-12-07 15:10",
+    "published_at": "2026-12-07T16:59:27Z",
+    "episode_date": "2026-12-07",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261207_1aWMgPoElbWdJK/20261207_1aWMgPoElbWdJK_Testing_-KeepOut_NotASafeSpace_2026-12-07_15_10.mp3",
+    "segment_count": 414,
+    "body": "- **Space Title:** [Testing:KeepOut][NotASafeSpace] 2026-12-07 15:10\n- **Duration:** 01:46:17\n- **Processed:** 20261207_1aWMgPoElbWdJK\n- **Source ID:** 1aWMgPoElbWdJK\n\n---\nMETADATA::DURATION::01:46:17\nMETADATA::SOURCE_ID::1aWMgPoElbWdJK\nMETADATA::EPISODE_DATE::20261207\nMETADATA::HOST::LoganBlack\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 6377,
+    "host_handle": "LoganBlack",
+    "speakers": [
+      "Rose",
+      "Speaker 1",
+      "Speaker 11",
+      "Speaker 12",
+      "Speaker 13",
+      "Speaker 14",
+      "Speaker 15",
+      "Speaker 16",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 5",
+      "Speaker 6",
+      "Speaker 7",
+      "Speaker 8",
+      "Speaker 9"
+    ]
+  },
+  {
     "release_id": 471569528,
     "release_tag": "20261206_1jPKZPLMOzzbzj",
     "title": "Conscious Culprit is Straight",
