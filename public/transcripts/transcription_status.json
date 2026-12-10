@@ -1,24 +1,18 @@
 {
-  "last_updated": "2026-12-10T05:18:23.384068+00:00",
+  "last_updated": "2026-12-10T05:36:57.926615+00:00",
   "total_episodes_with_audio": 965,
-  "transcribed_count": 963,
-  "untranscribed_count": 2,
+  "transcribed_count": 964,
+  "untranscribed_count": 1,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 2,
+  "recent_untranscribed_count": 1,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.8,
+  "percent_complete": 99.9,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261208_1WXpzqkyjyWQnQ",
-      "name": "Flow Space| get that nut \ud83e\udd5c\ud83c\udf99\ufe0f",
-      "date": "Dec 8, 2026",
-      "is_recent": true
-    },
     {
       "tag": "20261208_1vyaqPVyQkvdBY",
       "name": "Raccoon City XFiles : Worst people of X #3KingZ",
