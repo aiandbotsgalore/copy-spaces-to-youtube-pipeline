@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-10T07:02:05.342472+00:00",
+  "timestamp": "2026-12-10T13:08:43.112903+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 14,
@@ -7,51 +7,39 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 933,
-    "indexed_transcripts": 933,
-    "expected_releases_live": 1014,
-    "gap_estimate": 81
+    "on_disk_transcripts": 935,
+    "indexed_transcripts": 935,
+    "expected_releases_live": 1017,
+    "gap_estimate": 82
   },
   "transcript_quality": {
-    "cached_audited_total": 25,
-    "newly_audited_this_run": 25,
+    "cached_audited_total": 0,
+    "newly_audited_this_run": 0,
     "alert_threshold": 0.75,
-    "flagged_count": 1,
-    "flagged_for_retranscription": [
-      {
-        "release_tag": "20260202_1770117309",
-        "title": "xW_.",
-        "category": "truncated_or_empty",
-        "category_confidence": 0.99,
-        "needs_retranscription": 0.98,
-        "segment_count": 1,
-        "audited_at": "2026-12-10T07:01:53.895471+00:00"
-      }
-    ],
+    "flagged_count": 0,
+    "flagged_for_retranscription": [],
     "counts_by_category": {
-      "clean": 24,
+      "clean": 0,
       "whisper_hallucination_loop": 0,
       "garbled_nonsense": 0,
       "wrong_language_or_music": 0,
-      "truncated_or_empty": 1
+      "truncated_or_empty": 0
     }
   },
   "speaker_labels_audit": {
     "checked_recent_episodes": 15,
     "zero_named_episodes": [
+      "20261210_1YRpNdqXnpkdEM",
       "20261208_1vyaqPVyQkvdBY",
       "20261201_1peRqRJLqgLPqd",
-      "20261130_1vyMKAYZeqBrJa",
-      "20261129_1zkpJYBEomXOqq",
-      "20261129_1vyMmnVgNBVjbk"
+      "20261130_1vyMKAYZeqBrJa"
     ],
     "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
+      "20261210_1YRpNdqXnpkdEM",
       "20261208_1vyaqPVyQkvdBY",
       "20261201_1peRqRJLqgLPqd",
-      "20261130_1vyMKAYZeqBrJa",
-      "20261129_1zkpJYBEomXOqq",
-      "20261129_1vyMmnVgNBVjbk"
+      "20261130_1vyMKAYZeqBrJa"
     ],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
@@ -87,19 +75,19 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "warning",
-      "what_broke": "3 recent episode(s) are still waiting for a transcript.",
-      "why": "Episodes downloaded cleanly and are waiting for the next free GPU batch slot."
+      "status": "ok",
+      "what_broke": "",
+      "why": "Transcription healthy (935 transcripts on disk)."
     },
     "speaker_labels": {
       "status": "warning",
       "what_broke": "4 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (4 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 3,
+  "recent_failures_count": 2,
   "triaged_failures": [],
   "auto_retried_count": 0,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-10 07:02:05 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 3 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for the next free GPU batch slot._\n- **Speaker Labels (NEEDS ATTENTION):** 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-10 13:08:43 UTC_\n\n## What Broke and Why\n- **Speaker Labels (NEEDS ATTENTION):** 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (4 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading, Transcribing.\n"
 }
