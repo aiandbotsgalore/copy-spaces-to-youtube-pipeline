@@ -1,5 +1,34 @@
 [
   {
+    "release_id": 476280181,
+    "release_tag": "20261209_1ZBnKayRAgQkNR",
+    "title": "CALM DOWN",
+    "published_at": "2026-12-10T06:56:26Z",
+    "episode_date": "2026-12-09",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261209_1ZBnKayRAgQkNR/20261209_1ZBnKayRAgQkNR_CALM_DOWN.mp3",
+    "segment_count": 622,
+    "body": "- **Space Title:** CALM DOWN\n- **Duration:** 01:46:07\n- **Processed:** 20261209_1ZBnKayRAgQkNR\n- **Source ID:** 1ZBnKayRAgQkNR\n\n---\nMETADATA::DURATION::01:46:07\nMETADATA::SOURCE_ID::1ZBnKayRAgQkNR\nMETADATA::EPISODE_DATE::20261209\nMETADATA::HOST::TurtleOfTime12\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 6367,
+    "host_handle": "TurtleOfTime12",
+    "speakers": [
+      "Eric Hecker",
+      "God Sauce",
+      "Shane",
+      "Speaker 10",
+      "Speaker 11",
+      "Speaker 12",
+      "Speaker 13",
+      "Speaker 15",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 5",
+      "Speaker 6",
+      "Speaker 7",
+      "Speaker 8"
+    ]
+  },
+  {
     "release_id": 476020608,
     "release_tag": "20261209_1nQXPlVEJylAZg",
     "title": "no_flockin_private_space_don_t_join_you_ll_be_removed_2026-12-09_23_06",
