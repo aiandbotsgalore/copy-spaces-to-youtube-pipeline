@@ -88,7 +88,11 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_BACKUP_TOKEN: ${{ secrets.HF_BACKUP_TOKEN }}
+          HF_TRANSCRIBE_ENDPOINT: ${{ secrets.HF_TRANSCRIBE_ENDPOINT }}
+          SPACE_API_KEY: ${{ secrets.SPACE_API_KEY }}
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           MODAL_TRANSCRIBE_URL: ${{ secrets.MODAL_TRANSCRIBE_URL }}
