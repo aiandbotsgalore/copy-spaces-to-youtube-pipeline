@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-10T07:08:00.221896+00:00",
+  "last_updated": "2026-12-10T07:16:56.246384+00:00",
   "total_episodes_with_audio": 968,
-  "transcribed_count": 966,
-  "untranscribed_count": 2,
+  "transcribed_count": 967,
+  "untranscribed_count": 1,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 2,
+  "recent_untranscribed_count": 1,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.8,
+  "percent_complete": 99.9,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -17,12 +17,6 @@
       "tag": "20261210_1YRpNdqXnpkdEM",
       "name": "Who Are The Nordics? The Hathors \ud83e\udddd\ud83c\udffb\u200d\u2640\ufe0f\ud83d\udc7d\u26aa\ufe0f\ud83e\udebd | #ufox | We Are Experiencers",
       "date": "Dec 10, 2026",
-      "is_recent": true
-    },
-    {
-      "tag": "20261209_1ZBnKayRAgQkNR",
-      "name": "CALM DOWN",
-      "date": "Dec 9, 2026",
       "is_recent": true
     }
   ]
