@@ -377,39 +377,46 @@ def _gpu_transcribe_and_diarize_chunk(
 
 
 def transcribe_chunk_endpoint(
-    audio_file: Any,
+    audio_b64: str,
     api_key: str = "",
     min_speakers: int = 1,
     max_speakers: int = 15,
+    audio_ext: str = "mp3",
 ) -> str:
     """
     Bounded single-chunk endpoint (/transcribe_chunk).
-    Validates API key on CPU, normalizes audio to 16kHz mono if needed, and runs
-    transcription + diarization + ECAPA embedding extraction in ONE ZeroGPU lease.
+    Accepts a base64-encoded audio chunk (16kHz mono MP3/FLAC/WAV) via plain Textbox
+    so Gradio 5.20 API schema stays 100% compatible. Validates API key on CPU, decodes
+    to 16kHz mono PCM, and runs Whisper + PyAnnote + ECAPA in ONE ZeroGPU lease.
     """
     if not validate_api_key(api_key):
         return json.dumps({"error": "Unauthorized: invalid SPACE_API_KEY"}, indent=2)
 
     try:
-        if isinstance(audio_file, dict):
-            src_path = audio_file.get("path") or audio_file.get("name") or ""
-        elif hasattr(audio_file, "name"):
-            src_path = str(audio_file.name)
-        else:
-            src_path = str(audio_file or "")
-        if not src_path or not os.path.exists(src_path):
-            raise ValueError("Missing or unreadable audio chunk file")
+        import base64
+        raw_b64 = (audio_b64 or "").strip()
+        if not raw_b64:
+            raise ValueError("Missing or empty audio_b64 payload")
+        raw_bytes = base64.b64decode(raw_b64)
+        if len(raw_bytes) < 64:
+            raise ValueError("Decoded audio chunk is too small or invalid")
 
+        ext = "".join(ch for ch in (audio_ext or "mp3").lower() if ch.isalnum()) or "mp3"
         with tempfile.TemporaryDirectory() as temp_dir:
+            src_path = os.path.join(temp_dir, f"chunk.{ext}")
+            with open(src_path, "wb") as f_out:
+                f_out.write(raw_bytes)
+
             prepared_path = src_path
-            needs_condition = False
-            try:
-                import soundfile as sf
-                info = sf.info(src_path)
-                if info.samplerate != 16000 or info.channels != 1:
+            needs_condition = ext not in ("wav", "flac")
+            if not needs_condition:
+                try:
+                    import soundfile as sf
+                    info = sf.info(src_path)
+                    if info.samplerate != 16000 or info.channels != 1:
+                        needs_condition = True
+                except Exception:
                     needs_condition = True
-            except Exception:
-                needs_condition = True
 
             if needs_condition:
                 prepared_path = os.path.join(temp_dir, "chunk_16k.wav")
@@ -711,16 +718,17 @@ try:
             )
 
         with gr.Tab("Transcribe Chunk"):
-            chunk_file_input = gr.File(label="Audio Chunk (16kHz Mono FLAC/WAV)", type="filepath")
+            chunk_b64_input = gr.Textbox(label="Audio Chunk Base64 (16kHz Mono MP3/FLAC/WAV)")
             chunk_api_key = gr.Textbox(label="Space API Key", type="password")
             chunk_min_spk = gr.Number(label="Min Speakers", value=1)
             chunk_max_spk = gr.Number(label="Max Speakers", value=15)
+            chunk_ext_input = gr.Textbox(label="Audio Extension", value="mp3")
             chunk_btn = gr.Button("Transcribe Chunk", variant="primary")
             chunk_output = gr.Code(label="Chunk Output (JSON)", language="json")
 
             chunk_btn.click(
                 fn=transcribe_chunk_endpoint,
-                inputs=[chunk_file_input, chunk_api_key, chunk_min_spk, chunk_max_spk],
+                inputs=[chunk_b64_input, chunk_api_key, chunk_min_spk, chunk_max_spk, chunk_ext_input],
                 outputs=[chunk_output],
                 api_name="transcribe_chunk"
             )

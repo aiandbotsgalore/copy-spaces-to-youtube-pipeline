@@ -60,20 +60,20 @@ class TestZeroGPUApp(unittest.TestCase):
         self.assertIn("Unauthorized", res_rediarize["error"])
 
         res_chunk = json.loads(app.transcribe_chunk_endpoint(
-            audio_file="/nonexistent/chunk.flac",
+            audio_b64="",
             api_key="bad_key"
         ))
         self.assertIn("error", res_chunk)
         self.assertIn("Unauthorized", res_chunk["error"])
 
-    def test_transcribe_chunk_missing_file_returns_error(self):
+    def test_transcribe_chunk_missing_payload_returns_error(self):
         os.environ["SPACE_API_KEY"] = "supersecret"
         res_chunk = json.loads(app.transcribe_chunk_endpoint(
-            audio_file="/nonexistent/chunk.flac",
+            audio_b64="",
             api_key="supersecret"
         ))
         self.assertIn("error", res_chunk)
-        self.assertIn("Missing or unreadable", res_chunk["error"])
+        self.assertIn("Missing or empty", res_chunk["error"])
 
 
 if __name__ == "__main__":

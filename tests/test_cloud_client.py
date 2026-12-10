@@ -151,7 +151,7 @@ class TestCloudTranscribeClient(unittest.TestCase):
             call_log.append((os.path.basename(chunk_path), token))
             if len(call_log) == 1:
                 return {"error": "'Expired ZeroGPU proxy token'"}
-            if os.path.basename(chunk_path) == "chunk_0.flac":
+            if os.path.basename(chunk_path) == "chunk_0.mp3":
                 return {
                     "status": "success",
                     "segments": [{"start": 1.0, "end": 4.0, "text": "Hello from chunk zero", "words": []}],
@@ -198,10 +198,10 @@ class TestCloudTranscribeClient(unittest.TestCase):
         self.assertEqual(
             call_log,
             [
-                ("chunk_0.flac", "tok_primary"),
-                ("chunk_0.flac", "tok_primary"),
-                ("chunk_1.flac", "tok_primary"),
-                ("chunk_1.flac", "tok_backup"),
+                ("chunk_0.mp3", "tok_primary"),
+                ("chunk_0.mp3", "tok_primary"),
+                ("chunk_1.mp3", "tok_primary"),
+                ("chunk_1.mp3", "tok_backup"),
             ],
         )
 

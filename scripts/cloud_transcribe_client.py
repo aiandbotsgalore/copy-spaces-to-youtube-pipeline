@@ -662,13 +662,17 @@ def _invoke_zerogpu_chunk_once(
     min_speakers: int = 1,
     max_speakers: int = 15,
 ) -> Dict[str, Any]:
-    from gradio_client import handle_file
+    import base64
+    raw_bytes = Path(chunk_path).read_bytes()
+    audio_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    audio_ext = Path(chunk_path).suffix.lstrip(".").lower() or "mp3"
     client = create_gradio_client(target_endpoint, token)
     result = client.predict(
-        audio_file=handle_file(chunk_path),
+        audio_b64=audio_b64,
         api_key=api_key,
         min_speakers=min_speakers,
         max_speakers=max_speakers,
+        audio_ext=audio_ext,
         api_name="/transcribe_chunk",
     )
     if isinstance(result, str):
@@ -741,15 +745,17 @@ def _transcribe_audio_url_chunked(
 
         for i, (start_sec, end_sec) in enumerate(chunk_specs):
             chunk_len = end_sec - start_sec
-            chunk_flac = os.path.join(tmp_dir, f"chunk_{i}.flac")
+            chunk_mp3 = os.path.join(tmp_dir, f"chunk_{i}.mp3")
             subprocess.run(
                 [
                     ffmpeg_bin, "-nostdin", "-y",
                     "-ss", f"{start_sec:.3f}",
                     "-t", f"{chunk_len:.3f}",
                     "-i", conditioned_wav,
-                    "-c:a", "flac",
-                    chunk_flac,
+                    "-ar", "16000",
+                    "-ac", "1",
+                    "-b:a", "48k",
+                    chunk_mp3,
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -768,7 +774,7 @@ def _transcribe_audio_url_chunked(
                     while transient_retries <= 2:
                         try:
                             res = _invoke_zerogpu_chunk_once(
-                                chunk_path=chunk_flac,
+                                chunk_path=chunk_mp3,
                                 target_endpoint=target_endpoint,
                                 token=tok,
                                 api_key=api_key,
@@ -815,7 +821,7 @@ def _transcribe_audio_url_chunked(
                         return {"error": last_err_msg or f"ZeroGPU chunk {i + 1} failed"}
             finally:
                 try:
-                    os.remove(chunk_flac)
+                    os.remove(chunk_mp3)
                 except OSError:
                     pass
 
