@@ -1,16 +1,41 @@
 {
-  "last_updated": "2026-12-05T16:15:53.633549+00:00",
-  "total_episodes_with_audio": 956,
-  "transcribed_count": 956,
-  "untranscribed_count": 0,
+  "last_updated": "2026-12-10T04:55:32.157970+00:00",
+  "total_episodes_with_audio": 965,
+  "transcribed_count": 961,
+  "untranscribed_count": 4,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 0,
-  "focus_mode": "backlog",
+  "recent_untranscribed_count": 4,
+  "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 100.0,
-  "auto_chain_active": false,
-  "is_queue_complete": true,
+  "percent_complete": 99.6,
+  "auto_chain_active": true,
+  "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": []
+  "next_in_queue": [
+    {
+      "tag": "20261209_1nQXPlVEJylAZg",
+      "name": "no_flockin_private_space_don_t_join_you_ll_be_removed_2026-12-09_23_06",
+      "date": "Dec 9, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261208_1WXpzqkyjyWQnQ",
+      "name": "Flow Space| get that nut \ud83e\udd5c\ud83c\udf99\ufe0f",
+      "date": "Dec 8, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261208_1vyaqPVyQkvdBY",
+      "name": "Raccoon City XFiles : Worst people of X #3KingZ",
+      "date": "Dec 8, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261207_1aWMgPoElbWdJK",
+      "name": "[Testing:KeepOut][NotASafeSpace] 2026-12-07 15:10",
+      "date": "Dec 7, 2026",
+      "is_recent": true
+    }
+  ]
 }
