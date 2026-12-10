@@ -243,7 +243,7 @@ def _gpu_diarize_chunk(
     }
 
 
-@spaces.GPU(duration=120)
+@spaces.GPU(duration=70)
 def _gpu_transcribe_and_diarize_chunk(
     chunk_path: str,
     model_size: str = "large-v3-turbo",

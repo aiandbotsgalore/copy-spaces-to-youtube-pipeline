@@ -134,6 +134,12 @@ FFMPEG_EXE = find_ffmpeg()
 FFPROBE_EXE = find_ffprobe()
 
 
+def _safe_asset_stem(title: str, fallback: str = "transcript") -> str:
+    """Produces an ASCII-only filename stem safe for GitHub Release uploads (no '#', emojis, or shell chars)."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(title or "")).strip("._-")
+    return cleaned[:120] or fallback
+
+
 def format_timestamp(seconds: float, srt: bool = False) -> str:
     """Formats seconds into HH:MM:SS or HH:MM:SS,mmm."""
     hours = int(seconds // 3600)
@@ -1484,9 +1490,7 @@ def process_audio_file(
         print(f"  • {spk}: {format_timestamp(secs)} ({secs/60:.1f} min)")
 
     # Output filenames
-    safe_title = re.sub(r'[\\/*?:"<>|]', "", title).replace(" ", "_").strip(". ")
-    if not safe_title:
-        safe_title = "transcript"
+    safe_title = _safe_asset_stem(title, fallback="transcript")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     txt_path = output_dir / f"{safe_title}.txt"
@@ -1618,7 +1622,7 @@ def main():
                 part_m = re.search(r"part[_\s\-]?(\d+)", stem, re.IGNORECASE)
                 p_suffix = f" (Part {part_m.group(1)})" if part_m else f" ({stem})"
                 space_title = f"{space_title}{p_suffix}"
-            safe_title = re.sub(r'[\\/*?:"<>|]', "", space_title).replace(" ", "_").strip(". ") or stem
+            safe_title = _safe_asset_stem(space_title, fallback=_safe_asset_stem(stem, fallback="transcript"))
 
             existing_json_asset = next((a for a in assets if a["name"] in (f"{stem}.json", f"{safe_title}.json")), None)
             existing_clips_asset = next((a for a in assets if a["name"] in (f"{stem}_clips.json", f"{safe_title}_clips.json")), None)
