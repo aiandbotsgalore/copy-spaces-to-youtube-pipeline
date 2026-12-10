@@ -1,24 +1,18 @@
 {
-  "last_updated": "2026-12-10T04:59:21.352053+00:00",
+  "last_updated": "2026-12-10T05:09:55.200790+00:00",
   "total_episodes_with_audio": 965,
-  "transcribed_count": 961,
-  "untranscribed_count": 4,
+  "transcribed_count": 962,
+  "untranscribed_count": 3,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 4,
+  "recent_untranscribed_count": 3,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.6,
+  "percent_complete": 99.7,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261209_1nQXPlVEJylAZg",
-      "name": "no_flockin_private_space_don_t_join_you_ll_be_removed_2026-12-09_23_06",
-      "date": "Dec 9, 2026",
-      "is_recent": true
-    },
     {
       "tag": "20261208_1WXpzqkyjyWQnQ",
       "name": "Flow Space| get that nut \ud83e\udd5c\ud83c\udf99\ufe0f",
