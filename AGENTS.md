@@ -133,3 +133,14 @@ Minimize paid model activity: focused searches only, no subagents or other paid 
 ## Communication Style & Preferences (Added 2026-12-06)
 - Always explain things in plain, everyday, layman-friendly language. Skip unnecessary technical jargon unless Logan specifically asks for the technical details.
 - Whenever an API key needs to be updated (in GitHub Actions secrets and/or local `.env` files), update it automatically for Logan instead of asking him to do it manually. (Added 2026-12-07)
+
+## Speaker Name & Transcription Corrections (Added 2026-12-10)
+- The speaker name is **Tupa** (short for **Tupacabra**), never "Supa". Whisper frequently mishears "Tupa" as "Supa" in raw transcripts.
+
+## GUI Design & Visual Verification Protocol
+1. **Pre-Code Design System Pass:** Before writing UI markup or CSS, run the `ui-ux-pro-max` skill workflow to lock in domain-appropriate color tokens, typography scale, and spacing rules. Never fall back to generic default Tailwind palettes.
+2. **Zero AI-Slop & Minimalist Hierarchy:** Avoid unnecessary secondary labels, helper descriptions, decorative pill badges, and redundant wrapper cards. Let layout, alignment, contrast, and typography do the explaining.
+3. **Closed-Loop Browser Verification (Mandatory):** No frontend or GUI task is complete until you:
+   - Start or verify the local dev server.
+   - Use `/browser` or `chrome-devtools` MCP to load the rendered UI at both desktop (`1440x900`) and mobile (`390x844`) viewports.
+   - Inspect console errors, layout clipping, overflow, and contrast, and patch any visual defects before finishing.

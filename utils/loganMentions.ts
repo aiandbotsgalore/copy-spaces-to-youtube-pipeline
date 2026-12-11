@@ -3,6 +3,20 @@ import type { StitchedAudioPart } from '../contexts/PlayerContext';
 export type RoomStatus = 'absent_named_roster' | 'unidentified_roster' | 'logan_present';
 export type AiRelation = 'about_logan' | 'to_logan' | 'passing_greeting' | 'self_reference';
 export type AiTone = 'accusation' | 'support' | 'gossip' | 'claim_or_story' | 'casual_neutral';
+export type AiRefType =
+  | 'direct_logan'
+  | 'another_logan'
+  | 'quote_readback'
+  | 'ambiguous'
+  | 'possible_asr_error';
+export type AiCategory =
+  | 'allegation_accusation'
+  | 'criticism_attack'
+  | 'defense_support'
+  | 'past_events'
+  | 'relationships_people'
+  | 'contradiction_shift'
+  | 'neutral_incidental';
 
 export interface RawAudioPart {
   part: number;
@@ -49,12 +63,15 @@ export interface LoganMentionsManifest {
   generated_at: string;
   pattern: string;
   thread_gap_sec: number;
+  priority_slice_file?: string;
+  id_aliases_file?: string;
   total_episodes_scanned: number;
   episodes_with_mentions: number;
   total_hits: number;
   total_threads: number;
   non_self_threads: number;
   greeting_only_threads: number;
+  approx_timing_threads?: number;
   ai_tagged_threads: number;
   room_thread_counts: Record<RoomStatus, number>;
   room_episode_counts: Record<RoomStatus, number>;
@@ -63,14 +80,26 @@ export interface LoganMentionsManifest {
   episodes: Record<string, LoganEpisodeMeta>;
 }
 
+export interface LoganContextLine {
+  i: number;
+  s: number;
+  e: number;
+  sp: string;
+  tx: string;
+}
+
 export interface LoganHit {
-  k: string; // stable individual hit key: "{tag}:{start_ms}"
+  k: string; // stable individual hit key: "{tag}:{start_ms}" (or ":mN" for sub-mentions)
   i: number; // segment index in episode JSON
   s: number; // start_sec
   e: number; // end_sec
   sp: string; // effective speaker name
-  tx: string; // exact verbatim text
+  tx: string; // verbatim (or centered excerpt on giant blocks)
   sf: boolean; // spoken by Logan himself
+  co?: number; // char offset of match inside original segment
+  fl?: number; // full segment char length when tx was trimmed
+  apx?: boolean; // true when source block lacks granular timestamps
+  pk?: string; // parent hit key when split from a giant block
 }
 
 export interface LoganThread {
@@ -81,15 +110,23 @@ export interface LoganThread {
   r: RoomStatus;
   s: number; // thread start_sec
   e: number; // thread end_sec
+  as?: number; // context-aware audio clip start_sec
+  ae?: number; // context-aware audio clip end_sec
   sp: string[]; // unique speakers in thread
   sf: boolean; // all hits by Logan himself
   gr: boolean; // all hits are short greetings
+  apx?: boolean; // true if any hit has approximate timing
+  px?: LoganContextLine[]; // 1-2 lines right before
+  nx?: LoganContextLine[]; // 1-2 lines right after
   h: LoganHit[];
 }
 
 export interface LoganAiTag {
+  v?: number;
   r: AiRelation;
   t: AiTone;
+  ref?: AiRefType;
+  c?: AiCategory[];
   s: string; // 1-line summary
   hk?: string[];
   m?: string;
@@ -100,6 +137,11 @@ export interface LoganAiTagsStore {
   version: number;
   updated_at: string;
   tags: Record<string, LoganAiTag>;
+}
+
+export interface LoganIdAliasesStore {
+  version: number;
+  aliases: Record<string, string>;
 }
 
 export interface LoganBookmark {
@@ -113,20 +155,56 @@ export interface LoganBookmark {
 }
 
 export interface LoganFilterState {
-  month: string; // 'ALL' or 'YYYY-MM'
+  month: string; // 'PRIORITY' (Not in Speaker List fast-lane), 'ALL', or 'YYYY-MM'
   room: 'all' | RoomStatus;
   relation: 'all' | AiRelation;
   tone: 'all' | AiTone;
+  category: 'all' | AiCategory;
+  refType: 'all' | AiRefType;
   speaker: string; // 'ALL' or speaker name
   hideSelf: boolean;
   hideGreetings: boolean;
   starredOnly: boolean;
   search: string;
+  searchAllArchive: boolean; // true = search entire archive regardless of active slice/month
   dateFrom: string; // YYYY-MM-DD or ''
   dateTo: string; // YYYY-MM-DD or ''
   sortOrder: 'oldest' | 'newest';
   viewMode: 'threads' | 'lines';
 }
+
+export const CATEGORY_LABELS: Record<AiCategory, string> = {
+  allegation_accusation: 'Allegation / Accusation',
+  criticism_attack: 'Criticism / Attack',
+  defense_support: 'Defense / Support',
+  past_events: 'Past Events',
+  relationships_people: 'Relationships / People',
+  contradiction_shift: 'Contradiction / Shift',
+  neutral_incidental: 'Neutral / Incidental',
+};
+
+export const REF_TYPE_LABELS: Record<AiRefType, string> = {
+  direct_logan: 'Direct (Logan)',
+  another_logan: 'Another Logan',
+  quote_readback: 'Quote / Reading',
+  ambiguous: 'Unclear Reference',
+  possible_asr_error: 'Possible ASR Error',
+};
+
+export const ROOM_LABELS: Record<RoomStatus, { label: string; tip: string }> = {
+  absent_named_roster: {
+    label: 'Not in Speaker List',
+    tip: 'You were not detected in the available named speaker records for this Space. This reflects speaker attribution records only—not proof someone was deliberately speaking behind your back.',
+  },
+  unidentified_roster: {
+    label: 'Unlabeled Room',
+    tip: 'Speakers in this Space are still unlabeled (Speaker 1, Speaker 2, etc.), so room presence is unknown.',
+  },
+  logan_present: {
+    label: 'In Speaker List',
+    tip: 'Logan appears as an identified speaker in this Space.',
+  },
+};
 
 export function toStitchedAudioParts(rawParts?: RawAudioPart[]): StitchedAudioPart[] | undefined {
   if (!Array.isArray(rawParts) || rawParts.length === 0) return undefined;
@@ -156,14 +234,59 @@ export function buildAiHitLookup(tags: Record<string, LoganAiTag>): Map<string, 
 export function resolveThreadAiTag(
   thread: LoganThread,
   tags: Record<string, LoganAiTag>,
-  hitLookup: Map<string, LoganAiTag>
+  hitLookup: Map<string, LoganAiTag>,
+  idAliases?: Record<string, string>
 ): LoganAiTag | undefined {
   if (tags[thread.id]) return tags[thread.id];
+  const aliasTid = idAliases?.[thread.id];
+  if (aliasTid && tags[aliasTid]) return tags[aliasTid];
   for (const hit of thread.h) {
     const found = hitLookup.get(hit.k);
     if (found) return found;
+    const parentKey = hit.pk || idAliases?.[hit.k];
+    if (parentKey) {
+      const parentFound = hitLookup.get(parentKey) || tags[parentKey];
+      if (parentFound) return parentFound;
+    }
   }
   return undefined;
+}
+
+export function isInvalidAiSummary(summary?: string): boolean {
+  const low = (summary || '').trim().toLowerCase();
+  if (!low) return true;
+  return (
+    low.includes('no mention of logan') ||
+    low.includes('does not mention logan') ||
+    low.includes("doesn't mention logan") ||
+    low.includes('logan is not mentioned') ||
+    low.includes('not mentioned in this excerpt') ||
+    low.includes('does not refer to logan')
+  );
+}
+
+export function getDisplayAiSummary(tag?: LoganAiTag): string {
+  if (!tag || !tag.s) return '';
+  if (isInvalidAiSummary(tag.s)) return '';
+  return tag.s.trim();
+}
+
+export function getThreadCategories(tag?: LoganAiTag): AiCategory[] {
+  if (!tag) return [];
+  if (Array.isArray(tag.c) && tag.c.length > 0) return tag.c;
+  // Graceful fallback for v1 tags not yet upgraded to v2
+  switch (tag.t) {
+    case 'accusation':
+      return ['allegation_accusation'];
+    case 'support':
+      return ['defense_support'];
+    case 'gossip':
+      return ['relationships_people'];
+    case 'claim_or_story':
+      return ['past_events'];
+    default:
+      return ['neutral_incidental'];
+  }
 }
 
 export function formatSecClock(sec: number): string {
@@ -194,16 +317,176 @@ export function formatCitation(
   return `[${d} ${formatSecClock(startSec)}] ${speaker} (${episodeTitle}): "${quote.trim()}"`;
 }
 
-export function isThreadStarred(thread: LoganThread, bookmarks: Record<string, LoganBookmark>): boolean {
-  return thread.h.some(hit => Boolean(bookmarks[hit.k]));
+export function findBookmarkForHit(
+  hit: LoganHit,
+  bookmarks: Record<string, LoganBookmark>,
+  idAliases?: Record<string, string>
+): LoganBookmark | undefined {
+  if (bookmarks[hit.k]) return bookmarks[hit.k];
+  const parentKey = hit.pk || idAliases?.[hit.k];
+  if (parentKey && bookmarks[parentKey]) return bookmarks[parentKey];
+  return undefined;
 }
 
-export function getThreadBookmarkNote(thread: LoganThread, bookmarks: Record<string, LoganBookmark>): string {
+export function isThreadStarred(
+  thread: LoganThread,
+  bookmarks: Record<string, LoganBookmark>,
+  idAliases?: Record<string, string>
+): boolean {
+  return thread.h.some(hit => Boolean(findBookmarkForHit(hit, bookmarks, idAliases)));
+}
+
+export function getThreadBookmarkNote(
+  thread: LoganThread,
+  bookmarks: Record<string, LoganBookmark>,
+  idAliases?: Record<string, string>
+): string {
   for (const hit of thread.h) {
-    const bm = bookmarks[hit.k];
+    const bm = findBookmarkForHit(hit, bookmarks, idAliases);
     if (bm && bm.note) return bm.note;
   }
   return '';
+}
+
+export function getContextAwareAudioRange(thread: LoganThread): { startSec: number; endSec: number } {
+  if (
+    typeof thread.as === 'number' &&
+    typeof thread.ae === 'number' &&
+    Number.isFinite(thread.as) &&
+    Number.isFinite(thread.ae) &&
+    thread.ae > thread.as
+  ) {
+    return { startSec: Math.max(0, thread.as), endSec: thread.ae };
+  }
+  const startSec = Math.max(0, thread.s - 2);
+  const endSec = Math.min(startSec + 120, Math.max(thread.e + 4, startSec + 10));
+  return { startSec, endSec };
+}
+
+export function threadMatchesSearch(
+  thread: LoganThread,
+  queryLower: string,
+  epMeta: LoganEpisodeMeta | undefined,
+  aiTag: LoganAiTag | undefined,
+  bookmarks: Record<string, LoganBookmark>,
+  idAliases?: Record<string, string>
+): boolean {
+  if (!queryLower) return true;
+  // Support multi-word AND matching across all fields
+  const terms = queryLower.split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return true;
+
+  const parts: string[] = [
+    thread.ep,
+    epMeta?.t || '',
+    epMeta?.h || '',
+    ...thread.sp,
+  ];
+  for (const h of thread.h) {
+    parts.push(h.sp, h.tx);
+    const bm = findBookmarkForHit(h, bookmarks, idAliases);
+    if (bm?.note) parts.push(bm.note);
+  }
+  if (thread.px) {
+    for (const ln of thread.px) parts.push(ln.sp, ln.tx);
+  }
+  if (thread.nx) {
+    for (const ln of thread.nx) parts.push(ln.sp, ln.tx);
+  }
+  if (aiTag) {
+    const cleanSummary = getDisplayAiSummary(aiTag);
+    if (cleanSummary) parts.push(cleanSummary);
+    parts.push(aiTag.r, aiTag.t);
+    if (aiTag.ref) parts.push(aiTag.ref, REF_TYPE_LABELS[aiTag.ref] || '');
+    for (const cat of getThreadCategories(aiTag)) {
+      parts.push(cat, CATEGORY_LABELS[cat] || '');
+    }
+  }
+
+  const haystack = parts.join(' ').toLowerCase();
+  return terms.every(term => haystack.includes(term));
+}
+
+export interface FilterSortResult {
+  threads: LoganThread[];
+  totalConversations: number;
+  totalMentions: number;
+}
+
+export function filterAndSortThreads(
+  threads: LoganThread[],
+  filters: LoganFilterState,
+  episodes: Record<string, LoganEpisodeMeta>,
+  aiTags: Record<string, LoganAiTag>,
+  aiHitLookup: Map<string, LoganAiTag>,
+  bookmarks: Record<string, LoganBookmark>,
+  idAliases?: Record<string, string>
+): FilterSortResult {
+  const q = filters.search.trim().toLowerCase();
+  const isGlobalSearch = Boolean(q && filters.searchAllArchive);
+  const out: LoganThread[] = [];
+  let totalMentions = 0;
+
+  for (const th of threads) {
+    // Scope filter: bypassed ONLY for month when doing global search across the archive.
+    // Room presence, date range, speaker, category, etc. ALWAYS stay independent!
+    if (!isGlobalSearch) {
+      if (filters.month !== 'ALL' && filters.month !== 'PRIORITY' && th.m !== filters.month) {
+        continue;
+      }
+      if (filters.month === 'PRIORITY' && filters.room === 'all' && th.r !== 'absent_named_roster') {
+        continue;
+      }
+    }
+
+    if (filters.room !== 'all' && th.r !== filters.room) continue;
+    if (filters.hideSelf && th.sf) continue;
+    if (filters.hideGreetings && th.gr) continue;
+    if (filters.speaker !== 'ALL' && !th.sp.includes(filters.speaker)) continue;
+
+    const dateStr = (th.p || '').slice(0, 10);
+    if (filters.dateFrom && dateStr && dateStr < filters.dateFrom) continue;
+    if (filters.dateTo && dateStr && dateStr > filters.dateTo) continue;
+
+    if (filters.starredOnly && !isThreadStarred(th, bookmarks, idAliases)) continue;
+
+    const ai = resolveThreadAiTag(th, aiTags, aiHitLookup, idAliases);
+    if (filters.relation !== 'all' && ai?.r !== filters.relation) continue;
+    if (filters.tone !== 'all' && ai?.t !== filters.tone) continue;
+    if (filters.category !== 'all') {
+      const cats = getThreadCategories(ai);
+      if (!cats.includes(filters.category)) continue;
+    }
+    if (filters.refType !== 'all') {
+      const refVal = ai?.ref || 'direct_logan';
+      if (!ai || refVal !== filters.refType) continue;
+    }
+
+    if (q && !threadMatchesSearch(th, q, episodes[th.ep], ai, bookmarks, idAliases)) {
+      continue;
+    }
+
+    out.push(th);
+    totalMentions += th.h.length;
+  }
+
+  out.sort((a, b) => {
+    const cmp =
+      a.p !== b.p
+        ? a.p.localeCompare(b.p)
+        : a.ep !== b.ep
+          ? a.ep.localeCompare(b.ep)
+          : a.s !== b.s
+            ? a.s - b.s
+            : (a.h[0]?.co || 0) - (b.h[0]?.co || 0);
+    return filters.sortOrder === 'newest' ? -cmp : cmp;
+  });
+
+  return {
+    threads: out,
+    totalConversations: out.length,
+    totalMentions,
+  };
 }
 
 export function detectFilterConflict(
@@ -212,16 +495,25 @@ export function detectFilterConflict(
   matchedCount: number
 ): string | null {
   if (matchedCount > 0 || totalLoaded === 0) return null;
-  if (filters.room === 'absent_named_roster' && !filters.hideSelf && filters.speaker.toLowerCase().includes('logan')) {
-    return 'You filtered for "Rooms Without Logan" and selected Logan as the speaker at the same time.';
+  if (
+    (filters.room === 'absent_named_roster' || (filters.month === 'PRIORITY' && filters.room === 'all')) &&
+    !filters.hideSelf &&
+    filters.speaker.toLowerCase().includes('logan')
+  ) {
+    return 'You filtered for "Not in Speaker List" and selected Logan as the speaker at the same time.';
   }
   if (filters.starredOnly) {
-    return 'No starred mentions match the rest of your active filters.';
+    return 'No starred mentions match your active filters.';
   }
-  if (filters.relation !== 'all' || filters.tone !== 'all') {
-    return 'AI tags are still populating or no tagged threads in this month match that exact combination.';
+  if (
+    filters.relation !== 'all' ||
+    filters.tone !== 'all' ||
+    filters.category !== 'all' ||
+    filters.refType !== 'all'
+  ) {
+    return 'No AI-tagged conversations in the current view match that exact filter combination.';
   }
-  return 'Your current filter combination returned 0 mentions.';
+  return 'No conversations match your current filters.';
 }
 
 export function exportBookmarksMarkdown(

@@ -80,9 +80,11 @@
     "benchmark_notes": "Retained ECAPA-TDNN per benchmark gate: across all 14 R2-enrolled voices + 24 holdout + 6 unfamiliar Deacon clips, ECAPA achieved 50.0% known recall at 0 false IDs & 100% unknown rejection (unknown_max_sim=0.3477) vs ReDimNet2 b0 (37.5%), b2 (33.3%), b6 (29.2%, 1 false ID; unknown_max_sim=0.474-0.523)."
   },
   "semantic_search": {
-    "default_model": "Xenova/all-MiniLM-L6-v2",
-    "validated_upgrade_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
-    "flip_default_after_cloud_reindex": true,
+    "default_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+    "fallback_model": "Xenova/all-MiniLM-L6-v2",
+    "cloud_reindex_completed": true,
+    "reindexed_manifests": 252,
+    "reindexed_segments": 565128,
     "models": {
       "Xenova/all-MiniLM-L6-v2": {
         "dims": 384,

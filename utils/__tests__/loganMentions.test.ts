@@ -3,13 +3,38 @@ import {
   toStitchedAudioParts,
   buildAiHitLookup,
   resolveThreadAiTag,
+  getDisplayAiSummary,
+  getContextAwareAudioRange,
+  filterAndSortThreads,
   formatCitation,
   detectFilterConflict,
   exportBookmarksMarkdown,
+  isThreadStarred,
   type LoganThread,
   type LoganAiTag,
   type LoganFilterState,
+  type LoganBookmark,
+  type LoganEpisodeMeta,
 } from '../loganMentions';
+
+const BASE_FILTERS: LoganFilterState = {
+  month: 'PRIORITY',
+  room: 'all',
+  relation: 'all',
+  tone: 'all',
+  category: 'all',
+  refType: 'all',
+  speaker: 'ALL',
+  hideSelf: true,
+  hideGreetings: true,
+  starredOnly: false,
+  search: '',
+  searchAllArchive: true,
+  dateFrom: '',
+  dateTo: '',
+  sortOrder: 'oldest',
+  viewMode: 'threads',
+};
 
 describe('loganMentions utilities', () => {
   it('maps snake_case audio_parts to camelCase StitchedAudioPart cleanly', () => {
@@ -51,18 +76,27 @@ describe('loganMentions utilities', () => {
     ]);
   });
 
-  it('resolves AI tags even after thread boundary shifts via member hit keys', () => {
+  it('resolves AI tags via hit keys and giant-block parent aliases, and rejects broken summaries', () => {
     const tags: Record<string, LoganAiTag> = {
       '20260714_ep1:9000': {
+        v: 2,
         r: 'about_logan',
         t: 'gossip',
-        s: 'Talked about Logan behind the scenes.',
+        ref: 'direct_logan',
+        c: ['relationships_people', 'past_events'],
+        s: 'Angela discussed Logan behind the scenes.',
         hk: ['20260714_ep1:10000', '20260714_ep1:15000'],
+      },
+      '20260714_ep1:20000': {
+        r: 'about_logan',
+        t: 'casual_neutral',
+        s: 'No mention of Logan in this excerpt.',
+        hk: ['20260714_ep1:20000'],
       },
     };
     const lookup = buildAiHitLookup(tags);
-    const regroupedThread: LoganThread = {
-      id: '20260714_ep1:10000',
+    const splitThread: LoganThread = {
+      id: '20260714_ep1:10000:m1',
       ep: '20260714_ep1',
       m: '2026-07',
       p: '2026-07-14T20:00:00Z',
@@ -72,32 +106,123 @@ describe('loganMentions utilities', () => {
       sp: ['Angela'],
       sf: false,
       gr: false,
-      h: [{ k: '20260714_ep1:10000', i: 4, s: 10, e: 15, sp: 'Angela', tx: 'Logan said...', sf: false }],
+      h: [{ k: '20260714_ep1:10000:m1', pk: '20260714_ep1:10000', i: 4, s: 10, e: 15, sp: 'Angela', tx: 'Logan said...', sf: false }],
     };
 
-    const resolved = resolveThreadAiTag(regroupedThread, tags, lookup);
+    const resolved = resolveThreadAiTag(splitThread, tags, lookup);
     expect(resolved?.t).toBe('gossip');
-    expect(resolved?.s).toBe('Talked about Logan behind the scenes.');
+    expect(getDisplayAiSummary(resolved)).toBe('Angela discussed Logan behind the scenes.');
+    expect(getDisplayAiSummary(tags['20260714_ep1:20000'])).toBe('');
+
+    const bookmarks: Record<string, LoganBookmark> = {
+      '20260714_ep1:10000': {
+        hitKey: '20260714_ep1:10000',
+        episodeTag: '20260714_ep1',
+        startSec: 10,
+        speaker: 'Angela',
+        quote: 'Logan said...',
+        note: 'Important fundraiser mention',
+        savedAt: '2026-12-10T00:00:00Z',
+      },
+    };
+    expect(isThreadStarred(splitThread, bookmarks)).toBe(true);
+  });
+
+  it('searches across context, summaries, categories, and personal notes while keeping room filter independent', () => {
+    const episodes: Record<string, LoganEpisodeMeta> = {
+      ep1: { t: 'Late Night Space', p: '2026-07-14T20:00:00Z', a: 'https://example.com/1.mp3', r: 'absent_named_roster', n: 50 },
+      ep2: { t: 'Morning Recap', p: '2026-08-01T10:00:00Z', a: 'https://example.com/2.mp3', r: 'logan_present', n: 50 },
+    };
+    const threads: LoganThread[] = [
+      {
+        id: 'ep1:10000',
+        ep: 'ep1',
+        m: '2026-07',
+        p: '2026-07-14T20:00:00Z',
+        r: 'absent_named_roster',
+        s: 10,
+        e: 18,
+        as: 7,
+        ae: 22,
+        sp: ['Angela'],
+        sf: false,
+        gr: false,
+        px: [{ i: 3, s: 7, e: 9.5, sp: 'Sav', tx: 'Remember the eviction fundraiser?' }],
+        h: [{ k: 'ep1:10000', i: 4, s: 10, e: 18, sp: 'Angela', tx: 'Logan never replied.', sf: false }],
+      },
+      {
+        id: 'ep2:20000',
+        ep: 'ep2',
+        m: '2026-08',
+        p: '2026-08-01T10:00:00Z',
+        r: 'logan_present',
+        s: 20,
+        e: 25,
+        sp: ['Shane'],
+        sf: false,
+        gr: false,
+        h: [{ k: 'ep2:20000', i: 8, s: 20, e: 25, sp: 'Shane', tx: 'Logan handled the eviction fundraiser.', sf: false }],
+      },
+    ];
+    const tags: Record<string, LoganAiTag> = {
+      'ep1:10000': {
+        v: 2,
+        r: 'about_logan',
+        t: 'accusation',
+        ref: 'direct_logan',
+        c: ['allegation_accusation', 'contradiction_shift'],
+        s: 'Angela claims Logan did not reply.',
+        hk: ['ep1:10000'],
+      },
+    };
+    const lookup = buildAiHitLookup(tags);
+    const bookmarks: Record<string, LoganBookmark> = {
+      'ep1:10000': {
+        hitKey: 'ep1:10000',
+        episodeTag: 'ep1',
+        startSec: 10,
+        speaker: 'Angela',
+        quote: 'Logan never replied.',
+        note: 'Verify receipts',
+        savedAt: '2026-12-10T00:00:00Z',
+      },
+    };
+
+    // Global search matches surrounding context ("eviction") AND stays constrained by room filter
+    const resRoom = filterAndSortThreads(
+      threads,
+      { ...BASE_FILTERS, month: '2026-08', room: 'absent_named_roster', search: 'eviction', searchAllArchive: true },
+      episodes,
+      tags,
+      lookup,
+      bookmarks
+    );
+    expect(resRoom.totalConversations).toBe(1);
+    expect(resRoom.threads[0].id).toBe('ep1:10000');
+
+    // Search matches personal note ("receipts") + investigative category ("contradiction")
+    const resNote = filterAndSortThreads(
+      threads,
+      { ...BASE_FILTERS, search: 'receipts contradiction', searchAllArchive: true },
+      episodes,
+      tags,
+      lookup,
+      bookmarks
+    );
+    expect(resNote.totalConversations).toBe(1);
+    expect(getContextAwareAudioRange(threads[0])).toEqual({ startSec: 7, endSec: 22 });
   });
 
   it('detects contradictory room + speaker filters', () => {
     const filters: LoganFilterState = {
+      ...BASE_FILTERS,
       month: 'ALL',
       room: 'absent_named_roster',
-      relation: 'all',
-      tone: 'all',
       speaker: 'Logan',
       hideSelf: false,
-      hideGreetings: true,
-      starredOnly: false,
-      search: '',
-      dateFrom: '',
-      dateTo: '',
-      sortOrder: 'oldest',
-      viewMode: 'threads',
     };
     const msg = detectFilterConflict(filters, 100, 0);
-    expect(msg).toContain('Rooms Without Logan');
+    expect(msg).toContain('Not in Speaker List');
   });
 
   it('formats citations and exports chronological Markdown bookmarks', () => {

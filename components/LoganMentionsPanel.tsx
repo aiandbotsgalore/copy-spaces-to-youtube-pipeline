@@ -1,9 +1,16 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  useCallback,
+  useSyncExternalStore,
+} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
-  UserSearch,
   Search,
   Play,
+  Pause,
   ExternalLink,
   Copy,
   Check,
@@ -13,17 +20,18 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
-  Sparkles,
-  Users,
-  EyeOff,
-  HelpCircle,
-  MessageSquareText,
-  List,
-  Layers,
+  PanelLeft,
+  PanelLeftClose,
+  MoreHorizontal,
   X,
   StickyNote,
   Loader2,
   AlertCircle,
+  Clock,
+  SlidersHorizontal,
+  BookOpen,
+  FastForward,
+  Info,
 } from 'lucide-react';
 import type { PipelineConfig } from '../types';
 import { usePlayerControls } from '../contexts/PlayerContext';
@@ -35,22 +43,33 @@ import {
   type LoganHit,
   type LoganAiTag,
   type LoganAiTagsStore,
+  type LoganIdAliasesStore,
   type LoganBookmark,
   type LoganFilterState,
   type RoomStatus,
-  type AiRelation,
-  type AiTone,
+  type AiCategory,
+  type AiRefType,
+  CATEGORY_LABELS,
+  REF_TYPE_LABELS,
+  ROOM_LABELS,
   toStitchedAudioParts,
   buildAiHitLookup,
   resolveThreadAiTag,
+  getDisplayAiSummary,
+  getThreadCategories,
+  getContextAwareAudioRange,
   formatSecClock,
   formatShortDate,
   formatCitation,
+  findBookmarkForHit,
   isThreadStarred,
   getThreadBookmarkNote,
+  filterAndSortThreads,
   detectFilterConflict,
   exportBookmarksMarkdown,
 } from '../utils/loganMentions';
+import { loganAudioManager, type ClipRequest } from '../utils/loganAudioCache';
+import type { WorkerInMessage, WorkerOutMessage } from '../workers/loganMentionsWorker';
 
 interface LoganMentionsPanelProps {
   config: PipelineConfig;
@@ -83,52 +102,61 @@ type DisplayItem = ThreadCardItem | FlatLineItem;
 const BOOKMARKS_STORAGE_KEY = 'spacepipe:logan-mentions:bookmarks:v1';
 
 const DEFAULT_FILTERS: LoganFilterState = {
-  month: 'ALL',
+  month: 'PRIORITY',
   room: 'all',
   relation: 'all',
   tone: 'all',
+  category: 'all',
+  refType: 'all',
   speaker: 'ALL',
   hideSelf: true,
   hideGreetings: true,
   starredOnly: false,
   search: '',
+  searchAllArchive: true,
   dateFrom: '',
   dateTo: '',
   sortOrder: 'oldest',
   viewMode: 'threads',
 };
 
-const TONE_BADGE: Record<AiTone, { label: string; cls: string }> = {
-  accusation: { label: 'Accusation / Attack', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
-  support: { label: 'Defense / Support', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-  gossip: { label: 'Gossip / Behind Scenes', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  claim_or_story: { label: 'Claim / Story', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' },
-  casual_neutral: { label: 'Casual / Neutral', cls: 'bg-slate-700/60 text-slate-300 border-slate-600/50' },
+// Module-level session memory so returning from #transcripts restores exact scroll & card state
+interface PersistedSessionState {
+  filters: LoganFilterState;
+  searchInput: string;
+  scrollTop: number;
+  expandedContextKeys: Record<string, boolean>;
+  expandedMentionsKeys: Record<string, boolean>;
+  contextWindowRadius: Record<string, number>;
+  internalScrollTop: Record<string, number>;
+  railOpen: boolean;
+}
+
+const persistedSession: PersistedSessionState = {
+  filters: { ...DEFAULT_FILTERS },
+  searchInput: '',
+  scrollTop: 0,
+  expandedContextKeys: {},
+  expandedMentionsKeys: {},
+  contextWindowRadius: {},
+  internalScrollTop: {},
+  railOpen: true,
 };
 
-const RELATION_BADGE: Record<AiRelation, { label: string; cls: string }> = {
-  about_logan: { label: 'About Logan', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
-  to_logan: { label: 'To Logan', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
-  passing_greeting: { label: 'Passing Greeting', cls: 'bg-slate-800 text-slate-400 border-slate-700' },
-  self_reference: { label: 'Self Reference', cls: 'bg-slate-800 text-slate-400 border-slate-700' },
+const CATEGORY_STYLE: Record<AiCategory, string> = {
+  allegation_accusation: 'bg-rose-500/15 text-rose-200 border-rose-500/35',
+  criticism_attack: 'bg-orange-500/15 text-orange-200 border-orange-500/35',
+  defense_support: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35',
+  past_events: 'bg-sky-500/15 text-sky-200 border-sky-500/35',
+  relationships_people: 'bg-amber-500/15 text-amber-200 border-amber-500/35',
+  contradiction_shift: 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/35',
+  neutral_incidental: 'bg-slate-700/50 text-slate-300 border-slate-600/50',
 };
 
-const ROOM_BADGE: Record<RoomStatus, { label: string; cls: string; tip: string }> = {
-  absent_named_roster: {
-    label: 'Not in Room',
-    cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-    tip: 'Other speakers in this Space are identified, and Logan is not in the speaker roster.',
-  },
-  unidentified_roster: {
-    label: 'Unlabeled Room',
-    cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-    tip: 'No speakers are named in this Space yet (generic Speaker N / un-diarized), so presence is unknown.',
-  },
-  logan_present: {
-    label: 'In Room',
-    cls: 'bg-slate-800/80 text-slate-400 border-slate-700',
-    tip: 'Logan appears as a labeled speaker in this Space.',
-  },
+const ROOM_STYLE: Record<RoomStatus, string> = {
+  absent_named_roster: 'bg-orange-500/15 text-orange-200 border-orange-400/35',
+  unidentified_roster: 'bg-amber-500/15 text-amber-200 border-amber-400/35',
+  logan_present: 'bg-slate-800/90 text-slate-300 border-slate-600/60',
 };
 
 function highlightLogan(text: string): React.ReactNode {
@@ -136,7 +164,10 @@ function highlightLogan(text: string): React.ReactNode {
   if (parts.length <= 1) return text;
   return parts.map((part, idx) =>
     /^logan(?:'s|s)?$/i.test(part) ? (
-      <mark key={idx} className="bg-sky-500/30 text-sky-100 px-1 rounded font-semibold">
+      <mark
+        key={idx}
+        className="bg-orange-500/25 text-orange-100 px-0.5 rounded font-semibold ring-1 ring-orange-400/40"
+      >
         {part}
       </mark>
     ) : (
@@ -156,39 +187,288 @@ function loadBookmarksFromStorage(): Record<string, LoganBookmark> {
   }
 }
 
+function resolveCandidateSpeakerMap(rawCandidates: any): Map<string, string> {
+  const map = new Map<string, string>();
+  const list = Array.isArray(rawCandidates?.candidates) ? rawCandidates.candidates : [];
+  for (const c of list) {
+    if (!c || (c.status !== 'human_verified' && c.status !== 'auto_approved')) continue;
+    const ep = String(c.episode_id || '');
+    const rawSpk = String(c.raw_speaker || '');
+    const name = String(c.resolved_name || '');
+    if (ep && rawSpk && name) {
+      map.set(`${ep}::${rawSpk}`, name);
+    }
+  }
+  return map;
+}
+
+interface ScrollableContextBoxProps {
+  cardKey: string;
+  segments: ContextSegment[];
+  focusStartIdx: number;
+  focusEndIdx: number;
+  radius: number;
+  approxTiming?: boolean;
+  onExpandRadius: (nextRadius: number) => void;
+  onPlayLine: (seg: ContextSegment) => void;
+  activeClipKey: string | null;
+  clipStatus: string;
+  epTag: string;
+}
+
+const ScrollableContextBox: React.FC<ScrollableContextBoxProps> = ({
+  cardKey,
+  segments,
+  focusStartIdx,
+  focusEndIdx,
+  radius,
+  approxTiming,
+  onExpandRadius,
+  onPlayLine,
+  activeClipKey,
+  clipStatus,
+  epTag,
+}) => {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const focusRowRef = useRef<HTMLDivElement | null>(null);
+  const restoredRef = useRef(false);
+
+  const sliceStart = Math.max(0, focusStartIdx - radius);
+  const sliceEnd = Math.min(segments.length - 1, focusEndIdx + radius);
+  const visibleSegs = useMemo(
+    () => segments.slice(sliceStart, sliceEnd + 1),
+    [segments, sliceStart, sliceEnd]
+  );
+
+  // Restore saved internal scrollTop across virtualizer recycles, or center on matched segment first open
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || restoredRef.current) return;
+    restoredRef.current = true;
+    const saved = persistedSession.internalScrollTop[cardKey];
+    if (typeof saved === 'number' && saved > 0) {
+      el.scrollTop = saved;
+    } else if (focusRowRef.current) {
+      const targetTop = Math.max(0, focusRowRef.current.offsetTop - 96);
+      el.scrollTop = targetTop;
+      persistedSession.internalScrollTop[cardKey] = targetTop;
+    }
+  }, [cardKey]);
+
+  const handleScroll = useCallback(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    persistedSession.internalScrollTop[cardKey] = el.scrollTop;
+  }, [cardKey]);
+
+  const hasEarlier = sliceStart > 0;
+  const hasLater = sliceEnd < segments.length - 1;
+
+  return (
+    <div className="mt-3 rounded-lg border border-slate-700/70 bg-[#121226] overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#15152E] text-xs text-slate-300">
+        <span className="font-medium">
+          Surrounding transcript (lines {sliceStart + 1}–{sliceEnd + 1} of {segments.length.toLocaleString()})
+        </span>
+        <div className="flex items-center gap-2">
+          {approxTiming && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-400/30">
+              <Clock className="w-3 h-3" />
+              Approximate timing
+            </span>
+          )}
+          <span className="text-[#94A3B8] hidden sm:inline">Click Play on any line to listen from there</span>
+        </div>
+      </div>
+
+      <div
+        ref={boxRef}
+        onScroll={handleScroll}
+        className="relative max-h-[360px] overflow-y-auto px-3 py-2 space-y-1.5 scroll-smooth"
+        role="region"
+        aria-label="Scrollable surrounding transcript context"
+      >
+        {hasEarlier && (
+          <button
+            type="button"
+            onClick={() => onExpandRadius(radius + 60)}
+            className="w-full py-1.5 text-xs font-medium text-orange-300 hover:text-orange-200 bg-orange-500/10 hover:bg-orange-500/15 border border-orange-500/25 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          >
+            Load 60 earlier lines ({sliceStart.toLocaleString()} earlier available)
+          </button>
+        )}
+
+        {visibleSegs.map(seg => {
+          const isMatchLine = seg.idx >= focusStartIdx && seg.idx <= focusEndIdx;
+          const lineClipKey = `line:${epTag}:${seg.idx}`;
+          const isLinePlaying = activeClipKey === lineClipKey && clipStatus === 'playing';
+          const isLineLoading = activeClipKey === lineClipKey && clipStatus === 'loading';
+          return (
+            <div
+              key={seg.idx}
+              ref={seg.idx === focusStartIdx ? focusRowRef : undefined}
+              className={`group flex items-start gap-2.5 rounded-md px-2.5 py-2 text-sm leading-relaxed transition-colors ${
+                isMatchLine
+                  ? 'bg-orange-500/12 border-l-2 border-orange-400 text-slate-100'
+                  : 'text-slate-300 hover:bg-slate-800/45'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => onPlayLine(seg)}
+                title={`Play audio from ${formatSecClock(seg.start)}`}
+                aria-label={`Play audio from ${formatSecClock(seg.start)} by ${seg.speaker}`}
+                className={`mt-0.5 shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[11px] border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                  isLinePlaying || isLineLoading
+                    ? 'bg-orange-500 text-slate-950 border-orange-400 font-semibold'
+                    : 'bg-slate-900/80 text-slate-300 border-slate-700 hover:border-orange-400/60 hover:text-orange-200'
+                }`}
+              >
+                {isLineLoading ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : isLinePlaying ? (
+                  <Pause className="w-3 h-3" />
+                ) : (
+                  <Play className="w-3 h-3" />
+                )}
+                {formatSecClock(seg.start)}
+              </button>
+
+              <div className="min-w-0 flex-1">
+                <span className="font-semibold text-slate-200 mr-1.5">{seg.speaker}:</span>
+                <span className="whitespace-pre-wrap break-words">{highlightLogan(seg.text)}</span>
+              </div>
+            </div>
+          );
+        })}
+
+        {hasLater && (
+          <button
+            type="button"
+            onClick={() => onExpandRadius(radius + 60)}
+            className="w-full py-1.5 text-xs font-medium text-orange-300 hover:text-orange-200 bg-orange-500/10 hover:bg-orange-500/15 border border-orange-500/25 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          >
+            Load 60 later lines ({(segments.length - 1 - sliceEnd).toLocaleString()} later available)
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, onOpenTranscript }) => {
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
-  const { play } = usePlayerControls();
+  const { play: playGlobal, isPlaying: globalIsPlaying, togglePlay: toggleGlobalPlay } = usePlayerControls();
+
+  // Subscribe to single-active inline clip player
+  const clipSnap = useSyncExternalStore(loganAudioManager.subscribe, loganAudioManager.getSnapshot);
+
+  // Stop inline clip whenever the global full-Space player starts playing
+  useEffect(() => {
+    if (globalIsPlaying && clipSnap.status === 'playing') {
+      loganAudioManager.stop();
+    }
+  }, [globalIsPlaying, clipSnap.status]);
 
   const [manifest, setManifest] = useState<LoganMentionsManifest | null>(null);
   const [aiTags, setAiTags] = useState<Record<string, LoganAiTag>>({});
   const [aiUpdatedAt, setAiUpdatedAt] = useState<string>('');
+  const [idAliases, setIdAliases] = useState<Record<string, string>>({});
   const [loadingManifest, setLoadingManifest] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Cache of loaded shard files: filename -> LoganThread[]
+  // Loaded shard cache & fast thread-by-ID lookup
   const [loadedShards, setLoadedShards] = useState<Record<string, LoganThread[]>>({});
   const [loadingShardsProgress, setLoadingShardsProgress] = useState<{ loaded: number; total: number } | null>(null);
   const loadingShardNamesRef = useRef<Set<string>>(new Set());
+  const threadsByIdRef = useRef<Map<string, LoganThread>>(new Map());
 
-  const [filters, setFilters] = useState<LoganFilterState>(DEFAULT_FILTERS);
-  const [searchInput, setSearchInput] = useState('');
+  // Filters & search (initialized from persisted session memory)
+  const [filters, setFilters] = useState<LoganFilterState>(() => ({ ...persistedSession.filters }));
+  const [searchInput, setSearchInput] = useState<string>(() => persistedSession.searchInput);
   const [bookmarks, setBookmarks] = useState<Record<string, LoganBookmark>>(loadBookmarksFromStorage);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [refreshingTags, setRefreshingTags] = useState(false);
 
-  // On-demand +-2 surrounding context state & episode cache
-  const [expandedContextKeys, setExpandedContextKeys] = useState<Record<string, boolean>>({});
+  // Layout rails & popovers
+  const [railOpen, setRailOpen] = useState<boolean>(() => persistedSession.railOpen);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+
+  // Expanded cards & internal context reader state
+  const [expandedContextKeys, setExpandedContextKeys] = useState<Record<string, boolean>>(
+    () => ({ ...persistedSession.expandedContextKeys })
+  );
+  const [expandedMentionsKeys, setExpandedMentionsKeys] = useState<Record<string, boolean>>(
+    () => ({ ...persistedSession.expandedMentionsKeys })
+  );
+  const [contextWindowRadius, setContextWindowRadius] = useState<Record<string, number>>(
+    () => ({ ...persistedSession.contextWindowRadius })
+  );
   const [contextLoadingKeys, setContextLoadingKeys] = useState<Record<string, boolean>>({});
   const episodeSegCacheRef = useRef<Map<string, ContextSegment[]>>(new Map());
+  const candidateSpeakerMapRef = useRef<Map<string, string>>(new Map());
   const [, setContextVersion] = useState(0);
 
-  // Inline note editor state
+  // Inline note editor
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
 
+  // Worker-driven filtered result
+  const workerRef = useRef<Worker | null>(null);
+  const workerSyncedShardsRef = useRef<Set<string>>(new Set());
+  const queryIdRef = useRef(0);
+  const [workerResult, setWorkerResult] = useState<{
+    threadIds: string[];
+    totalConversations: number;
+    totalMentions: number;
+    totalLoaded: number;
+  } | null>(null);
+
   const listParentRef = useRef<HTMLDivElement | null>(null);
+  const scrollRestoredRef = useRef(false);
+
+  // Sync session persistence
+  useEffect(() => {
+    persistedSession.filters = filters;
+  }, [filters]);
+  useEffect(() => {
+    persistedSession.searchInput = searchInput;
+  }, [searchInput]);
+  useEffect(() => {
+    persistedSession.railOpen = railOpen;
+  }, [railOpen]);
+  useEffect(() => {
+    persistedSession.expandedContextKeys = expandedContextKeys;
+  }, [expandedContextKeys]);
+  useEffect(() => {
+    persistedSession.expandedMentionsKeys = expandedMentionsKeys;
+  }, [expandedMentionsKeys]);
+  useEffect(() => {
+    persistedSession.contextWindowRadius = contextWindowRadius;
+  }, [contextWindowRadius]);
+
+  // Close menus/drawers on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuKey(null);
+        setMobileFiltersOpen(false);
+        setEditingNoteKey(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Close overflow menu on outside click
+  useEffect(() => {
+    if (!openMenuKey) return;
+    const onClick = () => setOpenMenuKey(null);
+    window.addEventListener('click', onClick);
+    return () => window.removeEventListener('click', onClick);
+  }, [openMenuKey]);
 
   // Debounce search input
   useEffect(() => {
@@ -198,7 +478,7 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
     return () => window.clearTimeout(id);
   }, [searchInput]);
 
-  // Persist bookmarks to localStorage
+  // Persist bookmarks
   useEffect(() => {
     try {
       localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(bookmarks));
@@ -206,6 +486,35 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
       // ignore quota error
     }
   }, [bookmarks]);
+
+  // Initialize off-main-thread Web Worker
+  useEffect(() => {
+    let worker: Worker | null = null;
+    try {
+      worker = new Worker(new URL('../workers/loganMentionsWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      worker.onmessage = (event: MessageEvent<WorkerOutMessage>) => {
+        const data = event.data;
+        if (!data || data.type !== 'RESULT') return;
+        if (data.queryId !== queryIdRef.current) return; // ignore stale query
+        setWorkerResult({
+          threadIds: data.threadIds,
+          totalConversations: data.totalConversations,
+          totalMentions: data.totalMentions,
+          totalLoaded: data.totalLoaded,
+        });
+      };
+      workerRef.current = worker;
+    } catch {
+      workerRef.current = null;
+    }
+    return () => {
+      worker?.terminate();
+      workerRef.current = null;
+      workerSyncedShardsRef.current.clear();
+    };
+  }, []);
 
   const buildCandidates = useCallback(
     (relPath: string, bustCache = false): string[] => {
@@ -231,30 +540,46 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
         setAiTags(tagsObj);
         setAiUpdatedAt(hit.data.updated_at || '');
       } catch {
-        // ai_tags.json is optional before Wave 1 writes it
+        // optional
       }
     },
     [buildCandidates]
   );
 
-  // 1. Load manifest + initial ai_tags.json
+  // 1. Load manifest + ai_tags + id_aliases (+ optional speaker_candidates for scrollable reader hydration)
   useEffect(() => {
     const controller = new AbortController();
     setLoadingManifest(true);
     setError(null);
+
+    const candPaths = ['./transcripts/speaker_candidates.json', '/transcripts/speaker_candidates.json'];
     Promise.all([
       fetchJsonCandidates<LoganMentionsManifest>(buildCandidates('manifest.json'), {
         signal: controller.signal,
         validate: d => Boolean(d && Array.isArray((d as LoganMentionsManifest).months)),
       }),
       loadAiTags(false, controller.signal),
+      fetchJsonCandidates<LoganIdAliasesStore>(buildCandidates('id_aliases.json'), {
+        signal: controller.signal,
+        validate: d => Boolean(d && typeof d === 'object'),
+      }).catch(() => null),
+      fetchJsonCandidates<any>(candPaths, {
+        signal: controller.signal,
+        validate: d => Boolean(d && typeof d === 'object'),
+      }).catch(() => null),
     ])
-      .then(([manifestHit]) => {
+      .then(([manifestHit, _ai, aliasHit, candHit]) => {
         if (controller.signal.aborted) return;
         if (!manifestHit) {
           setError('Logan Mentions index not found yet. Run scripts/build_logan_mentions.py to build it.');
         } else {
           setManifest(manifestHit.data);
+        }
+        if (aliasHit?.data?.aliases) {
+          setIdAliases(aliasHit.data.aliases);
+        }
+        if (candHit?.data) {
+          candidateSpeakerMapRef.current = resolveCandidateSpeakerMap(candHit.data);
         }
       })
       .catch(err => {
@@ -265,15 +590,30 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
       .finally(() => {
         if (!controller.signal.aborted) setLoadingManifest(false);
       });
+
     return () => controller.abort();
   }, [buildCandidates, loadAiTags]);
 
-  // 2. Determine which shard files are needed for current month filter & load them progressively
+  // 2. Decide EXACT shard files needed:
+  //    - Default ('PRIORITY') + no global search -> ONLY loads `not_in_room.json` (~1.3 MB, 1 request!)
+  //    - Specific month + no global search -> ONLY loads that month's shard(s)
+  //    - Active search with searchAllArchive=true OR month='ALL' -> loads all monthly shards progressively
+  const isGlobalSearchActive = Boolean(filters.search.trim() && filters.searchAllArchive);
+
   const neededShardFiles = useMemo(() => {
     if (!manifest) return [] as string[];
-    const months = filters.month === 'ALL'
-      ? manifest.months
-      : manifest.months.filter(m => m.month === filters.month);
+
+    if (!isGlobalSearchActive && filters.month === 'PRIORITY' && manifest.priority_slice_file) {
+      if (filters.room === 'all' || filters.room === 'absent_named_roster') {
+        return [manifest.priority_slice_file];
+      }
+    }
+
+    const months =
+      isGlobalSearchActive || filters.month === 'ALL' || filters.month === 'PRIORITY'
+        ? manifest.months
+        : manifest.months.filter(m => m.month === filters.month);
+
     const files: string[] = [];
     for (const m of months) {
       const mFiles = m.files && m.files.length > 0 ? m.files : [m.file];
@@ -282,8 +622,9 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
       }
     }
     return filters.sortOrder === 'newest' ? [...files].reverse() : files;
-  }, [manifest, filters.month, filters.sortOrder]);
+  }, [manifest, filters.month, filters.room, filters.sortOrder, isGlobalSearchActive]);
 
+  // Fetch missing shards cleanly (capped concurrency, cached forever in memory)
   useEffect(() => {
     if (!neededShardFiles.length) return;
     const missing = neededShardFiles.filter(f => !loadedShards[f] && !loadingShardNamesRef.current.has(f));
@@ -297,10 +638,10 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
     let doneCount = totalNeeded - missing.length;
     setLoadingShardsProgress({ loaded: doneCount, total: totalNeeded });
 
-    const fetchNextBatch = async () => {
+    const runQueue = async () => {
       const CONCURRENCY = 3;
       let cursor = 0;
-      const worker = async () => {
+      const runWorker = async () => {
         while (!cancelled && cursor < missing.length) {
           const fname = missing[cursor++];
           if (loadingShardNamesRef.current.has(fname)) continue;
@@ -310,151 +651,273 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
               validate: d => Array.isArray(d),
             });
             if (!cancelled && hit) {
+              for (const th of hit.data) {
+                threadsByIdRef.current.set(th.id, th);
+              }
               setLoadedShards(prev => (prev[fname] ? prev : { ...prev, [fname]: hit.data }));
             }
           } catch {
-            // keep going on partial failure
+            // partial failure resilience
           } finally {
             loadingShardNamesRef.current.delete(fname);
             doneCount += 1;
             if (!cancelled) {
-              setLoadingShardsProgress(doneCount >= totalNeeded ? null : { loaded: doneCount, total: totalNeeded });
+              setLoadingShardsProgress(
+                doneCount >= totalNeeded ? null : { loaded: doneCount, total: totalNeeded }
+              );
             }
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, missing.length) }, () => worker()));
-      if (!cancelled) setLoadingShardsProgress(null);
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, missing.length) }, runWorker));
     };
 
-    void fetchNextBatch();
+    runQueue();
     return () => {
       cancelled = true;
     };
   }, [neededShardFiles, loadedShards, buildCandidates]);
 
+  // Sync metadata, AI tags, bookmarks, and newly loaded shards to Web Worker
+  useEffect(() => {
+    const w = workerRef.current;
+    if (!w || !manifest) return;
+    w.postMessage({
+      type: 'SET_META',
+      episodes: manifest.episodes || {},
+      idAliases,
+    } satisfies WorkerInMessage);
+  }, [manifest, idAliases]);
+
+  useEffect(() => {
+    const w = workerRef.current;
+    if (!w) return;
+    w.postMessage({ type: 'SET_AI_TAGS', aiTags } satisfies WorkerInMessage);
+  }, [aiTags]);
+
+  useEffect(() => {
+    const w = workerRef.current;
+    if (!w) return;
+    w.postMessage({ type: 'SET_BOOKMARKS', bookmarks } satisfies WorkerInMessage);
+  }, [bookmarks]);
+
+  useEffect(() => {
+    const w = workerRef.current;
+    if (!w) return;
+    for (const [key, list] of Object.entries(loadedShards)) {
+      if (workerSyncedShardsRef.current.has(key)) continue;
+      workerSyncedShardsRef.current.add(key);
+      w.postMessage({ type: 'ADD_SHARD', shardKey: key, threads: list } satisfies WorkerInMessage);
+    }
+  }, [loadedShards]);
+
+  const activeLoadedShardKeys = useMemo(
+    () => neededShardFiles.filter(f => Boolean(loadedShards[f])),
+    [neededShardFiles, loadedShards]
+  );
+
+  // Trigger off-main-thread filtering & sorting whenever inputs change
+  useEffect(() => {
+    const w = workerRef.current;
+    if (!w || !manifest) return;
+    const nextId = ++queryIdRef.current;
+    w.postMessage({
+      type: 'QUERY',
+      queryId: nextId,
+      filters,
+      activeShardKeys: activeLoadedShardKeys,
+    } satisfies WorkerInMessage);
+  }, [manifest, filters, activeLoadedShardKeys, aiTags, bookmarks, idAliases]);
+
   const aiHitLookup = useMemo(() => buildAiHitLookup(aiTags), [aiTags]);
 
-  // Combine currently loaded threads for active month selection
-  const activeThreads = useMemo(() => {
-    if (!manifest) return [] as LoganThread[];
-    const months = filters.month === 'ALL'
-      ? manifest.months
-      : manifest.months.filter(m => m.month === filters.month);
-    const out: LoganThread[] = [];
-    for (const m of months) {
-      const mFiles = m.files && m.files.length > 0 ? m.files : [m.file];
-      for (const f of mFiles) {
-        const chunk = loadedShards[f];
-        if (chunk) {
-          for (let i = 0; i < chunk.length; i++) out.push(chunk[i]);
-        }
+  // Fallback main-thread calculation ONLY if Web Worker failed to initialize (e.g. test env)
+  const fallbackResult = useMemo(() => {
+    if (workerRef.current || !manifest) return null;
+    const seen = new Set<string>();
+    const combined: LoganThread[] = [];
+    for (const k of activeLoadedShardKeys) {
+      for (const th of loadedShards[k] || []) {
+        if (seen.has(th.id)) continue;
+        seen.add(th.id);
+        combined.push(th);
       }
     }
-    return out;
-  }, [manifest, filters.month, loadedShards]);
+    const res = filterAndSortThreads(
+      combined,
+      filters,
+      manifest.episodes || {},
+      aiTags,
+      aiHitLookup,
+      bookmarks,
+      idAliases
+    );
+    return {
+      threads: res.threads,
+      totalConversations: res.totalConversations,
+      totalMentions: res.totalMentions,
+      totalLoaded: combined.length,
+    };
+  }, [manifest, activeLoadedShardKeys, loadedShards, filters, aiTags, aiHitLookup, bookmarks, idAliases]);
 
-  // Filter & sort threads or raw lines
-  const displayItems = useMemo<DisplayItem[]>(() => {
-    if (!manifest || activeThreads.length === 0) return [];
-    const q = filters.search.trim().toLowerCase();
-    const epMap = manifest.episodes;
-
-    const matchedThreads: LoganThread[] = [];
-    for (const th of activeThreads) {
-      if (filters.room !== 'all' && th.r !== filters.room) continue;
-      if (filters.hideSelf && th.sf) continue;
-      if (filters.hideGreetings && th.gr) continue;
-      if (filters.speaker !== 'ALL' && !th.sp.includes(filters.speaker)) continue;
-
-      const dayStr = th.p.slice(0, 10);
-      if (filters.dateFrom && dayStr < filters.dateFrom) continue;
-      if (filters.dateTo && dayStr > filters.dateTo) continue;
-
-      if (filters.starredOnly && !isThreadStarred(th, bookmarks)) continue;
-
-      const tag = resolveThreadAiTag(th, aiTags, aiHitLookup);
-      if (filters.relation !== 'all' && tag?.r !== filters.relation) continue;
-      if (filters.tone !== 'all' && tag?.t !== filters.tone) continue;
-
-      if (q) {
-        const epTitle = (epMap[th.ep]?.t || '').toLowerCase();
-        const summary = (tag?.s || '').toLowerCase();
-        const hitMatch = th.h.some(
-          h => h.tx.toLowerCase().includes(q) || h.sp.toLowerCase().includes(q)
-        );
-        if (!hitMatch && !epTitle.includes(q) && !summary.includes(q)) continue;
-      }
-
-      matchedThreads.push(th);
+  const matchedThreads: LoganThread[] = useMemo(() => {
+    if (fallbackResult) return fallbackResult.threads;
+    if (!workerResult) return [];
+    const list: LoganThread[] = [];
+    for (const id of workerResult.threadIds) {
+      const th = threadsByIdRef.current.get(id);
+      if (th) list.push(th);
     }
+    return list;
+  }, [workerResult, fallbackResult]);
 
-    if (filters.sortOrder === 'newest') {
-      matchedThreads.reverse();
-    }
+  const totalConversations = fallbackResult
+    ? fallbackResult.totalConversations
+    : workerResult?.totalConversations ?? 0;
+  const totalMentions = fallbackResult ? fallbackResult.totalMentions : workerResult?.totalMentions ?? 0;
+  const totalLoaded = fallbackResult ? fallbackResult.totalLoaded : workerResult?.totalLoaded ?? 0;
 
+  const displayItems: DisplayItem[] = useMemo(() => {
     if (filters.viewMode === 'threads') {
-      return matchedThreads.map(thread => ({ kind: 'thread', key: thread.id, thread }));
+      return matchedThreads.map(th => ({ kind: 'thread', key: th.id, thread: th }));
     }
-
-    // Flat line-by-line mode (every individual verbatim hit)
-    const lines: FlatLineItem[] = [];
-    for (const thread of matchedThreads) {
-      const hits = filters.sortOrder === 'newest' ? [...thread.h].reverse() : thread.h;
-      for (const hit of hits) {
+    const flat: FlatLineItem[] = [];
+    for (const th of matchedThreads) {
+      for (const hit of th.h) {
         if (filters.hideSelf && hit.sf) continue;
-        if (filters.speaker !== 'ALL' && hit.sp !== filters.speaker) continue;
-        if (filters.starredOnly && !bookmarks[hit.k]) continue;
-        if (q) {
-          const epTitle = (epMap[thread.ep]?.t || '').toLowerCase();
-          if (!hit.tx.toLowerCase().includes(q) && !hit.sp.toLowerCase().includes(q) && !epTitle.includes(q)) {
-            continue;
-          }
-        }
-        lines.push({ kind: 'line', key: `${thread.id}:${hit.k}`, thread, hit });
+        flat.push({ kind: 'line', key: hit.k, thread: th, hit });
       }
     }
-    return lines;
-  }, [manifest, activeThreads, filters, bookmarks, aiTags, aiHitLookup]);
+    return flat;
+  }, [matchedThreads, filters.viewMode, filters.hideSelf]);
 
   const rowVirtualizer = useVirtualizer({
     count: displayItems.length,
     getScrollElement: () => listParentRef.current,
-    estimateSize: () => 220,
+    estimateSize: () => 235,
     overscan: 6,
   });
 
-  // Play exact audio timestamp (with multi-part mapping + 2s lead-in padding)
-  const handlePlayAudio = useCallback(
-    (epTag: string, startSec: number) => {
-      const ep = manifest?.episodes[epTag];
-      if (!ep || (!ep.a && (!ep.ap || ep.ap.length === 0))) {
-        onOpenTranscript?.(epTag, startSec);
-        return;
+  // Restore outer scroll position once items load after returning from #transcripts
+  useEffect(() => {
+    const el = listParentRef.current;
+    if (!el || scrollRestoredRef.current || displayItems.length === 0) return;
+    scrollRestoredRef.current = true;
+    if (persistedSession.scrollTop > 0) {
+      requestAnimationFrame(() => {
+        if (listParentRef.current) {
+          listParentRef.current.scrollTop = persistedSession.scrollTop;
+        }
+      });
+    }
+  }, [displayItems.length]);
+
+  const handleListScroll = useCallback(() => {
+    if (listParentRef.current) {
+      persistedSession.scrollTop = listParentRef.current.scrollTop;
+    }
+  }, []);
+
+  // Build clip request helper for a thread/hit
+  const buildThreadClipReq = useCallback(
+    (item: DisplayItem): ClipRequest | null => {
+      const epMeta = manifest?.episodes?.[item.thread.ep];
+      if (!epMeta?.a) return null;
+      const parts = toStitchedAudioParts(epMeta.ap);
+      if (item.kind === 'line') {
+        const s = Math.max(0, item.hit.s - 2);
+        const e = Math.min(s + 120, Math.max(item.hit.e + 4, s + 10));
+        return { clipKey: item.key, audioUrl: epMeta.a, parts, startSec: s, endSec: e };
       }
-      const parts = toStitchedAudioParts(ep.ap);
-      const audioUrl = ep.a || parts?.[0]?.audioUrl || '';
-      play(
-        {
-          id: epTag,
-          title: ep.t || epTag,
-          audioUrl,
-          parts,
-        },
-        Math.max(0, startSec - 2)
-      );
+      const { startSec, endSec } = getContextAwareAudioRange(item.thread);
+      return { clipKey: item.key, audioUrl: epMeta.a, parts, startSec, endSec };
     },
-    [manifest, play, onOpenTranscript]
+    [manifest]
   );
 
-  // Lazy-load +-2 surrounding lines from /transcripts/episodes/{tag}.json
+  // Bounded visible prefetch (next 2 visible items) + cancel stale prefetches on scroll
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  useEffect(() => {
+    if (!manifest || virtualItems.length === 0) return;
+    const prefetchReqs: ClipRequest[] = [];
+    for (const vRow of virtualItems.slice(0, 2)) {
+      const item = displayItems[vRow.index];
+      if (!item) continue;
+      const req = buildThreadClipReq(item);
+      if (req) prefetchReqs.push(req);
+    }
+    loganAudioManager.cancelBackgroundPrefetchesExcept(prefetchReqs);
+    for (const req of prefetchReqs) {
+      loganAudioManager.prewarm(req, false);
+    }
+  }, [manifest, virtualItems, displayItems, buildThreadClipReq]);
+
+  const handlePlayItem = useCallback(
+    (item: DisplayItem) => {
+      const req = buildThreadClipReq(item);
+      if (!req) return;
+      loganAudioManager.playClip(req, () => {
+        if (globalIsPlaying) toggleGlobalPlay();
+      });
+    },
+    [buildThreadClipReq, globalIsPlaying, toggleGlobalPlay]
+  );
+
+  const handlePlayFromContextLine = useCallback(
+    (epTag: string, seg: ContextSegment) => {
+      const epMeta = manifest?.episodes?.[epTag];
+      if (!epMeta?.a) return;
+      const startSec = Math.max(0, seg.start - 1);
+      const endSec = Math.min(startSec + 45, Math.max(seg.end + 12, startSec + 20));
+      loganAudioManager.playClip(
+        {
+          clipKey: `line:${epTag}:${seg.idx}`,
+          audioUrl: epMeta.a,
+          parts: toStitchedAudioParts(epMeta.ap),
+          startSec,
+          endSec,
+        },
+        () => {
+          if (globalIsPlaying) toggleGlobalPlay();
+        }
+      );
+    },
+    [manifest, globalIsPlaying, toggleGlobalPlay]
+  );
+
+  const handleContinueInFullSpace = useCallback(
+    (epTag: string, fallbackSec: number) => {
+      const epMeta = manifest?.episodes?.[epTag];
+      if (!epMeta?.a) return;
+      const exactSec =
+        clipSnap.activeClipKey !== null
+          ? Math.max(0, loganAudioManager.getCurrentEpisodeTimestamp())
+          : Math.max(0, fallbackSec);
+      loganAudioManager.stop();
+      playGlobal(
+        {
+          id: epTag,
+          title: epMeta.t || epTag,
+          audioUrl: epMeta.a,
+          parts: toStitchedAudioParts(epMeta.ap),
+        },
+        exactSec
+      );
+    },
+    [manifest, clipSnap.activeClipKey, playGlobal]
+  );
+
   const handleToggleContext = useCallback(
     async (cardKey: string, epTag: string) => {
-      if (expandedContextKeys[cardKey]) {
+      const currentlyOpen = Boolean(expandedContextKeys[cardKey]);
+      if (currentlyOpen) {
         setExpandedContextKeys(prev => ({ ...prev, [cardKey]: false }));
         return;
       }
       setExpandedContextKeys(prev => ({ ...prev, [cardKey]: true }));
+      if (!contextWindowRadius[cardKey]) {
+        setContextWindowRadius(prev => ({ ...prev, [cardKey]: 40 }));
+      }
       if (episodeSegCacheRef.current.has(epTag)) return;
 
       setContextLoadingKeys(prev => ({ ...prev, [cardKey]: true }));
@@ -462,101 +925,120 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
         const candidates = [
           `./transcripts/episodes/${epTag}.json`,
           `/transcripts/episodes/${epTag}.json`,
-          ...(owner && repo
-            ? [`https://raw.githubusercontent.com/${owner}/${repo}/master/public/transcripts/episodes/${epTag}.json`]
-            : []),
         ];
+        if (owner && repo) {
+          candidates.push(
+            `https://raw.githubusercontent.com/${owner}/${repo}/master/public/transcripts/episodes/${epTag}.json`
+          );
+        }
         const hit = await fetchJsonCandidates<{ segments?: any[] }>(candidates, {
           validate: d => Boolean(d && Array.isArray((d as any).segments)),
         });
         if (hit && Array.isArray(hit.data.segments)) {
-          const parsed: ContextSegment[] = hit.data.segments.map((s, idx) => ({
-            idx,
-            start: Number(s?.start) || 0,
-            end: Number(s?.end) || Number(s?.start) || 0,
-            speaker: String(s?.speaker || 'Unknown'),
-            text: String(s?.text || ''),
-          }));
-          episodeSegCacheRef.current.set(epTag, parsed);
+          const cMap = candidateSpeakerMapRef.current;
+          const mapped: ContextSegment[] = hit.data.segments.map((s, idx) => {
+            const rawSpk = String(s.raw_speaker || s.speaker || 'Unknown');
+            const baseSpk = String(s.speaker || rawSpk);
+            const hydrated =
+              s.speaker_verified === true
+                ? baseSpk
+                : cMap.get(`${epTag}::${rawSpk}`) || cMap.get(`${epTag}::${baseSpk}`) || baseSpk;
+            return {
+              idx,
+              start: Number.isFinite(Number(s.start)) ? Math.max(0, Number(s.start)) : 0,
+              end: Number.isFinite(Number(s.end)) ? Math.max(0, Number(s.end)) : 0,
+              speaker: hydrated,
+              text: String(s.text || ''),
+            };
+          });
+          episodeSegCacheRef.current.set(epTag, mapped);
           setContextVersion(v => v + 1);
         }
       } catch {
-        // ignore
+        // leave empty gracefully
       } finally {
         setContextLoadingKeys(prev => ({ ...prev, [cardKey]: false }));
       }
     },
-    [expandedContextKeys, owner, repo]
+    [expandedContextKeys, contextWindowRadius, owner, repo]
   );
 
-  const handleToggleStar = useCallback((epTag: string, hit: LoganHit) => {
-    setBookmarks(prev => {
-      const next = { ...prev };
-      if (next[hit.k]) {
-        delete next[hit.k];
-      } else {
-        next[hit.k] = {
-          hitKey: hit.k,
-          episodeTag: epTag,
-          startSec: hit.s,
-          speaker: hit.sp,
-          quote: hit.tx,
-          note: '',
-          savedAt: new Date().toISOString(),
-        };
-      }
-      return next;
-    });
-  }, []);
+  const handleToggleStar = useCallback(
+    (thread: LoganThread, hit?: LoganHit) => {
+      const targetHit = hit || thread.h[0];
+      if (!targetHit) return;
+      const existing = findBookmarkForHit(targetHit, bookmarks, idAliases);
+      const storageKey = existing?.hitKey || targetHit.pk || targetHit.k;
+      setBookmarks(prev => {
+        const next = { ...prev };
+        if (next[storageKey]) {
+          delete next[storageKey];
+        } else {
+          next[storageKey] = {
+            hitKey: storageKey,
+            episodeTag: thread.ep,
+            startSec: targetHit.s,
+            speaker: targetHit.sp,
+            quote: targetHit.tx,
+            note: '',
+            savedAt: new Date().toISOString(),
+          };
+        }
+        return next;
+      });
+    },
+    [bookmarks, idAliases]
+  );
 
-  const handleSaveNote = useCallback((epTag: string, hit: LoganHit, noteText: string) => {
-    setBookmarks(prev => {
-      const existing = prev[hit.k];
-      return {
+  const handleSaveNote = useCallback(
+    (thread: LoganThread, hit?: LoganHit) => {
+      const targetHit = hit || thread.h[0];
+      if (!targetHit) return;
+      const existing = findBookmarkForHit(targetHit, bookmarks, idAliases);
+      const storageKey = existing?.hitKey || targetHit.pk || targetHit.k;
+      setBookmarks(prev => ({
         ...prev,
-        [hit.k]: {
-          hitKey: hit.k,
-          episodeTag: epTag,
-          startSec: hit.s,
-          speaker: hit.sp,
-          quote: hit.tx,
-          note: noteText,
-          savedAt: existing?.savedAt || new Date().toISOString(),
+        [storageKey]: {
+          hitKey: storageKey,
+          episodeTag: thread.ep,
+          startSec: targetHit.s,
+          speaker: targetHit.sp,
+          quote: targetHit.tx,
+          note: noteDraft.trim(),
+          savedAt: prev[storageKey]?.savedAt || new Date().toISOString(),
         },
-      };
-    });
-    setEditingNoteKey(null);
-    setNoteDraft('');
-  }, []);
+      }));
+      setEditingNoteKey(null);
+      setNoteDraft('');
+    },
+    [bookmarks, idAliases, noteDraft]
+  );
 
   const handleCopyCitation = useCallback(
-    (copyId: string, epTag: string, startSec: number, speaker: string, quote: string) => {
-      const ep = manifest?.episodes[epTag];
-      const text = formatCitation(ep?.p || epTag, startSec, speaker, ep?.t || epTag, quote);
+    (itemKey: string, thread: LoganThread, hit?: LoganHit) => {
+      const epTitle = manifest?.episodes?.[thread.ep]?.t || thread.ep;
+      const target = hit || thread.h[0];
+      const text = target
+        ? formatCitation(thread.p, target.s, target.sp, epTitle, target.tx)
+        : formatCitation(thread.p, thread.s, thread.sp.join(', '), epTitle, '');
       navigator.clipboard?.writeText(text).catch(() => {});
-      setCopiedKey(copyId);
-      window.setTimeout(() => setCopiedKey(cur => (cur === copyId ? null : cur)), 1800);
+      setCopiedKey(itemKey);
+      window.setTimeout(() => setCopiedKey(cur => (cur === itemKey ? null : cur)), 1500);
     },
     [manifest]
   );
 
-  const handleExportBookmarks = useCallback(
-    (format: 'md' | 'json') => {
-      if (!manifest) return;
-      const content =
-        format === 'md'
-          ? exportBookmarksMarkdown(bookmarks, manifest.episodes)
-          : JSON.stringify(Object.values(bookmarks), null, 2);
-      const blob = new Blob([content], { type: format === 'md' ? 'text/markdown' : 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `logan_mentions_bookmarks.${format}`;
-      a.click();
-      URL.revokeObjectURL(url);
-    },
-    [bookmarks, manifest]
-  );
+  const handleExportBookmarks = useCallback(() => {
+    if (!manifest) return;
+    const md = exportBookmarksMarkdown(bookmarks, manifest.episodes || {});
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `logan-mentions-bookmarks-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [manifest, bookmarks]);
 
   const handleRefreshAiTags = useCallback(async () => {
     setRefreshingTags(true);
@@ -564,640 +1046,1006 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
     setRefreshingTags(false);
   }, [loadAiTags]);
 
-  const maxMonthThreads = useMemo(() => {
-    if (!manifest?.months.length) return 1;
-    return Math.max(1, ...manifest.months.map(m => m.threads));
-  }, [manifest]);
+  const resetFilters = useCallback(() => {
+    setFilters({ ...DEFAULT_FILTERS });
+    setSearchInput('');
+  }, []);
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ id: string; label: string; onClear: () => void }> = [];
+    if (filters.room !== 'all') {
+      chips.push({
+        id: 'room',
+        label: ROOM_LABELS[filters.room].label,
+        onClear: () => setFilters(p => ({ ...p, room: 'all' })),
+      });
+    }
+    if (filters.category !== 'all') {
+      chips.push({
+        id: 'category',
+        label: CATEGORY_LABELS[filters.category],
+        onClear: () => setFilters(p => ({ ...p, category: 'all' })),
+      });
+    }
+    if (filters.refType !== 'all') {
+      chips.push({
+        id: 'refType',
+        label: REF_TYPE_LABELS[filters.refType],
+        onClear: () => setFilters(p => ({ ...p, refType: 'all' })),
+      });
+    }
+    if (filters.speaker !== 'ALL') {
+      chips.push({
+        id: 'speaker',
+        label: `Speaker: ${filters.speaker}`,
+        onClear: () => setFilters(p => ({ ...p, speaker: 'ALL' })),
+      });
+    }
+    if (filters.dateFrom || filters.dateTo) {
+      chips.push({
+        id: 'date',
+        label: `${filters.dateFrom || 'Start'} → ${filters.dateTo || 'End'}`,
+        onClear: () => setFilters(p => ({ ...p, dateFrom: '', dateTo: '' })),
+      });
+    }
+    if (filters.starredOnly) {
+      chips.push({
+        id: 'starred',
+        label: 'Starred only',
+        onClear: () => setFilters(p => ({ ...p, starredOnly: false })),
+      });
+    }
+    if (!filters.hideSelf) {
+      chips.push({
+        id: 'self',
+        label: 'Including self-mentions',
+        onClear: () => setFilters(p => ({ ...p, hideSelf: true })),
+      });
+    }
+    if (!filters.hideGreetings) {
+      chips.push({
+        id: 'greetings',
+        label: 'Including short greetings',
+        onClear: () => setFilters(p => ({ ...p, hideGreetings: true })),
+      });
+    }
+    return chips;
+  }, [filters]);
+
+  const filterConflictMsg = useMemo(
+    () => detectFilterConflict(filters, totalLoaded, displayItems.length),
+    [filters, totalLoaded, displayItems.length]
+  );
 
   const bookmarkCount = Object.keys(bookmarks).length;
-  const aiTaggedCount = Object.keys(aiTags).length;
-  const conflictMessage = detectFilterConflict(filters, activeThreads.length, displayItems.length);
+
+  // Shared filter rail content (used on desktop sidebar and mobile drawer)
+  const renderFilterRailContent = () => (
+    <div className="flex flex-col gap-5 p-4 text-sm">
+      {/* Scope / Month Jump */}
+      <section aria-label="Archive slice and months">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2">
+          Slice / Month
+        </div>
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              setFilters(p => ({ ...p, month: 'PRIORITY', room: 'all' }));
+              setMobileFiltersOpen(false);
+            }}
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+              filters.month === 'PRIORITY'
+                ? 'bg-orange-500/18 text-orange-100 border border-orange-400/40 font-medium'
+                : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
+            }`}
+          >
+            <span className="truncate">Not in Speaker List</span>
+            <span className="text-xs font-mono text-[#94A3B8]">
+              {(manifest?.room_thread_counts?.absent_named_roster || 0).toLocaleString()}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFilters(p => ({ ...p, month: 'ALL' }));
+              setMobileFiltersOpen(false);
+            }}
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+              filters.month === 'ALL'
+                ? 'bg-orange-500/18 text-orange-100 border border-orange-400/40 font-medium'
+                : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
+            }`}
+          >
+            <span>All Months</span>
+            <span className="text-xs font-mono text-[#94A3B8]">
+              {(manifest?.total_threads || 0).toLocaleString()}
+            </span>
+          </button>
+
+          <div className="pt-1 max-h-48 overflow-y-auto space-y-0.5 pr-0.5">
+            {[...(manifest?.months || [])].reverse().map(m => (
+              <button
+                key={m.month}
+                type="button"
+                onClick={() => {
+                  setFilters(p => ({ ...p, month: m.month }));
+                  setMobileFiltersOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                  filters.month === m.month
+                    ? 'bg-orange-500/18 text-orange-100 border border-orange-400/40 font-medium'
+                    : 'text-slate-300 hover:bg-slate-800/60 border border-transparent'
+                }`}
+              >
+                <span className="font-mono">{m.month}</span>
+                <span className="text-[#94A3B8] font-mono">{m.threads.toLocaleString()}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Room Presence (Independent of global search) */}
+      <section aria-label="Room presence filter">
+        <label htmlFor="logan-room-select" className="block text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+          Speaker Presence
+        </label>
+        <select
+          id="logan-room-select"
+          value={filters.room}
+          onChange={e => setFilters(p => ({ ...p, room: e.target.value as any }))}
+          className="w-full rounded-md bg-[#0F0F23] border border-slate-700/80 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-400"
+        >
+          <option value="all">All Spaces</option>
+          <option value="absent_named_roster">Not in Speaker List</option>
+          <option value="unidentified_roster">Unlabeled Room</option>
+          <option value="logan_present">In Speaker List</option>
+        </select>
+      </section>
+
+      {/* Investigative Category */}
+      <section aria-label="Investigation category filter">
+        <label htmlFor="logan-cat-select" className="block text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+          Topic / Nature
+        </label>
+        <select
+          id="logan-cat-select"
+          value={filters.category}
+          onChange={e => setFilters(p => ({ ...p, category: e.target.value as any }))}
+          className="w-full rounded-md bg-[#0F0F23] border border-slate-700/80 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-400"
+        >
+          <option value="all">All topics</option>
+          {(Object.keys(CATEGORY_LABELS) as AiCategory[]).map(cat => (
+            <option key={cat} value={cat}>
+              {CATEGORY_LABELS[cat]}
+            </option>
+          ))}
+        </select>
+      </section>
+
+      {/* Reference Type */}
+      <section aria-label="Reference type filter">
+        <label htmlFor="logan-ref-select" className="block text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+          Reference Type
+        </label>
+        <select
+          id="logan-ref-select"
+          value={filters.refType}
+          onChange={e => setFilters(p => ({ ...p, refType: e.target.value as any }))}
+          className="w-full rounded-md bg-[#0F0F23] border border-slate-700/80 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-400"
+        >
+          <option value="all">All references</option>
+          {(Object.keys(REF_TYPE_LABELS) as AiRefType[]).map(rt => (
+            <option key={rt} value={rt}>
+              {REF_TYPE_LABELS[rt]}
+            </option>
+          ))}
+        </select>
+      </section>
+
+      {/* Speaker Filter */}
+      <section aria-label="Speaker filter">
+        <label htmlFor="logan-speaker-select" className="block text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+          Speaker
+        </label>
+        <select
+          id="logan-speaker-select"
+          value={filters.speaker}
+          onChange={e => setFilters(p => ({ ...p, speaker: e.target.value }))}
+          className="w-full rounded-md bg-[#0F0F23] border border-slate-700/80 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-400"
+        >
+          <option value="ALL">All speakers</option>
+          {(manifest?.speakers || []).slice(0, 120).map(sp => (
+            <option key={sp.name} value={sp.name}>
+              {sp.name} ({sp.threads.toLocaleString()})
+            </option>
+          ))}
+        </select>
+      </section>
+
+      {/* Date Range */}
+      <section aria-label="Date range filter">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+          Date Range
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <input
+            type="date"
+            aria-label="Start date"
+            value={filters.dateFrom}
+            onChange={e => setFilters(p => ({ ...p, dateFrom: e.target.value }))}
+            className="w-full rounded-md bg-[#0F0F23] border border-slate-700/80 px-2 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:ring-2 focus:ring-orange-400"
+          />
+          <input
+            type="date"
+            aria-label="End date"
+            value={filters.dateTo}
+            onChange={e => setFilters(p => ({ ...p, dateTo: e.target.value }))}
+            className="w-full rounded-md bg-[#0F0F23] border border-slate-700/80 px-2 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:ring-2 focus:ring-orange-400"
+          />
+        </div>
+      </section>
+
+      {/* Clean boolean toggles */}
+      <section aria-label="Visibility toggles" className="space-y-2 pt-1 border-t border-slate-800/80">
+        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={filters.hideSelf}
+            onChange={e => setFilters(p => ({ ...p, hideSelf: e.target.checked }))}
+            className="rounded border-slate-600 bg-[#0F0F23] text-orange-500 focus:ring-orange-400"
+          />
+          Hide Logan self-mentions
+        </label>
+        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={filters.hideGreetings}
+            onChange={e => setFilters(p => ({ ...p, hideGreetings: e.target.checked }))}
+            className="rounded border-slate-600 bg-[#0F0F23] text-orange-500 focus:ring-orange-400"
+          />
+          Hide short greetings
+        </label>
+        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={filters.starredOnly}
+            onChange={e => setFilters(p => ({ ...p, starredOnly: e.target.checked }))}
+            className="rounded border-slate-600 bg-[#0F0F23] text-orange-500 focus:ring-orange-400"
+          />
+          Starred only ({bookmarkCount})
+        </label>
+      </section>
+
+      {/* Quiet status footer */}
+      <div className="pt-2 border-t border-slate-800/80 text-[11px] text-[#94A3B8] space-y-1">
+        <div>
+          AI tagged: <span className="font-mono text-slate-200">{Object.keys(aiTags).length.toLocaleString()}</span>
+        </div>
+        {aiUpdatedAt && <div>Updated {formatShortDate(aiUpdatedAt)}</div>}
+      </div>
+    </div>
+  );
 
   if (loadingManifest) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-slate-950 text-slate-300 gap-3 p-8">
-        <Loader2 className="animate-spin text-sky-400" size={28} />
-        <p className="text-sm font-medium">Loading Logan Mentions Timeline...</p>
+      <div className="h-full flex items-center justify-center bg-[#0F0F23] text-slate-300">
+        <div className="flex items-center gap-3 text-sm">
+          <Loader2 className="w-5 h-5 animate-spin text-orange-400" />
+          Loading Logan Mentions index…
+        </div>
       </div>
     );
   }
 
   if (error || !manifest) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-slate-950 text-slate-200 p-8 text-center">
-        <AlertCircle size={32} className="text-rose-400 mb-3" />
-        <h2 className="text-lg font-bold mb-1">Could Not Load Logan Timeline</h2>
-        <p className="text-sm text-slate-400 max-w-md">{error || 'Manifest unavailable.'}</p>
+      <div className="h-full flex items-center justify-center bg-[#0F0F23] p-6">
+        <div className="max-w-md rounded-xl border border-rose-500/35 bg-[#181834] p-5 text-slate-200 space-y-2">
+          <div className="flex items-center gap-2 font-semibold text-rose-300">
+            <AlertCircle className="w-5 h-5" />
+            Unable to load Logan Mentions
+          </div>
+          <p className="text-sm text-slate-300">{error || 'Manifest is missing.'}</p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 bg-slate-950 text-slate-100 overflow-hidden">
-      {/* Top Header & Stats */}
-      <div className="shrink-0 border-b border-slate-800/80 bg-slate-950/95 px-5 py-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
-              <UserSearch size={18} />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg font-bold text-white tracking-tight">Logan — Mentions Timeline</h1>
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
-                  {manifest.total_hits.toLocaleString()} exact mentions
-                </span>
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-medium">
-                  {manifest.total_threads.toLocaleString()} threads across {manifest.episodes_with_mentions} Spaces
-                </span>
-                {aiTaggedCount > 0 && (
-                  <span
-                    className="text-[11px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 font-medium inline-flex items-center gap-1"
-                    title={aiUpdatedAt ? `AI tags updated ${aiUpdatedAt}` : 'Free AI tags loaded'}
-                  >
-                    <Sparkles size={11} />
-                    {aiTaggedCount.toLocaleString()} AI-tagged
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                100% of verbatim mentions of &ldquo;Logan&rdquo; in chronological order (zero false-positive filtering).
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() =>
-                setFilters(prev => ({
-                  ...prev,
-                  sortOrder: prev.sortOrder === 'oldest' ? 'newest' : 'oldest',
-                }))
-              }
-              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
-              title="Flip chronological direction"
-            >
-              <ArrowUpDown size={13} className="text-sky-400" />
-              {filters.sortOrder === 'oldest' ? 'Oldest → Newest' : 'Newest → Oldest'}
-            </button>
-
-            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
-              <button
-                onClick={() => setFilters(prev => ({ ...prev, viewMode: 'threads' }))}
-                className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 font-medium cursor-pointer ${
-                  filters.viewMode === 'threads' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Layers size={12} /> Threads
-              </button>
-              <button
-                onClick={() => setFilters(prev => ({ ...prev, viewMode: 'lines' }))}
-                className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 font-medium cursor-pointer ${
-                  filters.viewMode === 'lines' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <List size={12} /> Every Line
-              </button>
-            </div>
-
-            <button
-              onClick={handleRefreshAiTags}
-              disabled={refreshingTags}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              title="Pull latest background AI tags without reloading the page"
-            >
-              <RefreshCw size={13} className={refreshingTags ? 'animate-spin text-violet-400' : 'text-violet-400'} />
-              Refresh AI Tags
-            </button>
-
-            {bookmarkCount > 0 && (
-              <div className="inline-flex items-center gap-1">
-                <button
-                  onClick={() => handleExportBookmarks('md')}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold text-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
-                  title="Download your starred mentions & notes as Markdown"
-                >
-                  <Download size={13} /> Export Stars ({bookmarkCount})
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Month-by-Month Activity Bar */}
-        <div className="flex items-end gap-1.5 overflow-x-auto pb-1 pt-1">
+    <div className="h-full flex flex-col bg-[#0F0F23] text-slate-100 overflow-hidden">
+      {/* Top Toolbar */}
+      <header className="shrink-0 border-b border-slate-800/90 bg-[#14142B] px-3 sm:px-5 py-2.5 flex flex-wrap items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          {/* Desktop rail toggle */}
           <button
-            onClick={() => setFilters(prev => ({ ...prev, month: 'ALL' }))}
-            className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-              filters.month === 'ALL'
-                ? 'bg-sky-500/20 text-sky-200 border-sky-500/50'
-                : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700 hover:text-slate-200'
-            }`}
+            type="button"
+            onClick={() => setRailOpen(o => !o)}
+            aria-label={railOpen ? 'Collapse filters' : 'Expand filters'}
+            aria-expanded={railOpen}
+            className="hidden lg:inline-flex items-center justify-center p-2 rounded-md text-slate-300 hover:text-white hover:bg-slate-800/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
           >
-            All Months
+            {railOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
           </button>
-          {manifest.months.map(m => {
-            const pct = Math.max(14, Math.round((m.threads / maxMonthThreads) * 100));
-            const active = filters.month === m.month;
-            return (
-              <button
-                key={m.month}
-                onClick={() => setFilters(prev => ({ ...prev, month: active ? 'ALL' : m.month }))}
-                className={`shrink-0 flex flex-col items-center gap-1 px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer min-w-[74px] ${
-                  active
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-100'
-                    : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                }`}
-                title={`${m.month}: ${m.threads.toLocaleString()} threads (${m.hits.toLocaleString()} mentions, ${m.absent_named_threads} not-in-room)`}
-              >
-                <div className="w-full h-5 flex items-end justify-center">
-                  <div
-                    className={`w-6 rounded-t ${active ? 'bg-sky-400' : 'bg-sky-500/45'}`}
-                    style={{ height: `${pct}%` }}
-                  />
-                </div>
-                <span className="text-[10px] font-mono font-semibold leading-none">{m.month}</span>
-                <span className="text-[9px] text-slate-400 leading-none">{m.threads.toLocaleString()}</span>
-              </button>
-            );
-          })}
+
+          {/* Mobile filter drawer button */}
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen(true)}
+            aria-label="Open filters"
+            className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#181834] border border-slate-700 text-slate-200 hover:border-orange-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-orange-400" />
+            Filters
+            {activeFilterChips.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-orange-500/25 text-orange-200 font-mono text-[10px]">
+                {activeFilterChips.length}
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-base font-semibold tracking-tight text-slate-50">Logan Mentions</h1>
+            <span className="hidden sm:inline text-xs font-mono text-[#94A3B8]">
+              {totalConversations.toLocaleString()} conversations · {totalMentions.toLocaleString()} mentions
+            </span>
+          </div>
         </div>
 
-        {/* Filter Bar */}
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          {/* Room Status Pills */}
-          <div className="inline-flex flex-wrap items-center gap-1 bg-slate-900/90 border border-slate-800 rounded-lg p-1 text-xs">
-            {(
-              [
-                { id: 'all', label: 'All Rooms', icon: <Users size={12} /> },
-                {
-                  id: 'absent_named_roster',
-                  label: `Not in Room (${manifest.room_thread_counts.absent_named_roster.toLocaleString()})`,
-                  icon: <EyeOff size={12} />,
-                },
-                {
-                  id: 'unidentified_roster',
-                  label: `Unlabeled (${manifest.room_thread_counts.unidentified_roster.toLocaleString()})`,
-                  icon: <HelpCircle size={12} />,
-                },
-                { id: 'logan_present', label: 'In Room', icon: <MessageSquareText size={12} /> },
-              ] as const
-            ).map(opt => (
-              <button
-                key={opt.id}
-                onClick={() => setFilters(prev => ({ ...prev, room: opt.id }))}
-                className={`px-2 py-1 rounded-md inline-flex items-center gap-1 font-medium transition-colors cursor-pointer ${
-                  filters.room === opt.id
-                    ? opt.id === 'absent_named_roster'
-                      ? 'bg-rose-500/25 text-rose-200'
-                      : 'bg-sky-500/25 text-sky-200'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {opt.icon}
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {/* AI Relation Filter */}
-          <select
-            aria-label="Filter by AI relation"
-            value={filters.relation}
-            onChange={e => setFilters(prev => ({ ...prev, relation: e.target.value as LoganFilterState['relation'] }))}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-          >
-            <option value="all">AI Relation: All</option>
-            <option value="about_logan">Talking About Logan</option>
-            <option value="to_logan">Talking To Logan</option>
-            <option value="passing_greeting">Passing Greeting</option>
-          </select>
-
-          {/* AI Tone Filter */}
-          <select
-            aria-label="Filter by AI tone"
-            value={filters.tone}
-            onChange={e => setFilters(prev => ({ ...prev, tone: e.target.value as LoganFilterState['tone'] }))}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-          >
-            <option value="all">Tone: All</option>
-            <option value="accusation">Accusation / Attack</option>
-            <option value="gossip">Gossip / Behind Scenes</option>
-            <option value="claim_or_story">Claim / Story</option>
-            <option value="support">Defense / Support</option>
-            <option value="casual_neutral">Casual / Neutral</option>
-          </select>
-
-          {/* Speaker Filter */}
-          <select
-            aria-label="Filter by speaker"
-            value={filters.speaker}
-            onChange={e => setFilters(prev => ({ ...prev, speaker: e.target.value }))}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 max-w-[200px] focus:outline-none focus:border-sky-500"
-          >
-            <option value="ALL">Speaker: All ({manifest.speakers.length})</option>
-            {manifest.speakers.slice(0, 120).map(sp => (
-              <option key={sp.name} value={sp.name}>
-                {sp.name} ({sp.threads.toLocaleString()})
-              </option>
-            ))}
-          </select>
-
-          {/* Search Box */}
-          <div className="relative flex-1 min-w-[180px] max-w-[300px]">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+        {/* Search Input + Archive Scope */}
+        <div className="flex-1 min-w-[220px] max-w-xl flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
-              type="text"
+              type="search"
               value={searchInput}
               onChange={e => setSearchInput(e.target.value)}
-              placeholder="Search quotes, episodes, summaries..."
-              className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+              placeholder="Search quotes, context, summaries, notes…"
+              aria-label="Search Logan Mentions"
+              className="w-full rounded-lg bg-[#0F0F23] border border-slate-700/80 pl-9 pr-8 py-1.5 text-sm text-slate-100 placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-orange-400 focus:border-orange-400/60"
             />
             {searchInput && (
               <button
+                type="button"
                 onClick={() => setSearchInput('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
                 aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-100 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
               >
-                <X size={12} />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Toggles */}
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={filters.hideSelf}
-              onChange={e => setFilters(prev => ({ ...prev, hideSelf: e.target.checked }))}
-              className="accent-sky-500"
-            />
-            Hide self-mentions
-          </label>
-
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={filters.hideGreetings}
-              onChange={e => setFilters(prev => ({ ...prev, hideGreetings: e.target.checked }))}
-              className="accent-sky-500"
-            />
-            Hide greetings
-          </label>
-
           <button
-            onClick={() => setFilters(prev => ({ ...prev, starredOnly: !prev.starredOnly }))}
-            className={`px-2.5 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
-              filters.starredOnly
-                ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
-                : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+            type="button"
+            onClick={() => setFilters(p => ({ ...p, searchAllArchive: !p.searchAllArchive }))}
+            title={
+              filters.searchAllArchive
+                ? 'Searching across all months (other filters still apply)'
+                : 'Searching only the active slice/month'
+            }
+            className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+              filters.searchAllArchive
+                ? 'bg-orange-500/15 text-orange-200 border-orange-400/40'
+                : 'bg-[#0F0F23] text-slate-300 border-slate-700 hover:text-white'
             }`}
           >
-            <Star size={12} className={filters.starredOnly ? 'fill-amber-400 text-amber-400' : ''} />
-            Starred ({bookmarkCount})
+            {filters.searchAllArchive ? 'All archive' : 'This slice'}
           </button>
-
-          {/* Date Range */}
-          <input
-            type="date"
-            aria-label="From date"
-            value={filters.dateFrom}
-            onChange={e => setFilters(prev => ({ ...prev, dateFrom: e.target.value }))}
-            className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-300 focus:outline-none focus:border-sky-500"
-          />
-          <input
-            type="date"
-            aria-label="To date"
-            value={filters.dateTo}
-            onChange={e => setFilters(prev => ({ ...prev, dateTo: e.target.value }))}
-            className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-300 focus:outline-none focus:border-sky-500"
-          />
         </div>
 
-        {/* Status / Result Count Bar */}
-        <div className="flex items-center justify-between text-[11px] text-slate-400">
-          <div className="flex items-center gap-3">
-            <span>
-              Showing <strong className="text-slate-200">{displayItems.length.toLocaleString()}</strong>{' '}
-              {filters.viewMode === 'threads' ? 'mention thread(s)' : 'verbatim line(s)'}
-            </span>
-            {loadingShardsProgress && (
-              <span className="inline-flex items-center gap-1.5 text-sky-400">
-                <Loader2 size={11} className="animate-spin" />
-                Loading monthly shards ({loadingShardsProgress.loaded}/{loadingShardsProgress.total})...
-              </span>
-            )}
-          </div>
-          {(filters.month !== 'ALL' ||
-            filters.room !== 'all' ||
-            filters.relation !== 'all' ||
-            filters.tone !== 'all' ||
-            filters.speaker !== 'ALL' ||
-            filters.starredOnly ||
-            filters.search ||
-            filters.dateFrom ||
-            filters.dateTo) && (
+        {/* Right Controls */}
+        <div className="flex items-center gap-1.5 ml-auto">
+          <button
+            type="button"
+            onClick={() =>
+              setFilters(p => ({ ...p, sortOrder: p.sortOrder === 'oldest' ? 'newest' : 'oldest' }))
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#181834] border border-slate-700/80 text-slate-200 hover:border-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5 text-orange-400" />
+            {filters.sortOrder === 'oldest' ? 'Oldest first' : 'Newest first'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setFilters(p => ({ ...p, viewMode: p.viewMode === 'threads' ? 'lines' : 'threads' }))
+            }
+            title="Switch between grouped conversations and individual mention lines"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#181834] border border-slate-700/80 text-slate-200 hover:border-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          >
+            {filters.viewMode === 'threads' ? 'Conversations' : 'All lines'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRefreshAiTags}
+            disabled={refreshingTags}
+            title="Reload latest AI tags"
+            aria-label="Reload latest AI tags"
+            className="p-2 rounded-md text-slate-300 hover:text-white hover:bg-slate-800/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshingTags ? 'animate-spin text-orange-400' : ''}`} />
+          </button>
+
+          {bookmarkCount > 0 && (
             <button
-              onClick={() => {
-                setFilters(DEFAULT_FILTERS);
-                setSearchInput('');
-              }}
-              className="text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
+              type="button"
+              onClick={handleExportBookmarks}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-orange-500/15 border border-orange-400/40 text-orange-200 hover:bg-orange-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
             >
-              Reset all filters
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Export ({bookmarkCount})</span>
             </button>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Main Virtualized Feed */}
-      <div ref={listParentRef} className="flex-1 overflow-y-auto px-5 pt-4 pb-24 min-h-0">
-        {displayItems.length === 0 ? (
-          <div className="max-w-lg mx-auto mt-16 p-6 rounded-2xl bg-slate-900/70 border border-slate-800 text-center space-y-3">
-            <UserSearch size={28} className="mx-auto text-slate-500" />
-            <h3 className="text-sm font-semibold text-white">
-              {loadingShardsProgress ? 'Loading mentions...' : 'No mentions match these filters'}
-            </h3>
-            {conflictMessage && <p className="text-xs text-slate-400">{conflictMessage}</p>}
-            {!loadingShardsProgress && (
-              <button
-                onClick={() => {
-                  setFilters(DEFAULT_FILTERS);
-                  setSearchInput('');
-                }}
-                className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white cursor-pointer"
-              >
-                Reset Filters
-              </button>
-            )}
-          </div>
-        ) : (
-          <div
-            style={{
-              height: `${rowVirtualizer.getTotalSize()}px`,
-              width: '100%',
-              position: 'relative',
-            }}
+      {/* Main Split Workspace */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Desktop Collapsible Filter Rail */}
+        {railOpen && (
+          <aside
+            aria-label="Logan Mentions filters"
+            className="hidden lg:block w-64 shrink-0 border-r border-slate-800/90 bg-[#14142B] overflow-y-auto"
           >
-            {rowVirtualizer.getVirtualItems().map(virtualRow => {
-              const item = displayItems[virtualRow.index];
-              const thread = item.thread;
-              const hitsToRender = item.kind === 'line' ? [item.hit] : thread.h;
-              const anchorHit = hitsToRender[0];
-              const ep = manifest.episodes[thread.ep];
-              const epTitle = ep?.t || thread.ep;
-              const aiTag = resolveThreadAiTag(thread, aiTags, aiHitLookup);
-              const roomBadge = ROOM_BADGE[thread.r];
-              const starred = item.kind === 'line' ? Boolean(bookmarks[item.hit.k]) : isThreadStarred(thread, bookmarks);
-              const noteText =
-                item.kind === 'line'
-                  ? bookmarks[item.hit.k]?.note || ''
-                  : getThreadBookmarkNote(thread, bookmarks);
-              const ctxExpanded = Boolean(expandedContextKeys[item.key]);
-              const ctxLoading = Boolean(contextLoadingKeys[item.key]);
-              const epSegs = ctxExpanded ? episodeSegCacheRef.current.get(thread.ep) : undefined;
+            {renderFilterRailContent()}
+          </aside>
+        )}
 
-              const minSegIdx = hitsToRender[0].i;
-              const maxSegIdx = hitsToRender[hitsToRender.length - 1].i;
-              const beforeSegs = epSegs ? epSegs.slice(Math.max(0, minSegIdx - 2), minSegIdx) : [];
-              const afterSegs = epSegs ? epSegs.slice(maxSegIdx + 1, maxSegIdx + 3) : [];
-              const isEditingNote = editingNoteKey === item.key;
-
-              return (
-                <div
-                  key={item.key}
-                  data-index={virtualRow.index}
-                  ref={rowVirtualizer.measureElement}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                  className="pb-3"
+        {/* Mobile Slide-Over Filter Drawer */}
+        {mobileFiltersOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <div
+              className="fixed inset-0 bg-black/70"
+              onClick={() => setMobileFiltersOpen(false)}
+              aria-hidden="true"
+            />
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-label="Filters"
+              className="relative z-10 w-72 max-w-[85vw] h-full bg-[#14142B] border-r border-slate-700 overflow-y-auto shadow-2xl"
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+                <span className="font-semibold text-sm text-slate-100">Filters</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen(false)}
+                  aria-label="Close filters"
+                  className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
                 >
-                  <article className="rounded-xl border border-slate-800/90 bg-slate-900/75 hover:border-slate-700/90 transition-colors p-4 space-y-2.5">
-                    {/* Card Meta Row */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-mono font-semibold text-sky-300">
-                          {formatShortDate(thread.p)}
-                        </span>
-                        <span className="text-slate-600">•</span>
-                        <span className="font-mono text-slate-300">
-                          {formatSecClock(anchorHit.s)}
-                        </span>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${roomBadge.cls}`}
-                          title={roomBadge.tip}
-                        >
-                          {roomBadge.label}
-                        </span>
-                        {aiTag && (
-                          <>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${RELATION_BADGE[aiTag.r].cls}`}>
-                              {RELATION_BADGE[aiTag.r].label}
-                            </span>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${TONE_BADGE[aiTag.t].cls}`}>
-                              {TONE_BADGE[aiTag.t].label}
-                            </span>
-                          </>
-                        )}
-                        {item.kind === 'thread' && thread.h.length > 1 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-medium">
-                            {thread.h.length} lines
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Quick Action Buttons */}
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => handlePlayAudio(thread.ep, anchorHit.s)}
-                          className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                          title="Play episode audio at this exact timestamp (with 2s lead-in)"
-                        >
-                          <Play size={11} className="fill-current" /> Play
-                        </button>
-                        <button
-                          onClick={() => handleToggleContext(item.key, thread.ep)}
-                          className={`px-2 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ${
-                            ctxExpanded
-                              ? 'bg-slate-800 border-sky-500/50 text-sky-300'
-                              : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                          }`}
-                          title="Show 2 lines before and 2 lines after"
-                        >
-                          {ctxLoading ? (
-                            <Loader2 size={11} className="animate-spin" />
-                          ) : ctxExpanded ? (
-                            <ChevronUp size={11} />
-                          ) : (
-                            <ChevronDown size={11} />
-                          )}
-                          ±2 Context
-                        </button>
-                        <button
-                          onClick={() => onOpenTranscript?.(thread.ep, anchorHit.s)}
-                          className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-slate-300 inline-flex items-center gap-1 cursor-pointer"
-                          title="Open this exact timestamp in Transcripts"
-                        >
-                          <ExternalLink size={11} /> Transcript
-                        </button>
-                        <button
-                          onClick={() =>
-                            handleCopyCitation(
-                              item.key,
-                              thread.ep,
-                              anchorHit.s,
-                              anchorHit.sp,
-                              hitsToRender.map(h => h.tx).join(' ')
-                            )
-                          }
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                          title="Copy verbatim quote with date, timestamp & episode"
-                        >
-                          {copiedKey === item.key ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                        </button>
-                        <button
-                          onClick={() => handleToggleStar(thread.ep, anchorHit)}
-                          className={`p-1.5 rounded-lg border cursor-pointer ${
-                            starred
-                              ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
-                          }`}
-                          title={starred ? 'Remove bookmark' : 'Star / Bookmark this mention'}
-                        >
-                          <Star size={12} className={starred ? 'fill-amber-400 text-amber-400' : ''} />
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (isEditingNote) {
-                              setEditingNoteKey(null);
-                            } else {
-                              setEditingNoteKey(item.key);
-                              setNoteDraft(noteText);
-                            }
-                          }}
-                          className={`p-1.5 rounded-lg border cursor-pointer ${
-                            noteText
-                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
-                          }`}
-                          title="Add or edit a personal note"
-                        >
-                          <StickyNote size={12} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Episode Title */}
-                    <div className="text-xs text-slate-400 flex items-center gap-2 min-w-0">
-                      <span className="truncate font-medium text-slate-300">{epTitle}</span>
-                      {ep?.h && <span className="text-[11px] text-slate-500 shrink-0">@{ep.h.replace(/^@/, '')}</span>}
-                    </div>
-
-                    {/* AI 1-Line Summary */}
-                    {aiTag?.s && (
-                      <div className="px-3 py-1.5 rounded-lg bg-violet-500/10 border border-violet-500/20 text-xs text-violet-200 flex items-start gap-2">
-                        <Sparkles size={13} className="text-violet-400 shrink-0 mt-0.5" />
-                        <span>{aiTag.s}</span>
-                      </div>
-                    )}
-
-                    {/* Context Before (+-2) */}
-                    {ctxExpanded && beforeSegs.length > 0 && (
-                      <div className="space-y-1 pl-3 border-l-2 border-slate-800 text-xs text-slate-500">
-                        {beforeSegs.map(cs => (
-                          <div key={`b-${cs.idx}`}>
-                            <span className="font-mono text-[10px] mr-1.5">{formatSecClock(cs.start)}</span>
-                            <span className="font-semibold text-slate-400 mr-1">{cs.speaker}:</span>
-                            <span>{cs.text}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Exact Verbatim Quotes */}
-                    <div className="space-y-1.5">
-                      {hitsToRender.map(hit => {
-                        const theme = getSpeakerTheme(hit.sp);
-                        return (
-                          <div
-                            key={hit.k}
-                            className="pl-3 border-l-2 border-sky-500/60 bg-slate-950/50 rounded-r-lg py-1.5 pr-3 text-sm leading-relaxed"
-                          >
-                            <span className="font-mono text-[10px] text-slate-500 mr-2">
-                              {formatSecClock(hit.s)}
-                            </span>
-                            <span className={`font-semibold mr-1.5 ${theme.text}`}>
-                              {hit.sp}:
-                            </span>
-                            <span className="text-slate-100">{highlightLogan(hit.tx)}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Context After (+-2) */}
-                    {ctxExpanded && afterSegs.length > 0 && (
-                      <div className="space-y-1 pl-3 border-l-2 border-slate-800 text-xs text-slate-500">
-                        {afterSegs.map(cs => (
-                          <div key={`a-${cs.idx}`}>
-                            <span className="font-mono text-[10px] mr-1.5">{formatSecClock(cs.start)}</span>
-                            <span className="font-semibold text-slate-400 mr-1">{cs.speaker}:</span>
-                            <span>{cs.text}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Saved Personal Note / Inline Editor */}
-                    {isEditingNote ? (
-                      <div className="flex items-center gap-2 pt-1">
-                        <input
-                          type="text"
-                          value={noteDraft}
-                          onChange={e => setNoteDraft(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') handleSaveNote(thread.ep, anchorHit, noteDraft);
-                            if (e.key === 'Escape') setEditingNoteKey(null);
-                          }}
-                          placeholder="Add a personal note for this mention..."
-                          autoFocus
-                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-emerald-500/40 text-xs text-slate-100 focus:outline-none"
-                        />
-                        <button
-                          onClick={() => handleSaveNote(thread.ep, anchorHit, noteDraft)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white cursor-pointer"
-                        >
-                          Save
-                        </button>
-                        <button
-                          onClick={() => setEditingNoteKey(null)}
-                          className="px-2 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      noteText && (
-                        <div className="text-xs text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-                          <StickyNote size={12} className="shrink-0" />
-                          <span>{noteText}</span>
-                        </div>
-                      )
-                    )}
-                  </article>
-                </div>
-              );
-            })}
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {renderFilterRailContent()}
+            </aside>
           </div>
         )}
+
+        {/* Spacious Reading Pane */}
+        <section aria-label="Logan Mentions feed" className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          {/* Sub-bar: Background shard progress + Active filter chips (only renders when needed) */}
+          {(loadingShardsProgress || activeFilterChips.length > 0) && (
+            <div className="shrink-0 px-4 sm:px-6 py-2 border-b border-slate-800/70 bg-[#111126] flex flex-wrap items-center gap-2 text-xs">
+              {loadingShardsProgress && (
+                <span className="inline-flex items-center gap-1.5 text-orange-300 font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {isGlobalSearchActive
+                    ? `Searching full archive (${loadingShardsProgress.loaded}/${loadingShardsProgress.total} slices)…`
+                    : `Loading slice (${loadingShardsProgress.loaded}/${loadingShardsProgress.total})…`}
+                </span>
+              )}
+
+              {activeFilterChips.map(chip => (
+                <span
+                  key={chip.id}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#181834] border border-slate-700 text-slate-200"
+                >
+                  {chip.label}
+                  <button
+                    type="button"
+                    onClick={chip.onClear}
+                    aria-label={`Remove ${chip.label} filter`}
+                    className="text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-orange-400 rounded"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+
+              {activeFilterChips.length > 0 && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="text-orange-300 hover:text-orange-200 font-medium underline underline-offset-2 ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Mobile compact counts strip */}
+          <div className="sm:hidden shrink-0 px-4 py-1.5 border-b border-slate-800/60 bg-[#111126] text-[11px] font-mono text-[#94A3B8]">
+            {totalConversations.toLocaleString()} conversations · {totalMentions.toLocaleString()} mentions
+          </div>
+
+          {/* Virtualized Feed */}
+          <div
+            ref={listParentRef}
+            onScroll={handleListScroll}
+            className="flex-1 overflow-y-auto px-3 sm:px-6 pt-4 pb-20"
+          >
+            {displayItems.length === 0 ? (
+              <div className="max-w-lg mx-auto mt-16 rounded-xl border border-slate-800 bg-[#181834] p-6 text-center space-y-3">
+                <p className="text-sm text-slate-200">
+                  {loadingShardsProgress
+                    ? 'Loading conversations…'
+                    : filterConflictMsg || 'No mentions match your current filters.'}
+                </p>
+                {!loadingShardsProgress && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="px-3.5 py-1.5 rounded-md text-xs font-medium bg-orange-500 text-slate-950 hover:bg-orange-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300"
+                  >
+                    Reset filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div
+                className="max-w-4xl mx-auto relative"
+                style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+              >
+                {virtualItems.map(vRow => {
+                  const item = displayItems[vRow.index];
+                  if (!item) return null;
+                  const thread = item.thread;
+                  const epMeta = manifest.episodes?.[thread.ep];
+                  const epTitle = epMeta?.t || thread.ep;
+                  const aiTag = resolveThreadAiTag(thread, aiTags, aiHitLookup, idAliases);
+                  const cleanSummary = getDisplayAiSummary(aiTag);
+                  const aiCategories = aiTag ? getThreadCategories(aiTag) : [];
+                  const primaryHit = item.kind === 'line' ? item.hit : thread.h[0];
+                  const primarySpeaker = primaryHit?.sp || thread.sp[0] || 'Unknown';
+                  const speakerTheme = getSpeakerTheme(primarySpeaker);
+                  const starred = isThreadStarred(thread, bookmarks, idAliases);
+                  const savedNote = getThreadBookmarkNote(thread, bookmarks, idAliases);
+                  const isContextOpen = Boolean(expandedContextKeys[item.key]);
+                  const isContextLoading = Boolean(contextLoadingKeys[item.key]);
+                  const epSegments = episodeSegCacheRef.current.get(thread.ep);
+                  const isMentionsExpanded = Boolean(expandedMentionsKeys[item.key]);
+                  const hasMultipleMentions = item.kind === 'thread' && thread.h.length > 1;
+                  const isApprox = Boolean(item.kind === 'line' ? item.hit.apx : thread.apx);
+
+                  const isCardActiveClip = clipSnap.activeClipKey === item.key;
+                  const isCardPlaying = isCardActiveClip && clipSnap.status === 'playing';
+                  const isCardLoading = isCardActiveClip && clipSnap.status === 'loading';
+                  const isAnyLineInCardPlaying =
+                    clipSnap.activeClipKey !== null &&
+                    clipSnap.activeClipKey.startsWith(`line:${thread.ep}:`);
+
+                  const focusStartIdx =
+                    item.kind === 'line' ? item.hit.i : Math.min(...thread.h.map(h => h.i));
+                  const focusEndIdx =
+                    item.kind === 'line' ? item.hit.i : Math.max(...thread.h.map(h => h.i));
+
+                  return (
+                    <div
+                      key={vRow.key}
+                      data-index={vRow.index}
+                      ref={rowVirtualizer.measureElement}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        transform: `translateY(${vRow.start}px)`,
+                      }}
+                      className="pb-3.5"
+                    >
+                      <article
+                        onMouseEnter={() => {
+                          const req = buildThreadClipReq(item);
+                          if (req) loganAudioManager.prewarm(req, true);
+                        }}
+                        className="rounded-xl border border-slate-700/60 bg-[#181834] hover:border-slate-600/80 transition-colors p-4 sm:p-5 shadow-sm"
+                      >
+                        {/* 1. Compact Header Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 mb-3">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${speakerTheme.dot || 'bg-orange-400'}`}
+                              aria-hidden="true"
+                            />
+                            <span className="font-semibold text-sm text-slate-50 truncate max-w-[200px]">
+                              {primarySpeaker}
+                            </span>
+                            {item.kind === 'thread' && thread.sp.length > 1 && (
+                              <span className="text-xs text-[#94A3B8]">
+                                +{thread.sp.length - 1} other{thread.sp.length > 2 ? 's' : ''}
+                              </span>
+                            )}
+                            <span className="text-slate-600" aria-hidden="true">·</span>
+                            <span className="font-mono text-xs text-slate-300">
+                              {formatSecClock(primaryHit?.s ?? thread.s)}
+                            </span>
+                            {isApprox && (
+                              <span
+                                title="This older transcript block has only one start/end timestamp for a long passage."
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-200 border border-amber-400/35"
+                              >
+                                <Clock className="w-3 h-3" />
+                                Approximate timing
+                              </span>
+                            )}
+                            <span className="text-slate-600" aria-hidden="true">·</span>
+                            <time className="text-xs text-[#94A3B8]">{formatShortDate(thread.p)}</time>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              title={ROOM_LABELS[thread.r].tip}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border ${ROOM_STYLE[thread.r]}`}
+                            >
+                              {ROOM_LABELS[thread.r].label}
+                              <Info className="w-3 h-3 opacity-75" />
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Episode Title Line */}
+                        <div className="text-xs text-[#94A3B8] mb-3 truncate" title={epTitle}>
+                          {epTitle}
+                        </div>
+
+                        {/* 2. VERBATIM TRANSCRIPT FIRST (Primary visual hierarchy) */}
+                        <div className="space-y-2">
+                          {/* Immediate preceding line(s) for effortless comprehension */}
+                          {thread.px && thread.px.length > 0 && !isContextOpen && (
+                            <div className="pl-3 border-l border-slate-700/80 space-y-1 text-[13px] leading-relaxed text-[#94A3B8]">
+                              {thread.px.slice(-1).map(ln => (
+                                <p key={`px-${ln.i}`} className="break-words">
+                                  <span className="font-medium text-slate-300 mr-1.5">{ln.sp}:</span>
+                                  {ln.tx}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Primary Verbatim Quote */}
+                          {primaryHit && (
+                            <blockquote className="pl-3.5 border-l-2 border-orange-400/80 text-[15px] leading-[1.65] text-slate-50 whitespace-pre-wrap break-words">
+                              {highlightLogan(primaryHit.tx)}
+                            </blockquote>
+                          )}
+
+                          {/* Immediate follow-up line */}
+                          {thread.nx && thread.nx.length > 0 && !isContextOpen && (
+                            <div className="pl-3 border-l border-slate-700/80 space-y-1 text-[13px] leading-relaxed text-[#94A3B8]">
+                              {thread.nx.slice(0, 1).map(ln => (
+                                <p key={`nx-${ln.i}`} className="break-words">
+                                  <span className="font-medium text-slate-300 mr-1.5">{ln.sp}:</span>
+                                  {ln.tx}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Conversation-level expandable sub-mentions drawer */}
+                          {hasMultipleMentions && (
+                            <div className="pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedMentionsKeys(prev => ({ ...prev, [item.key]: !prev[item.key] }))
+                                }
+                                aria-expanded={isMentionsExpanded}
+                                className="inline-flex items-center gap-1.5 text-xs font-medium text-orange-300 hover:text-orange-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded"
+                              >
+                                {isMentionsExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                                {isMentionsExpanded
+                                  ? `Hide ${thread.h.length - 1} more mention${thread.h.length - 1 > 1 ? 's' : ''} in this conversation`
+                                  : `Show all ${thread.h.length} mentions in this conversation`}
+                              </button>
+
+                              {isMentionsExpanded && (
+                                <div className="mt-2 space-y-2 pl-3 border-l border-slate-700/70">
+                                  {thread.h.slice(1).map(subHit => (
+                                    <div key={subHit.k} className="text-sm leading-relaxed text-slate-200">
+                                      <span className="font-mono text-[11px] text-[#94A3B8] mr-2">
+                                        {formatSecClock(subHit.s)}
+                                      </span>
+                                      <span className="font-semibold text-slate-100 mr-1.5">{subHit.sp}:</span>
+                                      <span>{highlightLogan(subHit.tx)}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 3. Quiet AI Helper Row (Subordinate to actual words) */}
+                        {(cleanSummary || aiCategories.length > 0 || (aiTag?.ref && aiTag.ref !== 'direct_logan')) && (
+                          <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-col gap-1.5">
+                            {cleanSummary && (
+                              <p className="text-[13px] leading-snug text-slate-300">
+                                <span className="text-[#94A3B8] font-medium mr-1.5">Summary:</span>
+                                {cleanSummary}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {aiCategories.map(cat => (
+                                <span
+                                  key={cat}
+                                  className={`px-2 py-0.5 rounded text-[11px] font-medium border ${CATEGORY_STYLE[cat]}`}
+                                >
+                                  {CATEGORY_LABELS[cat]}
+                                </span>
+                              ))}
+                              {aiTag?.ref && aiTag.ref !== 'direct_logan' && (
+                                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-800 text-slate-300 border border-slate-600/70">
+                                  {REF_TYPE_LABELS[aiTag.ref]}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Saved Note Display / Editor */}
+                        {savedNote && editingNoteKey !== item.key && (
+                          <div className="mt-2.5 rounded-md bg-amber-500/10 border border-amber-400/25 px-3 py-1.5 text-xs text-amber-100 flex items-start gap-2">
+                            <StickyNote className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                            <span className="break-words">{savedNote}</span>
+                          </div>
+                        )}
+
+                        {editingNoteKey === item.key && (
+                          <div className="mt-3 flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={noteDraft}
+                              onChange={e => setNoteDraft(e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') handleSaveNote(thread, item.kind === 'line' ? item.hit : undefined);
+                              }}
+                              placeholder="Add your investigative note…"
+                              autoFocus
+                              className="flex-1 rounded-md bg-[#0F0F23] border border-orange-400/60 px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-400"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveNote(thread, item.kind === 'line' ? item.hit : undefined)}
+                              className="px-3 py-1.5 rounded-md text-xs font-medium bg-orange-500 text-slate-950 hover:bg-orange-400"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteKey(null)}
+                              className="px-2.5 py-1.5 rounded-md text-xs text-slate-300 hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+
+                        {/* 4. Active Inline Audio Bar + Seamless Full-Space Handoff */}
+                        {(isCardActiveClip || isAnyLineInCardPlaying) && (
+                          <div className="mt-3 rounded-lg bg-[#121226] border border-orange-400/35 px-3 py-2 flex flex-wrap items-center gap-3 text-xs">
+                            <span className="font-mono text-orange-200 shrink-0">
+                              {formatSecClock(clipSnap.clipStartSec + clipSnap.currentOffsetSec)} /{' '}
+                              {formatSecClock(clipSnap.clipStartSec + clipSnap.durationSec)}
+                            </span>
+
+                            <input
+                              type="range"
+                              min={0}
+                              max={Math.max(1, clipSnap.durationSec)}
+                              step={0.25}
+                              value={Math.min(clipSnap.durationSec || 1, clipSnap.currentOffsetSec)}
+                              onChange={e => loganAudioManager.seekRelative(Number(e.target.value))}
+                              aria-label="Seek within clip"
+                              className="flex-1 min-w-[100px] accent-orange-500 cursor-pointer"
+                            />
+
+                            {clipSnap.error && (
+                              <span className="text-rose-300">{clipSnap.error}</span>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleContinueInFullSpace(thread.ep, primaryHit?.s ?? thread.s)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-orange-500/20 hover:bg-orange-500/30 text-orange-200 border border-orange-400/40 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+                            >
+                              <FastForward className="w-3.5 h-3.5" />
+                              Continue in Full Space
+                            </button>
+                          </div>
+                        )}
+
+                        {/* 5. Minimal Primary Action Row + Overflow Menu */}
+                        <div className="mt-3.5 pt-2.5 border-t border-slate-800/70 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handlePlayItem(item)}
+                              disabled={!epMeta?.a}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 disabled:opacity-40 ${
+                                isCardPlaying || isCardLoading
+                                  ? 'bg-orange-500 text-slate-950 font-semibold'
+                                  : 'bg-[#0F0F23] text-slate-100 border border-slate-700 hover:border-orange-400/60 hover:text-orange-200'
+                              }`}
+                            >
+                              {isCardLoading ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : isCardPlaying ? (
+                                <Pause className="w-3.5 h-3.5" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5 text-orange-400" />
+                              )}
+                              {isCardLoading ? 'Loading…' : isCardPlaying ? 'Pause' : 'Play'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleContext(item.key, thread.ep)}
+                              aria-expanded={isContextOpen}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                                isContextOpen
+                                  ? 'bg-orange-500/15 text-orange-200 border-orange-400/40'
+                                  : 'bg-[#0F0F23] text-slate-200 border-slate-700 hover:border-slate-500'
+                              }`}
+                            >
+                              <BookOpen className="w-3.5 h-3.5" />
+                              {isContextOpen ? 'Hide context' : 'More context'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStar(thread, item.kind === 'line' ? item.hit : undefined)}
+                              aria-pressed={starred}
+                              aria-label={starred ? 'Remove star' : 'Star this conversation'}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                                starred
+                                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/45'
+                                  : 'bg-[#0F0F23] text-slate-300 border-slate-700 hover:text-amber-200 hover:border-amber-400/40'
+                              }`}
+                            >
+                              <Star className={`w-3.5 h-3.5 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                              <span className="hidden sm:inline">{starred ? 'Starred' : 'Star'}</span>
+                            </button>
+                          </div>
+
+                          {/* Secondary Actions Overflow Menu */}
+                          <div className="relative" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => setOpenMenuKey(cur => (cur === item.key ? null : item.key))}
+                              aria-haspopup="menu"
+                              aria-expanded={openMenuKey === item.key}
+                              aria-label="More actions"
+                              className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-slate-800/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
+
+                            {openMenuKey === item.key && (
+                              <div
+                                role="menu"
+                                className="absolute right-0 bottom-full mb-1.5 z-30 w-48 rounded-lg border border-slate-700 bg-[#14142B] py-1 shadow-xl text-xs"
+                              >
+                                {onOpenTranscript && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuKey(null);
+                                      onOpenTranscript(thread.ep, primaryHit?.s ?? thread.s);
+                                    }}
+                                    className="w-full px-3 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5 text-orange-400" />
+                                    Open in Transcripts
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuKey(null);
+                                    handleCopyCitation(item.key, thread, item.kind === 'line' ? item.hit : undefined);
+                                  }}
+                                  className="w-full px-3 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                                >
+                                  {copiedKey === item.key ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                  )}
+                                  {copiedKey === item.key ? 'Copied citation' : 'Copy citation'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuKey(null);
+                                    setNoteDraft(savedNote);
+                                    setEditingNoteKey(item.key);
+                                  }}
+                                  className="w-full px-3 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                                >
+                                  <StickyNote className="w-3.5 h-3.5 text-amber-400" />
+                                  {savedNote ? 'Edit note' : 'Add note'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuKey(null);
+                                    handleContinueInFullSpace(thread.ep, primaryHit?.s ?? thread.s);
+                                  }}
+                                  className="w-full px-3 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                                >
+                                  <FastForward className="w-3.5 h-3.5 text-sky-400" />
+                                  Play full Space from here
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 6. Continuous Scrollable In-Card Context Reader */}
+                        {isContextOpen && (
+                          isContextLoading ? (
+                            <div className="mt-3 py-5 text-center text-xs text-[#94A3B8] flex items-center justify-center gap-2">
+                              <Loader2 className="w-4 h-4 animate-spin text-orange-400" />
+                              Loading full surrounding transcript…
+                            </div>
+                          ) : epSegments && epSegments.length > 0 ? (
+                            <ScrollableContextBox
+                              cardKey={item.key}
+                              segments={epSegments}
+                              focusStartIdx={focusStartIdx}
+                              focusEndIdx={focusEndIdx}
+                              radius={contextWindowRadius[item.key] || 40}
+                              approxTiming={isApprox}
+                              onExpandRadius={nextR =>
+                                setContextWindowRadius(prev => ({ ...prev, [item.key]: nextR }))
+                              }
+                              onPlayLine={seg => handlePlayFromContextLine(thread.ep, seg)}
+                              activeClipKey={clipSnap.activeClipKey}
+                              clipStatus={clipSnap.status}
+                              epTag={thread.ep}
+                            />
+                          ) : (
+                            <div className="mt-3 rounded-md bg-[#121226] border border-slate-800 px-3 py-3 text-xs text-[#94A3B8]">
+                              Full episode transcript could not be loaded for this Space.
+                            </div>
+                          )
+                        )}
+                      </article>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   );
 };
-
-export default LoganMentionsPanel;

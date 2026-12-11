@@ -422,8 +422,9 @@ export async function getQueryEmbedder() {
     const localModelPath = resolvePath(modelsDir, ...cfg.modelId.split('/'));
     env.allowRemoteModels = !fs.existsSync(localModelPath);
     embeddingPipelineModelId = cfg.modelId;
+    const onnxDtype = cfg.modelId.toLowerCase().includes('snowflake-arctic-embed') ? 'int8' : 'q8';
     embeddingPipelinePromise = pipeline('feature-extraction', cfg.modelId, {
-      dtype: 'q8',
+      dtype: onnxDtype,
     });
   }
   return embeddingPipelinePromise;
