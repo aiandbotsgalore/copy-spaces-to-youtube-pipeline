@@ -148,17 +148,12 @@ def _gpu_transcribe_chunk(chunk_path: str, model_size: str = "large-v3-turbo") -
     return results
 
 
-@spaces.GPU(duration=120)
-def _gpu_diarize_chunk(
+def _diarize_and_embed_core(
     chunk_path: str,
     min_speakers: int = 1,
     max_speakers: int = 15
 ) -> Dict[str, Any]:
-    """
-    Runs PyAnnote diarization and SpeechBrain ECAPA-TDNN embedding extraction on GPU.
-    Converts all embeddings to CPU NumPy / Python float lists before returning
-    to prevent CUDA tensor IPC pickling errors across the process boundary.
-    """
+    """Shared GPU body for both long-chunk (120s lease) and short-passage (18s lease) diarization."""
     global _DIARIZATION_PIPELINE, _SPEECHBRAIN_MODEL
     hf_token = os.environ.get("HF_TOKEN")
 
@@ -211,8 +206,6 @@ def _gpu_diarize_chunk(
     # Subtract crosstalk from regular turns before biometric embedding extraction
     clean_intervals = subtract_crosstalk_intervals(regular_turns, min_duration_sec=1.5)
 
-    # Extract 192-dim ECAPA embeddings from the same conditioned waveform.
-
     speaker_embs: Dict[str, List[List[float]]] = {}
     for item in clean_intervals:
         spk = item["speaker"]
@@ -224,14 +217,9 @@ def _gpu_diarize_chunk(
 
         wav_t = torch.tensor(wav_slice, dtype=torch.float32).unsqueeze(0).to(device)
         emb = _SPEECHBRAIN_MODEL.encode_batch(wav_t)
-        
-        # Convert CUDA tensor to CPU list[float]
         emb_cpu = emb.squeeze().detach().cpu().numpy().tolist()
-        if spk not in speaker_embs:
-            speaker_embs[spk] = []
-        speaker_embs[spk].append(emb_cpu)
+        speaker_embs.setdefault(spk, []).append(emb_cpu)
 
-    # Average embeddings per speaker
     averaged_embs: Dict[str, List[float]] = {}
     for spk, embs in speaker_embs.items():
         arr = np.array(embs, dtype=np.float32)
@@ -248,6 +236,26 @@ def _gpu_diarize_chunk(
         "diarization_model": diar_model_id,
         "embeddings": averaged_embs
     }
+
+
+@spaces.GPU(duration=120)
+def _gpu_diarize_chunk(
+    chunk_path: str,
+    min_speakers: int = 1,
+    max_speakers: int = 15
+) -> Dict[str, Any]:
+    """Runs PyAnnote diarization and SpeechBrain ECAPA-TDNN on a full chunk (120s GPU lease)."""
+    return _diarize_and_embed_core(chunk_path, min_speakers=min_speakers, max_speakers=max_speakers)
+
+
+@spaces.GPU(duration=18)
+def _gpu_diarize_passage(
+    chunk_path: str,
+    min_speakers: int = 1,
+    max_speakers: int = 10
+) -> Dict[str, Any]:
+    """Short-lease (18s) ZeroGPU diarization + speaker embedding for bounded Evidence Enhancement passages."""
+    return _diarize_and_embed_core(chunk_path, min_speakers=min_speakers, max_speakers=max_speakers)
 
 
 @spaces.GPU(duration=70)
@@ -685,26 +693,22 @@ def diarize_window_endpoint(audio_url: str, start_seconds: float = 0,
         return json.dumps({"error": str(exc)})
 
 
-@spaces.GPU(duration=50)
-def _gpu_enhance_passage_asr(wav_path: str, time_offset: float = 0.0) -> Dict[str, Any]:
+@spaces.GPU(duration=18)
+def _gpu_enhance_passage_whisper(wav_path: str, time_offset: float = 0.0) -> Dict[str, Any]:
     """
-    Stage A of Selective Evidence Enhancement (ZeroGPU-safe short lease):
-    Runs BOTH Parakeet TDT (via onnx-asr) and Whisper large-v3-turbo on the exact
-    passage audio so disagreements are surfaced for human audio review.
+    Short-lease (18s) ZeroGPU Whisper pass for Selective Evidence Enhancement.
+    Parakeet ONNX runs on Space CPU outside the GPU lease so zero extra ZeroGPU quota is consumed.
     """
     global _WHISPER_MODEL
     import soundfile as sf
-    import torch
 
-    audio_data, sr = sf.read(wav_path, dtype="float32")
+    audio_data, _sr = sf.read(wav_path, dtype="float32")
     if audio_data.ndim > 1:
         audio_data = np.mean(audio_data, axis=1).astype(np.float32)
 
     device = os.environ.get("SPACEPIPE_DIARIZATION_DEVICE", "cuda")
     whisper_segs: List[Dict[str, Any]] = []
-    parakeet_segs: List[Dict[str, Any]] = []
     errors: Dict[str, str] = {}
-
     try:
         from faster_whisper import WhisperModel
         if _WHISPER_MODEL is None:
@@ -719,22 +723,9 @@ def _gpu_enhance_passage_asr(wav_path: str, time_offset: float = 0.0) -> Dict[st
     except Exception as exc:
         errors["whisper"] = str(exc)
 
-    try:
-        pk_model = os.environ.get("SPACEPIPE_PARAKEET_MODEL", "nemo-parakeet-tdt-0.6b-v2")
-        parakeet_segs = transcribe_pcm_parakeet_vad(
-            audio_data,
-            model_name=pk_model,
-            time_offset=time_offset,
-            vad_chunk_max_sec=180.0,
-        )
-    except Exception as exc:
-        errors["parakeet"] = str(exc)
-
     return {
         "whisper_segments": whisper_segs,
         "whisper_text": " ".join(s["text"] for s in whisper_segs if s.get("text")).strip(),
-        "parakeet_segments": parakeet_segs,
-        "parakeet_text": " ".join(s["text"] for s in parakeet_segs if s.get("text")).strip(),
         "errors": errors,
     }
 
@@ -772,7 +763,26 @@ def enhance_passage_asr_endpoint(
         with tempfile.TemporaryDirectory() as td:
             wav = os.path.join(td, "passage.wav")
             ctx_start, dur = _extract_passage_wav(audio_url, start_seconds, end_seconds, context_pad_seconds, wav)
-            res = _gpu_enhance_passage_asr(wav, time_offset=ctx_start)
+            res = _gpu_enhance_passage_whisper(wav, time_offset=ctx_start)
+            # Run Parakeet ONNX on Space CPU outside @spaces.GPU to conserve ZeroGPU quota
+            parakeet_segs: List[Dict[str, Any]] = []
+            try:
+                import soundfile as sf
+                audio_data, _sr = sf.read(wav, dtype="float32")
+                if audio_data.ndim > 1:
+                    audio_data = np.mean(audio_data, axis=1).astype(np.float32)
+                pk_model = os.environ.get("SPACEPIPE_PARAKEET_MODEL", "nemo-parakeet-tdt-0.6b-v2")
+                parakeet_segs = transcribe_pcm_parakeet_vad(
+                    audio_data,
+                    model_name=pk_model,
+                    time_offset=ctx_start,
+                    vad_chunk_max_sec=180.0,
+                    providers=["CPUExecutionProvider"],
+                )
+            except Exception as pk_exc:
+                res.setdefault("errors", {})["parakeet"] = str(pk_exc)
+            res["parakeet_segments"] = parakeet_segs
+            res["parakeet_text"] = " ".join(s["text"] for s in parakeet_segs if s.get("text")).strip()
             res.update({"status": "success", "context_start_sec": ctx_start, "duration_sec": dur})
             return json.dumps(res)
     except Exception as exc:
@@ -797,7 +807,7 @@ def enhance_passage_diarize_endpoint(
         with tempfile.TemporaryDirectory() as td:
             wav = os.path.join(td, "passage.wav")
             ctx_start, dur = _extract_passage_wav(audio_url, start_seconds, end_seconds, context_pad_seconds, wav)
-            diar = _gpu_diarize_chunk(wav, min_speakers=1, max_speakers=10)
+            diar = _gpu_diarize_passage(wav, min_speakers=1, max_speakers=10)
             embs = diar.get("embeddings") or {}
             # Compute top-3 ranked speaker candidates + margins per diarized cluster
             speaker_candidates: Dict[str, Any] = {}

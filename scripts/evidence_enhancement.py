@@ -258,6 +258,25 @@ def save_cached_enhancement(cache_dir: Path, cache_key: str, record: Dict[str, A
     return final_path
 
 
+def _load_env_defaults() -> None:
+    """Loads missing keys from .env.local / .env when invoked outside Studio."""
+    for fname in (".env.local", ".env"):
+        p = REPO_ROOT / fname
+        if not p.is_file():
+            continue
+        try:
+            for line in p.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    k, v = s.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    if k and k not in os.environ:
+                        os.environ[k] = v
+        except Exception:
+            pass
+
+
 def call_cloud_enhance_passage(
     *,
     episode_tag: str,
@@ -272,16 +291,18 @@ def call_cloud_enhance_passage(
     zerogpu_space: Optional[str] = None,
     api_key: Optional[str] = None,
     hf_token: Optional[str] = None,
+    prefer_provider: str = "zerogpu",
 ) -> Dict[str, Any]:
     """
     Cloud-independent client entrypoint for Selective Evidence Enhancement.
-    Can be called from THE PAPER TRAIL research tools, CI, or SpacePipe Studio with
-    zero local PC dependency:
-      1. Computes strict invalidation cache key (source + transcript + profiles + thresholds + config).
-      2. Returns persisted cache immediately on hit (0 GPU usage) unless force_refresh=True.
-      3. Routes to cloud HTTP endpoint (Modal web endpoint) or staged ZeroGPU Space endpoints
-         (/enhance_passage_asr + /enhance_passage_diarize) to stay within ZeroGPU duration caps.
+    Routing policy (per config/pipeline_models.json):
+      1. Returns persisted cache immediately on hit (0 GPU usage) unless force_refresh=True.
+      2. Primary: Staged Hugging Face ZeroGPU Space (/enhance_passage_asr + /enhance_passage_diarize)
+         to keep Modal credits preserved.
+      3. Fallback: Authenticated Modal HTTPS endpoint (SPACEPIPE_ENHANCE_API_URL + SPACE_API_KEY)
+         only when ZeroGPU fails/is unavailable or prefer_provider='modal'.
     """
+    _load_env_defaults()
     vp_hash, cfg_hash = compute_repo_state_hashes()
     tx_rev = compute_transcript_revision(original_segments)
     src_fp = probe_remote_source_fingerprint(audio_url)
@@ -291,7 +312,7 @@ def call_cloud_enhance_passage(
     model_versions = {
         "parakeet": str(((cfg.get("asr") or {}).get("parakeet") or {}).get("onnx_asr_v2") or "nemo-parakeet-tdt-0.6b-v2"),
         "whisper": str(((cfg.get("asr") or {}).get("whisper") or {}).get("model") or "large-v3-turbo"),
-        "diarization": str((cfg.get("diarization") or {}).get("default_model") or "pyannote/speaker-diarization-3.1"),
+        "diarization": str((cfg.get("diarization") or {}).get("default_model") or "pyannote/speaker-diarization-community-1"),
         "voiceprint": str((cfg.get("voiceprints") or {}).get("default_model") or "speechbrain/spkrec-ecapa-voxceleb"),
     }
 
@@ -324,8 +345,81 @@ def call_cloud_enhance_passage(
     if vp_path.is_file():
         profiles_obj = json.loads(vp_path.read_text(encoding="utf-8"))
 
-    # Path A: Standalone Cloud HTTPS Endpoint (Modal web endpoint — completely independent of local PC)
-    if endpoint:
+    def _run_zerogpu() -> Dict[str, Any]:
+        from gradio_client import Client
+
+        client = Client(space_id, token=tok or None, httpx_kwargs={"timeout": 180.0})
+        asr_raw = client.predict(
+            audio_url,
+            float(start_sec),
+            float(end_sec),
+            float(context_pad_sec),
+            key,
+            api_name="/enhance_passage_asr",
+        )
+        asr_res = json.loads(asr_raw) if isinstance(asr_raw, str) else asr_raw
+        if asr_res.get("error"):
+            raise RuntimeError(f"ZeroGPU Stage A (ASR) failed: {asr_res['error']}")
+
+        diar_raw = client.predict(
+            audio_url,
+            float(start_sec),
+            float(end_sec),
+            float(context_pad_sec),
+            json.dumps(profiles_obj),
+            key,
+            api_name="/enhance_passage_diarize",
+        )
+        diar_res = json.loads(diar_raw) if isinstance(diar_raw, str) else diar_raw
+        if diar_res.get("error"):
+            raise RuntimeError(f"ZeroGPU Stage B (Diarization/Voiceprints) failed: {diar_res['error']}")
+
+        orig_text = " ".join((s.get("text") or "").strip() for s in (original_segments or [])).strip()
+        diff_res = diff_dual_transcripts(
+            parakeet_text=asr_res.get("parakeet_text", ""),
+            whisper_text=asr_res.get("whisper_text", ""),
+            original_text=orig_text,
+        )
+        return {
+            "status": "success",
+            "provider": "zerogpu",
+            "cache_hit": False,
+            "cache_key": cache_key,
+            "episode_tag": episode_tag,
+            "audio_url": audio_url,
+            "passage_bounds": {
+                "start_sec": float(start_sec),
+                "end_sec": float(end_sec),
+                "context_start_sec": max(0.0, float(start_sec) - float(context_pad_sec)),
+                "context_end_sec": float(end_sec) + float(context_pad_sec),
+            },
+            "invalidation_hashes": {
+                "source_audio_hash": src_fp,
+                "transcript_revision": tx_rev,
+                "voice_profiles_hash": vp_hash,
+                "thresholds_and_config_hash": cfg_hash,
+            },
+            "model_versions": model_versions,
+            "original_segments_preserved": original_segments or [],
+            "asr_comparison": {
+                "parakeet": asr_res.get("parakeet_segments", []),
+                "parakeet_text": asr_res.get("parakeet_text", ""),
+                "whisper": asr_res.get("whisper_segments", []),
+                "whisper_text": asr_res.get("whisper_text", ""),
+                "diff": diff_res,
+            },
+            "diarization_and_speakers": {
+                "diarization_model": diar_res.get("diarization_model"),
+                "exclusive_turns": diar_res.get("exclusive_turns", []),
+                "regular_turns": diar_res.get("regular_turns", []),
+                "overlaps": diar_res.get("overlaps", []),
+                "speaker_candidates": diar_res.get("speaker_candidates", {}),
+            },
+        }
+
+    def _run_modal() -> Dict[str, Any]:
+        if not endpoint:
+            raise RuntimeError("SPACEPIPE_ENHANCE_API_URL is not configured for Modal fallback")
         req_body = json.dumps({
             "episode_tag": episode_tag,
             "audio_url": audio_url,
@@ -337,6 +431,7 @@ def call_cloud_enhance_passage(
             "cache_key": cache_key,
             "force_refresh": force_refresh,
             "model_versions": model_versions,
+            "api_key": key,
         }).encode("utf-8")
         headers = {"Content-Type": "application/json", "User-Agent": "SpacePipe-EvidenceEnhance/1.0"}
         if key:
@@ -344,78 +439,20 @@ def call_cloud_enhance_passage(
         req = urllib.request.Request(endpoint, data=req_body, headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=240) as resp:
             result = json.loads(resp.read().decode("utf-8"))
-        save_cached_enhancement(c_dir, cache_key, result)
+        result["provider"] = "modal"
         return result
 
-    # Path B: Staged Hugging Face ZeroGPU calls (2 short GPU leases, zero PC compute)
-    from gradio_client import Client
+    if prefer_provider == "modal":
+        result = _run_modal()
+    else:
+        try:
+            result = _run_zerogpu()
+        except Exception as z_err:
+            if endpoint:
+                result = _run_modal()
+                result["fallback_reason"] = f"zerogpu_unavailable: {str(z_err)[:200]}"
+            else:
+                raise
 
-    client = Client(space_id, token=tok or None, httpx_kwargs={"timeout": 180.0})
-    asr_raw = client.predict(
-        audio_url,
-        float(start_sec),
-        float(end_sec),
-        float(context_pad_sec),
-        key,
-        api_name="/enhance_passage_asr",
-    )
-    asr_res = json.loads(asr_raw) if isinstance(asr_raw, str) else asr_raw
-    if asr_res.get("error"):
-        raise RuntimeError(f"ZeroGPU Stage A (ASR) failed: {asr_res['error']}")
-
-    diar_raw = client.predict(
-        audio_url,
-        float(start_sec),
-        float(end_sec),
-        float(context_pad_sec),
-        json.dumps(profiles_obj),
-        key,
-        api_name="/enhance_passage_diarize",
-    )
-    diar_res = json.loads(diar_raw) if isinstance(diar_raw, str) else diar_raw
-    if diar_res.get("error"):
-        raise RuntimeError(f"ZeroGPU Stage B (Diarization/Voiceprints) failed: {diar_res['error']}")
-
-    orig_text = " ".join((s.get("text") or "").strip() for s in (original_segments or [])).strip()
-    diff_res = diff_dual_transcripts(
-        parakeet_text=asr_res.get("parakeet_text", ""),
-        whisper_text=asr_res.get("whisper_text", ""),
-        original_text=orig_text,
-    )
-
-    combined = {
-        "status": "success",
-        "cache_hit": False,
-        "cache_key": cache_key,
-        "episode_tag": episode_tag,
-        "audio_url": audio_url,
-        "passage_bounds": {
-            "start_sec": float(start_sec),
-            "end_sec": float(end_sec),
-            "context_start_sec": max(0.0, float(start_sec) - float(context_pad_sec)),
-            "context_end_sec": float(end_sec) + float(context_pad_sec),
-        },
-        "invalidation_hashes": {
-            "source_audio_hash": src_fp,
-            "transcript_revision": tx_rev,
-            "voice_profiles_hash": vp_hash,
-            "thresholds_and_config_hash": cfg_hash,
-        },
-        "model_versions": model_versions,
-        "original_segments_preserved": original_segments or [],
-        "asr_comparison": {
-            "parakeet": asr_res.get("parakeet_segments", []),
-            "parakeet_text": asr_res.get("parakeet_text", ""),
-            "whisper": asr_res.get("whisper_segments", []),
-            "whisper_text": asr_res.get("whisper_text", ""),
-            "diff": diff_res,
-        },
-        "diarization_and_speakers": {
-            "exclusive_turns": diar_res.get("exclusive_turns", []),
-            "regular_turns": diar_res.get("regular_turns", []),
-            "overlaps": diar_res.get("overlaps", []),
-            "speaker_candidates": diar_res.get("speaker_candidates", {}),
-        },
-    }
-    save_cached_enhancement(c_dir, cache_key, combined)
-    return combined
+    save_cached_enhancement(c_dir, cache_key, result)
+    return result

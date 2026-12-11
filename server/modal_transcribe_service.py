@@ -1017,22 +1017,81 @@ def enhance_passage_gpu(
         return result
 
 
+ALLOWED_ENHANCE_HOSTS = {
+    "github.com",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "huggingface.co",
+    "cdn-lfs.huggingface.co",
+    "archive.org",
+    "cf-ipfs.com",
+}
+
+
+def _validate_enhance_audio_url(url: str) -> str:
+    import urllib.parse
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https":
+        raise ValueError("audio_url must use https")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("audio_url missing hostname")
+    if host in ALLOWED_ENHANCE_HOSTS or host.endswith(".r2.dev") or host.endswith(".githubusercontent.com"):
+        return url
+    raise ValueError(f"Host '{host}' is not on the SpacePipe audio allowlist")
+
+
+try:
+    from fastapi import Header as _FastAPIHeader
+except ImportError:
+    def _FastAPIHeader(default=None):
+        return default
+
+
 @app.function(
     image=transcribe_image,
     volumes={"/jobs": jobs_vol},
-    secrets=[modal.Secret.from_name("spacepipe-secrets")],
+    secrets=[
+        modal.Secret.from_name("spacepipe-secrets"),
+        modal.Secret.from_name("spacepipe-api-auth"),
+    ],
     timeout=320,
 )
 @modal.fastapi_endpoint(method="POST")
-def enhance_passage_web(request: Dict[str, Any]) -> Dict[str, Any]:
+def enhance_passage_web(
+    request: Dict[str, Any],
+    authorization: Optional[str] = _FastAPIHeader(default=None),
+) -> Dict[str, Any]:
     """
-    Standalone Cloud HTTPS API for Selective Evidence Enhancement.
-    Operates 100% independently of any local PC — callable from THE PAPER TRAIL
-    research tools, GitHub Actions, or SpacePipe Studio.
+    Authenticated Cloud HTTPS Fallback API for Selective Evidence Enhancement.
+    Protected by fail-closed SPACE_API_KEY verification and an HTTPS host allowlist
+    so unauthorized callers cannot consume Modal credits.
     """
+    import hmac
+    from fastapi import HTTPException
+
+    expected_key = (os.environ.get("SPACE_API_KEY") or "").strip()
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="SPACE_API_KEY is not configured on Modal service")
+
+    provided_key = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        provided_key = authorization[7:].strip()
+    elif isinstance(request, dict) and request.get("api_key"):
+        provided_key = str(request.get("api_key")).strip()
+
+    if not provided_key or not hmac.compare_digest(provided_key, expected_key):
+        raise HTTPException(status_code=401, detail="Unauthorized: invalid or missing SPACE_API_KEY")
+
     audio_url = str(request.get("audio_url") or "").strip()
     if not audio_url:
-        return {"error": "audio_url is required"}
+        raise HTTPException(status_code=400, detail="audio_url is required")
+    try:
+        _validate_enhance_audio_url(audio_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
     return enhance_passage_gpu.remote(
         episode_tag=str(request.get("episode_tag") or ""),
         audio_url=audio_url,

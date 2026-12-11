@@ -218,6 +218,7 @@ jobs:
           name: "${{ steps.process.outputs.space_title }}"
           files: |
             work/*.mp3
+            work/*.m4a
           fail_on_unmatched_files: false
           draft: false
           prerelease: false
@@ -280,8 +281,12 @@ jobs:
             print(f"Updated staged release {tag} duration to {dur}")
           PYEOF
           if [[ "$NEEDS_UPLOAD" == "true" ]]; then
-            echo "Uploading normalized/split MP3 assets to release $REL_TAG..."
-            gh release upload "$REL_TAG" work/*.mp3 --clobber
+            echo "Uploading normalized/split audio assets to release $REL_TAG..."
+            shopt -s nullglob
+            upload_files=(work/*.mp3 work/*.m4a)
+            if (( ${#upload_files[@]} > 0 )); then
+              gh release upload "$REL_TAG" "${upload_files[@]}" --clobber
+            fi
           fi
 
       - name: Clean up replaced staged asset
