@@ -1,23 +1,16 @@
 {
-  "last_updated": "2026-12-10T19:42:10.856385+00:00",
+  "last_updated": "2026-12-11T09:26:22.385154+00:00",
   "total_episodes_with_audio": 971,
-  "transcribed_count": 970,
-  "untranscribed_count": 1,
+  "transcribed_count": 971,
+  "untranscribed_count": 0,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 1,
-  "focus_mode": "recent_only",
+  "recent_untranscribed_count": 0,
+  "focus_mode": "backlog",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.9,
-  "auto_chain_active": true,
-  "is_queue_complete": false,
+  "percent_complete": 100.0,
+  "auto_chain_active": false,
+  "is_queue_complete": true,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": [
-    {
-      "tag": "20261210_1gqXkkegRnzKpp",
-      "name": "Jenni x Hitman: Did they have an affair?! 2026-12-10 06:52",
-      "date": "Dec 10, 2026",
-      "is_recent": true
-    }
-  ]
+  "next_in_queue": []
 }
