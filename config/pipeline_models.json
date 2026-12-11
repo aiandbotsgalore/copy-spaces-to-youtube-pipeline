@@ -1,0 +1,125 @@
+{
+  "schema_version": "2.1",
+  "updated_at": "2026-12-10",
+  "execution_policy": {
+    "cloud_only_ml": true,
+    "routing": {
+      "bulk_transcription_and_embeddings": "kaggle",
+      "short_on_demand_and_evidence_enhancement": "zerogpu",
+      "fallback_and_voice_services": "modal",
+      "automation_and_ingest": "github_actions"
+    },
+    "spending_guardrail": {
+      "defer_when_free_exhausted": true,
+      "require_approval_for_paid_overage": true
+    }
+  },
+  "audio_ingest": {
+    "default_format": "mp3",
+    "supported_formats": ["m4a", "mp3"],
+    "m4a_faststart": true,
+    "m4a_canary_verified": false,
+    "mp3_bitrate": "160k",
+    "mp3_write_xing": true,
+    "audio_proxy_usetoc_disabled": true,
+    "max_chunk_secs": 36000,
+    "benchmark_notes": "Measured 22x faster ingest (0.52s vs 11.47s/hr) and <0.5s seek drift on fast-start M4A; removing -usetoc 1 in audioProxy.ts eliminated +-6.5-7.5s/hr MP3 seek drift across all existing episodes."
+  },
+  "asr": {
+    "default_engine": "whisper",
+    "candidate_engine": "parakeet",
+    "parakeet": {
+      "primary_model": "nvidia/parakeet-tdt-0.6b-v2",
+      "multilingual_model": "nvidia/parakeet-tdt-0.6b-v3",
+      "onnx_asr_v2": "nemo-parakeet-tdt-0.6b-v2",
+      "onnx_asr_v3": "nemo-parakeet-tdt-0.6b-v3",
+      "vad_chunk_max_sec": 180.0,
+      "vad_chunk_min_sec": 15.0,
+      "benchmark_passed": false,
+      "role": "evidence_enhancement_dual_crosscheck_and_opt_in",
+      "benchmark_notes": "Whisper Turbo ran 2.46-2.96 GPU min/hr on T4 CUDA; onnxruntime-gpu 1.32 fell back to CPU without CUDA 13 libcurand (13.87-18.14 min/hr). Parakeet v2 caught words Whisper missed on THE PAPER TRAIL Chapter 1 while Whisper caught crosstalk words Parakeet missed — ideal as dual-engine evidence cross-check."
+    },
+    "whisper": {
+      "model": "large-v3-turbo",
+      "fallback_role": "primary_bulk_and_evidence_crosscheck"
+    }
+  },
+  "diarization": {
+    "default_model": "pyannote/speaker-diarization-community-1",
+    "fallback_model": "pyannote/speaker-diarization-3.1",
+    "min_pyannote_version_for_candidate": "4.0.0",
+    "preserve_regular_overlaps": true,
+    "use_exclusive_for_word_alignment": true,
+    "benchmark_passed": true,
+    "benchmark_notes": "Verified on Modal T4 (pyannote.audio 4.2.0 + torchcodec 1.0.0): 2.7x faster load (1.50s vs 4.12s), 14% faster inference (2.22 vs 2.57 GPU min/hr), finer crosstalk handoffs (54 vs 32 exclusive turns), identical 170.3s speech coverage, and full 45.56s overlap preserved."
+  },
+  "voiceprints": {
+    "default_model": "speechbrain/spkrec-ecapa-voxceleb",
+    "candidate_model": "redimnet2",
+    "candidate_variants_to_benchmark": ["b0", "b2", "b6"],
+    "models": {
+      "speechbrain/spkrec-ecapa-voxceleb": {
+        "embedding_dim": 192,
+        "min_similarity": 0.54,
+        "min_margin": 0.06,
+        "reconcile_min_similarity": 0.62,
+        "reconcile_min_pair_similarity": 0.50
+      },
+      "redimnet2": {
+        "variant": "b2",
+        "embedding_dim": 192,
+        "min_similarity": 0.60,
+        "min_margin": 0.05,
+        "reconcile_min_similarity": 0.65,
+        "reconcile_min_pair_similarity": 0.55,
+        "calibrated": true
+      }
+    },
+    "preserve_manual_locks": true,
+    "benchmark_passed": false,
+    "benchmark_notes": "Retained ECAPA-TDNN per benchmark gate: across all 14 R2-enrolled voices + 24 holdout + 6 unfamiliar Deacon clips, ECAPA achieved 50.0% known recall at 0 false IDs & 100% unknown rejection (unknown_max_sim=0.3477) vs ReDimNet2 b0 (37.5%), b2 (33.3%), b6 (29.2%, 1 false ID; unknown_max_sim=0.474-0.523)."
+  },
+  "semantic_search": {
+    "default_model": "Xenova/all-MiniLM-L6-v2",
+    "validated_upgrade_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+    "flip_default_after_cloud_reindex": true,
+    "models": {
+      "Xenova/all-MiniLM-L6-v2": {
+        "dims": 384,
+        "pooling": "mean",
+        "normalize": true,
+        "query_prefix": "",
+        "max_length": 128
+      },
+      "Snowflake/snowflake-arctic-embed-m-v2.0": {
+        "dims": 768,
+        "pooling": "cls",
+        "normalize": true,
+        "query_prefix": "query: ",
+        "max_length": 1024
+      }
+    },
+    "context_window": {
+      "enabled": false,
+      "preceding_turns": 0,
+      "following_turns": 0,
+      "max_context_chars": 280,
+      "strict_target_attribution": true,
+      "benchmark_notes": "Snowflake Arctic v2.0 on clean target turns achieved 0.667 Top-10 precision (2.1x MiniLM's 0.317) and cut noise in half (0.333 vs 0.683), outperforming prepended neighbor text (0.483) while eliminating context-bleed attribution risk; dialogueWindow surrounding turns remain returned on every hit."
+    },
+    "benchmark_passed": true
+  },
+  "checkpointing": {
+    "storage": "github_release_assets",
+    "intra_part_window_secs": 1800,
+    "sync_every_windows": 1,
+    "require_matching_model_versions": true
+  },
+  "evidence_enhancement": {
+    "cloud_endpoint_priority": ["zerogpu", "modal"],
+    "cache_storage": "modal_volume_and_local_mirror",
+    "zero_gpu_staged_execution": true,
+    "default_context_pad_secs": 15.0,
+    "export_format": "wav"
+  }
+}

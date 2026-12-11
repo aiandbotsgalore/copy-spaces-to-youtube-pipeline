@@ -1,0 +1,15 @@
+{
+  "id": "loganblackjbjb/spacepipe-snowflake-embed-reindex",
+  "title": "SpacePipe Snowflake Arctic Cloud Re-Index",
+  "code_file": "embed_cloud.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

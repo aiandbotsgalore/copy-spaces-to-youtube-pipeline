@@ -97,6 +97,7 @@ def split_mp3_file(input_path: str, output_dir: str, chunk_seconds: int = CHUNK_
         return [input_path]
 
     base_stem = Path(input_path).stem
+    ext = Path(input_path).suffix.lower() if Path(input_path).suffix.lower() in (".mp3", ".m4a") else ".mp3"
     # Clean any trailing _Part\d+ to avoid recursive double numbering
     base_stem = re.sub(r"[-_]Part\d+$", "", base_stem, flags=re.IGNORECASE)
 
@@ -109,7 +110,7 @@ def split_mp3_file(input_path: str, output_dir: str, chunk_seconds: int = CHUNK_
     print(f"[*] Slicing {total_sec/3600:.2f}h audio into {num_parts} parts (max {chunk_seconds/3600:.1f}h each)...")
 
     while start_sec < total_sec:
-        out_part = os.path.join(output_dir, f"{base_stem}_Part{part_idx}.mp3")
+        out_part = os.path.join(output_dir, f"{base_stem}_Part{part_idx}{ext}")
         dur = min(chunk_seconds, total_sec - start_sec)
         print(f"  -> Cutting Part {part_idx}/{num_parts}: start {start_sec/3600:.2f}h, duration {dur/3600:.2f}h...")
 
@@ -121,22 +122,25 @@ def split_mp3_file(input_path: str, output_dir: str, chunk_seconds: int = CHUNK_
             "-i", input_path,
             "-t", str(dur),
             "-c", "copy",
-            out_part
         ]
+        if ext == ".m4a":
+            cmd.extend(["-movflags", "+faststart"])
+        cmd.append(out_part)
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0 or not os.path.exists(out_part) or os.path.getsize(out_part) == 0:
             # Fall back to re-encoding if copy fails on frame boundaries
-            cmd = [
-                FFMPEG_EXE,
-                "-y",
-                "-nostdin",
-                "-ss", str(start_sec),
-                "-i", input_path,
-                "-t", str(dur),
-                "-c:a", "libmp3lame",
-                "-b:a", "160k",
-                out_part
-            ]
+            if ext == ".m4a":
+                cmd = [
+                    FFMPEG_EXE, "-y", "-nostdin",
+                    "-ss", str(start_sec), "-i", input_path, "-t", str(dur),
+                    "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out_part,
+                ]
+            else:
+                cmd = [
+                    FFMPEG_EXE, "-y", "-nostdin",
+                    "-ss", str(start_sec), "-i", input_path, "-t", str(dur),
+                    "-c:a", "libmp3lame", "-b:a", "160k", "-write_xing", "1", out_part,
+                ]
             res2 = subprocess.run(cmd, capture_output=True, text=True)
             if res2.returncode != 0:
                 print(f"[!] FFmpeg error slicing part {part_idx}: {res2.stderr[:200]}")
@@ -173,10 +177,10 @@ def process_release_split(tag: str, repo: str, token: Optional[str] = None) -> b
     for a in assets:
         name = a.get("name", "")
         if (
-            name.endswith(".mp3")
+            name.lower().endswith((".mp3", ".m4a"))
             and not name.startswith("clip_")
             and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", name)
-            and not re.search(r"[-_]Part\d+\.mp3$", name, re.IGNORECASE)
+            and not re.search(r"[-_]Part\d+\.(?:mp3|m4a)$", name, re.IGNORECASE)
         ):
             oversized_asset = a
             break
@@ -227,7 +231,8 @@ def process_release_split(tag: str, repo: str, token: Optional[str] = None) -> b
             upload_url_base = f"https://uploads.github.com/repos/{repo}/releases/{rel_data.get('id')}/assets"
             for p in parts:
                 p_name = Path(p).name
-                u_headers = {"Content-Type": "audio/mpeg", "User-Agent": "SpacePipe-Splitter"}
+                ct = "audio/mp4" if p_name.lower().endswith(".m4a") else "audio/mpeg"
+                u_headers = {"Content-Type": ct, "User-Agent": "SpacePipe-Splitter"}
                 if token:
                     u_headers["Authorization"] = f"token {token}"
                 with open(p, "rb") as f_data:

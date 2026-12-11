@@ -32,26 +32,32 @@ transcribe_image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("git", "ffmpeg", "libsndfile1", "build-essential")
     .pip_install(
-        "torch==2.3.1",
-        "torchaudio==2.3.1",
-        index_url="https://download.pytorch.org/whl/cu121"
+        "torch>=2.5.0",
+        "torchaudio>=2.5.0",
     )
     .pip_install(
-        "faster-whisper>=1.0.3",
-        "ctranslate2>=4.3.0",
+        "faster-whisper>=1.1.0",
+        "ctranslate2>=4.5.0",
+        "onnx-asr[hub]>=0.7.0",
         "whisperx>=3.8.0",
-        "pyannote.audio>=3.1.1",
+        "pyannote.audio>=4.0.0",
         "speechbrain>=1.0.0",
         "soundfile>=0.12.1",
         "scipy>=1.11.0",
         "librosa>=0.10.1",
+        "einops>=0.7.0",
         "requests>=2.31.0",
         "fastapi[standard]>=0.115.0",
         "pydantic>=2.0.0",
-        "huggingface_hub>=0.23.0"
+        "huggingface_hub>=0.24.0"
     )
+    .run_commands("pip uninstall -y onnxruntime || true && pip install --no-cache-dir --force-reinstall onnxruntime-gpu>=1.19.0")
     .add_local_file(str(Path(__file__).resolve().parents[1] / "spaces/zerogpu-transcriber/spacepipe_transcribe_core.py"),
                     "/root/spacepipe_transcribe_core.py")
+    .add_local_file(str(Path(__file__).resolve().parents[1] / "scripts/evidence_enhancement.py"),
+                    "/root/evidence_enhancement.py")
+    .add_local_file(str(Path(__file__).resolve().parents[1] / "config/pipeline_models.json"),
+                    "/root/config/pipeline_models.json")
 )
 
 CACHE_DIR = "/models/cache"
@@ -381,19 +387,25 @@ def _run_gpu_pipeline_on_chunks(
     # 2. Load Alignment Model
     align_model, align_metadata = whisperx.load_align_model(language_code="en", device=device)
 
-    # 3. Load Diarization Pipeline
+    # 3. Load Diarization Pipeline (PyAnnote Community-1 via pyannote.audio 4.x with 3.1 fallback)
     active_hf_token = hf_token or os.environ.get("HF_TOKEN") or ""
     diarize_pipeline = None
+    diar_model_id = os.environ.get("SPACEPIPE_DIARIZATION_MODEL", "pyannote/speaker-diarization-community-1")
     if active_hf_token:
         try:
-            print("[*] Initializing PyAnnote 3.1 neural diarization pipeline...")
-            from whisperx.diarize import DiarizationPipeline
-            try:
-                diarize_pipeline = DiarizationPipeline(token=active_hf_token, device=device)
-            except TypeError:
-                diarize_pipeline = DiarizationPipeline(use_auth_token=active_hf_token, device=device)
+            print(f"[*] Initializing PyAnnote neural diarization pipeline ({diar_model_id})...")
+            from pyannote.audio import Pipeline as PyannotePipeline
+            diarize_pipeline = PyannotePipeline.from_pretrained(diar_model_id, token=active_hf_token).to(torch.device(device))
         except Exception as e:
-            print(f"[!] Warning: PyAnnote initialization error: {e}")
+            print(f"[!] Warning: PyAnnote {diar_model_id} init error ({e}); falling back to WhisperX DiarizationPipeline...")
+            try:
+                from whisperx.diarize import DiarizationPipeline
+                try:
+                    diarize_pipeline = DiarizationPipeline(token=active_hf_token, device=device)
+                except TypeError:
+                    diarize_pipeline = DiarizationPipeline(use_auth_token=active_hf_token, device=device)
+            except Exception as e2:
+                print(f"[!] Warning: PyAnnote fallback initialization error: {e2}")
     else:
         print("[!] Warning: No HF_TOKEN provided; skipping PyAnnote diarization.")
 
@@ -830,6 +842,208 @@ def transcribe_endpoint(payload: Dict[str, Any]) -> Dict[str, Any]:
         enrolled_profiles=enrolled_profiles,
         whisper_model_name=whisper_model_name,
         language=language
+    )
+
+
+@app.function(
+    image=transcribe_image,
+    gpu="T4",
+    volumes={"/models": models_vol, "/jobs": jobs_vol},
+    secrets=[modal.Secret.from_name("spacepipe-secrets")],
+    timeout=300,
+)
+def enhance_passage_gpu(
+    episode_tag: str,
+    audio_url: str,
+    start_sec: float,
+    end_sec: float,
+    context_pad_sec: float = 15.0,
+    original_segments: Optional[List[Dict[str, Any]]] = None,
+    voice_profiles: Optional[Dict[str, Any]] = None,
+    cache_key: str = "",
+    force_refresh: bool = False,
+    model_versions: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """
+    Cloud-independent Selective Evidence Enhancement worker (Modal T4).
+    Runs dual-engine ASR (Parakeet TDT + Whisper large-v3-turbo), Pyannote Community-1
+    dual-timeline diarization (regular overlaps + exclusive turns), and ranked voiceprint
+    scoring — with persistent Volume caching so reopening costs 0 GPU seconds.
+    """
+    import numpy as np
+    import soundfile as sf
+    import torch
+    from faster_whisper import WhisperModel
+    from pyannote.audio import Pipeline as PyannotePipeline
+    from speechbrain.inference.speaker import EncoderClassifier
+
+    sys.path.insert(0, "/root")
+    from spacepipe_transcribe_core import (
+        normalize_pyannote_diarization,
+        subtract_crosstalk_intervals,
+        transcribe_pcm_parakeet_vad,
+    )
+    from evidence_enhancement import (
+        diff_dual_transcripts,
+        load_cached_enhancement,
+        save_cached_enhancement,
+    )
+
+    cache_dir = Path("/jobs/evidence_enhancements")
+    if cache_key and not force_refresh:
+        jobs_vol.reload()
+        cached = load_cached_enhancement(cache_dir, cache_key)
+        if cached is not None:
+            return cached
+
+    ctx_start = max(0.0, float(start_sec) - max(0.0, float(context_pad_sec)))
+    ctx_end = float(end_sec) + max(0.0, float(context_pad_sec))
+    dur = ctx_end - ctx_start
+    if dur <= 0 or dur > 240.0:
+        return {"error": "Passage window (including context padding) must be in (0, 240] seconds."}
+
+    with tempfile.TemporaryDirectory(prefix="sp_enh_") as td:
+        wav_path = Path(td) / "passage.wav"
+        subprocess.run([
+            "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{ctx_start:.3f}", "-i", audio_url, "-t", f"{dur:.3f}",
+            "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path),
+        ], check=True)
+        audio_data, sr = sf.read(str(wav_path), dtype="float32")
+        if audio_data.ndim > 1:
+            audio_data = np.mean(audio_data, axis=1).astype(np.float32)
+
+        # 1. Dual ASR: Whisper large-v3-turbo + Parakeet TDT
+        wm = WhisperModel("large-v3-turbo", device="cuda", compute_type="float16", download_root="/models/whisper_cache")
+        w_segs = [
+            {"start": round(ctx_start + float(s.start), 3), "end": round(ctx_start + float(s.end), 3), "text": (s.text or "").strip()}
+            for s in wm.transcribe(audio_data, beam_size=5, word_timestamps=True, vad_filter=True)[0]
+            if (s.text or "").strip()
+        ]
+        del wm
+        torch.cuda.empty_cache()
+
+        pk_model = (model_versions or {}).get("parakeet") or "nemo-parakeet-tdt-0.6b-v2"
+        p_segs = transcribe_pcm_parakeet_vad(audio_data, model_name=pk_model, time_offset=ctx_start, vad_chunk_max_sec=180.0)
+        p_text = " ".join(s["text"] for s in p_segs if s.get("text")).strip()
+        w_text = " ".join(s["text"] for s in w_segs if s.get("text")).strip()
+        orig_text = " ".join((s.get("text") or "").strip() for s in (original_segments or [])).strip()
+        diff_res = diff_dual_transcripts(parakeet_text=p_text, whisper_text=w_text, original_text=orig_text)
+
+        # 2. Pyannote Community-1 dual-timeline diarization
+        hf_tok = os.environ.get("HF_TOKEN") or ""
+        diar_model = (model_versions or {}).get("diarization") or "pyannote/speaker-diarization-community-1"
+        pipe = PyannotePipeline.from_pretrained(diar_model, token=hf_tok).to(torch.device("cuda"))
+        diar_raw = pipe({"waveform": torch.from_numpy(audio_data).unsqueeze(0), "sample_rate": sr}, min_speakers=1, max_speakers=10)
+        dual = normalize_pyannote_diarization(diar_raw)
+        del pipe
+        torch.cuda.empty_cache()
+
+        # 3. Ranked voiceprint candidate audit
+        profiles = (voice_profiles or {}).get("profiles", voice_profiles or {})
+        sb = EncoderClassifier.from_hparams(source="speechbrain/spkrec-ecapa-voxceleb", savedir="/models/speechbrain_cache", run_opts={"device": "cuda"})
+        clean_ivs = subtract_crosstalk_intervals(dual["regular_turns"], min_duration_sec=1.5)
+        spk_embs: Dict[str, List[np.ndarray]] = {}
+        for iv in clean_ivs:
+            sl = audio_data[int(iv["start"] * sr): int(iv["end"] * sr)]
+            if len(sl) < int(1.5 * sr):
+                continue
+            with torch.no_grad():
+                v = sb.encode_batch(torch.from_numpy(sl).unsqueeze(0).to("cuda")).squeeze().detach().cpu().numpy().astype(np.float32)
+            spk_embs.setdefault(iv["speaker"], []).append(v)
+
+        speaker_candidates: Dict[str, Any] = {}
+        for cid, vecs in spk_embs.items():
+            c_vec = np.mean(np.stack(vecs, axis=0), axis=0)
+            c_norm = float(np.linalg.norm(c_vec))
+            ranked = []
+            if c_norm > 1e-6 and isinstance(profiles, dict):
+                c_unit = c_vec / c_norm
+                for pname, pdata in profiles.items():
+                    if not isinstance(pdata, dict) or pdata.get("identity_verified") is not True:
+                        continue
+                    pemb = pdata.get("embedding")
+                    if not pemb:
+                        continue
+                    p_vec = np.asarray(pemb, dtype=np.float32)
+                    p_norm = float(np.linalg.norm(p_vec))
+                    if p_vec.shape == c_unit.shape and p_norm > 1e-6:
+                        ranked.append((pname, round(float(np.dot(c_unit, p_vec / p_norm)), 4)))
+            ranked.sort(key=lambda x: -x[1])
+            top1 = ranked[0] if ranked else ("Unknown", 0.0)
+            top2 = ranked[1] if len(ranked) > 1 else ("Unknown", 0.0)
+            speaker_candidates[cid] = {
+                "top_candidate": top1[0],
+                "top_similarity": top1[1],
+                "margin": round(top1[1] - top2[1], 4),
+                "alternatives": [{"speaker": n, "similarity": s} for n, s in ranked[:3]],
+            }
+
+        def _shift(turns_list):
+            return [{**t, "start": round(ctx_start + float(t["start"]), 3), "end": round(ctx_start + float(t["end"]), 3)} for t in turns_list]
+
+        result = {
+            "status": "success",
+            "cache_hit": False,
+            "cache_key": cache_key,
+            "episode_tag": episode_tag,
+            "audio_url": audio_url,
+            "passage_bounds": {
+                "start_sec": float(start_sec),
+                "end_sec": float(end_sec),
+                "context_start_sec": ctx_start,
+                "context_end_sec": ctx_end,
+            },
+            "model_versions": model_versions or {},
+            "original_segments_preserved": original_segments or [],
+            "asr_comparison": {
+                "parakeet": p_segs,
+                "parakeet_text": p_text,
+                "whisper": w_segs,
+                "whisper_text": w_text,
+                "diff": diff_res,
+            },
+            "diarization_and_speakers": {
+                "diarization_model": diar_model,
+                "exclusive_turns": _shift(dual["exclusive_turns"]),
+                "regular_turns": _shift(dual["regular_turns"]),
+                "overlaps": _shift(dual["overlaps"]),
+                "speaker_candidates": speaker_candidates,
+            },
+        }
+        if cache_key:
+            save_cached_enhancement(cache_dir, cache_key, result)
+            jobs_vol.commit()
+        return result
+
+
+@app.function(
+    image=transcribe_image,
+    volumes={"/jobs": jobs_vol},
+    secrets=[modal.Secret.from_name("spacepipe-secrets")],
+    timeout=320,
+)
+@modal.fastapi_endpoint(method="POST")
+def enhance_passage_web(request: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Standalone Cloud HTTPS API for Selective Evidence Enhancement.
+    Operates 100% independently of any local PC — callable from THE PAPER TRAIL
+    research tools, GitHub Actions, or SpacePipe Studio.
+    """
+    audio_url = str(request.get("audio_url") or "").strip()
+    if not audio_url:
+        return {"error": "audio_url is required"}
+    return enhance_passage_gpu.remote(
+        episode_tag=str(request.get("episode_tag") or ""),
+        audio_url=audio_url,
+        start_sec=float(request.get("start_sec", 0.0)),
+        end_sec=float(request.get("end_sec", 30.0)),
+        context_pad_sec=float(request.get("context_pad_sec", 15.0)),
+        original_segments=request.get("original_segments") or [],
+        voice_profiles=request.get("voice_profiles") or {},
+        cache_key=str(request.get("cache_key") or ""),
+        force_refresh=bool(request.get("force_refresh", False)),
+        model_versions=request.get("model_versions") or {},
     )
 
 

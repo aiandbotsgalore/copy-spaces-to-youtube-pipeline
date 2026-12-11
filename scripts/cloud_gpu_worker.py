@@ -281,14 +281,52 @@ def process_episode_gpu(
     # Identify first un-checkpointed part so prefetch starts cleanly
     part_checkpoints: Dict[int, Optional[Dict[str, Any]]] = {}
     for p_idx in range(1, total_parts + 1):
-        part_checkpoints[p_idx] = client_mod.load_part_checkpoint(repo, tag, p_idx, token=token)
+        raw_ckpt = client_mod.load_part_checkpoint(repo, tag, p_idx, token=token)
+        part_checkpoints[p_idx] = raw_ckpt
+
+    # Resolve active ASR engine & model-version fingerprint from config/pipeline_models.json + env
+    try:
+        from spacepipe_transcribe_core import load_pipeline_model_config, transcribe_pcm_parakeet_vad
+        _p_cfg = load_pipeline_model_config(str(REPO_ROOT))
+    except Exception:
+        _p_cfg = {}
+        transcribe_pcm_parakeet_vad = None
+
+    asr_cfg = _p_cfg.get("asr") or {}
+    asr_engine = (os.environ.get("ASR_ENGINE") or asr_cfg.get("default_engine") or "whisper").strip().lower()
+    parakeet_onnx_model = (
+        os.environ.get("PARAKEET_MODEL")
+        or (asr_cfg.get("parakeet") or {}).get("onnx_asr_v2")
+        or "nemo-parakeet-tdt-0.6b-v2"
+    )
+    resolved_asr_version = (
+        f"parakeet:{parakeet_onnx_model}"
+        if asr_engine == "parakeet"
+        else f"whisper:{model_name or os.environ.get('WHISPER_MODEL') or 'large-v3-turbo'}"
+    )
+    active_model_versions = {
+        "asr": resolved_asr_version,
+        "diarization": os.environ.get("DIARIZATION_MODEL") or (_p_cfg.get("diarization") or {}).get("default_model") or "pyannote/speaker-diarization-3.1",
+        "voiceprint": os.environ.get("VOICEPRINT_MODEL") or (_p_cfg.get("voiceprints") or {}).get("default_model") or "speechbrain/spkrec-ecapa-voxceleb",
+    }
+    intra_window_secs = float(
+        os.environ.get("INTRA_PART_WINDOW_SECS")
+        or (_p_cfg.get("checkpointing") or {}).get("intra_part_window_secs")
+        or 1800
+    )
+
+    def _is_part_complete(ckpt: Optional[Dict[str, Any]]) -> bool:
+        return (
+            client_mod.is_checkpoint_compatible(ckpt, active_model_versions)
+            and not bool((ckpt or {}).get("partial", False))
+        )
 
     pool = ThreadPoolExecutor(max_workers=1)
     next_future = None
     cancel_event = threading.Event()
     hit_cutoff = False
     try:
-        first_needed = next((i for i in range(1, total_parts + 1) if not part_checkpoints.get(i)), None)
+        first_needed = next((i for i in range(1, total_parts + 1) if not _is_part_complete(part_checkpoints.get(i))), None)
         if first_needed is not None and not (deadline_monotonic is not None and time.monotonic() >= deadline_monotonic):
             next_future = pool.submit(
                 _prefetch_and_decode_part, audio_urls[first_needed - 1], first_needed, token, cancel_event
@@ -296,7 +334,7 @@ def process_episode_gpu(
 
         for p_idx in range(1, total_parts + 1):
             ckpt = part_checkpoints.get(p_idx)
-            if ckpt and isinstance(ckpt.get("segments"), list):
+            if _is_part_complete(ckpt):
                 p_dur = float(ckpt.get("duration_sec") or 0.0)
                 p_centroids = ckpt.get("speaker_centroids") or {}
                 print(f"  [↻] Resumed {tag} Part {p_idx}/{total_parts} from cloud checkpoint ({len(ckpt['segments'])} segs, {p_dur:.1f}s)", flush=True)
@@ -320,7 +358,7 @@ def process_episode_gpu(
 
             # Prefetch strictly AT MOST 1 part ahead (Part N+1) unless already at cutoff
             if not (deadline_monotonic is not None and time.monotonic() >= deadline_monotonic):
-                next_needed = next((j for j in range(p_idx + 1, total_parts + 1) if not part_checkpoints.get(j)), None)
+                next_needed = next((j for j in range(p_idx + 1, total_parts + 1) if not _is_part_complete(part_checkpoints.get(j))), None)
                 if next_needed is not None:
                     next_future = pool.submit(
                         _prefetch_and_decode_part, audio_urls[next_needed - 1], next_needed, token, cancel_event
@@ -355,14 +393,94 @@ def process_episode_gpu(
                         clear_encoder_cache=False,
                     )
                 else:
-                    print(f"  [*] [{tag}] GPU transcribing & diarizing Part {p_idx}/{total_parts} ({exact_sec:.1f}s PCM, offset={cumulative_offset:.1f}s)...", flush=True)
-                    part_segs, _ = diar_mod.transcribe_pcm_array_whisper(
-                        decoded_audio=pcm_array,
-                        audio_label=f"{tag}_part{p_idx}",
-                        time_offset=cumulative_offset,
-                        cached_model=whisper_model,
-                        clear_encoder_cache=False,
-                    )
+                    # Resume from compatible partial intra-part window checkpoint if present
+                    part_segs = []
+                    resume_local_sec = 0.0
+                    if (
+                        isinstance(ckpt, dict)
+                        and ckpt.get("partial") is True
+                        and client_mod.is_checkpoint_compatible(ckpt, active_model_versions)
+                    ):
+                        part_segs = list(ckpt.get("segments") or [])
+                        resume_local_sec = float(ckpt.get("completed_until_local_sec") or 0.0)
+                        print(
+                            f"  [↻] Resuming {tag} Part {p_idx}/{total_parts} mid-part from {resume_local_sec:.1f}s "
+                            f"({len(part_segs)} cached segs)...",
+                            flush=True,
+                        )
+
+                    # Process in bounded intra-part windows (default 30 min) so long 10h parts checkpoint incrementally
+                    win_size = max(300.0, intra_window_secs)
+                    if exact_sec <= win_size * 1.25 and resume_local_sec <= 0.0:
+                        window_bounds = [(0.0, exact_sec)]
+                    else:
+                        window_bounds = []
+                        cur_w = resume_local_sec
+                        while cur_w < exact_sec - 0.5:
+                            nxt_w = min(exact_sec, cur_w + win_size)
+                            window_bounds.append((cur_w, nxt_w))
+                            cur_w = nxt_w
+
+                    part_interrupted = False
+                    for w_idx, (w_start, w_end) in enumerate(window_bounds, start=1):
+                        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                            print(
+                                f"  [⏳] [{tag}] Reached wall-clock cutoff mid-Part {p_idx} before window {w_idx}/{len(window_bounds)} "
+                                f"({w_start:.0f}s); partial checkpoint already saved.",
+                                flush=True,
+                            )
+                            part_interrupted = True
+                            hit_cutoff = True
+                            break
+
+                        s_idx0 = int(round(w_start * 16000))
+                        s_idx1 = int(round(w_end * 16000))
+                        win_pcm = pcm_array[s_idx0:s_idx1]
+                        win_abs_offset = cumulative_offset + w_start
+                        print(
+                            f"  [*] [{tag}] GPU transcribing Part {p_idx}/{total_parts} window {w_idx}/{len(window_bounds)} "
+                            f"[{w_start:.0f}s-{w_end:.0f}s] via {asr_engine}...",
+                            flush=True,
+                        )
+                        if asr_engine == "parakeet" and transcribe_pcm_parakeet_vad is not None:
+                            raw_win_segs = transcribe_pcm_parakeet_vad(
+                                win_pcm,
+                                model_name=parakeet_onnx_model,
+                                time_offset=win_abs_offset,
+                                vad_chunk_max_sec=float((asr_cfg.get("parakeet") or {}).get("vad_chunk_max_sec") or 180.0),
+                            )
+                            win_segs = diar_mod._diarize_segments_speechbrain(
+                                Path(f"{tag}_part{p_idx}_w{w_idx}"),
+                                raw_win_segs,
+                                time_offset=win_abs_offset,
+                                predecoded_audio=win_pcm,
+                                clear_encoder_cache=False,
+                            )
+                        else:
+                            win_segs, _ = diar_mod.transcribe_pcm_array_whisper(
+                                decoded_audio=win_pcm,
+                                audio_label=f"{tag}_part{p_idx}_w{w_idx}",
+                                time_offset=win_abs_offset,
+                                cached_model=whisper_model,
+                                clear_encoder_cache=False,
+                            )
+                        part_segs.extend(win_segs)
+
+                        # Sync incremental intra-part checkpoint to GitHub Release when more windows remain
+                        if len(window_bounds) > 1 and w_idx < len(window_bounds):
+                            client_mod.upload_part_checkpoint(
+                                repo, tag, p_idx, part_segs, exact_sec,
+                                token=token,
+                                partial=True,
+                                completed_until_sec=w_end,
+                                absolute_start_sec=cumulative_offset,
+                                completed_stages=["asr", "diarization"],
+                                model_versions=active_model_versions,
+                            )
+
+                    if part_interrupted:
+                        break
+
                 part_segs = _match_part_speakers_in_memory(
                     part_segs, pcm_array, cumulative_offset, title, clear_encoder_cache=False
                 )
@@ -373,7 +491,14 @@ def process_episode_gpu(
                     clear_encoder_cache=False,
                 )
                 client_mod.upload_part_checkpoint(
-                    repo, tag, p_idx, part_segs, exact_sec, token=token, speaker_centroids=part_centroids
+                    repo, tag, p_idx, part_segs, exact_sec,
+                    token=token,
+                    speaker_centroids=part_centroids,
+                    partial=False,
+                    completed_until_sec=exact_sec,
+                    absolute_start_sec=cumulative_offset,
+                    completed_stages=["asr", "diarization", "voiceprints"],
+                    model_versions=active_model_versions,
                 )
                 part_bundles.append((p_idx, part_segs, part_centroids))
                 cumulative_offset += exact_sec

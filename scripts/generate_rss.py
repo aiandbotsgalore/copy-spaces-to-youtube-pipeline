@@ -256,7 +256,7 @@ def generate_podcast_rss():
         # Genuine episode audio assets (exclude highlight clips and short preview reels)
         mp3_assets = [
             a for a in rel.get("assets", [])
-            if a["name"].endswith(".mp3")
+            if a["name"].lower().endswith((".mp3", ".m4a"))
             and not a["name"].endswith("_clips.json")
             and not a["name"].endswith("_short.mp4")
             and not a["name"].startswith("clip_")
@@ -266,7 +266,7 @@ def generate_podcast_rss():
         if not mp3_assets:
             continue
 
-        part_re = re.compile(r"[-_]Part(\d+)\.mp3$", re.IGNORECASE)
+        part_re = re.compile(r"[-_]Part(\d+)\.(?:mp3|m4a)$", re.IGNORECASE)
         part_assets = [a for a in mp3_assets if part_re.search(a["name"])]
         monolith_assets = [a for a in mp3_assets if not part_re.search(a["name"])]
 
@@ -322,11 +322,12 @@ def generate_podcast_rss():
             full_desc = xml_text(body[:800])
             item_desc = full_desc.replace(f"Duration: {duration}", f"Duration: {part_dur_str} (Total: {duration})") if is_multi else full_desc
 
+            enclosure_mime = "audio/mp4" if asset["name"].lower().endswith(".m4a") else "audio/mpeg"
             item_xml = f"""    <item>
       <title>{xml_text(item_title)}</title>
       <description>{item_desc}</description>
       <pubDate>{rfc822}</pubDate>
-      <enclosure url="{xml_attr(asset['browser_download_url'])}" length="{asset['size']}" type="audio/mpeg"/>
+      <enclosure url="{xml_attr(asset['browser_download_url'])}" length="{asset['size']}" type="{enclosure_mime}"/>
       <guid isPermaLink="false">{xml_text(item_guid)}</guid>
       <itunes:author>{xml_text(d['author'])}</itunes:author>
       <itunes:summary>{item_desc}</itunes:summary>

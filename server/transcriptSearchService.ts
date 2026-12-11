@@ -56,6 +56,7 @@ export interface TranscriptSearchResult {
   documentLocation?: DocumentLocation;
   energyScore?: number;
   pacingWps?: number;
+  contextAttributionNote?: string;
 }
 
 export interface EpisodeSummaryItem {
@@ -85,15 +86,24 @@ export interface EmbeddingManifestSegment {
   documentLocation?: DocumentLocation;
   energyScore?: number;
   pacingWps?: number;
+  contextAttributionNote?: string;
 }
 
 export interface EmbeddingManifest {
   version: number;
   episodeTag: string;
   title?: string;
+  modelId?: string;
   dims: number;
   segmentCount: number;
   generatedAt: string;
+  transcriptHash?: string;
+  contextWindow?: {
+    enabled: boolean;
+    precedingTurns: number;
+    followingTurns: number;
+    strictTargetAttribution?: boolean;
+  };
   segments: EmbeddingManifestSegment[];
   sourceType?: 'space_transcript' | 'direct_message' | 'court_record' | 'recorded_call' | 'public_post' | 'research_dossier';
   sourceClassification?: 'primary_record' | 'derivative_material';
@@ -128,7 +138,14 @@ export function registerEpisodeSegments(
   segments: Array<{ speaker: string; text: string; start: number; end: number }>
 ) {
   if (!tag || !segments || segments.length === 0) return;
+  const prev = IN_MEMORY_EPISODES.get(tag);
+  const changed = !prev || prev.length !== segments.length || prev.some(
+    (s, i) => s.text !== segments[i]?.text || s.speaker !== segments[i]?.speaker
+  );
   IN_MEMORY_EPISODES.set(tag, segments);
+  if (changed) {
+    invalidateEpisodeEmbeddings(tag, false);
+  }
   try {
     const cacheDir = resolvePath('.cache', 'transcripts');
     if (!fs.existsSync(cacheDir)) {
@@ -268,23 +285,144 @@ export function getArchiveStats(): {
   };
 }
 
+export interface EmbeddingModelRuntimeConfig {
+  modelId: string;
+  dims: number;
+  pooling: 'mean' | 'cls';
+  normalize: boolean;
+  queryPrefix: string;
+  maxLength: number;
+}
+
+const DEFAULT_EMBEDDING_CONFIG: EmbeddingModelRuntimeConfig = {
+  modelId: 'Xenova/all-MiniLM-L6-v2',
+  dims: 384,
+  pooling: 'mean',
+  normalize: true,
+  queryPrefix: '',
+  maxLength: 128,
+};
+
+export function getActiveEmbeddingModelConfig(): EmbeddingModelRuntimeConfig {
+  let cfg = { ...DEFAULT_EMBEDDING_CONFIG };
+  try {
+    const cfgPath = resolvePath('config', 'pipeline_models.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      const ss = parsed?.semantic_search;
+      const chosenId = (process.env.SPACEPIPE_EMBEDDING_MODEL || ss?.default_model || cfg.modelId).trim();
+      const modelMeta = ss?.models?.[chosenId];
+      if (modelMeta) {
+        cfg = {
+          modelId: chosenId,
+          dims: Number(modelMeta.dims) || cfg.dims,
+          pooling: modelMeta.pooling === 'cls' ? 'cls' : 'mean',
+          normalize: modelMeta.normalize !== false,
+          queryPrefix: typeof modelMeta.query_prefix === 'string' ? modelMeta.query_prefix : '',
+          maxLength: Number(modelMeta.max_length) || cfg.maxLength,
+        };
+      } else if (chosenId.toLowerCase().includes('snowflake-arctic-embed')) {
+        cfg = {
+          modelId: chosenId,
+          dims: 768,
+          pooling: 'cls',
+          normalize: true,
+          queryPrefix: 'query: ',
+          maxLength: 1024,
+        };
+      }
+    }
+  } catch {
+    // Keep safe default config
+  }
+  return cfg;
+}
+
+/**
+ * Formats a target transcript turn with bounded preceding context while explicitly
+ * separating surrounding speakers from the target speaker to avoid attribution bleed.
+ */
+export function buildAttributionSafeEmbeddingText(
+  segments: Array<{ speaker: string; text: string }>,
+  index: number,
+  precedingTurns: number = 1,
+  maxContextChars: number = 280
+): string {
+  const target = segments[index];
+  if (!target) return '';
+  const targetBlock = `[Target Speaker: ${target.speaker || 'Unknown'}] ${(target.text || '').trim()}`;
+  if (precedingTurns <= 0 || index <= 0) {
+    return targetBlock;
+  }
+  const ctxParts: string[] = [];
+  const startIdx = Math.max(0, index - precedingTurns);
+  for (let i = startIdx; i < index; i++) {
+    const prev = segments[i];
+    const pText = (prev?.text || '').trim();
+    if (pText) {
+      ctxParts.push(`${prev.speaker || 'Unknown'}: ${pText}`);
+    }
+  }
+  if (ctxParts.length === 0) return targetBlock;
+  const ctxJoined = ctxParts.join(' / ').slice(0, maxContextChars);
+  return `[Context Only: ${ctxJoined}] | ${targetBlock}`;
+}
+
+/**
+ * Prevents contextual embedding bleed from misattributing a statement to a neighboring speaker.
+ * Returns true if the target segment should be rejected because a different speaker in its
+ * preceding context window actually made the queried statement while the target segment is
+ * a short/generic reaction with zero lexical overlap to the query.
+ */
+export function isMisattributedContextMatch(
+  query: string,
+  targetSeg: { speaker: string; text: string },
+  precedingSegs: Array<{ speaker: string; text: string }>
+): boolean {
+  if (!precedingSegs || precedingSegs.length === 0) return false;
+  const stopWords = new Set([
+    'the', 'and', 'that', 'this', 'with', 'from', 'they', 'them', 'what', 'when',
+    'where', 'about', 'would', 'could', 'should', 'have', 'been', 'were', 'your',
+    'just', 'like', 'know', 'said', 'says', 'told', 'into', 'over', 'some', 'more',
+  ]);
+  const qTokens = (query.toLowerCase().match(/[a-z0-9]{4,}/g) || []).filter(t => !stopWords.has(t));
+  if (qTokens.length === 0) return false;
+
+  const targetLower = (targetSeg.text || '').toLowerCase();
+  const targetHits = qTokens.filter(t => targetLower.includes(t)).length;
+  if (targetHits > 0) return false;
+
+  const targetSpkNorm = normalizeSpeakerName(targetSeg.speaker);
+  for (const prev of precedingSegs) {
+    if (normalizeSpeakerName(prev.speaker) === targetSpkNorm) continue;
+    const prevLower = (prev.text || '').toLowerCase();
+    const prevHits = qTokens.filter(t => prevLower.includes(t)).length;
+    if (prevHits >= Math.min(2, qTokens.length)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 let embeddingPipelinePromise: Promise<any> | null = null;
+let embeddingPipelineModelId: string | null = null;
 
 export function __setEmbeddingPipelineForTest(fn: any | null) {
   embeddingPipelinePromise = fn ? Promise.resolve(fn) : null;
+  embeddingPipelineModelId = fn ? '__test__' : null;
 }
 
 export async function getQueryEmbedder() {
-  if (!embeddingPipelinePromise) {
+  const cfg = getActiveEmbeddingModelConfig();
+  if (!embeddingPipelinePromise || (embeddingPipelineModelId && embeddingPipelineModelId !== '__test__' && embeddingPipelineModelId !== cfg.modelId)) {
     const { pipeline, env } = await import('@huggingface/transformers');
     const modelsDir = resolvePath('.cache', 'models');
     env.cacheDir = modelsDir;
     env.localModelPath = modelsDir;
-    const localModelPath = resolvePath(modelsDir, 'Xenova', 'all-MiniLM-L6-v2');
-    if (fs.existsSync(localModelPath)) {
-      env.allowRemoteModels = false;
-    }
-    embeddingPipelinePromise = pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
+    const localModelPath = resolvePath(modelsDir, ...cfg.modelId.split('/'));
+    env.allowRemoteModels = !fs.existsSync(localModelPath);
+    embeddingPipelineModelId = cfg.modelId;
+    embeddingPipelinePromise = pipeline('feature-extraction', cfg.modelId, {
       dtype: 'q8',
     });
   }
@@ -295,8 +433,10 @@ export async function embedQuery(text: string): Promise<Float32Array | null> {
   const clean = text.trim();
   if (!clean) return null;
   try {
+    const cfg = getActiveEmbeddingModelConfig();
     const embedder = await getQueryEmbedder();
-    const output = await embedder(clean, { pooling: 'mean', normalize: true });
+    const formatted = cfg.queryPrefix ? `${cfg.queryPrefix}${clean}` : clean;
+    const output = await embedder(formatted, { pooling: cfg.pooling, normalize: cfg.normalize });
     return new Float32Array(output.data);
   } catch (err) {
     console.warn('[TranscriptSearchService] Query embedding failed:', err);
@@ -306,13 +446,34 @@ export async function embedQuery(text: string): Promise<Float32Array | null> {
 
 export function dotProduct(a: Float32Array, aOffset: number, b: Float32Array): number {
   let sum = 0;
-  for (let i = 0; i < 384; i++) {
+  const dims = b.length;
+  for (let i = 0; i < dims; i++) {
     sum += a[aOffset + i] * b[i];
   }
   return sum;
 }
 
 const EMBEDDINGS_CACHE = new Map<string, { manifest: EmbeddingManifest; vectors: Float32Array }>();
+
+/**
+ * Invalidates cached episode embeddings in memory (and optionally removes stale disk cache)
+ * whenever a transcript is edited or corrected so context embeddings cannot go stale.
+ */
+export function invalidateEpisodeEmbeddings(tag: string, removeDiskFiles: boolean = false): void {
+  if (!tag) return;
+  EMBEDDINGS_CACHE.delete(tag);
+  if (removeDiskFiles) {
+    const cacheDir = resolvePath('.cache', 'transcripts');
+    for (const suffix of ['.embeddings.bin', '.embeddings.json']) {
+      const p = path.join(cacheDir, `${tag}${suffix}`);
+      try {
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+}
 
 export function getEpisodeEmbeddings(tag: string): { manifest: EmbeddingManifest; vectors: Float32Array } | null {
   if (EMBEDDINGS_CACHE.has(tag)) {
@@ -718,7 +879,17 @@ export async function searchTranscriptVector(
     if (!emb) continue;
 
     const { manifest, vectors } = emb;
+    const dims = Number(manifest.dims) || 384;
+    if (dims !== queryVec.length) {
+      // Never compare mismatched model dimensions across an active model migration
+      continue;
+    }
+    const activeCfg = getActiveEmbeddingModelConfig();
+    if (manifest.modelId && manifest.modelId !== activeCfg.modelId) {
+      continue;
+    }
     const segmentCount = manifest.segments.length;
+    const hasContextWindow = Boolean(manifest.contextWindow?.enabled);
 
     for (let i = 0; i < segmentCount; i++) {
       const seg = manifest.segments[i];
@@ -732,8 +903,16 @@ export async function searchTranscriptVector(
       const effectiveClassification = seg.sourceClassification || manifest.sourceClassification || summary?.source_classification || 'primary_record';
       if (options.sourceClassification && effectiveClassification !== options.sourceClassification) continue;
 
-      const sim = dotProduct(vectors, i * 384, queryVec);
+      const sim = dotProduct(vectors, i * dims, queryVec);
       if (sim > 0.22) {
+        // Prevent context-window bleed from misattributing a preceding speaker's statement to this speaker
+        if (hasContextWindow) {
+          const prevTurnsCount = Math.max(1, manifest.contextWindow?.precedingTurns || 1);
+          const precedingSegs = manifest.segments.slice(Math.max(0, i - prevTurnsCount), i);
+          if (isMisattributedContextMatch(query, seg, precedingSegs)) {
+            continue;
+          }
+        }
         const dialogueWindow: DialogueTurn[] = manifest.segments
           .slice(Math.max(0, i - 2), Math.min(segmentCount, i + 3))
           .map(s => ({

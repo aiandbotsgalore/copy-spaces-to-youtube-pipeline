@@ -18,6 +18,7 @@ import { createVastAvatarMiddleware } from './server/vastAvatarManager';
 import { createModalTranscribeHandler } from './server/modalTranscribeHandler';
 import { createAscensionApiMiddleware, createGeneratedMediaMiddleware } from './server/ascensionApi';
 import { createVoiceProfileAutoEnrollHandler } from './server/voiceProfileAutoEnroll';
+import { createEvidenceEnhancementHandler } from './server/evidenceEnhancementHandler';
 
 function isLoopbackAddr(addr?: string): boolean {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -253,6 +254,12 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
 
   // Automated Voice Profile Enrollment & Neural Fingerprint Extraction API
   middlewares.use('/api/voice-profiles/auto-enroll', createVoiceProfileAutoEnrollHandler({
+    rootDir: __dirname,
+    getEnv: () => ({ ...process.env, ...loadEnv(mode, process.cwd(), ''), ...(env || {}) }),
+  }));
+
+  // Cloud-Independent Selective Evidence Enhancement API proxy (ZeroGPU / Modal)
+  middlewares.use('/api/evidence/enhance', createEvidenceEnhancementHandler({
     rootDir: __dirname,
     getEnv: () => ({ ...process.env, ...loadEnv(mode, process.cwd(), ''), ...(env || {}) }),
   }));

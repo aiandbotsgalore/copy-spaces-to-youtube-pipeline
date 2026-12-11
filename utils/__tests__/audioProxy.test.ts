@@ -216,14 +216,27 @@ describe('exact audio slicing & caching', () => {
     expect(k1).not.toBe(k3);
   });
 
-  it('remaps >=10h timestamps on _Part1.mp3 marathon URLs to the right _PartN.mp3 chunk', () => {
+  it('remaps >=10h timestamps on _Part1.mp3 and _Part1.m4a marathon URLs to the right _PartN chunk', () => {
     const part1 = 'https://github.com/o/r/releases/download/tag/Ep_Part1.mp3';
     expect(resolveMarathonPartTarget(part1, 1200)).toEqual({ url: part1, startSec: 1200 });
     expect(resolveMarathonPartTarget(part1, 177607)).toEqual({
       url: 'https://github.com/o/r/releases/download/tag/Ep_Part5.mp3',
       startSec: 33607,
     });
+    const part1M4a = 'https://github.com/o/r/releases/download/tag/Ep_Part1.m4a';
+    expect(resolveMarathonPartTarget(part1M4a, 40000)).toEqual({
+      url: 'https://github.com/o/r/releases/download/tag/Ep_Part2.m4a',
+      startSec: 4000,
+    });
     expect(resolveMarathonPartTarget(GH, 80493)).toEqual({ url: GH, startSec: 80493 });
+  });
+
+  it('omits coarse -usetoc 1 and supports archival WAV export in buildSliceFfmpegArgs', () => {
+    const mp3Args = buildSliceFfmpegArgs('https://github.com/o/r/releases/download/t/ep.mp3', 3000, 15, '/tmp/out.mp3');
+    expect(mp3Args).not.toContain('-usetoc');
+    const wavArgs = buildSliceFfmpegArgs('https://github.com/o/r/releases/download/t/ep.m4a', 3000, 15, '/tmp/out.wav', 'wav');
+    expect(wavArgs).not.toContain('-usetoc');
+    expect(wavArgs).toContain('pcm_s16le');
   });
 
   it('serves local slice file with byte range support', async () => {

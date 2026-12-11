@@ -29,12 +29,17 @@ def main():
 
     # Install inference packages WITHOUT overwriting Kaggle's CUDA torch/torchaudio
     run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "faster-whisper==1.2.1", "speechbrain==1.1.2"])
-    run([
-        sys.executable, "-m", "pip", "install", "--quiet",
-        "ctranslate2>=4.5.0", "tokenizers>=0.20", "onnxruntime", "av>=11",
+    extra_pkgs = [
+        "ctranslate2>=4.5.0", "tokenizers>=0.20", "av>=11",
         "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy",
         "joblib", "packaging", "tqdm", "nvidia-cublas-cu12", "nvidia-cudnn-cu12",
-    ])
+    ]
+    if os.environ.get("ASR_ENGINE", "").strip().lower() == "parakeet":
+        extra_pkgs.append("onnx-asr[hub]")
+    run([sys.executable, "-m", "pip", "install", "--quiet", *extra_pkgs])
+    # Ensure CPU onnxruntime does not shadow onnxruntime-gpu CUDAExecutionProvider
+    run([sys.executable, "-m", "pip", "uninstall", "-y", "onnxruntime"], check=False)
+    run([sys.executable, "-m", "pip", "install", "--quiet", "--force-reinstall", "onnxruntime-gpu>=1.19.0"])
 
     # Export nvidia/*/lib directories on LD_LIBRARY_PATH so ctranslate2 finds libcublas.so.12 + libcudnn on CUDA 13 images
     import site

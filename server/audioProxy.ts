@@ -125,13 +125,13 @@ export function resolveMarathonPartTarget(
   if (!Number.isFinite(startSec) || startSec < MARATHON_PART_SECONDS) {
     return { url: target, startSec };
   }
-  const partMatch = target.match(/_Part1(\.mp3)(?:[?#].*)?$/i);
+  const partMatch = target.match(/_Part1(\.(?:mp3|m4a))(?:[?#].*)?$/i);
   if (!partMatch) {
     return { url: target, startSec };
   }
   const partIndex = Math.floor(startSec / MARATHON_PART_SECONDS) + 1;
   const localStart = startSec - (partIndex - 1) * MARATHON_PART_SECONDS;
-  const rewritten = target.replace(/_Part1(\.mp3)(?=[?#]|$)/i, `_Part${partIndex}$1`);
+  const rewritten = target.replace(/_Part1(\.(?:mp3|m4a))(?=[?#]|$)/i, `_Part${partIndex}$1`);
   return { url: rewritten, startSec: localStart };
 }
 
@@ -139,24 +139,30 @@ export function buildSliceFfmpegArgs(
   target: string,
   startSec: number,
   durationSec: number,
-  outputPath: string
+  outputPath: string,
+  outputFormat: 'mp3' | 'wav' = 'mp3'
 ): string[] {
-  return [
+  // Note: intentionally omit `-usetoc 1` — MP3 Xing TOC has only 100 coarse 1% buckets,
+  // which measured +-7.5s drift at 1h (and up to +-60s at 10h). Standard CBR byte-rate
+  // seeking and fast-start M4A MOOV tables both achieve <0.5s accuracy.
+  const args: string[] = [
     '-nostdin',
     '-hide_banner',
     '-loglevel', 'error',
-    '-usetoc', '1',
     '-ss', startSec.toFixed(2),
     '-i', target,
     '-t', durationSec.toFixed(2),
     '-vn',
     '-sn',
     '-dn',
-    '-c:a', 'libmp3lame',
-    '-b:a', '128k',
-    '-y',
-    outputPath,
   ];
+  if (outputFormat === 'wav') {
+    args.push('-c:a', 'pcm_s16le', '-ar', '16000', '-ac', '1');
+  } else {
+    args.push('-c:a', 'libmp3lame', '-b:a', '128k');
+  }
+  args.push('-y', outputPath);
+  return args;
 }
 
 export function getSliceKey(target: string, startSec: number, endSec: number): string {
@@ -192,7 +198,9 @@ export function serveAudioFile(filePath: string, req: IncomingMessage, res: Serv
   const range = req.headers.range;
 
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Content-Type', 'audio/mpeg');
+  const ext = path.extname(normalized).toLowerCase();
+  const contentType = ext === '.wav' ? 'audio/wav' : ext === '.m4a' ? 'audio/mp4' : 'audio/mpeg';
+  res.setHeader('Content-Type', contentType);
   res.setHeader('Cache-Control', 'public, max-age=86400');
 
   if (range && /^bytes=\d*-\d*$/.test(range)) {

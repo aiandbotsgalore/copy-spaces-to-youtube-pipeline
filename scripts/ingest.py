@@ -276,9 +276,24 @@ class Config:
     max_live_record_secs: int = DEFAULT_MAX_LIVE_RECORD_SECS
     screen_audio_quality: bool = True
     junk_confidence_threshold: float = 0.85
+    audio_format: str = "mp3"
 
     @classmethod
     def from_env(cls) -> Config:
+        # Load default audio_format from repo config/pipeline_models.json if present
+        cfg_default_fmt = "mp3"
+        try:
+            models_cfg = REPO_ROOT / "config" / "pipeline_models.json"
+            if models_cfg.is_file():
+                loaded = json.loads(models_cfg.read_text(encoding="utf-8"))
+                cfg_fmt = str((loaded.get("audio_ingest") or {}).get("default_format") or "mp3").strip().lower()
+                if cfg_fmt in ("mp3", "m4a"):
+                    cfg_default_fmt = cfg_fmt
+        except Exception:
+            pass
+        raw_audio_fmt = os.environ.get("AUDIO_FORMAT", cfg_default_fmt).strip().lower()
+        audio_format = raw_audio_fmt if raw_audio_fmt in ("mp3", "m4a") else cfg_default_fmt
+
         queue_env = os.environ.get("QUEUE_FILE", "batch_queue.txt").strip() or "batch_queue.txt"
         queue_path = Path(queue_env)
         fallback_queue = Path("space_queue.txt")
@@ -328,6 +343,7 @@ class Config:
             max_live_record_secs=max(0, max_live_record_secs),
             screen_audio_quality=screen_audio_quality,
             junk_confidence_threshold=junk_confidence_threshold,
+            audio_format=audio_format,
         )
 
 
@@ -439,6 +455,73 @@ def _build_metadata_args(tags: dict[str, str] | None) -> list[str]:
     return args
 
 
+def probe_audio_codec(media_path: Path) -> str:
+    """Return the first audio stream codec name (e.g. 'aac', 'mp3', 'opus') or empty string."""
+    if not shutil.which("ffprobe"):
+        return ""
+    proc = subprocess.run(
+        [
+            "ffprobe",
+            "-v", "error",
+            "-select_streams", "a:0",
+            "-show_entries", "stream=codec_name",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(media_path),
+        ],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+    return (proc.stdout or "").strip().lower()
+
+
+def package_faststart_m4a(
+    src_path: Path,
+    dest_path: Path,
+    bitrate: str = "128k",
+    thumbnail_path: Path | None = None,
+    metadata_tags: dict[str, str] | None = None,
+) -> None:
+    """
+    Package audio into a fast-start .m4a (MOOV atom at start for accurate seeking).
+    Native AAC streams (such as X Spaces HLS) are stream-copied losslessly (-c:a copy)
+    with zero re-encoding; non-AAC inputs are encoded to AAC cleanly.
+    """
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg is required to package fast-start M4A.")
+    t0 = time.monotonic()
+    codec = probe_audio_codec(src_path)
+    can_stream_copy = codec == "aac"
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "warning", "-i", str(src_path)]
+    if thumbnail_path and thumbnail_path.is_file():
+        cmd.extend([
+            "-i", str(thumbnail_path),
+            "-map", "0:a:0", "-map", "1:v:0",
+            "-c:v", "copy", "-disposition:v:0", "attached_pic",
+        ])
+    else:
+        cmd.extend(["-vn", "-map", "0:a:0"])
+
+    if can_stream_copy:
+        log_info(f"Packaging native AAC {src_path.suffix.lower()} -> fast-start .m4a (lossless stream copy)...")
+        cmd.extend(["-c:a", "copy"])
+        if src_path.suffix.lower() in (".ts", ".aac"):
+            cmd.extend(["-bsf:a", "aac_adtstoasc"])
+    else:
+        log_info(f"Transcoding {codec or src_path.suffix.lower()} -> {bitrate} fast-start .m4a...")
+        cmd.extend(["-c:a", "aac", "-b:a", bitrate])
+
+    cmd.extend([
+        "-movflags", "+faststart",
+        "-map_metadata", "0",
+        *_build_metadata_args(metadata_tags),
+        str(dest_path),
+    ])
+    subprocess.run(cmd, stdin=subprocess.DEVNULL, check=True)
+    log_info(f"Fast-start M4A ready in {time.monotonic() - t0:.1f}s (stream_copy={can_stream_copy}).")
+
+
 def _encode_single_mp3(
     src_path: Path,
     dest_path: Path,
@@ -457,6 +540,7 @@ def _encode_single_mp3(
         "-c:a", "libmp3lame",
         "-b:a", bitrate,
         "-compression_level", lame_quality,
+        "-write_xing", "1",
         "-id3v2_version", "3",
         "-map_metadata", "0",
         *_build_metadata_args(metadata_tags),
@@ -596,6 +680,7 @@ def parallel_transcode_to_mp3(
 
         mux_cmd.extend([
             "-map_metadata", "1",
+            "-write_xing", "1",
             "-id3v2_version", "3",
             *_build_metadata_args(metadata_tags),
             str(dest_path),
@@ -635,27 +720,31 @@ def validate_and_split_mp3(
         f"Splitting into {chunk_secs}s YouTube-compliant parts..."
     )
     stem = mp3_path.stem
-    pattern = work_dir / f"{stem}_Part%d.mp3"
+    ext = mp3_path.suffix.lower() if mp3_path.suffix.lower() in (".mp3", ".m4a") else ".mp3"
+    pattern = work_dir / f"{stem}_Part%d{ext}"
+    seg_cmd = [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-i", str(mp3_path),
+        "-c", "copy",
+        "-map", "0:a",
+        "-f", "segment",
+        "-segment_time", str(chunk_secs),
+        "-reset_timestamps", "1",
+        "-segment_start_number", "1",
+    ]
+    if ext == ".m4a":
+        seg_cmd.extend(["-segment_format", "mp4", "-segment_format_options", "movflags=+faststart"])
+    seg_cmd.append(str(pattern))
     subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-hide_banner",
-            "-loglevel", "warning",
-            "-i", str(mp3_path),
-            "-c", "copy",
-            "-map", "0:a",
-            "-f", "segment",
-            "-segment_time", str(chunk_secs),
-            "-reset_timestamps", "1",
-            "-segment_start_number", "1",
-            str(pattern),
-        ],
+        seg_cmd,
         stdin=subprocess.DEVNULL,
         check=True,
     )
 
-    part_re = re.compile(rf"^{re.escape(stem)}_Part(\d+)\.mp3$")
+    part_re = re.compile(rf"^{re.escape(stem)}_Part(\d+){re.escape(ext)}$")
     parts_with_idx: list[tuple[int, Path]] = []
     for candidate in work_dir.iterdir():
         m = part_re.match(candidate.name)
@@ -665,10 +754,10 @@ def validate_and_split_mp3(
     parts_with_idx.sort(key=lambda pair: pair[0])
     parts = [p for _, p in parts_with_idx]
     if not parts:
-        raise RuntimeError("FFmpeg segment split produced no valid MP3 parts.")
+        raise RuntimeError(f"FFmpeg segment split produced no valid {ext} parts.")
 
     mp3_path.unlink(missing_ok=True)
-    log_info(f"Successfully split into {len(parts)} parts for YouTube compliance.")
+    log_info(f"Successfully split into {len(parts)} {ext} parts for YouTube compliance.")
     return parts[0], parts, True
 
 
@@ -1534,7 +1623,30 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 space_title = stem.removeprefix(prefix) or stem
 
             thumb_path = find_sidecar_thumbnail(raw_media_path)
-            if raw_media_path.suffix.lower() != ".mp3":
+            target_ext = ".m4a" if cfg.audio_format == "m4a" else ".mp3"
+            if target_ext == ".m4a":
+                dest_audio = raw_media_path.with_suffix(".m4a")
+                if dest_audio == raw_media_path:
+                    dest_audio = raw_media_path.with_name(f"{raw_media_path.stem}_faststart.m4a")
+                package_faststart_m4a(
+                    src_path=raw_media_path,
+                    dest_path=dest_audio,
+                    bitrate="128k",
+                    thumbnail_path=thumb_path,
+                    metadata_tags={
+                        "title": space_title,
+                        "artist": host_handle,
+                        "date": episode_date,
+                    },
+                )
+                if dest_audio != raw_media_path:
+                    final_m4a = raw_media_path.with_suffix(".m4a")
+                    raw_media_path.unlink(missing_ok=True)
+                    if dest_audio != final_m4a:
+                        os.replace(dest_audio, final_m4a)
+                        dest_audio = final_m4a
+                mp3_path = dest_audio
+            elif raw_media_path.suffix.lower() != ".mp3":
                 mp3_path = raw_media_path.with_suffix(".mp3")
                 parallel_transcode_to_mp3(
                     src_path=raw_media_path,

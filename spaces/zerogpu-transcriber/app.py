@@ -48,6 +48,10 @@ from spacepipe_transcribe_core import (
     project_diarization_onto_segments,
     compute_transcript_text_hash,
     reconcile_chunk_speakers,
+    normalize_pyannote_diarization,
+    attach_overlap_metadata,
+    transcribe_pcm_parakeet_vad,
+    load_pipeline_model_config,
 )
 
 ALLOWED_HOSTS = {
@@ -171,9 +175,14 @@ def _gpu_diarize_chunk(
     if device not in ("cpu", "cuda"):
         raise ValueError("SPACEPIPE_DIARIZATION_DEVICE must be cpu or cuda")
 
+    diar_model_id = (
+        os.environ.get("SPACEPIPE_DIARIZATION_MODEL")
+        or (load_pipeline_model_config().get("diarization") or {}).get("default_model")
+        or "pyannote/speaker-diarization-community-1"
+    )
     if _DIARIZATION_PIPELINE is None and hf_token:
         _DIARIZATION_PIPELINE = Pipeline.from_pretrained(
-            "pyannote/speaker-diarization-3.1",
+            diar_model_id,
             token=hf_token
         ).to(torch.device(device))
 
@@ -184,7 +193,7 @@ def _gpu_diarize_chunk(
             run_opts={"device": device}
         )
 
-    # In-memory input also works on Windows without FFmpeg shared DLLs.
+    # In-memory input also works on Windows and avoids TorchCodec file-decoder issues.
     import soundfile as sf
     audio_data, sr = sf.read(chunk_path, dtype="float32")
     diarization_input = {"waveform": torch.from_numpy(audio_data).unsqueeze(0), "sample_rate": sr}
@@ -194,18 +203,13 @@ def _gpu_diarize_chunk(
         max_speakers=max_speakers
     )
 
-    annotation = getattr(diarization, "speaker_diarization", diarization)
+    dual = normalize_pyannote_diarization(diarization)
+    turns = dual["exclusive_turns"]
+    regular_turns = dual["regular_turns"]
+    overlaps = dual["overlaps"]
 
-    turns = []
-    for turn, _, speaker in annotation.itertracks(yield_label=True):
-        turns.append({
-            "speaker": speaker,
-            "start": float(turn.start),
-            "end": float(turn.end)
-        })
-
-    # Subtract crosstalk before embedding extraction
-    clean_intervals = subtract_crosstalk_intervals(turns, min_duration_sec=1.5)
+    # Subtract crosstalk from regular turns before biometric embedding extraction
+    clean_intervals = subtract_crosstalk_intervals(regular_turns, min_duration_sec=1.5)
 
     # Extract 192-dim ECAPA embeddings from the same conditioned waveform.
 
@@ -239,6 +243,9 @@ def _gpu_diarize_chunk(
 
     return {
         "turns": turns,
+        "regular_turns": regular_turns,
+        "overlaps": overlaps,
+        "diarization_model": diar_model_id,
         "embeddings": averaged_embs
     }
 
@@ -309,9 +316,14 @@ def _gpu_transcribe_and_diarize_chunk(
                 "words": words,
             })
 
+        diar_model_id = (
+            os.environ.get("SPACEPIPE_DIARIZATION_MODEL")
+            or (load_pipeline_model_config().get("diarization") or {}).get("default_model")
+            or "pyannote/speaker-diarization-community-1"
+        )
         if _DIARIZATION_PIPELINE is None:
             _DIARIZATION_PIPELINE = Pipeline.from_pretrained(
-                "pyannote/speaker-diarization-3.1",
+                diar_model_id,
                 token=hf_token,
             ).to(torch.device(device))
 
@@ -328,17 +340,12 @@ def _gpu_transcribe_and_diarize_chunk(
             min_speakers=int(min_speakers),
             max_speakers=int(max_speakers),
         )
-        annotation = getattr(diarization, "speaker_diarization", diarization)
+        dual = normalize_pyannote_diarization(diarization)
+        turns = dual["exclusive_turns"]
+        regular_turns = dual["regular_turns"]
+        overlaps = dual["overlaps"]
 
-        turns: List[Dict[str, Any]] = []
-        for turn, _, speaker in annotation.itertracks(yield_label=True):
-            turns.append({
-                "speaker": speaker,
-                "start": float(turn.start),
-                "end": float(turn.end),
-            })
-
-        clean_intervals = subtract_crosstalk_intervals(turns, min_duration_sec=1.5)
+        clean_intervals = subtract_crosstalk_intervals(regular_turns, min_duration_sec=1.5)
         speaker_embs: Dict[str, List[List[float]]] = {}
         for item in clean_intervals:
             spk = item["speaker"]
@@ -365,6 +372,9 @@ def _gpu_transcribe_and_diarize_chunk(
         return {
             "segments": segments,
             "turns": turns,
+            "regular_turns": regular_turns,
+            "overlaps": overlaps,
+            "diarization_model": diar_model_id,
             "embeddings": averaged_embs,
             "audio_seconds": audio_seconds,
         }
@@ -675,6 +685,164 @@ def diarize_window_endpoint(audio_url: str, start_seconds: float = 0,
         return json.dumps({"error": str(exc)})
 
 
+@spaces.GPU(duration=50)
+def _gpu_enhance_passage_asr(wav_path: str, time_offset: float = 0.0) -> Dict[str, Any]:
+    """
+    Stage A of Selective Evidence Enhancement (ZeroGPU-safe short lease):
+    Runs BOTH Parakeet TDT (via onnx-asr) and Whisper large-v3-turbo on the exact
+    passage audio so disagreements are surfaced for human audio review.
+    """
+    global _WHISPER_MODEL
+    import soundfile as sf
+    import torch
+
+    audio_data, sr = sf.read(wav_path, dtype="float32")
+    if audio_data.ndim > 1:
+        audio_data = np.mean(audio_data, axis=1).astype(np.float32)
+
+    device = os.environ.get("SPACEPIPE_DIARIZATION_DEVICE", "cuda")
+    whisper_segs: List[Dict[str, Any]] = []
+    parakeet_segs: List[Dict[str, Any]] = []
+    errors: Dict[str, str] = {}
+
+    try:
+        from faster_whisper import WhisperModel
+        if _WHISPER_MODEL is None:
+            _WHISPER_MODEL = WhisperModel("large-v3-turbo", device=device, compute_type="float16" if device == "cuda" else "int8")
+        segs_gen, _ = _WHISPER_MODEL.transcribe(audio_data, beam_size=5, word_timestamps=True, vad_filter=True)
+        for s in segs_gen:
+            whisper_segs.append({
+                "start": round(time_offset + float(s.start), 3),
+                "end": round(time_offset + float(s.end), 3),
+                "text": (s.text or "").strip(),
+            })
+    except Exception as exc:
+        errors["whisper"] = str(exc)
+
+    try:
+        pk_model = os.environ.get("SPACEPIPE_PARAKEET_MODEL", "nemo-parakeet-tdt-0.6b-v2")
+        parakeet_segs = transcribe_pcm_parakeet_vad(
+            audio_data,
+            model_name=pk_model,
+            time_offset=time_offset,
+            vad_chunk_max_sec=180.0,
+        )
+    except Exception as exc:
+        errors["parakeet"] = str(exc)
+
+    return {
+        "whisper_segments": whisper_segs,
+        "whisper_text": " ".join(s["text"] for s in whisper_segs if s.get("text")).strip(),
+        "parakeet_segments": parakeet_segs,
+        "parakeet_text": " ".join(s["text"] for s in parakeet_segs if s.get("text")).strip(),
+        "errors": errors,
+    }
+
+
+def _extract_passage_wav(audio_url: str, start_sec: float, end_sec: float, context_pad_sec: float, out_wav: str) -> Tuple[float, float]:
+    """Extracts passage + surrounding context cleanly from remote audio_url without -usetoc 1."""
+    validate_audio_url(audio_url)
+    ctx_start = max(0.0, float(start_sec) - max(0.0, float(context_pad_sec)))
+    ctx_end = float(end_sec) + max(0.0, float(context_pad_sec))
+    dur = ctx_end - ctx_start
+    if dur <= 0 or dur > 240.0:
+        raise ValueError("Enhanced passage window (including context padding) must be in (0, 240] seconds")
+    cmd = [
+        shutil.which("ffmpeg") or "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{ctx_start:.3f}", "-i", audio_url, "-t", f"{dur:.3f}",
+        "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", out_wav,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, timeout=90)
+    if proc.returncode != 0:
+        raise RuntimeError("Passage audio extraction failed: " + proc.stderr.decode(errors="replace")[-800:])
+    return ctx_start, dur
+
+
+def enhance_passage_asr_endpoint(
+    audio_url: str,
+    start_seconds: float,
+    end_seconds: float,
+    context_pad_seconds: float = 15.0,
+    api_key: str = "",
+) -> str:
+    """Cloud Stage A: Dual-engine (Parakeet + Whisper) transcription on a bounded investigative passage."""
+    if not validate_api_key(api_key):
+        return json.dumps({"error": "Unauthorized: invalid SPACE_API_KEY"})
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            wav = os.path.join(td, "passage.wav")
+            ctx_start, dur = _extract_passage_wav(audio_url, start_seconds, end_seconds, context_pad_seconds, wav)
+            res = _gpu_enhance_passage_asr(wav, time_offset=ctx_start)
+            res.update({"status": "success", "context_start_sec": ctx_start, "duration_sec": dur})
+            return json.dumps(res)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+def enhance_passage_diarize_endpoint(
+    audio_url: str,
+    start_seconds: float,
+    end_seconds: float,
+    context_pad_seconds: float = 15.0,
+    enrolled_profiles_json: str = "{}",
+    api_key: str = "",
+) -> str:
+    """Cloud Stage B: Pyannote (regular overlap + exclusive) + ranked speaker candidates on a bounded passage."""
+    if not validate_api_key(api_key):
+        return json.dumps({"error": "Unauthorized: invalid SPACE_API_KEY"})
+    try:
+        profiles = json.loads(enrolled_profiles_json) if enrolled_profiles_json else {}
+        if isinstance(profiles, dict) and "profiles" in profiles:
+            profiles = profiles["profiles"]
+        with tempfile.TemporaryDirectory() as td:
+            wav = os.path.join(td, "passage.wav")
+            ctx_start, dur = _extract_passage_wav(audio_url, start_seconds, end_seconds, context_pad_seconds, wav)
+            diar = _gpu_diarize_chunk(wav, min_speakers=1, max_speakers=10)
+            embs = diar.get("embeddings") or {}
+            # Compute top-3 ranked speaker candidates + margins per diarized cluster
+            speaker_candidates: Dict[str, Any] = {}
+            for cid, vec in embs.items():
+                c_vec = np.asarray(vec, dtype=np.float32)
+                c_norm = float(np.linalg.norm(c_vec))
+                ranked = []
+                if c_norm > 1e-6 and isinstance(profiles, dict):
+                    c_unit = c_vec / c_norm
+                    for pname, pdata in profiles.items():
+                        if not isinstance(pdata, dict) or pdata.get("identity_verified") is not True:
+                            continue
+                        pemb = pdata.get("embedding")
+                        if not pemb:
+                            continue
+                        p_vec = np.asarray(pemb, dtype=np.float32)
+                        p_norm = float(np.linalg.norm(p_vec))
+                        if p_vec.shape == c_unit.shape and p_norm > 1e-6:
+                            ranked.append((pname, round(float(np.dot(c_unit, p_vec / p_norm)), 4)))
+                ranked.sort(key=lambda x: -x[1])
+                top1 = ranked[0] if ranked else ("Unknown", 0.0)
+                top2 = ranked[1] if len(ranked) > 1 else ("Unknown", 0.0)
+                speaker_candidates[cid] = {
+                    "top_candidate": top1[0],
+                    "top_similarity": top1[1],
+                    "margin": round(top1[1] - top2[1], 4),
+                    "alternatives": [{"speaker": n, "similarity": s} for n, s in ranked[:3]],
+                }
+            # Offset turns back to absolute episode timeline
+            def _shift(turns_list):
+                return [{**t, "start": round(ctx_start + float(t["start"]), 3), "end": round(ctx_start + float(t["end"]), 3)} for t in turns_list]
+            return json.dumps({
+                "status": "success",
+                "context_start_sec": ctx_start,
+                "duration_sec": dur,
+                "diarization_model": diar.get("diarization_model"),
+                "exclusive_turns": _shift(diar.get("turns") or []),
+                "regular_turns": _shift(diar.get("regular_turns") or []),
+                "overlaps": _shift(diar.get("overlaps") or []),
+                "speaker_candidates": speaker_candidates,
+            })
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 @spaces.GPU(duration=60)
 def gpu_health_probe(api_key: str = "") -> str:
     """ZeroGPU probe handler wired to Gradio for startup scanner detection."""
@@ -759,6 +927,30 @@ try:
             window_button.click(fn=diarize_window_endpoint,
                                 inputs=[window_url, window_start, window_duration, window_key],
                                 outputs=[window_output], api_name="diarize_window")
+
+        with gr.Tab("Enhance Passage (Evidence)"):
+            enh_url = gr.Textbox(label="Audio URL")
+            enh_start = gr.Number(label="Start seconds", value=0)
+            enh_end = gr.Number(label="End seconds", value=30)
+            enh_pad = gr.Number(label="Context padding seconds", value=15)
+            enh_profiles = gr.Code(label="Enrolled Profiles JSON", language="json", value="{}")
+            enh_key = gr.Textbox(label="Space API Key", type="password")
+            enh_asr_btn = gr.Button("Stage A: Dual ASR (Parakeet + Whisper)")
+            enh_asr_out = gr.Code(label="Stage A ASR Output", language="json")
+            enh_diar_btn = gr.Button("Stage B: Diarization + Speaker Audit")
+            enh_diar_out = gr.Code(label="Stage B Diarization Output", language="json")
+            enh_asr_btn.click(
+                fn=enhance_passage_asr_endpoint,
+                inputs=[enh_url, enh_start, enh_end, enh_pad, enh_key],
+                outputs=[enh_asr_out],
+                api_name="enhance_passage_asr",
+            )
+            enh_diar_btn.click(
+                fn=enhance_passage_diarize_endpoint,
+                inputs=[enh_url, enh_start, enh_end, enh_pad, enh_profiles, enh_key],
+                outputs=[enh_diar_out],
+                api_name="enhance_passage_diarize",
+            )
 
         with gr.Tab("Health"):
             health_key = gr.Textbox(label="Space API Key", type="password")

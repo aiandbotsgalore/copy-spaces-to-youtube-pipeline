@@ -29,6 +29,14 @@ on:
         description: 'Existing Release Tag for a pre-staged local audio upload (skips yt-dlp)'
         required: false
         type: string
+      audio_format:
+        description: 'Output audio container format (mp3 default; choose m4a for lossless fast-start AAC canary)'
+        required: false
+        type: choice
+        default: 'mp3'
+        options:
+          - 'mp3'
+          - 'm4a'
   repository_dispatch:
     types: [ingest_space, ingest_url]
 
@@ -88,6 +96,7 @@ jobs:
           # Live recording is strictly manual via workflow_dispatch; automated dispatch never records live.
           RECORD_LIVE: ${{ inputs.record_live || 'false' }}
           MAX_LIVE_MINUTES: ${{ inputs.max_live_minutes || '315' }}
+          AUDIO_FORMAT: ${{ inputs.audio_format || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TWITTER_COOKIES: ${{ secrets.TWITTER_COOKIES }}

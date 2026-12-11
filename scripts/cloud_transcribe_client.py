@@ -502,13 +502,35 @@ def upload_part_checkpoint(
     duration_sec: float,
     token: Optional[str] = None,
     speaker_centroids: Optional[Dict[str, List[float]]] = None,
+    *,
+    partial: bool = False,
+    completed_until_sec: Optional[float] = None,
+    absolute_start_sec: float = 0.0,
+    completed_stages: Optional[List[str]] = None,
+    model_versions: Optional[Dict[str, str]] = None,
 ) -> None:
-    """Uploads spacepipe.part{N}.checkpoint.json cleanly to the GitHub Release after a part finishes."""
+    """
+    Uploads spacepipe.part{N}.checkpoint.json cleanly to the GitHub Release.
+    Supports both full-part checkpoints (partial=False) and incremental intra-part
+    window checkpoints (partial=True) with model-version compatibility metadata.
+    """
     with tempfile.TemporaryDirectory(prefix="sp_ckpt_") as tmp_dir:
         ckpt_path = Path(tmp_dir) / f"spacepipe.part{part_index}.checkpoint.json"
+        done_sec = float(completed_until_sec if completed_until_sec is not None else duration_sec)
         payload: Dict[str, Any] = {
+            "schema_version": 2,
+            "recording_id": f"{tag}:part{part_index}",
             "part_index": part_index,
+            "partial": bool(partial),
             "duration_sec": round(float(duration_sec), 3),
+            "absolute_timestamps": {
+                "start_sec": round(float(absolute_start_sec), 3),
+                "completed_until_sec": round(float(absolute_start_sec + done_sec), 3),
+                "end_sec": round(float(absolute_start_sec + duration_sec), 3),
+            },
+            "completed_until_local_sec": round(done_sec, 3),
+            "completed_stages": list(completed_stages or ["asr", "diarization", "voiceprints"]),
+            "model_versions": dict(model_versions or {}),
             "segments": segments,
             "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
@@ -516,6 +538,29 @@ def upload_part_checkpoint(
             payload["speaker_centroids"] = speaker_centroids
         ckpt_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         clobber_upload_to_github_release(repo, tag, [ckpt_path], token=token)
+
+
+def is_checkpoint_compatible(
+    ckpt: Optional[Dict[str, Any]],
+    expected_model_versions: Optional[Dict[str, str]] = None,
+) -> bool:
+    """
+    Verifies a loaded Release checkpoint matches current model versions so resume
+    never mixes incompatible ASR, diarization, or voiceprint outputs across upgrades.
+    Legacy v1 checkpoints (without model_versions) remain compatible when no strict
+    version mismatch is specified.
+    """
+    if not isinstance(ckpt, dict) or not isinstance(ckpt.get("segments"), list):
+        return False
+    if not expected_model_versions:
+        return True
+    saved = ckpt.get("model_versions")
+    if not isinstance(saved, dict) or not saved:
+        return True
+    for k, expected_val in expected_model_versions.items():
+        if expected_val and k in saved and saved[k] and saved[k] != expected_val:
+            return False
+    return True
 
 
 _GENERIC_CLUSTER_RE = re.compile(r"^Speaker\s+\d+$")

@@ -209,7 +209,8 @@ def match_biometrics_1to1(
     talk_times: Optional[Dict[str, float]] = None,
     min_similarity: float = 0.54,
     min_margin: float = 0.06,
-    require_verified: bool = True
+    require_verified: bool = True,
+    expected_embedding_model: str = "speechbrain/spkrec-ecapa-voxceleb",
 ) -> Dict[str, str]:
     """
     Assigns enrolled profiles to cluster centroids using 1-to-1 bipartite matching.
@@ -218,6 +219,8 @@ def match_biometrics_1to1(
     - 1-to-1 Bipartite: Each enrolled speaker (e.g. Logan) can be assigned to at most ONE cluster.
     - Margin Guard: Best similarity must exceed the second-best candidate by at least `min_margin`.
     - No Talk-Time Bias: Talk-time cannot override acoustic thresholds or assign identities.
+    - Multi-Model Safe: Reads `embeddings_by_model[expected_embedding_model]` when present,
+      otherwise falls back to top-level `embedding` only when `embedding_model` matches.
     
     Returns:
         Dict[cluster_id, enrolled_speaker_name]
@@ -234,11 +237,22 @@ def match_biometrics_1to1(
         sims: List[Tuple[str, float]] = []
 
         for name, p_data in enrolled_profiles.items():
-            if require_verified and (not isinstance(p_data, dict)
-                    or p_data.get("identity_verified") is not True
-                    or p_data.get("embedding_model") != "speechbrain/spkrec-ecapa-voxceleb"):
-                continue
-            emb = p_data.get("embedding") if isinstance(p_data, dict) else p_data
+            emb = None
+            if isinstance(p_data, dict):
+                if require_verified and p_data.get("identity_verified") is not True:
+                    continue
+                by_model = p_data.get("embeddings_by_model")
+                if isinstance(by_model, dict) and expected_embedding_model in by_model:
+                    m_entry = by_model[expected_embedding_model]
+                    emb = m_entry.get("embedding") if isinstance(m_entry, dict) else m_entry
+                elif p_data.get("embedding_model") == expected_embedding_model or not require_verified:
+                    emb = p_data.get("embedding")
+                else:
+                    continue
+            else:
+                if require_verified:
+                    continue
+                emb = p_data
             if emb is None:
                 continue
             p_vec = valid_embedding(emb)
@@ -898,3 +912,344 @@ def split_impure_chunk_clusters(
             updated[seg_idx]["chunk_speaker"] = nearest_sub
 
     return updated, mean_embeddings
+
+
+# ------------------------------------------------------------------------------
+# v2.1 Shared Config, Parakeet VAD ASR, Pyannote 4.x Dual-Timeline & ReDimNet2
+# ------------------------------------------------------------------------------
+
+def load_pipeline_model_config(repo_root: Optional[str] = None) -> Dict[str, Any]:
+    """Loads repo-owned config/pipeline_models.json (single source of truth across workers)."""
+    candidates = []
+    if repo_root:
+        candidates.append(os.path.join(repo_root, "config", "pipeline_models.json"))
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates.extend([
+        os.path.join(here, "..", "..", "config", "pipeline_models.json"),
+        os.path.join(os.getcwd(), "config", "pipeline_models.json"),
+    ])
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    return json.load(fh)
+            except Exception as exc:
+                logger.warning("Failed reading %s: %s", path, exc)
+    return {}
+
+
+def _annotation_to_turns(annotation: Any) -> List[Dict[str, Any]]:
+    """Converts a pyannote Annotation (3.1 or 4.x) or list/DataFrame into sorted turn dicts."""
+    if annotation is None:
+        return []
+    if isinstance(annotation, list):
+        return [
+            {"start": float(t["start"]), "end": float(t["end"]), "speaker": str(t["speaker"])}
+            for t in annotation
+            if float(t.get("end", 0.0)) > float(t.get("start", 0.0))
+        ]
+    if hasattr(annotation, "itertracks"):
+        turns: List[Dict[str, Any]] = []
+        for turn, _, speaker in annotation.itertracks(yield_label=True):
+            s, e = float(turn.start), float(turn.end)
+            if e > s:
+                turns.append({"start": s, "end": e, "speaker": str(speaker)})
+        turns.sort(key=lambda x: (x["start"], x["end"]))
+        return turns
+    if hasattr(annotation, "iterrows"):
+        turns = []
+        for _, row in annotation.iterrows():
+            s, e = float(row["start"]), float(row["end"])
+            if e > s:
+                turns.append({"start": s, "end": e, "speaker": str(row["speaker"])})
+        turns.sort(key=lambda x: (x["start"], x["end"]))
+        return turns
+    return []
+
+
+def compute_overlap_intervals(
+    regular_turns: List[Dict[str, Any]],
+    min_overlap_sec: float = 0.25,
+) -> List[Dict[str, Any]]:
+    """Computes intervals where 2+ distinct speakers talk simultaneously."""
+    if not regular_turns:
+        return []
+    events: List[Tuple[float, int, str]] = []
+    for t in regular_turns:
+        s, e, spk = float(t["start"]), float(t["end"]), str(t["speaker"])
+        if e > s:
+            events.append((s, 1, spk))
+            events.append((e, -1, spk))
+    events.sort(key=lambda x: (x[0], x[1]))
+    active: Dict[str, int] = {}
+    overlaps: List[Dict[str, Any]] = []
+    prev_t: Optional[float] = None
+    for t_val, delta, spk in events:
+        if prev_t is not None and t_val > prev_t:
+            present = sorted(k for k, v in active.items() if v > 0)
+            if len(present) >= 2 and (t_val - prev_t) >= min_overlap_sec:
+                if overlaps and overlaps[-1]["speakers"] == present and abs(overlaps[-1]["end"] - prev_t) < 1e-3:
+                    overlaps[-1]["end"] = round(t_val, 3)
+                else:
+                    overlaps.append({
+                        "start": round(prev_t, 3),
+                        "end": round(t_val, 3),
+                        "speakers": present,
+                    })
+        active[spk] = active.get(spk, 0) + delta
+        if active[spk] <= 0:
+            active.pop(spk, None)
+        prev_t = t_val
+    return overlaps
+
+
+def normalize_pyannote_diarization(diar_output: Any) -> Dict[str, Any]:
+    """
+    Normalizes BOTH pyannote.audio 3.1 (Annotation) and pyannote.audio 4.x (DiarizeOutput)
+    into dual timelines:
+      - `exclusive_turns`: single-speaker timeline for clean word-timestamp alignment
+      - `regular_turns`: full overlapping-speech timeline preserving interruptions
+      - `overlaps`: explicit multi-speaker overlap intervals
+    """
+    if hasattr(diar_output, "speaker_diarization") or hasattr(diar_output, "exclusive_speaker_diarization"):
+        regular_ann = getattr(diar_output, "speaker_diarization", None)
+        exclusive_ann = getattr(diar_output, "exclusive_speaker_diarization", None)
+        regular_turns = _annotation_to_turns(regular_ann)
+        exclusive_turns = _annotation_to_turns(exclusive_ann) or list(regular_turns)
+    else:
+        regular_turns = _annotation_to_turns(diar_output)
+        exclusive_turns = list(regular_turns)
+    return {
+        "exclusive_turns": exclusive_turns,
+        "regular_turns": regular_turns,
+        "overlaps": compute_overlap_intervals(regular_turns),
+    }
+
+
+def attach_overlap_metadata(
+    segments: List[Dict[str, Any]],
+    regular_turns: List[Dict[str, Any]],
+    speaker_map: Optional[Dict[str, str]] = None,
+    min_overlap_sec: float = 0.25,
+) -> List[Dict[str, Any]]:
+    """
+    Annotates segments with `overlapping_speakers` whenever regular diarization shows
+    another voice talking concurrently during the segment. Never mutates primary speaker.
+    """
+    if not segments or not regular_turns:
+        return segments
+    smap = speaker_map or {}
+    for seg in segments:
+        s0 = float(seg.get("start", 0.0))
+        s1 = float(seg.get("end", 0.0))
+        if s1 <= s0:
+            continue
+        primary = str(seg.get("speaker") or "")
+        raw_primary = str(seg.get("raw_speaker") or primary)
+        concurrent = set()
+        for t in regular_turns:
+            ov = min(s1, float(t["end"])) - max(s0, float(t["start"]))
+            if ov >= min_overlap_sec:
+                raw_spk = str(t["speaker"])
+                mapped = smap.get(raw_spk, raw_spk)
+                if mapped != primary and raw_spk != raw_primary:
+                    concurrent.add(mapped)
+        if concurrent:
+            seg["overlapping_speakers"] = sorted(concurrent)
+    return segments
+
+
+def _split_pcm_vad_windows(
+    pcm_16k: np.ndarray,
+    sr: int = 16000,
+    max_window_sec: float = 180.0,
+    min_window_sec: float = 15.0,
+) -> List[Tuple[float, np.ndarray]]:
+    """
+    Splits long 16kHz PCM audio into speech-aware energy-valley windows (<= max_window_sec)
+    so ONNX Parakeet TDT never exceeds 16GB T4 VRAM (avoiding 24-min full-attention OOMs).
+    """
+    total_samples = len(pcm_16k)
+    if total_samples == 0:
+        return []
+    max_samples = int(max_window_sec * sr)
+    if total_samples <= max_samples:
+        return [(0.0, pcm_16k)]
+
+    frame = int(0.05 * sr)  # 50ms RMS frames
+    min_samples = int(min_window_sec * sr)
+    windows: List[Tuple[float, np.ndarray]] = []
+    cursor = 0
+    while cursor < total_samples:
+        if total_samples - cursor <= max_samples:
+            windows.append((cursor / sr, pcm_16k[cursor:]))
+            break
+        # Search for quietest 50ms valley inside the last 25% of the window
+        search_start = cursor + max(min_samples, int(max_samples * 0.75))
+        search_end = min(total_samples, cursor + max_samples)
+        best_cut = search_end
+        best_rms = float("inf")
+        for pos in range(search_start, search_end - frame, frame):
+            rms = float(np.sqrt(np.mean(pcm_16k[pos:pos + frame] ** 2)))
+            if rms < best_rms:
+                best_rms = rms
+                best_cut = pos + frame // 2
+        windows.append((cursor / sr, pcm_16k[cursor:best_cut]))
+        cursor = best_cut
+    return windows
+
+
+def transcribe_pcm_parakeet_vad(
+    pcm_16k: np.ndarray,
+    model_name: str = "nemo-parakeet-tdt-0.6b-v2",
+    time_offset: float = 0.0,
+    vad_chunk_max_sec: float = 180.0,
+    providers: Optional[List[str]] = None,
+    cached_model: Any = None,
+) -> List[Dict[str, Any]]:
+    """
+    Transcribes 16kHz mono float32 PCM using NVIDIA Parakeet TDT via `onnx-asr` with
+    bounded adaptive speech-aware chunking (safe for 16GB T4 GPUs) and native word timestamps.
+    """
+    import onnx_asr
+    try:
+        import onnxruntime as _ort
+        if hasattr(_ort, "preload_dlls"):
+            _ort.preload_dlls()
+    except Exception:
+        pass
+
+    model = cached_model
+    if model is None:
+        prov = providers or ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        model = onnx_asr.load_model(model_name, providers=prov)
+        try:
+            vad = onnx_asr.load_vad("silero")
+            model = model.with_vad(vad)
+        except Exception as vad_exc:
+            logger.info("Silero VAD wrapper unavailable in onnx_asr (%s); using energy-valley chunking.", vad_exc)
+        try:
+            model = model.with_timestamps()
+        except Exception:
+            pass
+
+    pcm = np.asarray(pcm_16k, dtype=np.float32)
+    windows = _split_pcm_vad_windows(pcm, sr=16000, max_window_sec=vad_chunk_max_sec)
+    segments: List[Dict[str, Any]] = []
+
+    for win_offset, win_pcm in windows:
+        res = model.recognize(win_pcm, sample_rate=16000)
+        # onnx_asr with VAD yields an iterator/list of segment objects; without VAD yields one result
+        items = list(res) if isinstance(res, (list, tuple)) or hasattr(res, "__iter__") and not isinstance(res, (str, bytes, dict)) else [res]
+        for item in items:
+            if isinstance(item, str):
+                text = item.strip()
+                if not text:
+                    continue
+                s0 = round(time_offset + win_offset, 3)
+                s1 = round(time_offset + win_offset + len(win_pcm) / 16000.0, 3)
+                segments.append({"start": s0, "end": s1, "speaker": "Speaker 1", "text": text, "words": []})
+                continue
+
+            text = str(getattr(item, "text", "") or (item.get("text", "") if isinstance(item, dict) else "")).strip()
+            if not text:
+                continue
+            raw_start = getattr(item, "start", None)
+            raw_end = getattr(item, "end", None)
+            timestamps = getattr(item, "timestamps", None) or []
+            tokens = getattr(item, "tokens", None) or []
+            words: List[Dict[str, Any]] = []
+            if tokens and timestamps and len(tokens) == len(timestamps):
+                # Merge SentencePiece subword tokens into whole words with native timestamps
+                cur_word = ""
+                cur_start: Optional[float] = None
+                cur_end: float = 0.0
+                for idx_t, (tok, ts) in enumerate(zip(tokens, timestamps)):
+                    tok_s = str(tok)
+                    next_ts = float(timestamps[idx_t + 1]) if idx_t + 1 < len(timestamps) else float(ts) + 0.08
+                    is_new_word = tok_s.startswith((" ", "\u2581")) or not cur_word
+                    clean_tok = tok_s.lstrip(" \u2581")
+                    if is_new_word and cur_word:
+                        words.append({
+                            "word": cur_word,
+                            "start": round(time_offset + win_offset + (cur_start or 0.0), 3),
+                            "end": round(time_offset + win_offset + max(cur_end, (cur_start or 0.0) + 0.02), 3),
+                            "speaker": "Speaker 1",
+                        })
+                        cur_word = clean_tok
+                        cur_start = float(ts)
+                        cur_end = next_ts
+                    else:
+                        if cur_start is None:
+                            cur_start = float(ts)
+                        cur_word += clean_tok
+                        cur_end = next_ts
+                if cur_word:
+                    words.append({
+                        "word": cur_word,
+                        "start": round(time_offset + win_offset + (cur_start or 0.0), 3),
+                        "end": round(time_offset + win_offset + max(cur_end, (cur_start or 0.0) + 0.02), 3),
+                        "speaker": "Speaker 1",
+                    })
+            if raw_start is not None and raw_end is not None:
+                s0 = round(time_offset + win_offset + float(raw_start), 3)
+                s1 = round(time_offset + win_offset + float(raw_end), 3)
+            elif words:
+                s0 = words[0]["start"]
+                s1 = words[-1]["end"]
+            else:
+                s0 = round(time_offset + win_offset, 3)
+                s1 = round(time_offset + win_offset + len(win_pcm) / 16000.0, 3)
+            segments.append({
+                "start": s0,
+                "end": max(s1, s0),
+                "speaker": "Speaker 1",
+                "text": text,
+                "words": words,
+            })
+    return segments
+
+
+def load_redimnet2_encoder(
+    variant: str = "b2",
+    train_type: str = "lm",
+    dataset: str = "vox2",
+    device: str = "cuda",
+):
+    """Loads a PalabraAI ReDimNet2 speaker embedding encoder via torch.hub."""
+    import torch
+
+    clean_var = variant.replace("ReDimNet2_", "").replace("redimnet2_", "").lower()
+    dev = device if (device == "cuda" and torch.cuda.is_available()) else "cpu"
+    model = torch.hub.load(
+        "PalabraAI/redimnet2",
+        "redimnet2",
+        model_name=clean_var,
+        train_type=train_type,
+        dataset=dataset,
+        pretrained=True,
+        trust_repo=True,
+    )
+    model.eval()
+    model.to(dev)
+    return model
+
+
+def extract_redimnet2_embedding(model: Any, wav_16k: np.ndarray, device: str = "cuda") -> Optional[np.ndarray]:
+    """Extracts an L2-normalized speaker embedding vector from 16kHz float32 audio using ReDimNet2."""
+    import torch
+
+    arr = np.asarray(wav_16k, dtype=np.float32)
+    if arr.ndim > 1:
+        arr = arr.mean(axis=-1)
+    if arr.size < 4000:  # < 0.25s too short for reliable verification
+        return None
+    dev = next(model.parameters()).device
+    tensor = torch.from_numpy(arr).unsqueeze(0).to(dev)
+    with torch.no_grad():
+        emb = model(tensor)
+    vec = emb.squeeze().detach().cpu().numpy().astype(np.float32)
+    norm = float(np.linalg.norm(vec))
+    if not np.isfinite(norm) or norm < 1e-6:
+        return None
+    return vec / norm
