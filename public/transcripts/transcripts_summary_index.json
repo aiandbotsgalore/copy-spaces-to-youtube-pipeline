@@ -1,5 +1,28 @@
 [
   {
+    "release_id": 479249216,
+    "release_tag": "20261212_1jPXYpMXdnqpVV",
+    "title": "Chicken n Dumplins 2026-12-12 06:43",
+    "published_at": "2026-12-12T07:17:44Z",
+    "episode_date": "2026-12-12",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/20261212_1jPXYpMXdnqpVV_Chicken_n_Dumplins_2026-12-12_06_43.mp3",
+    "segment_count": 441,
+    "body": "- **Space Title:** Chicken n Dumplins 2026-12-12 06:43\n- **Duration:** 00:31:34\n- **Processed:** 20261212_1jPXYpMXdnqpVV\n- **Source ID:** 1jPXYpMXdnqpVV\n\n---\nMETADATA::DURATION::00:31:34\nMETADATA::SOURCE_ID::1jPXYpMXdnqpVV\nMETADATA::EPISODE_DATE::20261212\nMETADATA::HOST::ourniosaob\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 1894,
+    "host_handle": "ourniosaob",
+    "speakers": [
+      "Alana",
+      "Multiple speakers",
+      "Sav",
+      "Speaker 1",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 7",
+      "Speaker 8",
+      "Speaker 9"
+    ]
+  },
+  {
     "release_id": 478918482,
     "release_tag": "20261211_1BloEenrgMynLX",
     "title": "Kimball & Grider is PSYOP Ufology",
