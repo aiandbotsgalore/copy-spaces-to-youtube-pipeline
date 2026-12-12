@@ -1,16 +1,16 @@
 {
-  "timestamp": "2026-12-11T08:55:33.647366+00:00",
-  "overall_status": "DEGRADED",
+  "timestamp": "2026-12-12T05:11:22.405604+00:00",
+  "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 14,
     "enrolled": 14,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 937,
-    "indexed_transcripts": 937,
-    "expected_releases_live": 1018,
-    "gap_estimate": 81
+    "on_disk_transcripts": 938,
+    "indexed_transcripts": 938,
+    "expected_releases_live": 1022,
+    "gap_estimate": 84
   },
   "transcript_quality": {
     "cached_audited_total": 0,
@@ -67,9 +67,9 @@
   },
   "four_areas": {
     "tracking": {
-      "status": "ok",
-      "what_broke": "",
-      "why": "Tracking ran cleanly recently."
+      "status": "warning",
+      "what_broke": "Auto-Detect has not finished in 14 hours.",
+      "why": "Scheduled GitHub cron may be delayed or paused."
     },
     "downloading": {
       "status": "ok",
@@ -77,9 +77,9 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "warning",
-      "what_broke": "1 recent episode(s) are still waiting for a transcript.",
-      "why": "Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)."
+      "status": "ok",
+      "what_broke": "",
+      "why": "Transcription healthy (938 transcripts on disk)."
     },
     "speaker_labels": {
       "status": "warning",
@@ -87,28 +87,37 @@
       "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (3 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 2,
+  "recent_failures_count": 4,
   "triaged_failures": [
     {
-      "run_id": 48672960168,
-      "name": "Clips missing (15 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48672960168",
+      "run_id": 48831610898,
+      "name": "Update RSS Feed & Deploy Web App",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48831610898",
       "root_cause": "Transient Network / Rate Limit or Timeout",
       "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
       "is_transient": true,
       "action": "auto_retried"
     },
     {
-      "run_id": 48622550222,
-      "name": "Kaggle GPU T4 x2 Batch (22 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48622550222",
-      "root_cause": "Transient ZeroGPU Quota Exhausted",
-      "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
+      "run_id": 48816977245,
+      "name": "Clips missing (15 episodes)",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48816977245",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    },
+    {
+      "run_id": 48784216343,
+      "name": "Approved transcript UI checks",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48784216343",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
       "is_transient": true,
       "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 2,
+  "auto_retried_count": 3,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-11 08:55:33 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)._\n- **Speaker Labels (NEEDS ATTENTION):** 5 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (3 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (22 episodes)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-12 05:11:22 UTC_\n\n## What Broke and Why\n- **Tracking (NEEDS ATTENTION):** Auto-Detect has not finished in 14 hours. \u2014 _Scheduled GitHub cron may be delayed or paused._\n- **Speaker Labels (NEEDS ATTENTION):** 5 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (3 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Update RSS Feed & Deploy Web App):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Approved transcript UI checks):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Downloading, Transcribing.\n"
 }
