@@ -1,16 +1,29 @@
 {
-  "last_updated": "2026-12-11T09:26:22.385154+00:00",
-  "total_episodes_with_audio": 971,
-  "transcribed_count": 971,
-  "untranscribed_count": 0,
+  "last_updated": "2026-12-12T06:50:23.773109+00:00",
+  "total_episodes_with_audio": 974,
+  "transcribed_count": 972,
+  "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 0,
-  "focus_mode": "backlog",
+  "recent_untranscribed_count": 2,
+  "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 100.0,
-  "auto_chain_active": false,
-  "is_queue_complete": true,
+  "percent_complete": 99.8,
+  "auto_chain_active": true,
+  "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": []
+  "next_in_queue": [
+    {
+      "tag": "20261211_1BloEenrgMynLX",
+      "name": "Kimball & Grider is PSYOP Ufology",
+      "date": "Dec 11, 2026",
+      "is_recent": true
+    },
+    {
+      "tag": "20261211_1NgVdpMqKYnyZM",
+      "name": "\u8af8\u4e16\u754c\u306e\u5d29\u58ca\u306b\u8010\u3048\u3046\u308b\u8005\u3088\u6211\u304c\u3082\u3068\u306b\u6765\u305f\u308c 2026-12-11 15:02",
+      "date": "Dec 11, 2026",
+      "is_recent": true
+    }
+  ]
 }
