@@ -13944,7 +13944,6 @@
       "Speaker 22",
       "Speaker 23",
       "Speaker 24",
-      "Speaker 25",
       "Speaker 26",
       "Speaker 27",
       "Speaker 28",
@@ -13956,7 +13955,8 @@
       "Speaker 6",
       "Speaker 7",
       "Speaker 8",
-      "Speaker 9"
+      "Speaker 9",
+      "VC Smart"
     ]
   },
   {
@@ -14016,13 +14016,13 @@
     "speakers": [
       "Logan",
       "Speaker 0",
-      "Speaker 1",
       "Speaker 3",
       "Speaker 4",
       "Speaker 5",
       "Speaker 6",
       "Speaker 7",
-      "Speaker 8"
+      "Speaker 8",
+      "VC Smart"
     ]
   },
   {
@@ -14452,8 +14452,8 @@
       "Speaker 5",
       "Speaker 6",
       "Speaker 7",
-      "Speaker 8",
-      "Speaker 9"
+      "Speaker 9",
+      "VC Smart"
     ]
   },
   {
@@ -26094,7 +26094,6 @@
       "Logan",
       "Speaker 0",
       "Speaker 10",
-      "Speaker 11",
       "Speaker 12",
       "Speaker 13",
       "Speaker 14",
@@ -26114,7 +26113,8 @@
       "Speaker 7",
       "Speaker 8",
       "Speaker 9",
-      "Tom"
+      "Tom",
+      "VC Smart"
     ]
   },
   {
@@ -26227,8 +26227,8 @@
       "Speaker 5",
       "Speaker 6",
       "Speaker 7",
-      "Speaker 8",
-      "Speaker 9"
+      "Speaker 9",
+      "VC Smart"
     ]
   },
   {
@@ -26859,7 +26859,6 @@
       "Speaker 22",
       "Speaker 23",
       "Speaker 24",
-      "Speaker 25",
       "Speaker 26",
       "Speaker 27",
       "Speaker 28",
@@ -26869,7 +26868,8 @@
       "Speaker 6",
       "Speaker 7",
       "Speaker 8",
-      "Speaker 9"
+      "Speaker 9",
+      "VC Smart"
     ]
   },
   {
@@ -26954,11 +26954,11 @@
       "Speaker 2",
       "Speaker 3",
       "Speaker 4",
-      "Speaker 5",
       "Speaker 6",
       "Speaker 7",
       "Speaker 8",
-      "Speaker 9"
+      "Speaker 9",
+      "VC Smart"
     ]
   },
   {
@@ -27948,14 +27948,14 @@
       "Speaker 27",
       "Speaker 28",
       "Speaker 29",
-      "Speaker 30",
       "Speaker 31",
       "Speaker 32",
       "Speaker 4",
       "Speaker 6",
       "Speaker 7",
       "Speaker 8",
-      "Speaker 9"
+      "Speaker 9",
+      "VC Smart"
     ]
   },
   {

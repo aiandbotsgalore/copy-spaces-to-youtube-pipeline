@@ -62,9 +62,6 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    container:
-      image: ghcr.io/${{ github.repository_owner }}/spacepipe-runner:latest
-      options: --user root
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
