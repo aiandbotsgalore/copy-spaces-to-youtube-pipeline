@@ -1,0 +1,99 @@
+name: Fast Sharded Archive Speaker Scan
+run-name: Fast Scan (${{ inputs.speaker_name }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      speaker_name:
+        description: 'Enrolled Speaker Name in voice_profiles.json (e.g. VC Smart)'
+        required: true
+        type: string
+      min_similarity:
+        description: 'Minimum Stage-2 cosine similarity threshold (default: 0.54)'
+        required: false
+        default: '0.54'
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+  packages: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/${{ github.repository_owner }}/spacepipe-runner:latest
+      options: --user root
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Run Sharded 2-Stage Acoustic Scan (Shard ${{ matrix.shard }}/16)
+        env:
+          SPEAKER_NAME: ${{ inputs.speaker_name }}
+          MIN_SIM: ${{ inputs.min_similarity || '0.54' }}
+        run: |
+          python scripts/fast_rescan_speaker.py \
+            --speaker "$SPEAKER_NAME" \
+            --shard-index ${{ matrix.shard }} \
+            --shard-total 16 \
+            --workers 12 \
+            --min-sim "$MIN_SIM" \
+            --out-matches "shard_matches/shard_${{ matrix.shard }}.json"
+
+      - name: Upload Shard Matches Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fast-scan-shard-${{ matrix.shard }}
+          path: shard_matches/shard_${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  merge:
+    needs: scan
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/${{ github.repository_owner }}/spacepipe-runner:latest
+      options: --user root
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download All Shard Match Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all_shard_matches
+          pattern: fast-scan-shard-*
+
+      - name: Apply Verified Speaker Labels Atomically
+        env:
+          SPEAKER_NAME: ${{ inputs.speaker_name }}
+        run: |
+          python scripts/fast_rescan_speaker.py \
+            --speaker "$SPEAKER_NAME" \
+            --apply-matches-dir all_shard_matches
+
+      - name: Commit and Push Updated Transcripts & Summary Index
+        env:
+          SPEAKER_NAME: ${{ inputs.speaker_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/transcripts/episodes/ public/transcripts/transcripts_summary_index.json public/transcripts/speaker_label_audit.jsonl || true
+          git diff --staged --quiet || (git commit -m "feat(transcripts): label '$SPEAKER_NAME' across archive via fast sharded scan [skip ci]" && git pull --rebase origin master && git push origin master)
+
+      - name: Trigger RSS Update & Web Deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run update_rss.yml --ref master || echo "[!] Notice: Could not trigger update_rss.yml"
