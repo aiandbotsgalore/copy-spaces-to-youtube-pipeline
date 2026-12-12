@@ -21,9 +21,39 @@ export const AUDIO_PROXY_PATH = '/api/montage/audio';
 const MAX_REDIRECTS = 5;
 const MAX_SLICE_DURATION = 300; // 5 minutes maximum for on-demand micro-clips
 
-// In-memory cache for Content-Length and duration lookup
+// In-memory cache for Content-Length, duration lookup, and R2 fast-start .m4a stream mapping
 const contentLengthCache = new Map<string, number>();
 let durationIndexCache: Map<string, number> | null = null;
+let r2StreamMapCache: Map<string, string> = new Map();
+let r2StreamManifestMtimeMs = -1;
+
+export function resolveServerR2StreamUrl(targetUrl: string): string | null {
+  try {
+    const manifestPath = path.resolve('public/r2_audio_streams.json');
+    if (!fs.existsSync(manifestPath)) return null;
+    const stat = fs.statSync(manifestPath);
+    if (stat.mtimeMs !== r2StreamManifestMtimeMs) {
+      const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      const cdnBase = String(raw?.cdn_base || R2_CDN_BASE).replace(/\/+$/, '');
+      const next = new Map<string, string>();
+      if (raw?.by_url && typeof raw.by_url === 'object') {
+        for (const [k, v] of Object.entries(raw.by_url)) {
+          if (typeof k === 'string' && typeof v === 'string' && v) {
+            const abs = /^https?:\/\//i.test(v)
+              ? v
+              : `${cdnBase}/${v.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')}`;
+            next.set(k.toLowerCase(), abs);
+          }
+        }
+      }
+      r2StreamMapCache = next;
+      r2StreamManifestMtimeMs = stat.mtimeMs;
+    }
+    return r2StreamMapCache.get(targetUrl.toLowerCase()) || null;
+  } catch {
+    return null;
+  }
+}
 
 export const SLICES_CACHE_DIR = path.resolve('.cache/slices');
 export const R2_CDN_BASE = (process.env.R2_PUBLIC_BASE_URL || 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev').replace(/\/+$/, '');
@@ -347,9 +377,10 @@ export async function ensureSliceAvailable(
       //    which drifts by minutes on multi-hour episodes; -vn strips embedded cover art so FFmpeg never hangs).
       //    For multi-part marathon episodes (>= 10h), remap _Part1.mp3 to the right _PartN.mp3 + local offset.
       const resolved = resolveMarathonPartTarget(target, safeStart);
+      const fastM4aSource = resolveServerR2StreamUrl(resolved.url) || resolved.url;
       await execFileAsync(
         resolveFfmpegBinary(),
-        buildSliceFfmpegArgs(resolved.url, resolved.startSec, duration, tempPath),
+        buildSliceFfmpegArgs(fastM4aSource, resolved.startSec, duration, tempPath),
         { timeout: 120000, windowsHide: true }
       );
 

@@ -1,0 +1,110 @@
+name: Transcode Archive to R2 Fast-Start M4A
+run-name: R2 Fast-Start M4A (Wave ${{ inputs.wave || '1' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      wave:
+        description: 'Current rollout wave number (auto-increments until archive is 100% done)'
+        required: false
+        default: '1'
+        type: string
+      max_waves:
+        description: 'Maximum automatic waves before stopping (default: 6)'
+        required: false
+        default: '6'
+        type: string
+      only_tag:
+        description: 'Optional comma-separated release_tag(s) to transcode immediately'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  transcode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg and boto3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python3 -m pip install --quiet boto3
+
+      - name: Transcode Shard ${{ matrix.shard }}/16 to 48 kbps Fast-Start M4A on R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'documentary-audio-clips' }}
+          ONLY_TAG: ${{ inputs.only_tag }}
+        run: |
+          python3 scripts/transcode_archive_to_r2.py \
+            --bitrate 48k \
+            --shard-index ${{ matrix.shard }} \
+            --shard-total 16 \
+            --max-minutes 40 \
+            --only-tag "$ONLY_TAG"
+
+  publish_manifest:
+    needs: transcode
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install boto3
+        run: python3 -m pip install --quiet boto3
+
+      - name: Build & Upload R2 Streams Manifest
+        id: manifest
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'documentary-audio-clips' }}
+        run: |
+          python3 scripts/transcode_archive_to_r2.py \
+            --build-manifest \
+            --write-remaining-file remaining.txt
+          echo "remaining=$(cat remaining.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Commit & Push Updated Manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/r2_audio_streams.json
+          git diff --staged --quiet || (git commit -m "chore(audio): update R2 fast-start M4A streams manifest (wave ${{ inputs.wave || '1' }}) [skip ci]" && git pull --rebase origin master && git push origin master)
+
+      - name: Chain Next Wave if Episodes Remain
+        if: inputs.only_tag == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REMAINING: ${{ steps.manifest.outputs.remaining }}
+          CUR_WAVE: ${{ inputs.wave || '1' }}
+          MAX_WAVES: ${{ inputs.max_waves || '6' }}
+        run: |
+          if [ "$REMAINING" -gt 0 ] && [ "$CUR_WAVE" -lt "$MAX_WAVES" ]; then
+            NEXT_WAVE=$((CUR_WAVE + 1))
+            echo "[*] $REMAINING episodes remaining — dispatching Wave $NEXT_WAVE/$MAX_WAVES..."
+            gh workflow run transcode_r2_streams.yml --ref master -f wave="$NEXT_WAVE" -f max_waves="$MAX_WAVES"
+          else
+            echo "[✓] Rollout wave chain complete (remaining=$REMAINING, wave=$CUR_WAVE/$MAX_WAVES). Triggering site deploy..."
+            gh workflow run update_rss.yml --ref master || true
+          fi

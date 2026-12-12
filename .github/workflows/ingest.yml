@@ -289,6 +289,31 @@ jobs:
             fi
           fi
 
+      - name: Upload 48 kbps Fast-Start M4A Stream to Cloudflare R2
+        if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
+        continue-on-error: true
+        env:
+          REL_TAG: ${{ steps.process.outputs.release_tag }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'documentary-audio-clips' }}
+        run: |
+          if [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ] || [ -z "$REL_TAG" ]; then
+            echo "[*] Skipping R2 fast-start M4A upload (missing credentials or release tag)."
+            exit 0
+          fi
+          python3 -m pip install --quiet boto3
+          shopt -s nullglob
+          uploaded=0
+          for f in work/*.mp3 work/*.m4a; do
+            python3 scripts/transcode_archive_to_r2.py --single-file "$f" --release-tag "$REL_TAG" --bitrate 48k && uploaded=$((uploaded + 1)) || true
+          done
+          if [ "$uploaded" -gt 0 ]; then
+            python3 scripts/transcode_archive_to_r2.py --build-manifest || true
+          fi
+
       - name: Clean up replaced staged asset
         if: success() && steps.process.outputs.delete_asset_id != ''
         env:

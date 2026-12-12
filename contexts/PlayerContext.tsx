@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { attachAudioSource } from '../utils/hlsPlayer';
 import { toFetchableUrl } from '../utils/audioUrl';
+import { ensureR2StreamsLoaded, resolveR2StreamUrl } from '../utils/r2AudioStreams';
 import { createMachine } from '../utils/stateMachine';
 
 export interface StitchedAudioPart {
@@ -120,6 +121,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [playbackRate, setPlaybackRateState] = useState(1);
   const [volume, setVolumeState] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
+  useEffect(() => {
+    void ensureR2StreamsLoaded();
+  }, []);
+
   const prevVolumeRef = useRef(1);
 
   const timeStoreRef = useRef<PlayerTimeStore | null>(null);
@@ -294,7 +299,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           hlsCleanupRef.current?.();
         }
         audio.preload = 'metadata';
-        const streamUrl = toFetchableUrl(nextPart.audioUrl);
+        const streamUrl = resolveR2StreamUrl(nextPart.audioUrl) ?? toFetchableUrl(nextPart.audioUrl);
         dispatchEvent('ATTACH_SOURCE');
         const { isHls, destroy } = attachAudioSource(audio, streamUrl);
         isHlsActiveRef.current = isHls;
@@ -397,7 +402,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       hlsCleanupRef.current?.();
     }
     audio.preload = 'metadata';
-    const streamUrl = toFetchableUrl(targetPart.audioUrl);
+    const streamUrl = resolveR2StreamUrl(targetPart.audioUrl) ?? toFetchableUrl(targetPart.audioUrl);
     dispatchEvent('ATTACH_SOURCE');
     const { isHls, destroy } = attachAudioSource(audio, streamUrl);
     isHlsActiveRef.current = isHls;
@@ -533,7 +538,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         hlsCleanupRef.current?.();
       }
       audio.preload = 'metadata';
-      const streamUrl = toFetchableUrl(episode.audioUrl);
+      const streamUrl = resolveR2StreamUrl(episode.audioUrl) ?? toFetchableUrl(episode.audioUrl);
       dispatchEvent('ATTACH_SOURCE');
       const { isHls, destroy } = attachAudioSource(audio, streamUrl);
       isHlsActiveRef.current = isHls;
