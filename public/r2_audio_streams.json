@@ -1,7 +1,12 @@
 {
   "version": 1,
-  "updated_at": "2026-12-12T22:00:00Z",
+  "updated_at": "2026-12-12T22:13:41Z",
   "cdn_base": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev",
-  "by_url": {},
-  "by_key": {}
+  "total_streams": 1,
+  "by_url": {
+    "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260211_1MnGnPlMgBMxO/20260211_1MnGnPlMgBMxO_Consciousness.mp3": "streams/20260211_1mngnplmgbmxo/20260211_1mngnplmgbmxo_consciousness.m4a"
+  },
+  "by_key": {
+    "20260211_1mngnplmgbmxo/20260211_1mngnplmgbmxo_consciousness": "streams/20260211_1mngnplmgbmxo/20260211_1mngnplmgbmxo_consciousness.m4a"
+  }
 }
