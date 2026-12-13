@@ -30514,27 +30514,24 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02h45m25s_My_Mom_Was_Told_She_Had_a_Perfect_Body_for_Breedin.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260218_1zqKVPywdyZJB::2203000_c827d24e",
-    "release_tag": "20260218_1zqKVPywdyZJB",
-    "episode": "Psychonauts have nightmares?",
-    "episode_date": "2022-09-19",
-    "title": "Goddess Offline The Agnostic Encounter",
+    "title": "Goddess Offline: The Agnostic Encounter",
     "category": "Wild Stories",
-    "start_seconds": 2203.0,
-    "end_seconds": 2263.0,
-    "duration": 60.0,
+    "start_seconds": 2203.1,
+    "end_seconds": 2285.6,
     "speakers": [
       "Logan",
-      "Speaker 6",
-      "Speaker 2"
+      "Speaker 2",
+      "Speaker 6"
     ],
     "viral_score": 6.5,
     "reason": "Logan recounts a hilarious and absurd experience in another Twitter Space where a self-proclaimed \"literal goddess\" became offended and accused him of \"taking down her energy\" simply because he honestly answered her direct question about belief with an agnostic perspective, ending with the perfect punchline: 'I'm like, you asked me.'",
     "transcript_snippet": "I went to some room, and one woman was speaking that she's a literal goddess. And having a personal, intimate relationship with God, and like talking about some spiritual integration in society. And goddamn, people are nuts. Was it an ancient goddess? Yep. I don't know what to say, because if someone believes that much, then you're out of this world, literally. And also, I started asking simple questions, and then I was portrayed as a negative energy being who's taking down this space. Probably because she didn't want to answer your question. Yeah, I mean, she asked me a question, and I say, I answered, but like, it was like something that do you believe in, that God is created, and I'm agnostic. And I say, no. And she's like, oh, no, you're taking down my energy, my space. I'm like, you asked me.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/36m43s_Goddess_Offline_The_Agnostic_Encounter.mp3",
+    "episode": "Psychonauts have nightmares?",
+    "duration": 82.5,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/36m43s_Goddess_Offline_The_Agnostic_Encounter.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/36m43s_Goddess_Offline_The_Agnostic_Encounter.mp3",
+    "schema_version": 2,
+    "release_tag": "20260218_1zqKVPywdyZJB",
+    "episode_date": "2022-09-19",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -30542,30 +30539,30 @@
       "audio_energy_0_3": 1.82,
       "works_standalone": 0.93,
       "not_filler": 0.98
-    }
+    },
+    "id": "20260218_1zqKVPywdyZJB::2203100_9cc0ecd8",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/36m43s_Goddess_Offline_The_Agnostic_Encounter.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/36m43s_Goddess_Offline_The_Agnostic_Encounter.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260218_1zqKVPywdyZJB::20368000_e5ed8447",
-    "release_tag": "20260218_1zqKVPywdyZJB",
-    "episode": "Psychonauts have nightmares?",
-    "episode_date": "2022-09-19",
     "title": "Logan Identifies as a Trans-Parent",
     "category": "Humor & Banter",
-    "start_seconds": 20368.0,
-    "end_seconds": 20428.0,
-    "duration": 60.0,
+    "start_seconds": 20368.7,
+    "end_seconds": 20400.0,
     "speakers": [
       "Logan",
-      "Speaker 9",
-      "Speaker 1"
+      "Speaker 1",
+      "Speaker 7"
     ],
     "viral_score": 6.6,
     "reason": "Right after a serious discussion about gender pronouns, Logan cuts in with impeccable comedic timing and drops an absurd dad joke that catches the entire room off guard.",
     "transcript_snippet": "Logan: Although I was born visible, I now identify as invisible. I am a trans parent. My pronouns are who and where. Thanks.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/05h39m28s_Logan_Identifies_as_a_Trans-Parent.mp3",
+    "episode": "Psychonauts have nightmares?",
+    "duration": 31.3,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/05h39m28s_Logan_Identifies_as_a_Trans-Parent.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/05h39m28s_Logan_Identifies_as_a_Trans-Parent.mp3",
+    "schema_version": 2,
+    "release_tag": "20260218_1zqKVPywdyZJB",
+    "episode_date": "2022-09-19",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -30573,28 +30570,30 @@
       "audio_energy_0_3": 1.71,
       "works_standalone": 0.92,
       "not_filler": 0.94
-    }
+    },
+    "id": "20260218_1zqKVPywdyZJB::20368700_05892490",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/05h39m28s_Logan_Identifies_as_a_Trans-Parent.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/05h39m28s_Logan_Identifies_as_a_Trans-Parent.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260218_1zqKVPywdyZJB::22583000_a24a39ec",
-    "release_tag": "20260218_1zqKVPywdyZJB",
-    "episode": "Psychonauts have nightmares?",
-    "episode_date": "2022-09-19",
-    "title": "The Dodgeball-Headed Alien Family at the Quickie M",
+    "title": "The Dodgeball-Headed Alien Family at the Quickie Mart",
     "category": "Wild Stories",
-    "start_seconds": 22583.0,
-    "end_seconds": 22643.0,
-    "duration": 60.0,
+    "start_seconds": 22583.4,
+    "end_seconds": 22654.8,
     "speakers": [
-      "Speaker"
+      "Logan",
+      "Speaker 1",
+      "Speaker 7"
     ],
     "viral_score": 5.9,
     "reason": "Speaker 7 completely deadpans a bizarre description of an alleged video showing an alien family with heads the size of dodgeballs casually shopping for wine in a convenience store while onlookers pet their heads.",
     "transcript_snippet": "did you guys see the video of the mom and the dad and the kid and uh they have massive big heads and they're trying to say that those were aliens and they were like people are following them around and taking pictures of them as they're shopping in like a quickie mart and uh people actually touching their heads... their head is like the size of a oversized basketball like about one of those balls we used for in school for dodgeball",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/06h16m23s_The_Dodgeball-Headed_Alien_Family_at_the_Quickie_M.mp3",
+    "episode": "Psychonauts have nightmares?",
+    "duration": 71.4,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06h16m23s_The_Dodgeball-Headed_Alien_Family_at_the_Quickie_M.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06h16m23s_The_Dodgeball-Headed_Alien_Family_at_the_Quickie_M.mp3",
+    "schema_version": 2,
+    "release_tag": "20260218_1zqKVPywdyZJB",
+    "episode_date": "2022-09-19",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -30602,28 +30601,29 @@
       "audio_energy_0_3": 1.31,
       "works_standalone": 0.8,
       "not_filler": 0.93
-    }
+    },
+    "id": "20260218_1zqKVPywdyZJB::22583400_cead6bd6",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/06h16m23s_The_Dodgeball-Headed_Alien_Family_at_the_Quickie_M.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06h16m23s_The_Dodgeball-Headed_Alien_Family_at_the_Quickie_M.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260218_1zqKVPywdyZJB::24796000_738e5981",
-    "release_tag": "20260218_1zqKVPywdyZJB",
-    "episode": "Psychonauts have nightmares?",
-    "episode_date": "2022-09-19",
     "title": "Lick the Lemon Seed to Cure Your Cancer",
     "category": "Humor & Banter",
     "start_seconds": 24796.0,
-    "end_seconds": 24856.0,
-    "duration": 60.0,
+    "end_seconds": 24881.6,
     "speakers": [
-      "Speaker"
+      "Speaker 4",
+      "Speaker 7"
     ],
     "viral_score": 6.6,
     "reason": "Speaker 4 explains with utter seriousness the pseudo-scientific idea that licking a seed before planting it programs the fruit to cure whatever disease you have, prompting a priceless response from Speaker 7.",
     "transcript_snippet": "The idea is for you to lick that seed and then plant it and give it intention. And when the tree gets to a point where it, where it has this fruit, that fruit has an extra special property within that fruit, um, to help you fight that cancer if you were to eat that fruit. So it's almost as if you're programming, um, the seed to give you what you need... That's interesting. Do you plant the seed before you know you had cancer?",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/06h53m16s_Lick_the_Lemon_Seed_to_Cure_Your_Cancer.mp3",
+    "episode": "Psychonauts have nightmares?",
+    "duration": 85.6,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06h53m16s_Lick_the_Lemon_Seed_to_Cure_Your_Cancer.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06h53m16s_Lick_the_Lemon_Seed_to_Cure_Your_Cancer.mp3",
+    "schema_version": 2,
+    "release_tag": "20260218_1zqKVPywdyZJB",
+    "episode_date": "2022-09-19",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -30631,28 +30631,32 @@
       "audio_energy_0_3": 1.57,
       "works_standalone": 0.94,
       "not_filler": 0.96
-    }
+    },
+    "id": "20260218_1zqKVPywdyZJB::24796000_738e5981",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/06h53m16s_Lick_the_Lemon_Seed_to_Cure_Your_Cancer.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06h53m16s_Lick_the_Lemon_Seed_to_Cure_Your_Cancer.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260218_1zqKVPywdyZJB::34548000_5ca37f86",
-    "release_tag": "20260218_1zqKVPywdyZJB",
-    "episode": "Psychonauts have nightmares?",
-    "episode_date": "2022-09-19",
-    "title": "What Are Orbs Glowing With",
+    "title": "What Are Orbs Glowing With?",
     "category": "Humor & Banter",
-    "start_seconds": 34548.0,
-    "end_seconds": 34608.0,
-    "duration": 60.0,
+    "start_seconds": 34548.7,
+    "end_seconds": 34626.6,
     "speakers": [
-      "Speaker"
+      "Speaker 11",
+      "Speaker 6",
+      "Speaker 5",
+      "Speaker 2",
+      "Speaker 3"
     ],
     "viral_score": 7.5,
     "reason": "In the middle of an earnest discussion about glowing paranormal orbs and radiation, Speaker 5 asks what orbs are glowing with, prompting Speaker 6 to deliver the ultimate dark comedic punchline: 'With cancer?'",
     "transcript_snippet": "Speaker 5: Well, what are orbs anyway? What are they glowing with? Speaker 6: With cancer?",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/09h35m48s_What_Are_Orbs_Glowing_With.mp3",
+    "episode": "Psychonauts have nightmares?",
+    "duration": 77.9,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/09h35m48s_What_Are_Orbs_Glowing_With.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/09h35m48s_What_Are_Orbs_Glowing_With.mp3",
+    "schema_version": 2,
+    "release_tag": "20260218_1zqKVPywdyZJB",
+    "episode_date": "2022-09-19",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -30660,7 +30664,10 @@
       "audio_energy_0_3": 2.37,
       "works_standalone": 0.93,
       "not_filler": 0.94
-    }
+    },
+    "id": "20260218_1zqKVPywdyZJB::34548700_420fb7d1",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1zqKVPywdyZJB/09h35m48s_What_Are_Orbs_Glowing_With.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/09h35m48s_What_Are_Orbs_Glowing_With.mp3"
   },
   {
     "title": "Sunglasses, Coneheads, or Ghost Boobs?",
