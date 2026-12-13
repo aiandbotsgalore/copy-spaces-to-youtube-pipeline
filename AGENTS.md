@@ -134,8 +134,18 @@ Minimize paid model activity: focused searches only, no subagents or other paid 
 - Always explain things in plain, everyday, layman-friendly language. Skip unnecessary technical jargon unless Logan specifically asks for the technical details.
 - Whenever an API key needs to be updated (in GitHub Actions secrets and/or local `.env` files), update it automatically for Logan instead of asking him to do it manually. (Added 2026-12-07)
 
-## Speaker Name & Transcription Corrections (Added 2026-12-10)
-- The speaker name is **Tupa** (short for **Tupacabra**), never "Supa". Whisper frequently mishears "Tupa" as "Supa" in raw transcripts.
+## Speaker Name & Transcription Corrections (Added 2026-12-10, updated 2026-12-11)
+- **Full Cast & Speaker Directory:** Always consult [docs/CHARACTER_REFERENCE_SHEET.md](docs/CHARACTER_REFERENCE_SHEET.md) for verified names, aliases, Twitter handles, genders, Whisper mishearings, and relationships before attributing speakers or summarizing transcripts.
+- **Tupa** (short for **Tupacabra**, real name **Sam**): Never "Supa". Whisper frequently mishears "Tupa" as "Supa" in raw transcripts.
+- **Kimball**: Never "Campbell". There is no "Campbell"—Whisper mishears "Kimball" as "Campbell".
+- **Holly Wood** (also listed as **Holly** in `voice_profiles.json`): A woman (Whisper often transcribes her name as "Hollywood" or "the Hollywood").
+- **Mellow Demon** (also goes by **Mellow**).
+- **Oor** (real name **Dorgy Meta**): Always spell **Oor**, never "Orr".
+- **Sine**: Always spell **Sine**, never "Sian".
+- **Shane** / **UFO Shane**: Same person (Shane is his real name; `UFO Shane` is his Twitter username).
+- **Alana** and **Lana**: **NOT** the same person—never merge them (Alana is a mother in her 40s; Lana is a single woman in her early 30s).
+- **Ophelia**: One of Angela's close friends in California (NOT an Angela alt account).
+- **Cambian**: A YouTube UFO debunker who **never appears as a speaker in Twitter Spaces** (only rarely referenced in conversation). Any Twitter Space speaker labeled "Cambian" is a mislabel/mishearing (check if it's Kimball or someone else).
 
 ## GUI Design & Visual Verification Protocol
 1. **Pre-Code Design System Pass:** Before writing UI markup or CSS, run the `ui-ux-pro-max` skill workflow to lock in domain-appropriate color tokens, typography scale, and spacing rules. Never fall back to generic default Tailwind palettes.
