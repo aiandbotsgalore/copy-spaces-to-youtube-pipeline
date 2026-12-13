@@ -372,14 +372,18 @@ jobs:
           pip install --quiet boto3
           python3 scripts/sync_clips_to_r2.py || echo "[!] Notice: R2 clips sync completed with warnings"
 
-      - name: Queue Audio Transcription for Scheduled Kaggle GPU Batch
+      - name: Trigger Immediate Free ZeroGPU Transcription
         if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REL_TAG: ${{ steps.process.outputs.release_tag }}
           PART_COUNT: ${{ steps.process.outputs.part_count || '1' }}
         run: |
-          echo "[*] Space $REL_TAG ($PART_COUNT part(s)) ingested cleanly to GitHub Release; queued for scheduled free Kaggle T4 x2 batch (batch_transcribe_kaggle.yml)."
-          echo "[*] Use UI 'Transcribe on Modal GPU' or manual workflow_dispatch on transcribe_episode.yml for immediate on-demand runs."
+          if [ -n "$REL_TAG" ]; then
+            echo "[*] Space $REL_TAG ($PART_COUNT part(s)) ingested cleanly — dispatching immediate ZeroGPU transcription (with CPU fallback)..."
+            gh workflow run transcribe_episode.yml --ref master -f release_tag="$REL_TAG" -f engine="zerogpu" \
+              || echo "::warning::Immediate ZeroGPU dispatch failed; scheduled batch queue will pick up $REL_TAG automatically."
+          fi
 
 
   rss:

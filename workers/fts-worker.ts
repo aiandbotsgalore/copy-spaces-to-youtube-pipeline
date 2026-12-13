@@ -249,6 +249,7 @@ function escapeLikePattern(term: string): string {
 export function searchTurns(params: {
   query: string;
   episodeId?: string | number;
+  episodeIds?: (string | number)[];
   speaker?: string;
   limit?: number;
   categoryKeywords?: string[];
@@ -260,6 +261,13 @@ export function searchTurns(params: {
   const epId = params.episodeId !== undefined && params.episodeId !== null && params.episodeId !== '' && params.episodeId !== 'ALL'
     ? String(params.episodeId)
     : null;
+  const hasEpisodeIdList = Array.isArray(params.episodeIds);
+  const epIdList = hasEpisodeIdList
+    ? Array.from(new Set(params.episodeIds!.map(id => String(id)).filter(Boolean)))
+    : null;
+  if (hasEpisodeIdList && (!epIdList || epIdList.length === 0)) {
+    return [];
+  }
   const speaker = params.speaker && params.speaker !== 'ALL' ? params.speaker.trim().toLowerCase() : null;
   const catKeywords = Array.isArray(params.categoryKeywords)
     ? params.categoryKeywords.map(k => String(k || '').trim().toLowerCase()).filter(Boolean)
@@ -271,13 +279,19 @@ export function searchTurns(params: {
   const limit = Math.min(Math.max(1, params.limit || 50), 500);
 
   const rawRows: any[] = [];
-  const hasFilters = epId !== null || speaker !== null || catKeywords.length > 0 || mentionKeywords.length > 0;
+  const hasFilters = epId !== null || (epIdList !== null && epIdList.length > 0) || speaker !== null || catKeywords.length > 0 || mentionKeywords.length > 0;
 
   const appendFilterClauses = (bind: any[]): string => {
     let clause = '';
     if (epId !== null) {
       clause += ' AND episode_id = ?';
       bind.push(epId);
+    }
+    if (epIdList !== null && epIdList.length > 0) {
+      // Cap placeholders safely under SQLite's parameter limit
+      const capped = epIdList.slice(0, 800);
+      clause += ` AND episode_id IN (${capped.map(() => '?').join(', ')})`;
+      for (const id of capped) bind.push(id);
     }
     if (speaker !== null) {
       clause += ' AND LOWER(TRIM(speaker)) = ?';
@@ -409,6 +423,7 @@ if (typeof self !== 'undefined') {
           const results = searchTurns({
             query: data.query || '',
             episodeId: data.episodeId ?? data.episode_id ?? data.tagFilter,
+            episodeIds: data.episodeIds,
             speaker: data.speaker ?? data.speakerFilter,
             limit: data.limit || 50,
             categoryKeywords: data.categoryKeywords,

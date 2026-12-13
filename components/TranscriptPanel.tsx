@@ -17,7 +17,7 @@ import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTran
 import { usePlayerControls, usePlayerTime, usePlayerTimeSelector, NowPlayingEpisode, StitchedAudioPart } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import type { SlicerTurnTarget } from './AudioSlicerModal';
-import { TranscriptSearchBar } from './transcript/TranscriptSearchBar';
+import { TranscriptSearchBar, type ArchiveHostSummary } from './transcript/TranscriptSearchBar';
 import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModals';
 import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
 import {
@@ -56,6 +56,8 @@ import {
   resolvePartForGlobalSec,
   computePartSliceBounds,
   EPISODE_SEGMENTS_CACHE,
+  THEMATIC_CATEGORIES,
+  MENTION_TARGETS,
 } from '../utils/transcriptData';
 import type {
   UtteranceWord,
@@ -68,6 +70,8 @@ import type {
   GlobalSearchResult,
   WordTimingSource,
   SavedSpeaker,
+  ThematicCategory,
+  MentionTarget,
 } from '../utils/transcriptData';
 import { yieldToMain } from '../utils/yieldToMain';
 import type { VoiceProfile, VoiceProfilesCatalog } from '../types';
@@ -119,80 +123,8 @@ export type { ExtractedClip };
 
 export type SearchEngineMode = 'hybrid' | 'rerank' | 'lexical' | 'vector';
 
-export interface ThematicCategory {
-  id: string;
-  name: string;
-  emoji: string;
-  description: string;
-  keywords: string[];
-}
-
-export const THEMATIC_CATEGORIES: ThematicCategory[] = [
-  {
-    id: 'ALL',
-    name: 'All Categories',
-    emoji: '📋',
-    description: 'All transcribed turns',
-    keywords: [],
-  },
-  {
-    id: 'DOXXING',
-    name: 'Doxxing Admissions',
-    emoji: '🎯',
-    description: 'Admissions of releasing personal info, front door photos, addresses',
-    keywords: ['dox', 'doxx', 'doxed', 'doxxing', 'front door', 'address', 'phone number', 'personal info', 'infiltrat', 'second device', 'screenshot'],
-  },
-  {
-    id: 'LEGAL',
-    name: 'Lawsuits & Bankruptcy',
-    emoji: '⚖️',
-    description: 'Threats to bankrupt, sue, drag through court, cease and desist',
-    keywords: ['lawsuit', 'bankrupt', 'sue', 'court', 'attorney', 'cease and desist', 'damages', 'out of pocket', 'slap them with', 'powerpoint'],
-  },
-  {
-    id: 'AUTHORITIES',
-    name: 'Police, IC3 & CPS',
-    emoji: '🚔',
-    description: 'Law enforcement reports, federal filings, IC3, CPS, well checks',
-    keywords: ['police', 'cop', 'ic3', 'cps', 'well check', 'investigat', 'federal', 'fbi', 'report', 'vital records'],
-  },
-  {
-    id: 'SEXUAL_AI',
-    name: 'AI Deepfakes & Predators',
-    emoji: '⚠️',
-    description: 'Accusations of generating AI porn, platforming predators, deepfakes of minors',
-    keywords: ['predator', 'ai porn', 'deepfake', 'pedophile', 'nudes', 'minor', 'porn', 'fucking porn', 'sexual'],
-  },
-  {
-    id: 'HAREM_CULT',
-    name: 'AI Harem & Manipulation',
-    emoji: '🕸️',
-    description: 'Accusations of running an AI harem, triangulating women, psychological ops',
-    keywords: ['harem', 'triangulat', 'impressionable', 'cult', 'manipulat', 'validation', 'back channels', 'proxy', 'psychological operations'],
-  },
-  {
-    id: 'MILITARY_CIA',
-    name: 'CIA & Military Claims',
-    emoji: '🎖️',
-    description: 'Claims of Green Beret family, Fort Bragg, CIA adoption, intelligence operations',
-    keywords: ['cia', 'fort bragg', 'green beret', 'maggard', 'trafficking', 'military', 'kidnapped', 'vital records', 'rockefeller', 'secret forces'],
-  },
-];
-
-export interface MentionTarget {
-  id: string;
-  name: string;
-  keywords: string[];
-}
-
-export const MENTION_TARGETS: MentionTarget[] = [
-  { id: 'ALL', name: 'All Subjects', keywords: [] },
-  { id: 'LOGAN', name: '🎯 Logan / Logan Black', keywords: ['logan', 'logan black', 'black', 'logey'] },
-  { id: 'SAV', name: '🎯 Savannah / Sav', keywords: ['sav', 'savannah'] },
-  { id: 'SHANE', name: '🎯 Shane', keywords: ['shane'] },
-  { id: 'CARLOS_GABE', name: '🎯 Carlos / Gabe', keywords: ['carlos', 'gabe'] },
-  { id: 'AUTHORITIES', name: '🎯 Police / Lawsuits', keywords: ['police', 'cop', 'lawsuit', 'ic3', 'cps', 'bankrupt'] },
-];
+export { THEMATIC_CATEGORIES, MENTION_TARGETS };
+export type { ThematicCategory, MentionTarget };
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -553,6 +485,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const [serverSearching, setServerSearching] = useState<boolean>(false);
   const [searchFallbackNotice, setSearchFallbackNotice] = useState<string | null>(null);
   const [selectedGlobalTag, setSelectedGlobalTag] = useState<string>('ALL');
+  const [selectedGlobalHost, setSelectedGlobalHost] = useState<string>('ALL');
   const [selectedGlobalSpeaker, setSelectedGlobalSpeaker] = useState<string>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedMentionTarget, setSelectedMentionTarget] = useState<string>('ALL');
@@ -695,21 +628,39 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const { layout, update: updateLayout, toggleSection, applyPreset, reset: resetLayout } = useTranscriptLayout();
   const [episodeQuery, setEpisodeQuery] = useState('');
-  const [episodeFilter, setEpisodeFilter] = useState<'all'|'ready'|'audio'>('all');
+  const [episodeFilter, setEpisodeFilter] = useState<'all'|'ready'|'audio'|'hosts'>('all');
+  const [selectedSidebarHost, setSelectedSidebarHost] = useState<string>('ALL');
+  const [sidebarHostQuery, setSidebarHostQuery] = useState<string>('');
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [speakersMenuOpen, setSpeakersMenuOpen] = useState(false);
+  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
+  const layoutMenuRef = useRef<HTMLDivElement | null>(null);
+  const speakersMenuRef = useRef<HTMLDivElement | null>(null);
+  const syncMenuRef = useRef<HTMLDivElement | null>(null);
   const [customTags, setCustomTags] = useState<Record<string, string[]>>(() => {
     try { return JSON.parse(localStorage.getItem('spacepipe:transcripts:tags:v1') || '{}'); } catch { return {}; }
   });
   useEffect(() => { try { localStorage.setItem('spacepipe:transcripts:tags:v1', JSON.stringify(customTags)); } catch {} }, [customTags]);
   useEffect(() => {
-    if (!exportDropdownOpen) return;
+    if (!exportDropdownOpen && !layoutMenuOpen && !speakersMenuOpen && !syncMenuOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (exportDropdownOpen && exportMenuRef.current && !exportMenuRef.current.contains(target)) {
         setExportDropdownOpen(false);
+      }
+      if (layoutMenuOpen && layoutMenuRef.current && !layoutMenuRef.current.contains(target)) {
+        setLayoutMenuOpen(false);
+      }
+      if (speakersMenuOpen && speakersMenuRef.current && !speakersMenuRef.current.contains(target)) {
+        setSpeakersMenuOpen(false);
+      }
+      if (syncMenuOpen && syncMenuRef.current && !syncMenuRef.current.contains(target)) {
+        setSyncMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [exportDropdownOpen]);
+  }, [exportDropdownOpen, layoutMenuOpen, speakersMenuOpen, syncMenuOpen]);
   const startPanelResize = (panel: 'episode'|'inspector', e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -808,7 +759,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const effectiveReleases = useMemo((): Release[] => {
     let list: Release[] = [];
     if (releases.length > 0) {
-      list = releases;
+      // Exclude empty/non-episode shell releases (no audio file and no transcript asset)
+      const indexedTags = new Set((summaryIndex || []).map(ep => ep.release_tag));
+      list = releases.filter(r => {
+        if (pickTranscriptAsset(r) || pickAudioMp3Asset(r)) return true;
+        if (indexedTags.has(r.tag_name)) return true;
+        return false;
+      });
     } else if (summaryIndex && summaryIndex.length > 0) {
       list = summaryIndex.map(ep => {
         const stableId = stableEpisodeNumericId(ep.release_id, ep.release_tag);
@@ -895,15 +852,170 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const globEp = globalIndexMap.get(r.tag_name) ?? (r.id > 0 ? globalIndexMap.get(r.id) : undefined);
     return Boolean(globEp && globEp.segments && globEp.segments.length > 0);
   }, [summaryIndexMap, globalIndexMap]);
+  const normalizeHostHandle = useCallback((raw?: string | null): string | null => {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed || /^(null|undefined|unknown)$/i.test(trimmed) || trimmed.toLowerCase().startsWith('unknown')) {
+      return null;
+    }
+    // Extract clean @handle if formatted like "LOGAN (@LoganBlack)" or "Display Name (@handle)"
+    const parenAt = trimmed.match(/\(@([A-Za-z0-9_.\-]+)\)/);
+    if (parenAt && parenAt[1]) return parenAt[1].trim();
+    const inlineAt = trimmed.match(/@([A-Za-z0-9_.\-]+)/);
+    if (inlineAt && inlineAt[1]) return inlineAt[1].trim();
+    return trimmed.replace(/^@/, '').trim() || null;
+  }, []);
+
+  const getEpisodeHost = useCallback((release?: Release | null): string | null => {
+    if (!release) return null;
+    const sumMatch = summaryIndexMap.get(release.id) ?? summaryIndexMap.get(release.tag_name);
+    const sumHost = normalizeHostHandle(sumMatch?.host_handle);
+    if (sumHost) return sumHost;
+    const body = release.body || "";
+    const mMeta = body.match(/METADATA::HOST::@?([A-Za-z0-9_.\-]+)/);
+    if (mMeta && mMeta[1]) {
+      const h = normalizeHostHandle(mMeta[1]);
+      if (h) return h;
+    }
+    const mHost = body.match(/-\s*\*\*Host:\*\*\s*@?([^\n\r]+)/i);
+    if (mHost && mHost[1]) {
+      const h = normalizeHostHandle(mHost[1]);
+      if (h) return h;
+    }
+    const mSimple = body.match(/Host:\s*@?([A-Za-z0-9_.\-]+)/i);
+    if (mSimple && mSimple[1]) {
+      const h = normalizeHostHandle(mSimple[1]);
+      if (h) return h;
+    }
+    const title = release.name || release.tag_name || "";
+    const titleAt = title.match(/@([A-Za-z0-9_]{3,20})/);
+    if (titleAt) return titleAt[1];
+    if (/ufoshane/i.test(title)) return "TurtleOfTime12";
+    if (/felony/i.test(title)) return "felonytalk";
+    if (/streetHood/i.test(title)) return "RealCashpig";
+    if (/angela/i.test(title) && /truth/i.test(title)) return "AngelaMaggard3";
+    return null;
+  }, [summaryIndexMap, normalizeHostHandle]);
+
+  const releaseByTagMap = useMemo(() => {
+    const map = new Map<string, Release>();
+    for (const r of effectiveReleases) {
+      if (r.tag_name) map.set(r.tag_name, r);
+    }
+    return map;
+  }, [effectiveReleases]);
+
+  const getIndexEpisodeHost = useCallback((ep: { release_tag: string; host_handle?: string | null; title?: string }): string | null => {
+    const direct = normalizeHostHandle(ep.host_handle);
+    if (direct) return direct;
+    const rel = releaseByTagMap.get(ep.release_tag);
+    if (rel) return getEpisodeHost(rel);
+    const sum = summaryIndexMap.get(ep.release_tag);
+    return normalizeHostHandle(sum?.host_handle);
+  }, [releaseByTagMap, getEpisodeHost, summaryIndexMap, normalizeHostHandle]);
+
+  const sidebarHosts = useMemo(() => {
+    const map = new Map<string, { handle: string; totalCount: number; readyCount: number }>();
+    for (const r of effectiveReleases) {
+      const host = getEpisodeHost(r);
+      if (!host) continue;
+      const key = host.toLowerCase();
+      const existing = map.get(key);
+      const isReady = transcriptAvailable(r);
+      if (existing) {
+        existing.totalCount += 1;
+        if (isReady) existing.readyCount += 1;
+      } else {
+        map.set(key, { handle: host, totalCount: 1, readyCount: isReady ? 1 : 0 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      b.totalCount - a.totalCount || a.handle.localeCompare(b.handle, undefined, { sensitivity: 'base' })
+    );
+  }, [effectiveReleases, getEpisodeHost, transcriptAvailable]);
+
+  const allArchiveHosts = useMemo((): ArchiveHostSummary[] => {
+    const map = new Map<string, { handle: string; episodeCount: number; indexedTags: Set<string> }>();
+    for (const h of sidebarHosts) {
+      map.set(h.handle.toLowerCase(), {
+        handle: h.handle,
+        episodeCount: h.totalCount,
+        indexedTags: new Set<string>(),
+      });
+    }
+    const indexedList = summaryIndex || globalIndex || [];
+    for (const ep of indexedList) {
+      const host = getIndexEpisodeHost(ep);
+      if (!host) continue;
+      const key = host.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.indexedTags.add(ep.release_tag);
+      } else {
+        map.set(key, {
+          handle: host,
+          episodeCount: 1,
+          indexedTags: new Set([ep.release_tag]),
+        });
+      }
+    }
+    return Array.from(map.values())
+      .map(entry => ({
+        handle: entry.handle,
+        episodeCount: entry.episodeCount,
+        indexedCount: entry.indexedTags.size || entry.episodeCount,
+      }))
+      .filter(h => h.indexedCount > 0)
+      .sort((a, b) =>
+        b.indexedCount - a.indexedCount || a.handle.localeCompare(b.handle, undefined, { sensitivity: 'base' })
+      );
+  }, [sidebarHosts, summaryIndex, globalIndex, getIndexEpisodeHost]);
+
+  const selectedGlobalHostTags = useMemo((): Set<string> | null => {
+    if (selectedGlobalHost === 'ALL') return null;
+    const target = selectedGlobalHost.toLowerCase();
+    const tags = new Set<string>();
+    const indexedList = summaryIndex || globalIndex || [];
+    for (const ep of indexedList) {
+      const host = getIndexEpisodeHost(ep);
+      if (host && host.toLowerCase() === target) {
+        tags.add(ep.release_tag);
+      }
+    }
+    for (const r of effectiveReleases) {
+      const host = getEpisodeHost(r);
+      if (host && host.toLowerCase() === target) {
+        tags.add(r.tag_name);
+      }
+    }
+    return tags;
+  }, [selectedGlobalHost, summaryIndex, globalIndex, effectiveReleases, getIndexEpisodeHost, getEpisodeHost]);
+
+  const filteredGlobalEpisodes = useMemo(() => {
+    const base = summaryIndex || globalIndex || [];
+    if (!selectedGlobalHostTags) return base;
+    return base.filter(ep => selectedGlobalHostTags.has(ep.release_tag));
+  }, [summaryIndex, globalIndex, selectedGlobalHostTags]);
+
+  useEffect(() => {
+    if (selectedGlobalTag !== 'ALL' && selectedGlobalHostTags && !selectedGlobalHostTags.has(selectedGlobalTag)) {
+      setSelectedGlobalTag('ALL');
+    }
+  }, [selectedGlobalHostTags, selectedGlobalTag]);
+
   const readyCount = useMemo(() => effectiveReleases.filter(transcriptAvailable).length, [effectiveReleases, transcriptAvailable]);
   const shownEpisodes = useMemo(() => effectiveReleases.filter(r => {
     if (episodeFilter === 'ready' && !transcriptAvailable(r)) return false;
     if (episodeFilter === 'audio' && transcriptAvailable(r)) return false;
+    if (selectedSidebarHost !== 'ALL') {
+      const host = getEpisodeHost(r);
+      if (!host || host.toLowerCase() !== selectedSidebarHost.toLowerCase()) return false;
+    }
     const q = episodeQuery.toLowerCase().trim();
     if (!q) return true;
-    const sumEp = summaryIndexMap.get(r.id) ?? summaryIndexMap.get(r.tag_name);
-    return [r.name || '', r.tag_name, sumEp?.host_handle || ''].some(v => v.toLowerCase().includes(q));
-  }), [effectiveReleases, episodeFilter, episodeQuery, summaryIndexMap, transcriptAvailable]);
+    const host = getEpisodeHost(r) || '';
+    return [r.name || '', r.tag_name, host, `@${host}`].some(v => v.toLowerCase().includes(q));
+  }), [effectiveReleases, episodeFilter, selectedSidebarHost, episodeQuery, getEpisodeHost, transcriptAvailable]);
   const selectedRelease = useMemo(() => effectiveReleases.find(r => r.id === selectedId), [effectiveReleases, selectedId]);
   // Open an episode requested by tag or id (e.g. from Logan Timeline or Investigative Radar) and sync deep-link timestamp
   useEffect(() => {
@@ -923,36 +1035,6 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const match = effectiveReleases.find(r => r.tag_name === initialReleaseId);
     if (match) setSelectedId(match.id);
   }, [initialReleaseId, initialStartSec, initialJumpNonce, effectiveReleases]);
-
-  const getEpisodeHost = useCallback((release?: Release | null): string | null => {
-    if (!release) return null;
-    const sumMatch = summaryIndexMap.get(release.id) ?? summaryIndexMap.get(release.tag_name);
-    if (sumMatch?.host_handle) {
-      const clean = sumMatch.host_handle.replace(/^@/, "").trim();
-      if (clean && clean !== "null" && clean !== "undefined") return clean;
-    }
-    const body = release.body || "";
-    const mMeta = body.match(/METADATA::HOST::@?([A-Za-z0-9_.\-]+)/);
-    if (mMeta && mMeta[1]) return mMeta[1].trim();
-    const mHost = body.match(/-\s*\*\*Host:\*\*\s*@?([^\n\r]+)/i);
-    if (mHost && mHost[1]) {
-      const val = mHost[1].trim();
-      if (val && !val.toLowerCase().startsWith("unknown")) return val.replace(/^@/, "").trim();
-    }
-    const mSimple = body.match(/Host:\s*@?([A-Za-z0-9_.\-]+)/i);
-    if (mSimple && mSimple[1]) {
-      const val = mSimple[1].trim();
-      if (val && !val.toLowerCase().startsWith("unknown")) return val.replace(/^@/, "").trim();
-    }
-    const title = release.name || release.tag_name || "";
-    const titleAt = title.match(/@([A-Za-z0-9_]{3,20})/);
-    if (titleAt) return titleAt[1];
-    if (/ufoshane/i.test(title)) return "TurtleOfTime12";
-    if (/felony/i.test(title)) return "felonytalk";
-    if (/streetHood/i.test(title)) return "RealCashpig";
-    if (/angela/i.test(title) && /truth/i.test(title)) return "AngelaMaggard3";
-    return null;
-  }, [summaryIndexMap]);
 
   const selectedHost = useMemo(() => getEpisodeHost(selectedRelease), [getEpisodeHost, selectedRelease]);
   const episodeParts = useMemo(() => selectedRelease ? getReleaseParts(selectedRelease) : [], [selectedRelease]);
@@ -2000,17 +2082,32 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     });
   }, [extractedAudioClips, deferredSearch]);
 
-  // Determine if any global filter is active (search query, selected speaker, selected category, mention target, or selected episode)
+  const clearAllGlobalFilters = useCallback(() => {
+    setSearch('');
+    setSelectedGlobalHost('ALL');
+    setSelectedGlobalSpeaker('ALL');
+    setSelectedGlobalTag('ALL');
+    setSelectedCategory('ALL');
+    setSelectedMentionTarget('ALL');
+  }, []);
+
+  // Determine if any global filter is active (search query, selected host, speaker, category, mention target, or episode)
   const isGlobalFilteringActive = Boolean(
-    deferredSearch.trim() || selectedGlobalSpeaker !== 'ALL' || selectedGlobalTag !== 'ALL' || selectedCategory !== 'ALL' || selectedMentionTarget !== 'ALL'
+    deferredSearch.trim() || selectedGlobalHost !== 'ALL' || selectedGlobalSpeaker !== 'ALL' || selectedGlobalTag !== 'ALL' || selectedCategory !== 'ALL' || selectedMentionTarget !== 'ALL'
   );
 
   // Auto-trigger globalIndex load and fetch episode segments on demand
   useEffect(() => {
-    if ((selectedGlobalSpeaker !== 'ALL' || selectedGlobalTag !== 'ALL' || selectedCategory !== 'ALL' || selectedMentionTarget !== 'ALL' || searchScope === 'all') && !globalIndex && !globalIndexLoading) {
+    if ((selectedGlobalHost !== 'ALL' || selectedGlobalSpeaker !== 'ALL' || selectedGlobalTag !== 'ALL' || selectedCategory !== 'ALL' || selectedMentionTarget !== 'ALL' || searchScope === 'all') && !globalIndex && !globalIndexLoading) {
       loadGlobalIndex();
     }
-  }, [selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget, searchScope, globalIndex, globalIndexLoading, loadGlobalIndex]);
+  }, [selectedGlobalHost, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget, searchScope, globalIndex, globalIndexLoading, loadGlobalIndex]);
+
+  useEffect(() => {
+    if (selectedGlobalHostTags && selectedGlobalHostTags.size > 0) {
+      loadSegmentsForEpisodes(Array.from(selectedGlobalHostTags).slice(0, 8));
+    }
+  }, [selectedGlobalHostTags, loadSegmentsForEpisodes]);
 
   useEffect(() => {
     if (selectedGlobalSpeaker !== 'ALL' && summaryIndex && summaryIndex.length > 0) {
@@ -2104,10 +2201,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       ? selectedGlobalSpeaker
       : (parsed.speaker || null);
     const tagFilter = selectedGlobalTag !== 'ALL' ? selectedGlobalTag : null;
+    const hostTagFilters = selectedGlobalHostTags ? Array.from(selectedGlobalHostTags) : null;
     const isCategoryFilter = selectedCategory !== 'ALL';
     const isMentionFilter = selectedMentionTarget !== 'ALL';
 
-    if (!query && !speakerFilter && !tagFilter && !isCategoryFilter && !isMentionFilter) {
+    if (!query && !speakerFilter && !tagFilter && !hostTagFilters && !isCategoryFilter && !isMentionFilter) {
       setWorkerSearchResults([]);
       setWorkerSearching(false);
       return;
@@ -2121,6 +2219,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       query,
       speakerFilter,
       tagFilter,
+      tagFilters: tagFilter ? null : hostTagFilters,
+      limit: 250,
       categoryKeywords: catObj?.keywords || [],
       mentionKeywords: mentionObj?.keywords || [],
       mentionId: mentionObj?.id,
@@ -2128,7 +2228,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       setWorkerSearchResults(results as GlobalSearchResult[]);
       setWorkerSearching(false);
     });
-  }, [globalIndex, deferredSearch, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
+  }, [globalIndex, deferredSearch, selectedGlobalHostTags, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
 
   // Server-side archive search (Hybrid, Deep Rerank, Lexical, Vector)
   useEffect(() => {
@@ -2139,7 +2239,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       ? selectedGlobalSpeaker
       : (parsed.speaker || undefined);
 
-    if (!query && !effectiveSpeaker) {
+    // When filtering by Host, Category, or Mention Target (which server search doesn't filter natively),
+    // let the local SQLite FTS5 Web Worker handle exact filtered retrieval.
+    if ((!query && !effectiveSpeaker) || selectedGlobalHost !== 'ALL' || selectedCategory !== 'ALL' || selectedMentionTarget !== 'ALL') {
       setServerSearchResults(null);
       setServerSearching(false);
       setSearchFallbackNotice(null);
@@ -2218,7 +2320,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       isCancelled = true;
       controller.abort();
     };
-  }, [deferredSearch, searchEngineMode, selectedGlobalSpeaker, selectedGlobalTag, effectiveReleases]);
+  }, [deferredSearch, searchEngineMode, selectedGlobalHost, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget, effectiveReleases]);
 
   const deferredSearchAst = useMemo(() => parseGoogleQuery(deferredSearch), [deferredSearch]);
   const hasActiveDeferredSearch = useMemo(() => hasActiveQuery(deferredSearchAst), [deferredSearchAst]);
@@ -2239,7 +2341,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const isCategoryFilter = selectedCategory !== 'ALL';
     const isMentionFilter = selectedMentionTarget !== 'ALL';
 
-    if (!hasActiveDeferredSearch && !speakerFilter && !tagFilter && !isCategoryFilter && !isMentionFilter) {
+    if (!hasActiveDeferredSearch && !speakerFilter && !tagFilter && !selectedGlobalHostTags && !isCategoryFilter && !isMentionFilter) {
       setSyncFallbackMatches([]);
       return;
     }
@@ -2255,6 +2357,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       for (const ep of globalIndex) {
         if (cancelled) return;
         if (tagFilter && ep.release_tag !== tagFilter) continue;
+        if (selectedGlobalHostTags && !selectedGlobalHostTags.has(ep.release_tag)) continue;
         for (let i = 0; i < ep.segments.length; i++) {
           const seg = ep.segments[i];
           if (speakerFilter && !isNormalizedSpeakerMatch(seg.speaker, speakerFilter)) continue;
@@ -2300,7 +2403,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     return () => {
       cancelled = true;
     };
-  }, [workerSearchResults, globalIndex, deferredSearch, hasActiveDeferredSearch, deferredSearchAst, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
+  }, [workerSearchResults, globalIndex, deferredSearch, hasActiveDeferredSearch, deferredSearchAst, selectedGlobalHostTags, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
 
   // All matches for current criteria across all episodes (prefers server search when query is active, then worker, then sync fallback)
   const globalAllMatches = serverSearchResults !== null
@@ -2326,7 +2429,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   // Reset display limit when query or filters change
   useEffect(() => {
     setGlobalDisplayLimit(200);
-  }, [deferredSearch, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
+  }, [deferredSearch, selectedGlobalHost, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
 
   // Final paginated / sliced results for DOM performance
   const globalSearchResults = useMemo((): GlobalSearchResult[] => {
@@ -2928,17 +3031,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     <div className="sp-approved h-full overflow-hidden flex flex-col bg-slate-950">
 
       {/* ── Top Header ── */}
-      <div className="sp-page-heading p-6 md:px-10 md:py-6 border-b border-slate-800 flex items-center justify-between gap-4 flex-shrink-0 bg-slate-900/40">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-bold text-white tracking-tight">Transcripts</h2>
-            <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold">
-              <Sparkles size={11} /> Diarized & Editable
-            </span>
-          </div>
-          <p className="text-slate-400 text-xs mt-1">
-            Click any speaker label to rename them across the whole episode. Click quotes to jump audio playback instantly.
-          </p>
+      <div className="sp-page-heading px-4 py-3 md:px-6 border-b border-slate-800 flex items-center justify-between gap-4 flex-shrink-0 bg-slate-900/40">
+        <div className="flex items-center gap-3 min-w-0">
+          <h2 className="text-xl font-bold text-white tracking-tight">Transcripts</h2>
           {/* Diagnostic sync readout — only shown while playing */}
           {isPlaying && (
             <LiveSyncDiagnostic
@@ -2950,7 +3045,71 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         </div>
 
         <div className="flex items-center gap-2">
+          {searchScope === 'current' && selectedRelease && (
+            <div className="relative" ref={layoutMenuRef}>
+              <button
+                type="button"
+                onClick={() => setLayoutMenuOpen(prev => !prev)}
+                aria-expanded={layoutMenuOpen}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors border border-slate-700 cursor-pointer"
+                title="Toggle panels and workspace layout presets"
+              >
+                <Layers size={13} className="text-indigo-400" />
+                <span>Layout</span>
+                <ChevronDown size={12} className={`text-slate-400 transition-transform duration-150 ${layoutMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {layoutMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-52 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50">
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Panels</div>
+                  <button
+                    type="button"
+                    onClick={() => updateLayout({ episodeOpen: !layout.episodeOpen })}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2"><FileText size={12} className="text-slate-400" /> Episodes Sidebar</span>
+                    <span className={`text-[11px] font-semibold ${layout.episodeOpen ? 'text-indigo-400' : 'text-slate-500'}`}>{layout.episodeOpen ? 'On' : 'Off'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateLayout({ inspectorOpen: !layout.inspectorOpen })}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2"><PanelRightOpen size={12} className="text-slate-400" /> Inspector Panel</span>
+                    <span className={`text-[11px] font-semibold ${layout.inspectorOpen ? 'text-indigo-400' : 'text-slate-500'}`}>{layout.inspectorOpen ? 'On' : 'Off'}</span>
+                  </button>
+                  <div className="border-t border-slate-800 my-1" />
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Presets</div>
+                  {([
+                    ['full', 'Full workspace'],
+                    ['compact', 'Compact navigation'],
+                    ['no-episodes', 'Hide episode list'],
+                    ['no-inspector', 'Hide inspector'],
+                    ['minimal', 'Minimal / focus'],
+                  ] as Array<[TranscriptLayoutPreset, string]>).map(([presetId, label]) => (
+                    <button
+                      key={presetId}
+                      type="button"
+                      onClick={() => { applyPreset(presetId); setLayoutMenuOpen(false); }}
+                      className="w-full text-left px-3 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <div className="border-t border-slate-800 my-1" />
+                  <button
+                    type="button"
+                    onClick={() => { resetLayout(); setLayoutMenuOpen(false); }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw size={12} /> Reset Layout
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
+            type="button"
             onClick={() => {
               if (selectedRelease) {
                 copilot.setContextPayload(prev => ({
@@ -3036,49 +3195,185 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           {/* ── Sidebar ── */}
           {layout.episodeOpen && <div className="sp-rail" style={{width:layout.episodeWidth}}>
               <div className="sp-rail-head">
-                <div className="sp-rail-headline"><span>Transcripts</span><button type="button" title="Hide episode browser" onClick={() => updateLayout({episodeOpen:false})}><PanelLeftClose size={16}/></button></div>
-                <label className="sp-rail-search"><Search size={14}/><input aria-label="Search episodes" placeholder="Search all transcripts..." value={episodeQuery} onChange={e => {setEpisodeQuery(e.target.value);setSidebarDisplayLimit(50);}} /></label>
-                <div className="sp-filter-pills" role="group" aria-label="Episode status">
-                  <button className={episodeFilter==='all'?'active':''} onClick={() => {setEpisodeFilter('all');setSidebarDisplayLimit(50);}}>All ({effectiveReleases.length})</button>
-                  <button className={episodeFilter==='ready'?'active':''} onClick={() => {setEpisodeFilter('ready');setSidebarDisplayLimit(50);}}>Ready ({readyCount})</button>
-                  <button className={episodeFilter==='audio'?'active':''} onClick={() => {setEpisodeFilter('audio');setSidebarDisplayLimit(50);}}>Audio ({effectiveReleases.length-readyCount})</button>
+                <div className="sp-rail-headline">
+                  <span>Episodes</span>
+                  <button type="button" title="Hide episode browser" onClick={() => updateLayout({episodeOpen:false})} className="text-slate-400 hover:text-white cursor-pointer"><PanelLeftClose size={16}/></button>
                 </div>
+                <label className="sp-rail-search">
+                  <Search size={14}/>
+                  <input
+                    aria-label="Filter episodes or host"
+                    placeholder="Filter episodes or @host..."
+                    value={episodeQuery}
+                    onChange={e => {setEpisodeQuery(e.target.value);setSidebarDisplayLimit(50);}}
+                  />
+                  {episodeQuery && (
+                    <button type="button" onClick={() => setEpisodeQuery('')} className="text-slate-400 hover:text-white cursor-pointer" aria-label="Clear episode filter">
+                      <X size={12}/>
+                    </button>
+                  )}
+                </label>
+                <div className="sp-filter-pills" role="group" aria-label="Episode filter">
+                  <button
+                    type="button"
+                    className={episodeFilter==='all'?'active':''}
+                    onClick={() => {setEpisodeFilter('all');setSidebarDisplayLimit(50);}}
+                    title={`All episodes (${effectiveReleases.length})`}
+                  >
+                    All <span className="opacity-70">{effectiveReleases.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={episodeFilter==='ready'?'active':''}
+                    onClick={() => {setEpisodeFilter('ready');setSidebarDisplayLimit(50);}}
+                    title={`Transcript ready (${readyCount})`}
+                  >
+                    Ready <span className="opacity-70">{readyCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={episodeFilter==='audio'?'active':''}
+                    onClick={() => {setEpisodeFilter('audio');setSidebarDisplayLimit(50);}}
+                    title={`Audio only (${effectiveReleases.length - readyCount})`}
+                  >
+                    Audio <span className="opacity-70">{effectiveReleases.length - readyCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={episodeFilter==='hosts' || selectedSidebarHost !== 'ALL' ? 'active' : ''}
+                    onClick={() => {setEpisodeFilter(prev => prev === 'hosts' ? 'all' : 'hosts');setSidebarDisplayLimit(50);}}
+                    title="Filter episodes by Space host"
+                  >
+                    Hosts
+                  </button>
+                </div>
+
+                {/* Active Host Pill (persists across All/Ready/Audio tabs until dismissed) */}
+                {selectedSidebarHost !== 'ALL' && (
+                  <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-950/60 border border-indigo-500/40 text-xs">
+                    <span className="flex items-center gap-1.5 min-w-0 text-indigo-200 font-medium truncate">
+                      <User size={12} className="text-indigo-400 flex-shrink-0" />
+                      <span className="truncate">@{selectedSidebarHost}</span>
+                    </span>
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedGlobalHost(selectedSidebarHost);
+                          setSearchScope('all');
+                          loadGlobalIndex();
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] font-semibold bg-indigo-600/40 hover:bg-indigo-600 text-indigo-100 rounded transition-colors cursor-pointer"
+                        title={`Search transcripts across all Spaces hosted by @${selectedSidebarHost}`}
+                      >
+                        Search
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedSidebarHost('ALL'); setSidebarDisplayLimit(50); }}
+                        className="p-0.5 text-slate-400 hover:text-white rounded cursor-pointer"
+                        title="Clear host filter"
+                        aria-label="Clear host filter"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Host Picker Drawer (shown when Hosts tab is open) */}
+                {episodeFilter === 'hosts' && (
+                  <div className="min-w-0 w-full overflow-hidden bg-slate-950/90 border border-slate-800 rounded-lg p-2 space-y-2">
+                    <div className="relative">
+                      <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+                      <input
+                        type="text"
+                        aria-label="Find a host"
+                        placeholder={`Find host (${sidebarHosts.length})...`}
+                        value={sidebarHostQuery}
+                        onChange={e => setSidebarHostQuery(e.target.value)}
+                        className="w-full pl-7 pr-6 py-1 bg-slate-900 border border-slate-800 rounded text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                      />
+                      {sidebarHostQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSidebarHostQuery('')}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                          aria-label="Clear host search"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-48 overflow-y-auto space-y-0.5 pr-0.5">
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedSidebarHost('ALL'); setEpisodeFilter('all'); setSidebarDisplayLimit(50); }}
+                        className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                          selectedSidebarHost === 'ALL'
+                            ? 'bg-indigo-600/30 text-white font-semibold'
+                            : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        }`}
+                      >
+                        <span>All Hosts</span>
+                        <span className="text-[11px] text-slate-400">{effectiveReleases.length}</span>
+                      </button>
+                      {sidebarHosts
+                        .filter(h => !sidebarHostQuery.trim() || h.handle.toLowerCase().includes(sidebarHostQuery.trim().replace(/^@/, '').toLowerCase()))
+                        .map(h => {
+                          const isPicked = selectedSidebarHost.toLowerCase() === h.handle.toLowerCase();
+                          return (
+                            <button
+                              type="button"
+                              key={h.handle}
+                              onClick={() => {
+                                setSelectedSidebarHost(isPicked ? 'ALL' : h.handle);
+                                setSidebarDisplayLimit(50);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                                isPicked
+                                  ? 'bg-indigo-600 text-white font-semibold'
+                                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                              }`}
+                            >
+                              <span className="truncate">@{h.handle}</span>
+                              <span className={`text-[11px] flex-shrink-0 ${isPicked ? 'text-indigo-100' : 'text-slate-400'}`}>
+                                {h.totalCount}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="sp-rail-scroll">
-            {/* Global Search shortcut button */}
-            <div className="p-2.5 bg-slate-900/60 border-b border-slate-800">
+            {/* Compact Global Search shortcut */}
+            <div className="px-2.5 py-2 bg-slate-900/60 border-b border-slate-800">
               <button
+                type="button"
                 onClick={() => {
                   setSearchScope('all');
                   loadGlobalIndex();
                 }}
-                className={`w-full text-left p-3 rounded-xl transition-all flex items-center justify-between gap-3 cursor-pointer border ${
+                className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors flex items-center justify-between gap-2 cursor-pointer border ${
                   searchScope === 'all'
-                    ? 'bg-indigo-600/25 border-indigo-500/70 shadow-lg text-white ring-1 ring-indigo-500/40'
+                    ? 'bg-indigo-600/20 border-indigo-500/60 text-white'
                     : 'bg-slate-900/90 hover:bg-slate-800/90 border-slate-800 text-slate-300 hover:text-white'
                 }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                    searchScope === 'all' ? 'bg-indigo-500 text-white shadow-md' : 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
-                  }`}>
-                    <Globe size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold truncate">Search All Transcripts</span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 truncate">
-                      {summaryIndex ? `${summaryIndex.length} episodes • ${totalGlobalSegments.toLocaleString()} turns` : (globalIndex ? `${globalIndex.length} episodes • ${totalGlobalSegments.toLocaleString()} turns` : '241 episodes • 359,000+ turns')}
-                    </p>
-                  </div>
-                </div>
-                <ArrowRight size={13} className={searchScope === 'all' ? 'text-indigo-400' : 'text-slate-500'} />
+                <span className="flex items-center gap-2 min-w-0">
+                  <Globe size={14} className={searchScope === 'all' ? 'text-indigo-300 flex-shrink-0' : 'text-indigo-400 flex-shrink-0'} />
+                  <span className="text-xs font-semibold truncate">Search All Transcripts</span>
+                </span>
+                <ArrowRight size={13} className={searchScope === 'all' ? 'text-indigo-300 flex-shrink-0' : 'text-slate-500 flex-shrink-0'} />
               </button>
             </div>
 
-            <div className="p-3 bg-slate-900/50 border-b border-slate-800 flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Select Episode ({effectiveReleases.length})</span>
+            <div className="px-3 py-2 bg-slate-900/50 border-b border-slate-800 flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                {selectedSidebarHost !== 'ALL' ? `@${selectedSidebarHost} (${shownEpisodes.length})` : `Episodes (${shownEpisodes.length})`}
+              </span>
             </div>
             {shownEpisodes.slice(0, sidebarDisplayLimit).map(release => {
               const hasTxt = transcriptAvailable(release);
@@ -3159,6 +3454,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   setSearchEngineMode={setSearchEngineMode}
                   searchFallbackNotice={searchFallbackNotice}
                   setSearchFallbackNotice={setSearchFallbackNotice}
+                  selectedGlobalHost={selectedGlobalHost}
+                  setSelectedGlobalHost={setSelectedGlobalHost}
+                  allArchiveHosts={allArchiveHosts}
+                  filteredGlobalEpisodes={filteredGlobalEpisodes}
                   selectedGlobalTag={selectedGlobalTag}
                   setSelectedGlobalTag={setSelectedGlobalTag}
                   selectedGlobalSpeaker={selectedGlobalSpeaker}
@@ -3174,9 +3473,17 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   audioZipLoading={audioZipLoading}
                   handleDownloadSpeakerZip={handleDownloadSpeakerZip}
                   handleDownloadSpeakerAudioZip={handleDownloadSpeakerAudioZip}
+                  onClearAllFilters={clearAllGlobalFilters}
                 />
 
-                <div className="px-4 md:px-8 py-2 bg-slate-900/90 border-b border-slate-800/80 space-y-3 flex-shrink-0">
+                {(
+                  (search.trim().toLowerCase().includes('angela') && selectedGlobalSpeaker !== 'Angela') ||
+                  speakerZipProgress || speakerZipSuccess || speakerZipError ||
+                  audioZipProgress || audioZipSuccess || audioZipError ||
+                  (selectedGlobalSpeaker.toLowerCase() === 'angela' && extractedAudioClips.length > 0) ||
+                  (isGlobalFilteringActive && activeResultsView === 'turns' && (globalResultEpisodeCounts.length > 1 || selectedGlobalTag !== 'ALL'))
+                ) && (
+                <div className="px-4 md:px-6 py-2 bg-slate-900/90 border-b border-slate-800/80 space-y-2.5 flex-shrink-0">
 
                   {/* Smart Banner if searching for 'angela' while not filtered to Angela */}
                   {search.trim().toLowerCase().includes('angela') && selectedGlobalSpeaker !== 'Angela' && (
@@ -3308,15 +3615,17 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Global Feed Content */}
-                <div className="flex-1 overflow-y-auto p-4 md:p-8 bg-slate-950">
+                <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-950">
                   {globalIndexError && (
                     <div className="max-w-2xl mx-auto p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs shadow-lg space-y-2">
                       <p className="font-semibold flex items-center gap-2"><AlertCircle size={15} className="text-rose-400" /> Could not load search index</p>
                       <p className="opacity-90 pl-6">{globalIndexError}</p>
                       <div className="pl-6 pt-1">
                         <button
+                          type="button"
                           onClick={() => {
                             setGlobalIndex(null);
                             loadGlobalIndex();
@@ -3331,57 +3640,81 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
                   {/* Empty Search State: Discovery & Topics */}
                   {!isGlobalFilteringActive && (
-                    <div className="max-w-4xl mx-auto space-y-8 py-6">
-                      <div className="text-center space-y-3">
-                        <div className="w-14 h-14 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mx-auto text-indigo-400 shadow-xl">
-                          <Globe size={26} />
+                    <div className="max-w-5xl mx-auto space-y-6 py-2">
+                      {/* Browse by Space Host */}
+                      {allArchiveHosts.length > 0 && (
+                        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-300 uppercase tracking-wider">
+                              <User size={13} className="text-indigo-400" />
+                              <span>Top Space Hosts</span>
+                            </div>
+                            <span className="text-[11px] text-slate-400">
+                              Click a host to search or browse their Spaces
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {allArchiveHosts.slice(0, 12).map(h => (
+                              <button
+                                type="button"
+                                key={h.handle}
+                                onClick={() => {
+                                  setSelectedGlobalHost(h.handle);
+                                  if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-indigo-600/20 border border-slate-800 hover:border-indigo-500/50 rounded-lg text-xs text-slate-200 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span className="text-indigo-300 font-semibold">@{h.handle}</span>
+                                <span className="text-[11px] text-slate-400">{h.indexedCount}</span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <h3 className="text-xl font-bold text-white tracking-tight">Global Transcript Search</h3>
-                        <p className="text-xs text-slate-400 max-w-lg mx-auto leading-relaxed">
-                          Search across all {summaryIndex?.length || globalIndex?.length || 241} recorded Twitter Spaces with over {(totalGlobalSegments > 0 ? totalGlobalSegments : 359134).toLocaleString()} transcribed and diarized speaker turns. Filter by any speaker or keyword, and click any turn to listen with live audio sync.
-                        </p>
-                      </div>
+                      )}
 
                       {/* Popular topics */}
-                      <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5 shadow-lg space-y-3">
+                      <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4 space-y-2.5">
                         <div className="flex items-center gap-2 text-xs font-bold text-slate-300 uppercase tracking-wider">
                           <Sparkles size={13} className="text-amber-400" />
-                          <span>Suggested Searches & Highlights</span>
+                          <span>Suggested Searches</span>
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {POPULAR_SEARCH_TOPICS.map(topic => (
                             <button
+                              type="button"
                               key={topic}
                               onClick={() => setSearch(topic)}
-                              className="px-3 py-1.5 bg-slate-950 hover:bg-indigo-600/20 border border-slate-800 hover:border-indigo-500/40 rounded-lg text-xs text-slate-300 hover:text-white transition-all cursor-pointer shadow-sm hover:scale-105"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-indigo-600/20 border border-slate-800 hover:border-indigo-500/40 rounded-lg text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
                             >
-                              🔍 {topic}
+                              <Search size={11} className="text-slate-500" />
+                              <span>{topic}</span>
                             </button>
                           ))}
                         </div>
                       </div>
 
                       {/* Featured Speaker Archive & Bulk Downloads */}
-                      <div className="bg-slate-900/60 border border-emerald-500/30 rounded-xl p-5 shadow-lg space-y-3.5">
+                      <div className="bg-slate-900/60 border border-emerald-500/25 rounded-xl p-4 space-y-3">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-300 uppercase tracking-wider flex-wrap gap-2">
                           <div className="flex items-center gap-2">
                             <Users size={14} className="text-emerald-400" />
-                            <span>Featured Speaker Archive & Bulk Downloads</span>
+                            <span>Featured Speaker Archives</span>
                           </div>
                           <span className="text-[11px] text-slate-400 normal-case font-normal">
-                            Filter dialogue or download complete collections as a ZIP archive
+                            Browse speaker turns or download complete ZIP archives
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                           {/* Angela Highlight Card */}
-                          <div className="p-3.5 bg-slate-900 border border-emerald-500/40 rounded-xl space-y-2.5 hover:border-emerald-400 transition-colors shadow-md">
-                            <div className="flex items-center justify-between">
+                          <div className="p-3.5 bg-slate-900 border border-emerald-500/40 rounded-xl space-y-2.5 hover:border-emerald-400 transition-colors">
+                            <div className="flex items-center justify-between gap-2">
                               <span className="font-bold text-emerald-100 text-sm flex items-center gap-1.5">
-                                <span>⭐ Angela</span>
+                                <Star size={13} className="text-amber-400 fill-amber-400/30" />
+                                <span>Angela</span>
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[11px] font-semibold px-2 py-0.5 bg-emerald-500/20 text-emerald-300 rounded-md">
-                                  {angelaEpisodeCount} spaces
+                                  {angelaEpisodeCount} {angelaEpisodeCount === 1 ? 'space' : 'spaces'}
                                 </span>
                                 <span className="text-[11px] font-semibold px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-md flex items-center gap-1">
                                   <Headphones size={10} /> 47 clips
@@ -3389,10 +3722,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               </div>
                             </div>
                             <p className="text-[11px] text-slate-400">
-                              Browse all conversations featuring Angela, download all {angelaEpisodeCount} complete transcripts, or download all 47 master audio clips (.wav & .mp3) in one ZIP archive.
+                              Browse all dialogue featuring Angela, export {angelaEpisodeCount} transcripts, or download all 47 audio clips.
                             </p>
                             <div className="flex items-center gap-2 pt-1 flex-wrap">
                               <button
+                                type="button"
                                 onClick={() => {
                                   setSelectedGlobalSpeaker('Angela');
                                   if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
@@ -3402,18 +3736,20 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                 View Turns
                               </button>
                               <button
+                                type="button"
                                 onClick={() => handleDownloadSpeakerZip('Angela')}
                                 disabled={speakerZipLoading}
-                                className="flex-1 min-w-[90px] py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                className="flex-1 min-w-[85px] py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
                                 title="Download all text transcripts in one ZIP"
                               >
                                 <FileText size={11} className="text-emerald-400" />
                                 <span>Transcripts</span>
                               </button>
                               <button
+                                type="button"
                                 onClick={() => handleDownloadSpeakerAudioZip('Angela')}
                                 disabled={audioZipLoading}
-                                className="flex-1 min-w-[100px] py-1.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors shadow-sm"
+                                className="flex-1 min-w-[95px] py-1.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
                                 title="Download all 47 master audio clips of Angela in one ZIP"
                               >
                                 <Headphones size={11} />
@@ -3422,20 +3758,32 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             </div>
                           </div>
 
-                          {/* Top Other Speakers */}
-                          {allArchiveSpeakers.filter(s => s.name.toLowerCase() !== 'angela' && !/^Speaker\s*\d+$/i.test(s.name)).slice(0, 2).map(spk => (
-                            <div key={spk.name} className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2 hover:border-slate-700 transition-colors">
-                              <div className="flex items-center justify-between">
-                                <span className="font-bold text-slate-200 text-sm truncate">{spk.name}</span>
-                                <span className="text-[11px] font-semibold px-2 py-0.5 bg-slate-800 text-slate-400 rounded-md">
-                                  {spk.episodeCount} spaces
-                                </span>
+                          {/* Top Other Speakers — sorted by episode count descending */}
+                          {[...allArchiveSpeakers]
+                            .filter(s =>
+                              s.name.toLowerCase() !== 'angela' &&
+                              !/^Speaker\s*(\d+|[A-Z]+)$/i.test(s.name) &&
+                              !/^(Multiple speakers|Unknown|Unidentified)$/i.test(s.name) &&
+                              s.name.trim().length > 2
+                            )
+                            .sort((a, b) => b.episodeCount - a.episodeCount || b.count - a.count)
+                            .slice(0, 2)
+                            .map(spk => (
+                            <div key={spk.name} className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2 hover:border-slate-700 transition-colors flex flex-col justify-between">
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-slate-200 text-sm truncate">{spk.name}</span>
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 bg-slate-800 text-slate-300 rounded-md flex-shrink-0">
+                                    {spk.episodeCount} {spk.episodeCount === 1 ? 'space' : 'spaces'}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-400">
+                                  Spoken turns across {spk.episodeCount} archived {spk.episodeCount === 1 ? 'space' : 'spaces'}.
+                                </p>
                               </div>
-                              <p className="text-[11px] text-slate-400 truncate">
-                                Spoken turns across {spk.episodeCount} archived spaces.
-                              </p>
                               <div className="flex items-center gap-2 pt-1">
                                 <button
+                                  type="button"
                                   onClick={() => {
                                     setSelectedGlobalSpeaker(spk.name);
                                     if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
@@ -3445,6 +3793,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                   View Turns
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={() => handleDownloadSpeakerZip(spk.name)}
                                   disabled={speakerZipLoading}
                                   className="flex-1 py-1.5 bg-slate-800 hover:bg-emerald-600 text-slate-300 hover:text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
@@ -3462,7 +3811,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                            Indexed Space Library ({summaryIndex?.length || globalIndex?.length || 241} Episodes)
+                            Indexed Space Library ({summaryIndex?.length || globalIndex?.length || 0} Episodes)
                           </span>
                           <span className="text-[11px] text-slate-400">
                             {totalGlobalSegments.toLocaleString()} total spoken turns
@@ -3470,32 +3819,41 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {(summaryIndex || globalIndex || []).map(ep => (
-                            <div
-                              key={ep.release_tag}
-                              onClick={() => {
-                                const rel = effectiveReleases.find(r => r.tag_name === ep.release_tag || (ep.release_id > 0 && r.id === ep.release_id));
-                                if (rel) {
-                                  setSelectedId(rel.id);
-                                  loadTranscript(rel);
-                                  setSearchScope('current');
-                                }
-                              }}
-                              className="sp-directory-card p-4 rounded-xl bg-slate-900/40 border border-slate-800/80 hover:bg-slate-900 hover:border-indigo-500/40 transition-all cursor-pointer group shadow-sm flex items-start justify-between gap-3"
-                            >
-                              <div className="min-w-0">
-                                <h4 className="text-xs font-bold text-slate-200 group-hover:text-white truncate">
-                                  {ep.title || ep.release_tag}
-                                </h4>
-                                <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-2">
-                                  <span>{getEpisodeRecordedDate({ tag_name: ep.release_tag, name: ep.title, published_at: ep.published_at }).displayDate}</span>
-                                  <span>•</span>
-                                  <span className="text-indigo-400 font-medium">{(ep.segment_count || ep.segments?.length || 0).toLocaleString()} turns</span>
-                                </p>
+                          {(summaryIndex || globalIndex || []).map(ep => {
+                            const epHost = getIndexEpisodeHost(ep);
+                            return (
+                              <div
+                                key={ep.release_tag}
+                                onClick={() => {
+                                  const rel = effectiveReleases.find(r => r.tag_name === ep.release_tag || (ep.release_id > 0 && r.id === ep.release_id));
+                                  if (rel) {
+                                    setSelectedId(rel.id);
+                                    loadTranscript(rel);
+                                    setSearchScope('current');
+                                  }
+                                }}
+                                className="sp-directory-card p-3.5 rounded-xl bg-slate-900/40 border border-slate-800/80 hover:bg-slate-900 hover:border-indigo-500/40 transition-colors cursor-pointer group flex items-start justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <h4 className="text-xs font-bold text-slate-200 group-hover:text-white truncate">
+                                    {ep.title || ep.release_tag}
+                                  </h4>
+                                  <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
+                                    <span>{getEpisodeRecordedDate({ tag_name: ep.release_tag, name: ep.title, published_at: ep.published_at }).displayDate}</span>
+                                    {epHost && (
+                                      <>
+                                        <span>•</span>
+                                        <span className="text-indigo-300 font-medium">@{epHost}</span>
+                                      </>
+                                    )}
+                                    <span>•</span>
+                                    <span className="text-slate-300 font-medium">{(ep.segment_count || ep.segments?.length || 0).toLocaleString()} turns</span>
+                                  </p>
+                                </div>
+                                <ArrowRight size={13} className="text-slate-500 group-hover:text-indigo-400 transition-colors flex-shrink-0 mt-1" />
                               </div>
-                              <ArrowRight size={13} className="text-slate-500 group-hover:text-indigo-400 transition-colors flex-shrink-0 mt-1" />
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
@@ -3509,7 +3867,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         Loading dialogue segments…
                       </p>
                       <p className="text-xs text-slate-400">
-                        Searching across all recorded Twitter Spaces{selectedGlobalSpeaker !== 'ALL' ? ` for "${selectedGlobalSpeaker}"` : ''}…
+                        Searching across recorded Twitter Spaces
+                        {selectedGlobalHost !== 'ALL' ? ` hosted by @${selectedGlobalHost}` : ''}
+                        {selectedGlobalSpeaker !== 'ALL' ? ` for "${selectedGlobalSpeaker}"` : ''}…
                       </p>
                     </div>
                   )}
@@ -3519,26 +3879,41 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     <div className="flex flex-col items-center justify-center py-24 text-center text-slate-400 max-w-md mx-auto">
                       <Search size={36} className="mb-3 text-slate-500" />
                       <p className="text-sm font-semibold text-slate-300">
-                        {selectedGlobalSpeaker !== 'ALL' && search.trim()
+                        {selectedGlobalHost !== 'ALL' && search.trim()
+                          ? `No turns match "${search}" in Spaces hosted by @${selectedGlobalHost}.`
+                          : selectedGlobalHost !== 'ALL'
+                          ? `No indexed turns loaded yet for Spaces hosted by @${selectedGlobalHost}.`
+                          : selectedGlobalSpeaker !== 'ALL' && search.trim()
                           ? `No turns match "${search}" spoken by ${selectedGlobalSpeaker}.`
                           : selectedGlobalSpeaker !== 'ALL'
                           ? `No turns found for speaker "${selectedGlobalSpeaker}".`
-                          : `No turns match "${search}" across all ${summaryIndex?.length || globalIndex?.length || 241} transcripts.`}
+                          : `No turns match "${search}" across all ${summaryIndex?.length || globalIndex?.length || 0} transcripts.`}
                       </p>
                       <p className="text-xs text-slate-400 mt-1.5">
-                        Try clearing filters or checking spelling.
+                        Try clearing one of your active filters or checking spelling.
                       </p>
                       <div className="flex items-center gap-2 mt-4 flex-wrap justify-center">
                         {search && (
                           <button
+                            type="button"
                             onClick={() => setSearch('')}
                             className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                           >
                             Clear Search Term
                           </button>
                         )}
+                        {selectedGlobalHost !== 'ALL' && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedGlobalHost('ALL')}
+                            className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Reset Host Filter
+                          </button>
+                        )}
                         {selectedGlobalSpeaker !== 'ALL' && (
                           <button
+                            type="button"
                             onClick={() => setSelectedGlobalSpeaker('ALL')}
                             className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                           >
@@ -3547,6 +3922,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         )}
                         {selectedGlobalTag !== 'ALL' && (
                           <button
+                            type="button"
                             onClick={() => setSelectedGlobalTag('ALL')}
                             className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                           >
@@ -3561,11 +3937,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   {isGlobalFilteringActive && globalSearchResults.length > 0 && (
                     <div className="max-w-4xl mx-auto space-y-3.5 pb-24">
                       {/* Summary Banner */}
-                      <div className="flex items-center justify-between p-3.5 bg-indigo-950/40 border border-indigo-500/20 rounded-xl text-xs text-indigo-200 shadow-md flex-wrap gap-2">
+                      <div className="flex items-center justify-between p-3.5 bg-indigo-950/40 border border-indigo-500/20 rounded-xl text-xs text-indigo-200 flex-wrap gap-2">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-white">
                             Showing {globalSearchResults.length.toLocaleString()} of {globalAllMatches.length.toLocaleString()} spoken turns
                           </span>
+                          {selectedGlobalHost !== 'ALL' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 text-[11px] font-medium">
+                              <User size={10} /> @{selectedGlobalHost}
+                            </span>
+                          )}
                           {selectedGlobalSpeaker !== 'ALL' && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium">
                               <Users size={10} /> {selectedGlobalSpeaker}
@@ -3585,44 +3966,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           )}
                         </div>
                         <div className="flex items-center gap-2 ml-auto flex-shrink-0 flex-wrap">
-                          {selectedGlobalSpeaker !== 'ALL' && (
-                            <>
-                              <button
-                                onClick={() => handleDownloadSpeakerZip(selectedGlobalSpeaker)}
-                                disabled={speakerZipLoading}
-                                className="flex items-center gap-1.5 px-3 py-1 bg-slate-800 hover:bg-slate-700 active:bg-slate-900 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold shadow-sm transition-all cursor-pointer"
-                                title={`Download all transcripts featuring ${selectedGlobalSpeaker} in one ZIP archive`}
-                              >
-                                <FileText size={12} className={speakerZipLoading ? 'animate-bounce text-emerald-400' : 'text-emerald-400'} />
-                                <span>
-                                  {speakerZipLoading
-                                    ? 'Creating ZIP…'
-                                    : `Download All ${selectedSpeakerEpisodeCount} Transcripts (.zip)`}
-                                </span>
-                              </button>
-                              {selectedGlobalSpeaker.toLowerCase() === 'angela' && (
-                                <button
-                                  onClick={() => handleDownloadSpeakerAudioZip('Angela')}
-                                  disabled={audioZipLoading}
-                                  className="flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-sm transition-all cursor-pointer"
-                                  title="Download all 47 master audio clips of Angela in one ZIP archive (.wav & .mp3, 38.6 MB)"
-                                >
-                                  <Headphones size={12} className={audioZipLoading ? 'animate-bounce' : ''} />
-                                  <span>
-                                    {audioZipLoading
-                                      ? 'Downloading Audio ZIP…'
-                                      : 'Download All 47 Audio Clips (.zip)'}
-                                  </span>
-                                </button>
-                              )}
-                            </>
-                          )}
                           <button
-                            onClick={() => {
-                              setSearch('');
-                              setSelectedGlobalSpeaker('ALL');
-                              setSelectedGlobalTag('ALL');
-                            }}
+                            type="button"
+                            onClick={clearAllGlobalFilters}
                             className="text-xs text-indigo-400 hover:text-white underline cursor-pointer"
                           >
                             Clear all filters
@@ -4003,10 +4349,19 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           {selectedHost && (
                             <>
                               <span>•</span>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shadow-sm" title={`Space Hosted by @${selectedHost}`}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSidebarHost(selectedHost);
+                                  setEpisodeFilter('all');
+                                  updateLayout({ episodeOpen: true });
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 hover:text-indigo-200 border border-indigo-500/30 transition-colors cursor-pointer"
+                                title={`Filter episodes hosted by @${selectedHost}`}
+                              >
                                 <User size={11} className="text-indigo-400" />
                                 <span>@{selectedHost}</span>
-                              </span>
+                              </button>
                             </>
                           )}
                           {utterances.length > 0 && <><span>•</span><span className="text-indigo-400 font-medium">{utterances.length} turns</span></>}
@@ -4052,29 +4407,70 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </button>
                       )}
 
-                      <button onClick={() => setShowSavedSpeakersModal(true)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs font-semibold rounded-lg transition-colors border border-amber-500/30 cursor-pointer shadow-sm">
-                        <Star size={12} className="text-amber-400 fill-amber-400/30" /> Saved Speakers ({savedSpeakers.length})
-                      </button>
-                      {speakerStats.length > 0 && (
+                      {/* Consolidated Speakers Dropdown */}
+                      <div className="relative" ref={speakersMenuRef}>
                         <button
                           type="button"
-                          onClick={() => openQuickRename(speakerStats[0].rawSpeaker, speakerStats[0].displayName)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 text-xs font-semibold rounded-lg transition-colors border border-indigo-500/40 cursor-pointer">
-                          <Users size={12} /> Rename Speakers
+                          onClick={() => setSpeakersMenuOpen(prev => !prev)}
+                          aria-expanded={speakersMenuOpen}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition-colors border border-slate-700 cursor-pointer"
+                          title="Manage speaker names, saved profiles, or cloud re-diarization"
+                        >
+                          <Users size={12} className="text-indigo-400" />
+                          <span>Speakers</span>
+                          <ChevronDown size={12} className={`text-slate-400 transition-transform duration-150 ${speakersMenuOpen ? 'rotate-180' : ''}`} />
                         </button>
-                      )}
-                      {utterances.length > 0 && mp3Asset && (
-                        <button
-                          type="button"
-                          onClick={handleCloudRediarize}
-                          disabled={rediarizing || !hasCredentials}
-                          title={hasCredentials ? 'Re-run SpeechBrain diarization & voiceprint matching in GitHub Cloud (preserves human-verified speakers)' : 'Add GitHub Token in Settings to run cloud re-diarization'}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 disabled:opacity-45 text-purple-200 text-xs font-semibold rounded-lg transition-colors border border-purple-500/40 cursor-pointer">
-                          {rediarizing ? <Loader size={12} className="animate-spin text-purple-300" /> : <Sparkles size={12} className="text-purple-300" />}
-                          <span>{rediarizing ? 'Dispatching…' : 'Re-Diarize Speakers (Cloud)'}</span>
-                        </button>
-                      )}
+
+                        {speakersMenuOpen && (
+                          <div className="absolute right-0 mt-1.5 w-56 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50">
+                            {speakerStats.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSpeakersMenuOpen(false);
+                                  openQuickRename(speakerStats[0].rawSpeaker, speakerStats[0].displayName);
+                                }}
+                                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-200 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                              >
+                                <Pencil size={13} className="text-indigo-400" />
+                                <span>Rename Speakers</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSpeakersMenuOpen(false);
+                                setShowSavedSpeakersModal(true);
+                              }}
+                              className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs text-left text-slate-200 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2">
+                                <Star size={13} className="text-amber-400" />
+                                <span>Saved Speakers</span>
+                              </span>
+                              <span className="text-[11px] text-slate-400">{savedSpeakers.length}</span>
+                            </button>
+                            {utterances.length > 0 && mp3Asset && (
+                              <>
+                                <div className="border-t border-slate-800 my-1" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSpeakersMenuOpen(false);
+                                    handleCloudRediarize();
+                                  }}
+                                  disabled={rediarizing || !hasCredentials}
+                                  title={hasCredentials ? 'Re-run SpeechBrain diarization & voiceprint matching in GitHub Cloud (preserves human-verified speakers)' : 'Add GitHub Token in Settings to run cloud re-diarization'}
+                                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-purple-200 hover:text-white hover:bg-purple-950/50 disabled:opacity-45 transition-colors cursor-pointer"
+                                >
+                                  {rediarizing ? <Loader size={13} className="animate-spin text-purple-300" /> : <Sparkles size={13} className="text-purple-300" />}
+                                  <span>{rediarizing ? 'Dispatching…' : 'Re-Diarize (Cloud)'}</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
 
                       {/* Consolidated Export Dropdown */}
                       <div className="relative" ref={exportMenuRef}>
@@ -4162,21 +4558,6 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div>
                   )}
 
-                  <div className="sp-workspace-toolbar">
-                    <span className="sp-layout-label">WORKSPACE</span>
-                    <button type="button" onClick={() => updateLayout({episodeOpen:!layout.episodeOpen})} aria-pressed={layout.episodeOpen}><FileText size={12}/> Episodes</button>
-                    <button type="button" onClick={() => updateLayout({inspectorOpen:!layout.inspectorOpen})} aria-pressed={layout.inspectorOpen}><Layers size={12}/> Inspector</button>
-                    <span className="sp-layout-label">LAYOUT</span>
-                    <select aria-label="Layout preset" defaultValue="" onChange={e => {if (e.target.value) applyPreset(e.target.value as TranscriptLayoutPreset); e.currentTarget.value='';}}>
-                      <option value="" disabled>Choose preset</option>
-                      <option value="full">Full workspace</option>
-                      <option value="compact">Compact navigation</option>
-                      <option value="no-episodes">Hide episode list</option>
-                      <option value="no-inspector">Hide inspector</option>
-                      <option value="minimal">Minimal / focus</option>
-                    </select>
-                    <button type="button" onClick={resetLayout} title="Reset panel widths and visibility"><RotateCcw size={12}/> Reset</button>
-                  </div>
                   {mp3Asset && (
                     <div className="sp-wave" aria-label="Audio timeline">
                       <div className="sp-wave-caption"><span>EPISODE TIMELINE · {utterances.length} turns</span><span>{isCurrentEpisodePlaying ? 'PLAYING' : 'READY'}</span></div>
@@ -4197,101 +4578,179 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   )}
 
                   {/* Filter & Sync Toolbar */}
-                  <div className="p-3 md:px-6 bg-slate-900/50 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 flex-1 min-w-[280px]">
+                  <div className="px-4 py-2.5 md:px-6 bg-slate-900/60 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
                       {/* Scope Toggle */}
-                      <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                      <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800 flex-shrink-0">
                         <button
+                          type="button"
                           onClick={() => { setSearchScope('all'); loadGlobalIndex(); }}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer transition-colors"
-                          title="Search all episodes"
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer transition-colors whitespace-nowrap"
+                          title="Search across all episodes"
                         >
-                          <Globe size={12} className="text-indigo-400" /> All Transcripts ({summaryIndex?.length || globalIndex?.length || 241})
+                          <Globe size={12} className="text-indigo-400" /> All ({summaryIndex?.length || globalIndex?.length || 0})
                         </button>
                         <button
+                          type="button"
                           onClick={() => setSearchScope('current')}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold bg-indigo-600 text-white shadow cursor-pointer transition-colors"
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-indigo-600 text-white cursor-pointer transition-colors whitespace-nowrap"
                         >
                           <FileText size={12} /> This Episode
                         </button>
                       </div>
 
-                      <div className="relative flex-1 max-w-sm">
-                        <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <input type="text" placeholder="Search this episode text or speaker…" value={search} onChange={e => setSearch(e.target.value)}
-                          className="w-full pl-8 pr-7 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors" />
+                      <div className="relative flex-1 min-w-[180px] max-w-md">
+                        <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                        <input
+                          type="text"
+                          aria-label="Search this episode"
+                          placeholder="Search this episode text or speaker…"
+                          value={search}
+                          onChange={e => setSearch(e.target.value)}
+                          className="w-full pl-8 pr-7 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                        />
                         {search && (
-                          <button onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 cursor-pointer">
+                          <button
+                            type="button"
+                            onClick={() => setSearch('')}
+                            aria-label="Clear episode search"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 cursor-pointer"
+                          >
                             <X size={12} />
                           </button>
                         )}
                       </div>
-                      {search && <span className="text-xs text-amber-400 font-medium">{matchCount} match{matchCount !== 1 ? 'es' : ''}</span>}
+                      {search && <span className="text-xs text-amber-400 font-medium whitespace-nowrap">{matchCount} match{matchCount !== 1 ? 'es' : ''}</span>}
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2 flex-wrap">
                       {uniqueDisplaySpeakers.length > 1 && (
-                        <div className="flex items-center gap-1.5">
-                          <SlidersHorizontal size={12} className="text-slate-400" />
-                          <select value={speakerFilter} onChange={e => setSpeakerFilter(e.target.value)}
-                            className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-indigo-500 cursor-pointer">
-                            <option value="ALL">All Speakers ({uniqueDisplaySpeakers.length})</option>
-                            {uniqueDisplaySpeakers.map(spk => <option key={spk} value={spk}>{spk}</option>)}
+                        <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
+                          <Users size={12} className="text-emerald-400 flex-shrink-0" />
+                          <select
+                            aria-label="Filter turns by speaker"
+                            value={speakerFilter}
+                            onChange={e => setSpeakerFilter(e.target.value)}
+                            className="bg-transparent text-xs text-slate-300 focus:outline-none cursor-pointer max-w-[150px] truncate"
+                          >
+                            <option value="ALL" className="bg-slate-900 text-white">All Speakers ({uniqueDisplaySpeakers.length})</option>
+                            {uniqueDisplaySpeakers.map(spk => (
+                              <option key={spk} value={spk} className="bg-slate-900 text-white">{spk}</option>
+                            ))}
                           </select>
                         </div>
                       )}
 
-                      {/* Audio Playback Seek Sync (fixes VBR audio seeking lead/lag without changing transcript text) */}
-                      <div className="flex items-center gap-1.5 bg-slate-950 border border-indigo-500/30 rounded-lg px-2.5 py-1"
-                        title="Calibrate audio playback seek offset (e.g. +15s if audio plays 15s before text)">
-                        <Headphones size={12} className={audioSeekOffsetSec !== 0 ? 'text-indigo-400' : 'text-slate-400'} />
-                        <span className="text-[11px] text-slate-400 font-medium">Audio Seek:</span>
-                        <input type="number" value={audioSeekOffsetSec} step="0.5"
-                          onChange={e => { const n = Number.parseFloat(e.target.value); setAndSaveAudioSeekOffset(Number.isFinite(n) ? n : 0); }}
-                          className="w-14 px-1 py-0.5 text-center text-xs font-mono font-bold bg-slate-900 border border-slate-700 rounded text-indigo-300 focus:outline-none focus:border-indigo-500"
-                          title="Audio seek compensation offset in seconds" />
-                        <span className="text-[11px] text-slate-400 font-mono">s</span>
-                        <div className="flex items-center gap-0.5 ml-1">
-                          <button onClick={() => setAndSaveAudioSeekOffset(0)}
-                            className={`px-1.5 py-0.5 text-[11px] font-semibold rounded transition-colors cursor-pointer ${audioSeekOffsetSec === 0 ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700'}`}
-                            title="Exact 0s seek">0s</button>
-                          <button onClick={() => setAndSaveAudioSeekOffset(15)}
-                            className={`px-1.5 py-0.5 text-[11px] font-bold rounded transition-colors cursor-pointer ${audioSeekOffsetSec === 15 ? 'bg-indigo-600 text-white ring-1 ring-indigo-400' : 'text-amber-300 hover:text-white bg-indigo-950/60 border border-indigo-500/40 hover:bg-indigo-900'}`}
-                            title="Compensate for 15s audio lead (+15s)">+15s</button>
-                          <button onClick={() => setAndSaveAudioSeekOffset(p => Number((p - 1).toFixed(1)))}
-                            className="px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer" title="Nudge seek back -1.0s">-1s</button>
-                          <button onClick={() => setAndSaveAudioSeekOffset(p => Number((p + 1).toFixed(1)))}
-                            className="px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer" title="Nudge seek forward +1.0s">+1s</button>
-                        </div>
+                      {/* Consolidated Audio Seek & Sync Popover */}
+                      <div className="relative" ref={syncMenuRef}>
+                        <button
+                          type="button"
+                          onClick={() => setSyncMenuOpen(prev => !prev)}
+                          aria-expanded={syncMenuOpen}
+                          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg transition-colors border cursor-pointer whitespace-nowrap ${
+                            audioSeekOffsetSec !== 0 || timeOffsetSec !== 0
+                              ? 'bg-indigo-600/20 text-indigo-200 border-indigo-500/50 font-semibold'
+                              : 'bg-slate-950 text-slate-300 hover:text-white border-slate-800 hover:border-slate-700'
+                          }`}
+                          title="Adjust audio seek compensation and transcript timestamp sync"
+                        >
+                          <Clock size={12} className={audioSeekOffsetSec !== 0 || timeOffsetSec !== 0 ? 'text-indigo-300' : 'text-slate-400'} />
+                          <span>
+                            {audioSeekOffsetSec !== 0 || timeOffsetSec !== 0
+                              ? `Sync (${audioSeekOffsetSec !== 0 ? `Seek ${audioSeekOffsetSec > 0 ? '+' : ''}${audioSeekOffsetSec}s` : ''}${audioSeekOffsetSec !== 0 && timeOffsetSec !== 0 ? ' · ' : ''}${timeOffsetSec !== 0 ? `${timeOffsetSec > 0 ? '+' : ''}${timeOffsetSec}s` : ''})`
+                              : 'Audio Sync'}
+                          </span>
+                          <ChevronDown size={11} className={`text-slate-400 transition-transform duration-150 ${syncMenuOpen ? 'rotate-180' : ''}`} />
+                        </button>
+
+                        {syncMenuOpen && (
+                          <div className="absolute right-0 mt-1.5 w-72 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-3.5 z-50 space-y-3">
+                            {/* Audio Playback Seek Sync */}
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                                  <Headphones size={12} className="text-indigo-400" />
+                                  Audio Seek Offset
+                                </span>
+                                <span className="text-[10px] text-slate-400">VBR seek lag fix</span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  value={audioSeekOffsetSec}
+                                  step="0.5"
+                                  onChange={e => { const n = Number.parseFloat(e.target.value); setAndSaveAudioSeekOffset(Number.isFinite(n) ? n : 0); }}
+                                  className="w-16 px-1.5 py-1 text-center text-xs font-mono font-bold bg-slate-950 border border-slate-700 rounded text-indigo-300 focus:outline-none focus:border-indigo-500"
+                                  title="Audio seek compensation offset in seconds"
+                                />
+                                <span className="text-[11px] text-slate-400 font-mono">s</span>
+                                <div className="flex items-center gap-1 ml-auto">
+                                  <button type="button" onClick={() => setAndSaveAudioSeekOffset(0)}
+                                    className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${audioSeekOffsetSec === 0 ? 'bg-indigo-600 text-white' : 'text-slate-300 bg-slate-800 hover:bg-slate-700'}`}>0s</button>
+                                  <button type="button" onClick={() => setAndSaveAudioSeekOffset(15)}
+                                    className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${audioSeekOffsetSec === 15 ? 'bg-indigo-600 text-white' : 'text-amber-300 bg-indigo-950/60 border border-indigo-500/40 hover:bg-indigo-900'}`}>+15s</button>
+                                  <button type="button" onClick={() => setAndSaveAudioSeekOffset(p => Number((p - 1).toFixed(1)))}
+                                    className="px-1.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 rounded cursor-pointer">-1s</button>
+                                  <button type="button" onClick={() => setAndSaveAudioSeekOffset(p => Number((p + 1).toFixed(1)))}
+                                    className="px-1.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 rounded cursor-pointer">+1s</button>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="border-t border-slate-800" />
+
+                            {/* Transcript Timestamp Sync */}
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                                  <Clock size={12} className="text-indigo-400" />
+                                  Transcript Sync
+                                </span>
+                                {timeOffsetSec !== 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setAndSaveTimeOffset(0)}
+                                    className="text-[10px] font-medium text-amber-400 hover:text-amber-300 cursor-pointer"
+                                  >
+                                    Reset
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  value={timeOffsetSec}
+                                  step="0.1"
+                                  onChange={e => { const n = Number.parseFloat(e.target.value); setAndSaveTimeOffset(Number.isFinite(n) ? n : 0); }}
+                                  className="w-16 px-1.5 py-1 text-center text-xs font-mono font-bold bg-slate-950 border border-slate-700 rounded text-white focus:outline-none focus:border-indigo-500"
+                                  title="Offset in seconds (decimals supported, e.g. -21.35)"
+                                />
+                                <span className="text-[11px] text-slate-400 font-mono">s</span>
+                                <div className="flex items-center gap-1 ml-auto">
+                                  <button type="button" onClick={() => setAndSaveTimeOffset(p => Number((p - 1).toFixed(3)))}
+                                    className="px-1.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 rounded cursor-pointer">-1s</button>
+                                  <button type="button" onClick={() => setAndSaveTimeOffset(p => Number((p - 0.1).toFixed(3)))}
+                                    className="px-1.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 rounded cursor-pointer">-0.1</button>
+                                  <button type="button" onClick={() => setAndSaveTimeOffset(p => Number((p + 0.1).toFixed(3)))}
+                                    className="px-1.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 rounded cursor-pointer">+0.1</button>
+                                  <button type="button" onClick={() => setAndSaveTimeOffset(p => Number((p + 1).toFixed(3)))}
+                                    className="px-1.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 rounded cursor-pointer">+1s</button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
-                      {/* Sync Offset Control */}
-                      <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1">
-                        <Clock size={12} className={timeOffsetSec !== 0 ? 'text-indigo-400' : 'text-slate-400'} />
-                        <span className="text-[11px] text-slate-400 font-medium">Sync:</span>
-                        <input type="number" value={timeOffsetSec} step="0.1"
-                          onChange={e => { const n = Number.parseFloat(e.target.value); setAndSaveTimeOffset(Number.isFinite(n) ? n : 0); }}
-                          className="w-16 px-1 py-0.5 text-center text-xs font-mono font-bold bg-slate-900 border border-slate-700 rounded text-white focus:outline-none focus:border-indigo-500"
-                          title="Offset in seconds (decimals supported, e.g. -21.35)" />
-                        <span className="text-[11px] text-slate-400 font-mono">s</span>
-                        <div className="flex items-center gap-0.5 ml-1">
-                          <button onClick={() => setAndSaveTimeOffset(p => Number((p - 1).toFixed(3)))}
-                            className="px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer" title="Shift transcript 1s earlier">-1s</button>
-                          <button onClick={() => setAndSaveTimeOffset(p => Number((p - 0.1).toFixed(3)))}
-                            className="px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer" title="Shift transcript 0.1s earlier">-0.1s</button>
-                          <button onClick={() => setAndSaveTimeOffset(p => Number((p + 0.1).toFixed(3)))}
-                            className="px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer" title="Shift transcript 0.1s later">+0.1s</button>
-                          <button onClick={() => setAndSaveTimeOffset(p => Number((p + 1).toFixed(3)))}
-                            className="px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded transition-colors cursor-pointer" title="Shift transcript 1s later">+1s</button>
-                          {timeOffsetSec !== 0 && (
-                            <button onClick={() => setAndSaveTimeOffset(0)}
-                              className="px-1.5 py-0.5 text-[11px] font-medium text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded transition-colors cursor-pointer ml-0.5">Reset</button>
-                          )}
-                        </div>
-                      </div>
-
-                      <button onClick={() => setAutoScroll(!autoScroll)}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg transition-colors border cursor-pointer ${autoScroll ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/30 font-medium' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
+                      <button
+                        type="button"
+                        onClick={() => setAutoScroll(!autoScroll)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg transition-colors border cursor-pointer whitespace-nowrap ${
+                          autoScroll
+                            ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40 font-medium'
+                            : 'bg-slate-950 text-slate-400 hover:text-white border-slate-800'
+                        }`}
+                      >
                         <ArrowDownCircle size={12} /> Auto-Scroll {autoScroll ? 'ON' : 'OFF'}
                       </button>
                     </div>

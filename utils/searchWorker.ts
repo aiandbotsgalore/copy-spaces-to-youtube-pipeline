@@ -30,8 +30,10 @@ export {
 export interface WorkerSearchParams {
   query: string;
   episodeId?: string | number;
+  episodeIds?: (string | number)[];
   speakerFilter?: string | null;
   tagFilter?: string | null;
+  tagFilters?: string[] | null;
   limit?: number;
   categoryKeywords?: string[];
   mentionKeywords?: string[];
@@ -199,6 +201,17 @@ export class SearchWorkerClient {
       params.episodeId ??
       (params.tagFilter ? (this.tagToEpisodeId.get(params.tagFilter) ?? params.tagFilter) : undefined);
 
+    let resolvedEpisodeIds: (string | number)[] | undefined = params.episodeIds;
+    if (!resolvedEpisodeIds && Array.isArray(params.tagFilters)) {
+      const idSet = new Set<string | number>();
+      for (const tag of params.tagFilters) {
+        const mapped = this.tagToEpisodeId.get(tag);
+        if (mapped !== undefined) idSet.add(mapped);
+        idSet.add(tag);
+      }
+      resolvedEpisodeIds = Array.from(idSet);
+    }
+
     const searchId = this.nextSearchId++;
     return new Promise((resolve) => {
       this.pendingResolvers.set(searchId, resolve);
@@ -207,6 +220,7 @@ export class SearchWorkerClient {
         id: searchId,
         query: params.query,
         episodeId: resolvedEpisodeId,
+        episodeIds: resolvedEpisodeIds,
         speaker: params.speakerFilter,
         limit: params.limit || 50,
         categoryKeywords: params.categoryKeywords,

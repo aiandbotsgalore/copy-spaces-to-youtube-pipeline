@@ -201,12 +201,13 @@ export interface MentionTarget {
 }
 
 export const MENTION_TARGETS: MentionTarget[] = [
-  { id: 'ALL', name: 'All Subjects', keywords: [] },
-  { id: 'LOGAN', name: '🎯 Logan / Logan Black', keywords: ['logan', 'logan black', 'black', 'logey'] },
-  { id: 'SAV', name: '🎯 Savannah / Sav', keywords: ['sav', 'savannah'] },
-  { id: 'SHANE', name: '🎯 Shane', keywords: ['shane'] },
-  { id: 'CARLOS_GABE', name: '🎯 Carlos / Gabe', keywords: ['carlos', 'gabe'] },
-  { id: 'AUTHORITIES', name: '🎯 Police / Lawsuits', keywords: ['police', 'cop', 'lawsuit', 'ic3', 'cps', 'bankrupt'] },
+  { id: 'ALL', name: 'All Mentions', keywords: [] },
+  { id: 'ANGELA', name: 'Angela Maggard', keywords: ['angela', 'maggard'] },
+  { id: 'LOGAN', name: 'Logan / Logan Black', keywords: ['logan', 'logan black', 'black', 'logey'] },
+  { id: 'SAV', name: 'Savannah / Sav', keywords: ['sav', 'savannah'] },
+  { id: 'SHANE', name: 'Shane', keywords: ['shane'] },
+  { id: 'CARLOS_GABE', name: 'Carlos / Gabe', keywords: ['carlos', 'gabe'] },
+  { id: 'AUTHORITIES', name: 'Police / Lawsuits', keywords: ['police', 'cop', 'lawsuit', 'ic3', 'cps', 'bankrupt'] },
 ];
 
 export function formatDate(iso: string): string {

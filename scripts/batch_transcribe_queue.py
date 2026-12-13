@@ -213,12 +213,15 @@ def analyze_releases(releases: List[Dict[str, Any]], since_date: str = "2026-10-
         name = rel.get("name") or tag
         assets = rel.get("assets", [])
 
+        audio_exts = (".mp3", ".m4a", ".wav", ".aac")
         mp3_assets = [
-            a for a in assets 
-            if a.get("name", "").endswith(".mp3") and not re.match(r"^\d+(?:h\d+)?m\d+s_", a.get("name", ""))
+            a for a in assets
+            if a.get("name", "").lower().endswith(audio_exts)
+            and not a.get("name", "").lower().startswith("clip_")
+            and not re.match(r"^\d+(?:h\d+)?m\d+s_", a.get("name", ""))
         ]
         if not mp3_assets:
-            mp3_assets = [a for a in assets if a.get("name", "").endswith(".mp3")]
+            mp3_assets = [a for a in assets if a.get("name", "").lower().endswith(audio_exts)]
 
         has_audio = len(mp3_assets) > 0
         transcript_assets = [

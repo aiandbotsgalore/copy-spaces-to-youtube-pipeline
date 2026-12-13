@@ -1590,17 +1590,18 @@ def main():
         pm = re.search(r"part[_\s\-]?(\d+)", nm, re.IGNORECASE)
         return (int(pm.group(1)) if pm else 0, nm)
 
+    audio_exts = (".mp3", ".m4a", ".wav", ".aac")
     mp3_assets = sorted(
         [
             a for a in assets
-            if a["name"].endswith(".mp3")
-            and not a["name"].startswith("clip_")
+            if a["name"].lower().endswith(audio_exts)
+            and not a["name"].lower().startswith("clip_")
             and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", a["name"], re.IGNORECASE)
         ],
         key=_part_sort_key,
     )
     if not mp3_assets:
-        print(f"[!] No eligible MP3 assets found in release {args.release_tag}.")
+        print(f"[!] No eligible audio assets (.mp3/.m4a/.wav/.aac) found in release {args.release_tag}.")
         sys.exit(0)
 
     if args.part > 0 and args.part <= len(mp3_assets):
