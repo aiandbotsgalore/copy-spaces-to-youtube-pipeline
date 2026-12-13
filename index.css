@@ -1,5 +1,32 @@
 @import "tailwindcss";
 
+/* Allow split-pane / embedded desktop windows (576px+) to show the full desktop layout
+   while keeping real mobile phones (<= 480px) on the mobile layout. */
+@theme {
+  --breakpoint-sm: 32rem;
+  --breakpoint-md: 36rem;
+  --breakpoint-lg: 44rem;
+  --breakpoint-xl: 56rem;
+}
+
+/* Smoothly scale root rem typography & spacing on split-pane / narrow desktop windows
+   so the full multi-column app fits cleanly without collapsing into mobile view. */
+@media (min-width: 520px) and (max-width: 760px) {
+  html {
+    font-size: 11px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1080px) {
+  html {
+    font-size: 12.5px;
+  }
+}
+@media (min-width: 1081px) and (max-width: 1260px) {
+  html {
+    font-size: 14px;
+  }
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: #2e354f transparent;

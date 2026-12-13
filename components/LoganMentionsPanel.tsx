@@ -32,6 +32,8 @@ import {
   BookOpen,
   FastForward,
   Info,
+  UserCheck,
+  Radio,
 } from 'lucide-react';
 import type { PipelineConfig } from '../types';
 import { usePlayerControls } from '../contexts/PlayerContext';
@@ -414,6 +416,234 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
   // Inline note editor
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+
+  // Inline one-click speaker identification & voiceprint enrollment
+  const [localSpeakerOverrides, setLocalSpeakerOverrides] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('spacepipe_logan_speaker_overrides_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [knownSpeakerSuggestions, setKnownSpeakerSuggestions] = useState<string[]>([
+    'Angela', 'Shane', 'Oor', 'Sine', 'VC Smart', 'Tupa', 'Kimball', 'Mellow Demon',
+    'Sav', 'Holly', 'Alana', 'Lana', 'Rose', 'Mary', 'God Sauce', 'Rick Doty',
+    'Eric Hecker', 'Tom', 'Brian', 'Ophelia', 'Logan',
+  ]);
+  const [identifyingKey, setIdentifyingKey] = useState<string | null>(null);
+  const [identifyRawSpeaker, setIdentifyRawSpeaker] = useState<string>('');
+  const [identifyNameDraft, setIdentifyNameDraft] = useState<string>('');
+  const [identifyScope, setIdentifyScope] = useState<'cluster' | 'segment'>('cluster');
+  const [identifyEnrollVoice, setIdentifyEnrollVoice] = useState<boolean>(false);
+  const [identifySaving, setIdentifySaving] = useState<boolean>(false);
+  const [identifyFeedback, setIdentifyFeedback] = useState<{
+    cardKey: string;
+    speaker: string;
+    enrolled: boolean;
+    message: string;
+    isError?: boolean;
+    scanUrl?: string;
+    scanning?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('spacepipe_logan_speaker_overrides_v1', JSON.stringify(localSpeakerOverrides));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [localSpeakerOverrides]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchJsonCandidates<{ profiles?: Record<string, { name?: string }> }>(['voice_profiles.json'])
+      .then(hit => {
+        if (cancelled || !hit?.data?.profiles) return;
+        const enrolled = Object.values(hit.data.profiles)
+          .map(p => String(p?.name || '').trim())
+          .filter(Boolean);
+        setKnownSpeakerSuggestions(prev => Array.from(new Set([...prev, ...enrolled])));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const resolveLiveSpeaker = useCallback(
+    (epTag: string, rawSpk: string, segIdx?: number): string => {
+      if (segIdx !== undefined) {
+        const segHit = localSpeakerOverrides[`seg:${epTag}:${segIdx}`];
+        if (segHit) return segHit;
+      }
+      const clHit = localSpeakerOverrides[`cluster:${epTag}:${rawSpk}`];
+      return clHit || rawSpk;
+    },
+    [localSpeakerOverrides]
+  );
+
+  const openIdentifyPopover = useCallback((cardKey: string, currentSpk: string) => {
+    const isGeneric = /^(?:speaker|caller|guest|unknown|unidentified)\b/i.test(currentSpk);
+    setOpenMenuKey(null);
+    setIdentifyingKey(prev => (prev === cardKey ? null : cardKey));
+    setIdentifyRawSpeaker(currentSpk);
+    setIdentifyNameDraft(isGeneric ? '' : currentSpk);
+    setIdentifyScope(isGeneric ? 'cluster' : 'segment');
+    setIdentifyEnrollVoice(false);
+  }, []);
+
+  const handleSaveSpeakerIdentity = useCallback(
+    async (
+      cardKey: string,
+      thread: LoganThread,
+      hit: LoganHit | undefined,
+      audioUrl: string | undefined,
+      overrideName?: string
+    ) => {
+      const targetName = (overrideName ?? identifyNameDraft).trim();
+      if (!targetName || !identifyRawSpeaker) return;
+      setIdentifySaving(true);
+      const segIdx = hit?.i ?? thread.h[0]?.i;
+      const clipRange = getContextAwareAudioRange(thread);
+      const startSec = Math.max(0, hit ? Math.max(0, hit.s - 2) : clipRange.startSec);
+      const endSec = Math.max(startSec + 4, hit ? hit.e + 2 : clipRange.endSec);
+
+      // 1. Optimistic local UI update
+      setLocalSpeakerOverrides(prev => {
+        const next = { ...prev };
+        if (identifyScope === 'segment' && segIdx !== undefined) {
+          next[`seg:${thread.ep}:${segIdx}`] = targetName;
+        } else {
+          next[`cluster:${thread.ep}:${identifyRawSpeaker}`] = targetName;
+        }
+        return next;
+      });
+      const cachedSegs = episodeSegCacheRef.current.get(thread.ep);
+      if (cachedSegs) {
+        for (const s of cachedSegs) {
+          if (identifyScope === 'segment' && segIdx !== undefined) {
+            if (s.idx === segIdx) s.speaker = targetName;
+          } else if (s.speaker === identifyRawSpeaker) {
+            s.speaker = targetName;
+          }
+        }
+        setContextVersion(v => v + 1);
+      }
+
+      try {
+        // 2. Persist protected human-verified label to disk
+        const relabelRes = await fetch('/api/speakers/relabel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            episodeId: thread.ep,
+            rawSpeaker: identifyRawSpeaker,
+            resolvedName: targetName,
+            scope: identifyScope,
+            segmentIdx: identifyScope === 'segment' ? segIdx : undefined,
+            startSec,
+            endSec,
+          }),
+        });
+
+        let enrolledOk = false;
+        let enrollError = '';
+        if (identifyEnrollVoice && audioUrl) {
+          const enrollRes = await fetch('/api/voice-profiles/auto-enroll', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              speaker: targetName,
+              audio_url: audioUrl,
+              start_sec: startSec,
+              end_sec: endSec,
+              role: 'Speaker',
+            }),
+          });
+          const enrollJson = await enrollRes.json().catch(() => ({}));
+          if (enrollRes.ok && enrollJson?.ok) {
+            enrolledOk = true;
+            setKnownSpeakerSuggestions(prev => Array.from(new Set([targetName, ...prev])));
+          } else {
+            enrollError = enrollJson?.error || 'Voiceprint extraction failed.';
+          }
+        }
+
+        setIdentifyingKey(null);
+        if (enrollError) {
+          setIdentifyFeedback({
+            cardKey,
+            speaker: targetName,
+            enrolled: false,
+            isError: true,
+            message: `Labeled as ${targetName}, but voiceprint failed: ${enrollError}`,
+          });
+        } else if (enrolledOk) {
+          setIdentifyFeedback({
+            cardKey,
+            speaker: targetName,
+            enrolled: true,
+            message: `Labeled ${targetName} & saved 192-dim voiceprint.`,
+          });
+        } else {
+          setIdentifyFeedback({
+            cardKey,
+            speaker: targetName,
+            enrolled: false,
+            message: relabelRes.ok
+              ? `Labeled ${identifyScope === 'cluster' ? `all ${identifyRawSpeaker} turns in this Space` : 'this turn'} as ${targetName}.`
+              : `Saved ${targetName} in this browser (start local dev server to persist to disk).`,
+          });
+        }
+      } catch {
+        setIdentifyingKey(null);
+        setIdentifyFeedback({
+          cardKey,
+          speaker: targetName,
+          enrolled: false,
+          message: `Saved ${targetName} in this browser.`,
+        });
+      } finally {
+        setIdentifySaving(false);
+      }
+    },
+    [identifyNameDraft, identifyRawSpeaker, identifyScope, identifyEnrollVoice]
+  );
+
+  const handleTriggerFastCloudScan = useCallback(async (cardKey: string, speakerName: string) => {
+    setIdentifyFeedback(prev =>
+      prev && prev.cardKey === cardKey ? { ...prev, scanning: true, isError: false } : prev
+    );
+    try {
+      const res = await fetch('/api/voice-profiles/fast-rescan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speaker: speakerName }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      setIdentifyFeedback({
+        cardKey,
+        speaker: speakerName,
+        enrolled: false,
+        scanning: false,
+        scanUrl: data.runUrl || undefined,
+        message: `16-shard cloud scan launched for ${speakerName} (~20 min).`,
+      });
+    } catch (err: any) {
+      setIdentifyFeedback({
+        cardKey,
+        speaker: speakerName,
+        enrolled: true,
+        scanning: false,
+        isError: true,
+        message: `Could not start cloud scan: ${err?.message || 'error'}`,
+      });
+    }
+  }, []);
 
   // Worker-driven filtered result
   const workerRef = useRef<Worker | null>(null);
@@ -1612,7 +1842,9 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
                   const cleanSummary = getDisplayAiSummary(aiTag);
                   const aiCategories = aiTag ? getThreadCategories(aiTag) : [];
                   const primaryHit = item.kind === 'line' ? item.hit : thread.h[0];
-                  const primarySpeaker = primaryHit?.sp || thread.sp[0] || 'Unknown';
+                  const rawPrimarySpeaker = primaryHit?.sp || thread.sp[0] || 'Unknown';
+                  const primarySpeaker = resolveLiveSpeaker(thread.ep, rawPrimarySpeaker, primaryHit?.i);
+                  const isGenericPrimary = /^(?:speaker|caller|guest|unknown|unidentified)\b/i.test(primarySpeaker);
                   const speakerTheme = getSpeakerTheme(primarySpeaker);
                   const starred = isThreadStarred(thread, bookmarks, idAliases);
                   const savedNote = getThreadBookmarkNote(thread, bookmarks, idAliases);
@@ -1663,9 +1895,19 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
                               className={`w-2 h-2 rounded-full shrink-0 ${speakerTheme.dot || 'bg-orange-400'}`}
                               aria-hidden="true"
                             />
-                            <span className="font-semibold text-sm text-slate-50 truncate max-w-[200px]">
-                              {primarySpeaker}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openIdentifyPopover(item.key, rawPrimarySpeaker)}
+                              title="Click to identify or rename this speaker"
+                              className={`inline-flex items-center gap-1.5 font-semibold text-sm truncate max-w-[220px] rounded px-1 -mx-1 py-0.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                                isGenericPrimary
+                                  ? 'text-slate-100 hover:text-orange-300 hover:bg-orange-500/10 decoration-dotted underline underline-offset-4 decoration-slate-500'
+                                  : 'text-slate-50 hover:text-orange-300 hover:bg-slate-800/70'
+                              }`}
+                            >
+                              <span className="truncate">{primarySpeaker}</span>
+                              <UserCheck className="w-3 h-3 text-orange-400/80 shrink-0 opacity-75" />
+                            </button>
                             {item.kind === 'thread' && thread.sp.length > 1 && (
                               <span className="text-xs text-[#94A3B8]">
                                 +{thread.sp.length - 1} other{thread.sp.length > 2 ? 's' : ''}
@@ -1704,6 +1946,173 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
                           {epTitle}
                         </div>
 
+                        {/* Inline One-Click Speaker Identifier */}
+                        {identifyingKey === item.key && (
+                          <div className="mb-3 rounded-lg bg-[#0F0F23] border border-orange-400/45 p-3 space-y-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                value={identifyNameDraft}
+                                onChange={e => setIdentifyNameDraft(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter' && identifyNameDraft.trim()) {
+                                    void handleSaveSpeakerIdentity(
+                                      item.key,
+                                      thread,
+                                      item.kind === 'line' ? item.hit : primaryHit,
+                                      epMeta?.a
+                                    );
+                                  } else if (e.key === 'Escape') {
+                                    setIdentifyingKey(null);
+                                  }
+                                }}
+                                placeholder={`Who is ${identifyRawSpeaker}?`}
+                                autoFocus
+                                className="flex-1 min-w-[140px] rounded-md bg-[#14142B] border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-400"
+                              />
+                              <div className="inline-flex rounded-md border border-slate-700 bg-[#14142B] p-0.5 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => setIdentifyScope('cluster')}
+                                  className={`px-2 py-1 rounded cursor-pointer transition-colors ${
+                                    identifyScope === 'cluster'
+                                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                                      : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  Whole Space
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setIdentifyScope('segment')}
+                                  className={`px-2 py-1 rounded cursor-pointer transition-colors ${
+                                    identifyScope === 'segment'
+                                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                                      : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  This line
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={identifySaving || !identifyNameDraft.trim()}
+                                onClick={() =>
+                                  void handleSaveSpeakerIdentity(
+                                    item.key,
+                                    thread,
+                                    item.kind === 'line' ? item.hit : primaryHit,
+                                    epMeta?.a
+                                  )
+                                }
+                                className="px-3 py-1.5 rounded-md text-xs font-semibold bg-orange-500 text-slate-950 hover:bg-orange-400 disabled:opacity-40 cursor-pointer transition-colors"
+                              >
+                                {identifySaving ? 'Saving…' : 'Save'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setIdentifyingKey(null)}
+                                aria-label="Close speaker identifier"
+                                className="p-1.5 rounded-md text-slate-400 hover:text-white cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              {knownSpeakerSuggestions
+                                .filter(name =>
+                                  !identifyNameDraft.trim() ||
+                                  name.toLowerCase().includes(identifyNameDraft.trim().toLowerCase())
+                                )
+                                .slice(0, 18)
+                                .map(name => (
+                                  <button
+                                    key={name}
+                                    type="button"
+                                    disabled={identifySaving}
+                                    onClick={() => {
+                                      setIdentifyNameDraft(name);
+                                      if (!identifyEnrollVoice) {
+                                        void handleSaveSpeakerIdentity(
+                                          item.key,
+                                          thread,
+                                          item.kind === 'line' ? item.hit : primaryHit,
+                                          epMeta?.a,
+                                          name
+                                        );
+                                      }
+                                    }}
+                                    className={`px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-colors ${
+                                      identifyNameDraft.trim().toLowerCase() === name.toLowerCase()
+                                        ? 'bg-orange-500/20 text-orange-200 border-orange-400/60'
+                                        : 'bg-[#14142B] text-slate-300 border-slate-700 hover:border-orange-400/50 hover:text-orange-200'
+                                    }`}
+                                  >
+                                    {name}
+                                  </button>
+                                ))}
+                            </div>
+
+                            {epMeta?.a && (
+                              <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={identifyEnrollVoice}
+                                  onChange={e => setIdentifyEnrollVoice(e.target.checked)}
+                                  className="accent-orange-500 rounded cursor-pointer"
+                                />
+                                Save this clip as {identifyNameDraft.trim() || 'their'} voiceprint sample
+                              </label>
+                            )}
+                          </div>
+                        )}
+
+                        {identifyFeedback?.cardKey === item.key && (
+                          <div
+                            role="status"
+                            className={`mb-3 rounded-md px-3 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 border ${
+                              identifyFeedback.isError
+                                ? 'bg-rose-500/10 border-rose-400/35 text-rose-200'
+                                : 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200'
+                            }`}
+                          >
+                            <span>{identifyFeedback.message}</span>
+                            <div className="flex items-center gap-2">
+                              {identifyFeedback.enrolled && (
+                                <button
+                                  type="button"
+                                  disabled={identifyFeedback.scanning}
+                                  onClick={() => void handleTriggerFastCloudScan(item.key, identifyFeedback.speaker)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-500 text-slate-950 font-semibold hover:bg-orange-400 disabled:opacity-50 cursor-pointer transition-colors"
+                                >
+                                  <Radio className="w-3 h-3" />
+                                  {identifyFeedback.scanning ? 'Starting…' : 'Scan all 940 Spaces'}
+                                </button>
+                              )}
+                              {identifyFeedback.scanUrl && (
+                                <a
+                                  href={identifyFeedback.scanUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 underline text-orange-200 hover:text-white"
+                                >
+                                  View live scan
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setIdentifyFeedback(null)}
+                                aria-label="Dismiss notice"
+                                className="text-slate-400 hover:text-white cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
                         {/* 2. VERBATIM TRANSCRIPT FIRST (Primary visual hierarchy) */}
                         <div className="space-y-2">
                           {/* Immediate preceding line(s) for effortless comprehension */}
@@ -1711,7 +2120,7 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
                             <div className="pl-3 border-l border-slate-700/80 space-y-1 text-[13px] leading-relaxed text-[#94A3B8]">
                               {thread.px.slice(-1).map(ln => (
                                 <p key={`px-${ln.i}`} className="break-words">
-                                  <span className="font-medium text-slate-300 mr-1.5">{ln.sp}:</span>
+                                  <span className="font-medium text-slate-300 mr-1.5">{resolveLiveSpeaker(thread.ep, ln.sp, ln.i)}:</span>
                                   {ln.tx}
                                 </p>
                               ))}
@@ -1730,7 +2139,7 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
                             <div className="pl-3 border-l border-slate-700/80 space-y-1 text-[13px] leading-relaxed text-[#94A3B8]">
                               {thread.nx.slice(0, 1).map(ln => (
                                 <p key={`nx-${ln.i}`} className="break-words">
-                                  <span className="font-medium text-slate-300 mr-1.5">{ln.sp}:</span>
+                                  <span className="font-medium text-slate-300 mr-1.5">{resolveLiveSpeaker(thread.ep, ln.sp, ln.i)}:</span>
                                   {ln.tx}
                                 </p>
                               ))}
@@ -1945,6 +2354,15 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
                                 role="menu"
                                 className="absolute right-0 bottom-full mb-1.5 z-30 w-48 rounded-lg border border-slate-700 bg-[#14142B] py-1 shadow-xl text-xs"
                               >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => openIdentifyPopover(item.key, rawPrimarySpeaker)}
+                                  className="w-full px-3 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5 text-orange-400" />
+                                  Identify speaker
+                                </button>
                                 {onOpenTranscript && (
                                   <button
                                     type="button"

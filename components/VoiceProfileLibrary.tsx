@@ -143,6 +143,8 @@ export const VoiceProfileLibrary: React.FC<Props> = ({ config, onOpenTranscript 
   const [sampleEditor, setSampleEditor] = useState<{ id: string; sample?: VoiceSample; suggested?: VoiceSample } | null>(null);
   const [suggestedSample, setSuggestedSample] = useState<VoiceSample>();
   const [sampleFeedback, setSampleFeedback] = useState<{ id: string; text: string } | null>(null);
+  const [rescanningId, setRescanningId] = useState<string | null>(null);
+  const [rescanUrls, setRescanUrls] = useState<Record<string, string>>({});
   const [preparationRequested, setPreparationRequested] = useState<string | null>(null);
 
   // Form State
@@ -160,6 +162,44 @@ export const VoiceProfileLibrary: React.FC<Props> = ({ config, onOpenTranscript 
   const repo = (config.repoName || '').trim();
   const hasGitHub = !!(config.githubToken && owner && repo);
   const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+  const handleFastRescanArchive = async (speakerName: string) => {
+    setRescanningId(speakerName);
+    setSampleFeedback({ id: speakerName, text: `Launching 16-shard cloud scan for ${speakerName}…` });
+    try {
+      if (isLocal) {
+        const res = await fetch('/api/voice-profiles/fast-rescan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ speaker: speakerName }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || `HTTP ${res.status}`);
+        }
+        if (data.runUrl) {
+          setRescanUrls(prev => ({ ...prev, [speakerName]: String(data.runUrl) }));
+        }
+        setSampleFeedback({ id: speakerName, text: '16-shard cloud scan started (~20 min).' });
+        return;
+      }
+      if (hasGitHub) {
+        await dispatchWorkflow(config.githubToken, owner, repo, 'fast_rescan_speaker.yml', {
+          speaker_name: speakerName,
+          min_similarity: '0.54',
+        });
+        setRescanUrls(prev => ({
+          ...prev,
+          [speakerName]: `https://github.com/${owner}/${repo}/actions/workflows/fast_rescan_speaker.yml`,
+        }));
+        setSampleFeedback({ id: speakerName, text: '16-shard cloud scan started (~20 min).' });
+      }
+    } catch (err: any) {
+      setSampleFeedback({ id: speakerName, text: `Couldn’t start scan: ${err?.message || 'error'}` });
+    } finally {
+      setRescanningId(null);
+    }
+  };
 
   // Load Catalog
   const loadCatalog = useCallback(async (signal?: AbortSignal) => {
@@ -1169,7 +1209,33 @@ export const VoiceProfileLibrary: React.FC<Props> = ({ config, onOpenTranscript 
                           <p className="text-xs text-slate-400">The clip was prepared. A person needs to verify whose voice it is before it can be used for matching.</p>
                         </>
                       )}
-                      {matching === 'ready' && <p className="text-sm font-medium text-emerald-300">Ready for voice matching</p>}
+                      {matching === 'ready' && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-medium text-emerald-300">Ready for voice matching</p>
+                          {(isLocal || hasGitHub) && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={rescanningId === id}
+                                onClick={() => void handleFastRescanArchive(profile.name || id)}
+                                className="px-2 py-0.5 rounded-md text-[11px] font-medium border border-slate-700 bg-slate-950/70 text-slate-200 hover:border-indigo-400/60 hover:text-indigo-200 disabled:opacity-50 cursor-pointer transition-colors"
+                              >
+                                {rescanningId === id ? 'Starting…' : 'Scan all Spaces'}
+                              </button>
+                              {rescanUrls[profile.name || id] && (
+                                <a
+                                  href={rescanUrls[profile.name || id]}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[11px] text-indigo-300 underline hover:text-white"
+                                >
+                                  Live run
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       {matching === 'paused' && <p className="text-sm font-medium text-slate-200">Suggestions paused <button type="button"
                         className="ml-1 text-xs text-indigo-300 underline" onClick={() => handleOpenEdit(id, profile)}>Edit setting</button></p>}
                       {confirmed > 0 && <p className="text-xs text-slate-400">Names confirmed in {confirmed} episode{confirmed === 1 ? '' : 's'}</p>}

@@ -325,6 +325,12 @@ function AppContent() {
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [studioSidebarCollapsed, setStudioSidebarCollapsed] = useState(true);
+  const [navSidebarCollapsed, setNavSidebarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('spacepipe:nav:collapsed:v1') === 'true'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('spacepipe:nav:collapsed:v1', String(navSidebarCollapsed)); } catch {}
+  }, [navSidebarCollapsed]);
   const [isExportingZip, setIsExportingZip] = useState(false);
 
   const [transcriptNavCollapsed, setTranscriptNavCollapsed] = useState<boolean>(() => {
@@ -343,7 +349,8 @@ function AppContent() {
     return () => window.removeEventListener('spacepipe:transcript-layout', handlePreset);
   }, []);
   const isSidebarRail = (activePanel === 'script-studio' && studioSidebarCollapsed) ||
-    (activePanel === 'transcripts' && transcriptNavCollapsed);
+    (activePanel === 'transcripts' && transcriptNavCollapsed) ||
+    (activePanel !== 'script-studio' && activePanel !== 'transcripts' && navSidebarCollapsed);
 
   // Panels that live in the collapsed "Settings & Pipeline" group: open it so the active item is visible.
   useEffect(() => {
@@ -440,7 +447,7 @@ function AppContent() {
         />
       )}
       {/* ── Sidebar ── */}
-      <aside className={`fixed inset-y-0 left-0 z-40 w-[min(86vw,20rem)] flex-shrink-0 border-r border-slate-800/80 bg-slate-950 flex flex-col h-screen transition-transform duration-200 md:relative md:sticky md:top-0 md:translate-x-0 ${isSidebarRail ? 'md:w-14' : 'md:w-[268px]'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside className={`fixed inset-y-0 left-0 z-40 w-[min(86vw,20rem)] flex-shrink-0 border-r border-slate-800/80 bg-slate-950 flex flex-col h-screen transition-transform duration-200 md:relative md:sticky md:top-0 md:translate-x-0 ${isSidebarRail ? 'md:w-14' : 'md:w-[15.5rem]'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         {/* Logo & Collapse button */}
         <div className={`border-b border-slate-800/80 ${isSidebarRail ? 'p-2.5 flex flex-col items-center gap-2' : 'p-5'}`}>
           <div className="flex items-center justify-between w-full">
@@ -455,17 +462,18 @@ function AppContent() {
                 </div>
               )}
             </div>
-            {(activePanel === 'script-studio' || activePanel === 'transcripts') && (
-              <button
-                onClick={() => activePanel === 'transcripts'
-                  ? setTranscriptNavCollapsed(c => !c)
-                  : setStudioSidebarCollapsed(c => !c)}
-                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
-                title={isSidebarRail ? "Expand Studio Sidebar" : "Collapse to 56px Rail"}
-              >
-                {isSidebarRail ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => activePanel === 'transcripts'
+                ? setTranscriptNavCollapsed(c => !c)
+                : activePanel === 'script-studio'
+                  ? setStudioSidebarCollapsed(c => !c)
+                  : setNavSidebarCollapsed(c => !c)}
+              className="hidden md:inline-flex p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
+              title={isSidebarRail ? "Expand Sidebar" : "Collapse Sidebar to Rail"}
+            >
+              {isSidebarRail ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            </button>
           </div>
         </div>
 

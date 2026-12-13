@@ -237,6 +237,28 @@ def cluster_match_spans_in_block(
     return clusters
 
 
+CANONICAL_SPEAKER_ALIASES: Dict[str, str] = {
+    "ufo shane": "Shane",
+    "dorgy meta": "Oor",
+    "orr": "Oor",
+    "sian": "Sine",
+    "supa": "Tupa",
+    "sam (tupa)": "Tupa",
+    "tupacabra": "Tupa",
+    "campbell": "Kimball",
+    "the hollywood": "Holly",
+    "hollywood": "Holly",
+    "ophelia": "Ophelia",
+    "mellow": "Mellow Demon",
+}
+
+
+def normalize_canonical_speaker(name: str) -> str:
+    cleaned = str(name or "").strip() or "Unknown"
+    mapped = CANONICAL_SPEAKER_ALIASES.get(cleaned.lower())
+    return mapped if mapped else cleaned
+
+
 def resolve_effective_speaker(
     *,
     tag: str,
@@ -252,12 +274,12 @@ def resolve_effective_speaker(
     if overrides_for_ep:
         seg_override = (overrides_for_ep.get("segments") or {}).get(seg_idx)
         if seg_override:
-            return str(seg_override).strip()
+            return normalize_canonical_speaker(str(seg_override))
         cluster_override = (overrides_for_ep.get("clusters") or {}).get(raw) or (
             overrides_for_ep.get("clusters") or {}
         ).get(current)
         if cluster_override:
-            return str(cluster_override).strip()
+            return normalize_canonical_speaker(str(cluster_override))
         ts_list = overrides_for_ep.get("timestamps") or []
         if ts_list:
             st, en = clamp_timestamps(seg.get("start"), seg.get("end"))
@@ -265,25 +287,25 @@ def resolve_effective_speaker(
                 ist = float(item.get("start", -1))
                 ien = float(item.get("end", -1))
                 if ien >= st and ist <= en and item.get("speaker"):
-                    return str(item["speaker"]).strip()
+                    return normalize_canonical_speaker(str(item["speaker"]))
 
     # 2. Segment already marked human_verified on disk
     if seg.get("speaker_verified") is True or (
         isinstance(seg.get("attribution"), dict) and seg["attribution"].get("method") == "human_verified"
     ):
-        return current
+        return normalize_canonical_speaker(current)
 
     # 3. CandidateOverlay (auto_approved acoustic + human_verified)
     if overlay is not None:
         hydrated = overlay.get_effective_speaker(tag, raw, segment_idx=seg_idx)
         if hydrated and hydrated != raw:
-            return str(hydrated).strip()
+            return normalize_canonical_speaker(str(hydrated))
         if current != raw:
             hydrated_cur = overlay.get_effective_speaker(tag, current, segment_idx=seg_idx)
             if hydrated_cur and hydrated_cur != current:
-                return str(hydrated_cur).strip()
+                return normalize_canonical_speaker(str(hydrated_cur))
 
-    return current
+    return normalize_canonical_speaker(current)
 
 
 def derive_month_and_iso(tag: str, summary_row: Optional[Dict[str, Any]]) -> Tuple[str, str]:

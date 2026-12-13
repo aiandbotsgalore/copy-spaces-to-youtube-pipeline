@@ -17,7 +17,10 @@ import {
 import { createVastAvatarMiddleware } from './server/vastAvatarManager';
 import { createModalTranscribeHandler } from './server/modalTranscribeHandler';
 import { createAscensionApiMiddleware, createGeneratedMediaMiddleware } from './server/ascensionApi';
-import { createVoiceProfileAutoEnrollHandler } from './server/voiceProfileAutoEnroll';
+import {
+  createVoiceProfileAutoEnrollHandler,
+  createVoiceProfileFastRescanHandler,
+} from './server/voiceProfileAutoEnroll';
 import { createEvidenceEnhancementHandler } from './server/evidenceEnhancementHandler';
 
 function isLoopbackAddr(addr?: string): boolean {
@@ -254,6 +257,10 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
 
   // Automated Voice Profile Enrollment & Neural Fingerprint Extraction API
   middlewares.use('/api/voice-profiles/auto-enroll', createVoiceProfileAutoEnrollHandler({
+    rootDir: __dirname,
+    getEnv: () => ({ ...process.env, ...loadEnv(mode, process.cwd(), ''), ...(env || {}) }),
+  }));
+  middlewares.use('/api/voice-profiles/fast-rescan', createVoiceProfileFastRescanHandler({
     rootDir: __dirname,
     getEnv: () => ({ ...process.env, ...loadEnv(mode, process.cwd(), ''), ...(env || {}) }),
   }));
