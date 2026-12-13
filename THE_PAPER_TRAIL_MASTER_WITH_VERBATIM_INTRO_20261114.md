@@ -696,17 +696,10 @@ And Angela had already explained her own rule for sharing information that could
 
 ### ACT III — SCENE 8: THE RULE SHE SET FOR HERSELF
 
-**LOGAN**
-Long before *Petty Space*, Angela had laid out a rule for herself about posting information that could hurt somebody.
-
-
-[CLIP #022-M | AQ-0118 | Blame Mellow Demon (20260218_1YpKkgYPjkmKj), ~22:21:33; source date and audio cuts to verify]
-
-**ANGELA**
-"If your post or what you’re gonna add to it adds to it in a way that prevents it from happening again, then add it. It’s not to dig in or twist the knife. If it’s just for drama, if it’s gonna cause more, uh, whatever, then I say leave it."
+[NON-SPOKEN EDITORIAL CORRECTION (2026-12-13) — Removed `CLIP #022-M / AQ-0118` (*Blame Mellow Demon*, ~22:21:33, "twist the knife"). Audio and surrounding transcript verification confirmed the speaker is **Tupa (Sam)**, a man, not Angela.]
 
 **LOGAN**
-Then, a week after the September 8 *Petty Space*, Angela talked about the private archive she kept in Discord.
+A week after the September 8 *Petty Space*, Angela laid out her own rule for the private archive she kept in Discord.
 
 Listen to the reason she said she didn't let other people into it.
 

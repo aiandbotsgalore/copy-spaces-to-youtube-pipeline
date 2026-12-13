@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-13T20:06:30.191124+00:00",
+  "episodes": {
+    "20260918_1AxRnZMeZNYxl": {
+      "clusters": {},
+      "segments": {
+        "60": "God Sauce",
+        "165": "Sine"
+      },
+      "timestamps": [
+        {
+          "start": 1473.5,
+          "end": 1548.9,
+          "speaker": "God Sauce"
+        },
+        {
+          "start": 2334.5,
+          "end": 2421.9,
+          "speaker": "Sine"
+        }
+      ]
+    },
+    "20260218_1YpKkgYPjkmKj": {
+      "clusters": {},
+      "segments": {
+        "5963": "Tupa",
+        "5967": "Tupa"
+      },
+      "timestamps": [
+        {
+          "start": 80493.8,
+          "end": 80550.7,
+          "speaker": "Tupa"
+        },
+        {
+          "start": 80620.4,
+          "end": 80652.0,
+          "speaker": "Tupa"
+        }
+      ]
+    }
+  }
+}

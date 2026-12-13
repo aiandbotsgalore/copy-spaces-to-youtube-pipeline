@@ -1,9 +1,9 @@
 {
   "version": "1.0",
-  "updated_at": "2026-12-08T23:18:39Z",
-  "total_claims": 741,
+  "updated_at": "2026-12-13T20:06:31.668613+00:00",
+  "total_claims": 739,
   "total_trajectories": 10,
-  "total_contradictions": 18,
+  "total_contradictions": 17,
   "trajectories": [
     {
       "speaker": "Angela",
@@ -17172,7 +17172,9 @@
         "segment_idx": 43,
         "verbatim": "Screenshots Was it the Screen recordings Was it your Words You show me How that's my Fault You show me How it's my Responsibility or My problem to Silence myself Too And Megan I Hope you feel Better hon I appreciate For you even Stopping by",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260916_1YxNrbXNjQLxw/20260916_1YxNrbXNjQLxw_Space_Invaders_-_Narrative_Edition_Smoke_Sesh.mp3",
-        "claim_summary": "Angela deflects blame regarding screenshots and screen recordings, questioning how it is her fault or her responsibility to silence herself."
+        "claim_summary": "Angela deflects blame regarding screenshots and screen recordings, questioning how it is her fault or her responsibility to silence herself.",
+        "speaker_verification": "verified",
+        "verification_note": "Clean, high-confidence Angela voice match (0.83, clean=0.76, words=0.81)."
       },
       "post_fallout": {
         "episode_tag": "20260918_1MJgNbdaAPlGL",
@@ -17182,7 +17184,9 @@
         "segment_idx": 164,
         "verbatim": "So I'm not making excuses for past behavior, but it was my fault that he shared those screenshots, um, and I I sent them to him. So I'm not gonna sit here and act like, um, he did that on his own report. I did that because at that point in time, nobody in the UFO community would give me a microphone and let me say my my piece or my, like, voice whatsoever, and it was it was it was cut. They stole my voice from me, and I wanted a space to speak, and he provided it for it. And and he did apologize to his actions for me. Um, he he and and at the end of the day, all I'm about is change behavior, and and I want justice. I'm not trying to fight other people's fights. And I'm not saying you're not worth it, Heather, because you absolutely are. You know, I think you're a boss ass bitch, and I love the fuck out of you. I love your spite I love your spirit. Um, but at the end of the day, I hope you can understand that this is not out of place of malice. This is just out of place of trying to get what I've been forced to hold into for so long out. And this is one of many chapters because Logan isn't even the big bad wolf in all of this shit. There's worse. Okay? And, um, I didn't even wanna have to do this. I asked for change behavior and to pivot. Um, I I tried multiple times to avoid doing this, and I even utilized this manner because I felt like it was less abrasive than the screen recordings and the clips I have. Because most of our conversation is in voice clips. And the voice clips, there's no, like, interpretation. You can hear it. You know what I mean? So that is a last resort. I don't want to have to do all that. I don't even wanna go to court if I don't have to. I'd like to just be allowed to fight for justice whether people think it's trauma dumping or not. You know what I mean? I'd like to be allowed to do that. Um, but we'll go back to next questions before we go to the next ones. And then, Guy, I'm gonna go ahead and let you come up and do that before because it's not fair to let everybody else speak and not you either. So we'll go to Gabe. We'll go to Guy. Then we'll go back to Tom. If everything is done, um, and then we'll go back to that.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1MJgNbdaAPlGL/20260918_1MJgNbdaAPlGL_LOGAN_BLACK_UNMASKED_-_WEAPONIZING_WOMEN_ON_UFO_X.mp3",
-        "claim_summary": "Angela admits she shared screenshots with Logan and sent them to him, taking responsibility for that action."
+        "claim_summary": "Angela admits she shared screenshots with Logan and sent them to him, taking responsibility for that action.",
+        "speaker_verification": "verified",
+        "verification_note": "Clean, high-confidence Angela voice match (0.89, clean=0.86, words=0.86)."
       },
       "documentary_severity": 2.65,
       "decision_evaluation": {
@@ -17212,7 +17216,9 @@
         "segment_idx": 39872,
         "verbatim": "I'm trying to expose legacy operations involving multiple generation families.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part1.mp3",
-        "claim_summary": "Angela claims she is trying to expose legacy operations involving multiple generation families."
+        "claim_summary": "Angela claims she is trying to expose legacy operations involving multiple generation families.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20261128_1lgdQpMkyKEZXp",
@@ -17222,7 +17228,9 @@
         "segment_idx": 37,
         "verbatim": "best for you oh i gotta i always do that before i talk to someone yeah but i don't ever expose",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
-        "claim_summary": "Angela says she always collects information before talking to someone but does not expose it."
+        "claim_summary": "Angela says she always collects information before talking to someone but does not expose it.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.78, profile=angela)."
       },
       "documentary_severity": 2.45,
       "decision_evaluation": {
@@ -17252,7 +17260,9 @@
         "segment_idx": 39867,
         "verbatim": "My sealed adoption file is missing from vital records.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part1.mp3",
-        "claim_summary": "Angela claims her sealed adoption file is missing from vital records."
+        "claim_summary": "Angela claims her sealed adoption file is missing from vital records.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20260930_1lJQRWLvWVzxE",
@@ -17262,7 +17272,9 @@
         "segment_idx": 84,
         "verbatim": "So I've really been since 1997. There's a couple years in between where, like, I didn't as much just because of trauma. So, like, um, 2007 is when I really hunkered down on getting, like, doing it regularly because my dad had died. And there's weird stuff. There's weird stuff that happened with that. So like I collected the car parts. I have, I have so much. I know the last man who was alive with my father. I know his rank. I know where he works. I know the man who kidnapped me. I already have that answer too. I already, I know where my sealed adoption file is. I know where it is. Filed a police report trying to get them to go get it. They won't do it. I know exactly where it's at. I have witnesses that'll literally speak up on my behalf that know everything. that hold security clearances today. But the problem is I can't say any more names. I've said 3 names on this app and they're dead. 2 of them were in a car accident, one of them choked. Not saying it's— it's—",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260930_1lJQRWLvWVzxE/20260930_1lJQRWLvWVzxE_The_Social_Cost_of_Taking_a_Suicide_Threat_Seriously.mp3",
-        "claim_summary": "Angela claims to have documented her life since 1997, knows the identity, rank, and workplace of the last man alive with her deceased father, knows the man who kidnapped her, knows the location of her sealed adoption file (which police refused to retrieve), and alleges that three people whose names she disclosed on the app have since died—two in a car accident and one by choking."
+        "claim_summary": "Angela claims to have documented her life since 1997, knows the identity, rank, and workplace of the last man alive with her deceased father, knows the man who kidnapped her, knows the location of her sealed adoption file (which police refused to retrieve), and alleges that three people whose names she disclosed on the app have since died—two in a car accident and one by choking.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Needs human ear check: borderline Angela score (0.67), noisy/crosstalk (0.65)."
       },
       "documentary_severity": 2.34,
       "decision_evaluation": {
@@ -17292,7 +17304,9 @@
         "segment_idx": 162,
         "verbatim": "You're supporting pedophiles after all. You are a pedophile if you do that.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela accuses Logan of supporting pedophiles and labels him a pedophile for doing so."
+        "claim_summary": "Angela accuses Logan of supporting pedophiles and labels him a pedophile for doing so.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.37, profile=angela)."
       },
       "post_fallout": {
         "episode_tag": "20261113_1nQJElZrMZoeRR",
@@ -17302,7 +17316,9 @@
         "segment_idx": 2411,
         "verbatim": "i didn't call you a pedophile i called you a predator did you swallow some helium",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261113_1nQJElZrMZoeRR/20261113_1nQJElZrMZoeRR_ready_continuity_of_gov_88_prepping_sovereign.mp3",
-        "claim_summary": "Angela denies calling someone a pedophile, clarifying she called them a predator instead."
+        "claim_summary": "Angela denies calling someone a pedophile, clarifying she called them a predator instead.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.43)."
       },
       "documentary_severity": 2.31,
       "decision_evaluation": {
@@ -17332,7 +17348,9 @@
         "segment_idx": 3876,
         "verbatim": "You lied.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260216_1dRJZYLgYXMGB/20260216_1dRJZYLgYXMGB_Biotech_Realities.mp3",
-        "claim_summary": "Angela accuses Speaker 6 of lying."
+        "claim_summary": "Angela accuses Speaker 6 of lying.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20260926_1OGwbnVyavLKB",
@@ -17342,7 +17360,9 @@
         "segment_idx": 827,
         "verbatim": "I don't think it's lying. I think it's misconstrued. I think it's miscommunication is the root issue in all of this shit. I think inflated egos are getting in the fucking way of truth.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying."
+        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Needs human ear check: borderline Angela score (0.74)."
       },
       "documentary_severity": 2.21,
       "decision_evaluation": {
@@ -17372,7 +17392,9 @@
         "segment_idx": 88,
         "verbatim": "I couldn't see it, though. You had to literally zoom in because that wasn't even the main focal point of the photo. You know? The photo was, like, this baby coming down from the sky in this big ball of light. Like, it that's not what I got from it.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela claims the alleged inappropriate content in the photo was not the main focal point and required zooming in to see."
+        "claim_summary": "Angela claims the alleged inappropriate content in the photo was not the main focal point and required zooming in to see.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20260911_1pKkOXdbeRNKj",
@@ -17382,7 +17404,9 @@
         "segment_idx": 39881,
         "verbatim": "And I witnessed it.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part1.mp3",
-        "claim_summary": "Angela claims she witnessed the alleged trafficking and experimentation firsthand."
+        "claim_summary": "Angela claims she witnessed the alleged trafficking and experimentation firsthand.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "documentary_severity": 2.1,
       "decision_evaluation": {
@@ -17412,7 +17436,9 @@
         "segment_idx": 1234,
         "verbatim": "Name a few about what? Two two months back? He he is on here. You know? I he's under a different name.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260216_1djxXNkreeNGZ/20260216_1djxXNkreeNGZ_Entry_Level_Improv_and_Music_from_the_Beyond.mp3",
-        "claim_summary": "Angela claims Fred participates under the alias 'Mistress Morpho', and Speaker 9 affirms Fred is a genius."
+        "claim_summary": "Angela claims Fred participates under the alias 'Mistress Morpho', and Speaker 9 affirms Fred is a genius.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20260217_1mnGeAPMdvEGX",
@@ -17422,7 +17448,9 @@
         "segment_idx": 69,
         "verbatim": "I don't remember. I was I was trolling Kumar.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela admits she was trolling Kumar and doesn't remember the video of Fred."
+        "claim_summary": "Angela admits she was trolling Kumar and doesn't remember the video of Fred.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "documentary_severity": 2.08,
       "decision_evaluation": {
@@ -17452,7 +17480,9 @@
         "segment_idx": 82,
         "verbatim": "That's what it seems like. It's like a modern day male witch hunt. You know, how we have that with the women? It's now it's going overboard. When I was exposing and talking about these pedophiles, I was not trying to start, you know, this this this whole little thing to do this to innocent people. You know? Let's let's save that type of behavior for real abusers, real individuals that are are are hurting people, not egos. Yes. You know",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela describes the situation as a modern-day male witch hunt and states she never intended her pedophile exposés to target innocent people."
+        "claim_summary": "Angela describes the situation as a modern-day male witch hunt and states she never intended her pedophile exposés to target innocent people.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20260918_1AxRnZMeZNYxl",
@@ -17462,7 +17492,9 @@
         "segment_idx": 162,
         "verbatim": "You're supporting pedophiles after all. You are a pedophile if you do that.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela accuses Logan of supporting pedophiles and labels him a pedophile for doing so."
+        "claim_summary": "Angela accuses Logan of supporting pedophiles and labels him a pedophile for doing so.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.37, profile=angela)."
       },
       "documentary_severity": 2.07,
       "decision_evaluation": {
@@ -17492,7 +17524,9 @@
         "segment_idx": 362,
         "verbatim": "Oh, okay. I suppose. Got some lame news in the mail and, uh, and then trying to fix it, um, with the food stamp thing. And so, uh, we're expecting those today, but they're not there. So whatever. We're, uh, waiting for my husband's paycheck in a week, and, uh, we'll just I put out our fun our GoFundMe thing or whatever. And so I'm grateful somebody just donated.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1RDGlleabPOGL/20260217_1RDGlleabPOGL_GUITAR_JAM.mp3",
-        "claim_summary": "Angela mentions that they are putting out a GoFundMe due to financial difficulties, including waiting for food stamps and her husband's paycheck."
+        "claim_summary": "Angela mentions that they are putting out a GoFundMe due to financial difficulties, including waiting for food stamps and her husband's paycheck.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.35; Angela=0.20, profile=angela)."
       },
       "post_fallout": {
         "episode_tag": "20260218_1ynJOyzqLjXKR",
@@ -17502,7 +17536,9 @@
         "segment_idx": 1686,
         "verbatim": "As far as the government's concerned, I'm still collecting disability and on food stamps. Everything I do is off the fucking books, cash, trade, barter. I send money through other people to people that are incarcerated for years. I send them books. I write them letters. I teach them how to be a man. So when they get out, I have Uber drivers. I have truck drivers. I have oil delivery drivers. I have water truck drivers. I have Walmart drivers, USPS drivers. Oh, if I wanna intercept a package, it's mine. Oh.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1ynJOyzqLjXKR/20260218_1ynJOyzqLjXKR_Music_Chill_Vibes_No_Hands.mp3",
-        "claim_summary": "Angela admits she is still collecting disability and food stamps while conducting all her financial activity off the books (cash, trade, barter), sending money through intermediaries to incarcerated individuals, and claims she can intercept packages."
+        "claim_summary": "Angela admits she is still collecting disability and food stamps while conducting all her financial activity off the books (cash, trade, barter), sending money through intermediaries to incarcerated individuals, and claims she can intercept packages.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.09; Angela=0.14, profile=male_voice)."
       },
       "documentary_severity": 2.06,
       "decision_evaluation": {
@@ -17532,7 +17568,9 @@
         "segment_idx": 201,
         "verbatim": "She's someone that's through, you know, trauma, and she's taking it out on people because she doesn't have a way to to deal with this. I",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela suggests the target acts out due to unresolved trauma rather than malice."
+        "claim_summary": "Angela suggests the target acts out due to unresolved trauma rather than malice.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Sounds like Sav instead of Angela (Angela=0.33, Sav=0.70)."
       },
       "post_fallout": {
         "episode_tag": "20261113_1nQJElZrMZoeRR",
@@ -17542,7 +17580,9 @@
         "segment_idx": 2413,
         "verbatim": "because that is what you are",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261113_1nQJElZrMZoeRR/20261113_1nQJElZrMZoeRR_ready_continuity_of_gov_88_prepping_sovereign.mp3",
-        "claim_summary": "Angela asserts the target is a predator, stating 'because that is what you are.'"
+        "claim_summary": "Angela asserts the target is a predator, stating 'because that is what you are.'",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.05; Angela=0.28, profile=male_voice)."
       },
       "documentary_severity": 2.02,
       "decision_evaluation": {
@@ -17572,7 +17612,9 @@
         "segment_idx": 827,
         "verbatim": "I don't think it's lying. I think it's misconstrued. I think it's miscommunication is the root issue in all of this shit. I think inflated egos are getting in the fucking way of truth.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying."
+        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Needs human ear check: borderline Angela score (0.74)."
       },
       "post_fallout": {
         "episode_tag": "20260920_local_ioje3294yn",
@@ -17582,7 +17624,9 @@
         "segment_idx": 398,
         "verbatim": "He'd be lying through his teeth, bro. Go check your DMs. I mean, my—",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260920_local_ioje3294yn/20260920_local_ioje3294yn_deacon_angela_sav_logan_fight.mp3",
-        "claim_summary": "Angela alleges that Speaker G would be lying through his teeth and tells him to check his DMs."
+        "claim_summary": "Angela alleges that Speaker G would be lying through his teeth and tells him to check his DMs.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "documentary_severity": 1.95,
       "decision_evaluation": {
@@ -17612,7 +17656,9 @@
         "segment_idx": 93,
         "verbatim": "think there's way worse accounts out here to deal with than worry about than somebody's little AI photos. And I'm not trying to talk crap about a step because I I don't think what he's doing is is negative in a way, but I just think that there's other focal points that we can focus on rather than just attacking anyone and anyone that we don't agree with. You know what I mean? That's what it feels like.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela states there are worse accounts to focus on and that she doesn't view the artist's actions as negative."
+        "claim_summary": "Angela states there are worse accounts to focus on and that she doesn't view the artist's actions as negative.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.18; Angela=0.36, profile=angela)."
       },
       "post_fallout": {
         "episode_tag": "20261113_1nQJElZrMZoeRR",
@@ -17622,7 +17668,9 @@
         "segment_idx": 2418,
         "verbatim": "he has this little harem of followers that'll do as he pleases attack you by proxy just to be able",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261113_1nQJElZrMZoeRR/20261113_1nQJElZrMZoeRR_ready_continuity_of_gov_88_prepping_sovereign.mp3",
-        "claim_summary": "Angela alleges the target maintains a harem of followers who attack others by proxy to gain access to him."
+        "claim_summary": "Angela alleges the target maintains a harem of followers who attack others by proxy to gain access to him.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.17; Angela=0.78, profile=angela)."
       },
       "documentary_severity": 1.93,
       "decision_evaluation": {
@@ -17652,7 +17700,9 @@
         "segment_idx": 1054,
         "verbatim": "Logan, you're not even a man because you didn't take up this torch and go after this person that I have very little evidence of for calling them heinous things on the Internet. God. Lost so much respect for you.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela alleges that Logan is 'not even a man' for failing to go after a person she claims Angela Maggard called heinous things with very little evidence."
+        "claim_summary": "Angela alleges that Logan is 'not even a man' for failing to go after a person she claims Angela Maggard called heinous things with very little evidence.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.36)."
       },
       "post_fallout": {
         "episode_tag": "20260920_local_ioje3294yn",
@@ -17662,7 +17712,9 @@
         "segment_idx": 340,
         "verbatim": "Just go type the names and go look at the evidence.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260920_local_ioje3294yn/20260920_local_ioje3294yn_deacon_angela_sav_logan_fight.mp3",
-        "claim_summary": "Angela asserts that evidence is available."
+        "claim_summary": "Angela asserts that evidence is available.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "documentary_severity": 1.9,
       "decision_evaluation": {
@@ -17692,7 +17744,9 @@
         "segment_idx": 232,
         "verbatim": "Okay. So, yeah, um, an investigative journalist for Rolling Stone magazine messaged me and wants to collab, um, about helping me expose, uh, well, you know, the certain military base that I'm trying to expose.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1yNGaZzPWbXJj/20260218_1yNGaZzPWbXJj_Exorcisms_-_Rising_to_the_surface_supernatural_paranormal.mp3",
-        "claim_summary": "Angela states an investigative journalist for Rolling Stone messaged her and wants to collaborate to help expose a military base she is attempting to expose."
+        "claim_summary": "Angela states an investigative journalist for Rolling Stone messaged her and wants to collaborate to help expose a military base she is attempting to expose.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20261128_1lgdQpMkyKEZXp",
@@ -17702,7 +17756,9 @@
         "segment_idx": 37,
         "verbatim": "best for you oh i gotta i always do that before i talk to someone yeah but i don't ever expose",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
-        "claim_summary": "Angela says she always collects information before talking to someone but does not expose it."
+        "claim_summary": "Angela says she always collects information before talking to someone but does not expose it.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.78, profile=angela)."
       },
       "documentary_severity": 1.87,
       "decision_evaluation": {
@@ -17732,7 +17788,9 @@
         "segment_idx": 827,
         "verbatim": "I don't think it's lying. I think it's misconstrued. I think it's miscommunication is the root issue in all of this shit. I think inflated egos are getting in the fucking way of truth.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying."
+        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Needs human ear check: borderline Angela score (0.74)."
       },
       "post_fallout": {
         "episode_tag": "20261012_1yxBePojzaWJN",
@@ -17742,7 +17800,9 @@
         "segment_idx": 922,
         "verbatim": "Sitting here and lying in this very space about who sent what. Now y'all know I document everything because y'all— who are you talking about?",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261012_1yxBePojzaWJN/20261012_1yxBePojzaWJN_Who_or_What_has_Ruined_UFO_X_Spaces.mp3",
-        "claim_summary": "Angela alleges someone is lying in the space about who sent what, and states that she documents everything."
+        "claim_summary": "Angela alleges someone is lying in the space about who sent what, and states that she documents everything.",
+        "speaker_verification": "verified",
+        "verification_note": "Clean, high-confidence Angela voice match (0.85, clean=0.79, words=0.77)."
       },
       "documentary_severity": 1.83,
       "decision_evaluation": {
@@ -17772,7 +17832,9 @@
         "segment_idx": 241,
         "verbatim": "My dad's third generation special forces. My grandfather was a Green Beret, and my grandmother worked for the CIA. So I come from a really interesting family.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1yNGaZzPWbXJj/20260218_1yNGaZzPWbXJj_Exorcisms_-_Rising_to_the_surface_supernatural_paranormal.mp3",
-        "claim_summary": "Angela claims her father is third-generation Special Forces, her grandfather was a Green Beret, and her grandmother worked for the CIA."
+        "claim_summary": "Angela claims her father is third-generation Special Forces, her grandfather was a Green Beret, and her grandmother worked for the CIA.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.30, profile=angela)."
       },
       "post_fallout": {
         "episode_tag": "20260907_1OxwbneDwBqJB",
@@ -17782,7 +17844,9 @@
         "segment_idx": 140,
         "verbatim": "So, like, I talk about esoterical things because, like, my grandma was a psychic remote viewer for the CIA. Like, my grandpa worked for the Pentagon, and my dad's job was to torture people for the government. So I try to bring awareness to, like, war crimes against humanity, CIA black sites that have retrofitted aircraft for torture. Like, block-offs?",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260907_1OxwbneDwBqJB/20260907_1OxwbneDwBqJB_CRACKHEADS_TAKING_OVER_DISCLOSURE_-_HERES_YOUR_SINE.mp3",
-        "claim_summary": "Angela alleges her grandmother was a CIA psychic remote viewer, her grandfather worked at the Pentagon, her father tortured people for the government, and CIA black sites have retrofitted aircraft for torture."
+        "claim_summary": "Angela alleges her grandmother was a CIA psychic remote viewer, her grandfather worked at the Pentagon, her father tortured people for the government, and CIA black sites have retrofitted aircraft for torture.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.47)."
       },
       "documentary_severity": 1.77,
       "decision_evaluation": {
@@ -17793,46 +17857,6 @@
         "contradiction_type_confidence": 0.675,
         "documentary_severity_0_4": 1.77,
         "respects_ground_truth": 0.696
-      }
-    },
-    {
-      "pairing_id": "PAIR_2cb6fa1f",
-      "title": "Angela's Role Reversal in Space Removal Narrative",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A, Angela positions herself as the agent of removal, stating she removed VC from the space ('I think I removed him from the space'). In Claim B, she positions herself as the victim of removal, claiming Holly removed her via Campbell ('It was the Hollywood who removed me via Campbell'). This represents a narrative shift from agent to victim within the same episode and timestamp. While these could theoretically refer to distinct events, the immediate juxtaposition suggests a repositioning of her role in the dispute. Per Axiom 3, the underlying factual allegations remain disputed claims absent corroborating court or bank documentation; however, the shift in self-positioning is a notable narrative inconsistency.",
-      "confidence": 0.671,
-      "pre_fallout": {
-        "episode_tag": "20260926_1OGwbnVyavLKB",
-        "date": "2026-09-26T19:29:09Z",
-        "start_sec": 24831.41,
-        "end_sec": 24835.83,
-        "segment_idx": 2986,
-        "verbatim": "No. I think I removed him from the space. Yeah. They were coming back.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela admits to removing VC from the space, while noting they were attempting to return."
-      },
-      "post_fallout": {
-        "episode_tag": "20260926_1OGwbnVyavLKB",
-        "date": "2026-09-26T19:29:09Z",
-        "start_sec": 25974.89,
-        "end_sec": 25983.78,
-        "segment_idx": 3150,
-        "verbatim": "That's it. It was the Hollywood who removed me via Campbell. That's what happened.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims that Holly removed her via Campbell."
-      },
-      "documentary_severity": 1.56,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.671,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.569,
-        "documentary_severity_0_4": 1.56,
-        "respects_ground_truth": 0.537
       }
     },
     {
@@ -17852,7 +17876,9 @@
         "segment_idx": 361,
         "verbatim": "So we're back to this is, uh, this is, um, black budget technology, and this has nothing to do with interdimensional beings. This is literally us fighting ourself. Right? Is what you're you're getting at? Am I clear? Well I think that's very interesting to think about. So I I",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1ynJOyzqLjXKR/20260218_1ynJOyzqLjXKR_Music_Chill_Vibes_No_Hands.mp3",
-        "claim_summary": "Angela denies the interdimensional explanation, asserting that black budget technology means we are literally fighting ourselves, not interdimensional beings."
+        "claim_summary": "Angela denies the interdimensional explanation, asserting that black budget technology means we are literally fighting ourselves, not interdimensional beings.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Could not slice candidate audio from remote URL."
       },
       "post_fallout": {
         "episode_tag": "20261109_1LPXAyrydVKWMy",
@@ -17862,7 +17888,9 @@
         "segment_idx": 703,
         "verbatim": "But they don't need technology.",
         "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261109_1LPXAyrydVKWMy/20261109_1LPXAyrydVKWMy_Madness_15th_Anniversary_on_Twitter_%40X.mp3",
-        "claim_summary": "Angela claims they don't need technology; everything is energy; energy can be destroyed and transmitted."
+        "claim_summary": "Angela claims they don't need technology; everything is energy; energy can be destroyed and transmitted.",
+        "speaker_verification": "needs_review",
+        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.36)."
       },
       "documentary_severity": 0.96,
       "decision_evaluation": {
@@ -28703,42 +28731,6 @@
       "context_intent": "literal",
       "diarization_bleed_suspected": false,
       "claim_summary": "Angela claims her voice has been stolen from every space for two weeks."
-    },
-    {
-      "episode_id": "20261012_1yxBePojzaWJN",
-      "segment_idx": 314,
-      "speaker": "Angela",
-      "raw_speaker": "Angela",
-      "date": "2026-10-12T23:12:05Z",
-      "start_sec": 2882.3,
-      "end_sec": 2883.94,
-      "verbatim_quote": "I didn't steal it though, Angela.",
-      "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261012_1yxBePojzaWJN/20261012_1yxBePojzaWJN_Who_or_What_has_Ruined_UFO_X_Spaces.mp3",
-      "topic_anchors": [
-        "allegations_of_harm"
-      ],
-      "stance_polarity": "denial",
-      "context_intent": "literal",
-      "diarization_bleed_suspected": true,
-      "claim_summary": "An unidentified speaker (diarization bleed) denies stealing Angela's voice."
-    },
-    {
-      "episode_id": "20261012_1yxBePojzaWJN",
-      "segment_idx": 315,
-      "speaker": "Angela",
-      "raw_speaker": "Angela",
-      "date": "2026-10-12T23:12:05Z",
-      "start_sec": 2884.39,
-      "end_sec": 2889.45,
-      "verbatim_quote": "People lied on me, and I never would. That's not me. And then played victim to my reaction.",
-      "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261012_1yxBePojzaWJN/20261012_1yxBePojzaWJN_Who_or_What_has_Ruined_UFO_X_Spaces.mp3",
-      "topic_anchors": [
-        "allegations_of_harm"
-      ],
-      "stance_polarity": "affirmation",
-      "context_intent": "literal",
-      "diarization_bleed_suspected": true,
-      "claim_summary": "The same unidentified speaker claims people lied about her and played victim to her reaction."
     },
     {
       "episode_id": "20261012_1yxBePojzaWJN",

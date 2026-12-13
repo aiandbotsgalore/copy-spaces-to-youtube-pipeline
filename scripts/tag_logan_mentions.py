@@ -869,11 +869,43 @@ def run_tagger(
                 save_progress(out_dir, store)
                 break
             except Exception as exc:
-                errors += 1
-                print(f"[!] Batch {b_idx}/{total_batches} error: {exc}", flush=True)
-                if errors >= 6:
-                    print("[!] Stopping cleanly after 6 consecutive errors; progress saved.", flush=True)
-                    break
+                # If a multi-item batch hits HTTP 400 (often 1 raw line triggering Mercury's input filter),
+                # isolate and retry each item individually, falling back to $0 gemini-decision-1 if needed.
+                if "400" in str(exc) and len(batch) > 1:
+                    print(f"[!] Batch {b_idx}/{total_batches} hit HTTP 400 — retrying {len(batch)} items individually...", flush=True)
+                    for single in batch:
+                        try:
+                            one_out, _ = tag_batch_mercury(
+                                [single], episodes_meta, mercury_key, episodes_dir=episodes_dir, ep_cache=ep_cache
+                            )
+                            if one_out:
+                                tags_map.update(one_out)
+                                tagged_now += len(one_out)
+                                continue
+                        except FreeQuotaExhaustedError as qexc:
+                            paused_quota = True
+                            print(f"[!] PAUSED (Free quota exhausted): {qexc}", flush=True)
+                            save_progress(out_dir, store)
+                            break
+                        except Exception:
+                            pass
+                        # Fallback to $0 gemini-decision-1 for any single item rejected by Mercury
+                        if gemini_key:
+                            res_g = tag_thread_gemini_decision(
+                                single, episodes_meta.get(single["ep"], {}), gemini_key, episodes_dir=episodes_dir, ep_cache=ep_cache
+                            )
+                            if res_g:
+                                tags_map[single["id"]] = res_g
+                                tagged_now += 1
+                    if paused_quota:
+                        break
+                    errors = 0
+                else:
+                    errors += 1
+                    print(f"[!] Batch {b_idx}/{total_batches} error: {exc}", flush=True)
+                    if errors >= 6:
+                        print("[!] Stopping cleanly after 6 consecutive errors; progress saved.", flush=True)
+                        break
             if b_idx % 2 == 0 or b_idx == total_batches:
                 save_progress(out_dir, store)
                 elapsed = time.monotonic() - t0

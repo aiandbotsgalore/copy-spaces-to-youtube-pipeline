@@ -24,6 +24,8 @@ import { usePlayerControls } from '../contexts/PlayerContext';
 import { toSliceableUrl, toFetchableUrl } from '../utils/audioUrl';
 import { fetchJsonCandidates } from '../utils/safeFetch';
 
+type SpeakerVerificationStatus = 'verified' | 'unverified' | 'needs_review';
+
 interface ContradictionSide {
   quote_id?: string;
   date: string;
@@ -33,6 +35,8 @@ interface ContradictionSide {
   end_sec?: number;
   audio_url?: string;
   claim_summary?: string;
+  speaker_verification?: SpeakerVerificationStatus;
+  verification_note?: string;
 }
 
 interface ContradictionPairing {
@@ -46,6 +50,7 @@ interface ContradictionPairing {
   editorial_notes?: string;
   confidence?: number;
   documentary_severity?: number;
+  incomplete_sides?: string[];
   pre_fallout: ContradictionSide;
   post_fallout: ContradictionSide;
 }
@@ -63,6 +68,27 @@ interface CuratedQuote {
   pre_or_post_fallout: string;
   contradiction_candidate: boolean;
   time_window?: string;
+  speaker_verification?: SpeakerVerificationStatus;
+  verification_note?: string;
+}
+
+function resolveSpeakerVerification(
+  speaker: string,
+  explicit?: SpeakerVerificationStatus
+): SpeakerVerificationStatus {
+  if (explicit === 'unverified' || explicit === 'needs_review') return explicit;
+  const low = (speaker || '').trim().toLowerCase();
+  if (
+    !low ||
+    low.startsWith('speaker ') ||
+    low.startsWith('unidentified') ||
+    low.includes('diarized as speaker') ||
+    low.startsWith('host (speaker') ||
+    low.startsWith('participant (speaker')
+  ) {
+    return 'unverified';
+  }
+  return explicit || 'verified';
 }
 
 interface KnowledgeGraphData {
@@ -511,8 +537,14 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
   ) => {
     const isPre = type === 'pre';
     const quoteId = meta.quote_id || resolvedQuote?.quote_id || `${pair.pairing_id}-${isPre ? 'PRE' : 'POST'}`;
-    const exactQuote = resolvedQuote?.exact_quote || meta.verbatim || 'Audio quote statement on record.';
+    const isIncomplete = !resolvedQuote && !meta.episode_tag && !meta.verbatim;
+    const exactQuote = resolvedQuote?.exact_quote || meta.verbatim || '';
     const speaker = resolvedQuote?.speaker || pair.speaker || 'Speaker';
+    const verification = resolveSpeakerVerification(
+      speaker,
+      resolvedQuote?.speaker_verification || meta.speaker_verification
+    );
+    const verificationNote = resolvedQuote?.verification_note || meta.verification_note || '';
     const date = resolvedQuote?.date || (meta.date ? meta.date.slice(0, 10) : '');
     const timeWindow = resolvedQuote?.time_window || formatTimeWindowFromSecs(meta.start_sec, meta.end_sec);
     const whyItMatters =
@@ -525,6 +557,20 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
     const range = parseTimeWindow(timeWindow);
     const isPlayingThis = playingQuoteId === quoteId;
     const speakerTheme = getSpeakerTheme(speaker);
+
+    if (isIncomplete) {
+      return (
+        <div className={`p-5 flex flex-col justify-center items-start gap-2.5 ${isPre ? 'bg-emerald-950/5' : 'bg-rose-950/5'}`}>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded bg-amber-500/15 text-amber-200 border border-amber-400/35">
+            <AlertTriangle size={12} />
+            {isPre ? 'Pre-Fallout Clip Not Linked Yet' : 'Post-Fallout Clip Not Linked Yet'}
+          </span>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            This side of the pairing is still an empty placeholder ({date || 'date TBD'}) with no linked episode or audio clip yet.
+          </p>
+        </div>
+      );
+    }
 
     return (
       <div className={`p-5 flex flex-col justify-between space-y-4 ${isPre ? 'bg-emerald-950/10' : 'bg-rose-950/10'}`}>
@@ -545,16 +591,39 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
             </span>
           </div>
 
-          {/* Row 2: Speaker Badge + Time Window */}
+          {/* Row 2: Speaker Badge + Verification Guard + Time Window */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${speakerTheme.badge} ${speakerTheme.text} border ${speakerTheme.border}`}
-              >
-                <span>{speakerTheme.emoji || '🎙️'}</span>
-                <span>{speaker}</span>
-                {speakerTheme.role && <span className="text-[9px] opacity-75 font-normal">({speakerTheme.role})</span>}
-              </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {verification === 'unverified' ? (
+                <span
+                  title={verificationNote || 'Speaker label in underlying transcript is unlabeled/unverified.'}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/40"
+                >
+                  <AlertTriangle size={12} className="text-amber-300 shrink-0" />
+                  <span>Speaker Unverified</span>
+                  <span className="text-[10px] opacity-80 font-normal">(claimed: {speaker})</span>
+                </span>
+              ) : (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${speakerTheme.badge} ${speakerTheme.text} border ${speakerTheme.border}`}
+                  >
+                    <span>{speakerTheme.emoji || '🎙️'}</span>
+                    <span>{speaker}</span>
+                    {verification === 'verified' && speakerTheme.role && (
+                      <span className="text-[9px] opacity-75 font-normal">({speakerTheme.role})</span>
+                    )}
+                  </span>
+                  {verification === 'needs_review' && (
+                    <span
+                      title={verificationNote || 'Voice check flagged borderline match or possible Sav/Angela overlap—verify by ear.'}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/35"
+                    >
+                      <AlertTriangle size={10} /> Needs Ear Check
+                    </span>
+                  )}
+                </>
+              )}
             </div>
             {timeWindow && (
               <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1 bg-slate-900/80 px-2 py-0.5 rounded border border-slate-800">
@@ -774,21 +843,29 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
                           </div>
 
                           <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => handlePlayPairing(pair)}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-sm ${
-                                isPairPlaying
-                                  ? 'bg-amber-500 text-slate-950 animate-pulse font-bold shadow-amber-500/20'
-                                  : 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/40'
-                              }`}
-                              title="Play Pre-Fallout commitment followed immediately by Post-Fallout reversal"
-                            >
-                              {isPairPlaying ? <Pause size={12} className="fill-current" /> : <Play size={12} className="fill-current" />}
-                              <span>{isPairPlaying ? 'Pause Comparison' : 'Play Both ▶'}</span>
-                            </button>
-                            <span className="text-[11px] font-semibold text-rose-400 flex items-center gap-1">
-                              <AlertTriangle size={12} /> Direct Contradiction
-                            </span>
+                            {Array.isArray(pair.incomplete_sides) && pair.incomplete_sides.length > 0 ? (
+                              <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-400/35 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                                <AlertTriangle size={12} /> Incomplete — Missing Clip
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  onClick={() => handlePlayPairing(pair)}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-sm ${
+                                    isPairPlaying
+                                      ? 'bg-amber-500 text-slate-950 animate-pulse font-bold shadow-amber-500/20'
+                                      : 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/40'
+                                  }`}
+                                  title="Play Pre-Fallout commitment followed immediately by Post-Fallout reversal"
+                                >
+                                  {isPairPlaying ? <Pause size={12} className="fill-current" /> : <Play size={12} className="fill-current" />}
+                                  <span>{isPairPlaying ? 'Pause Comparison' : 'Play Both ▶'}</span>
+                                </button>
+                                <span className="text-[11px] font-semibold text-rose-400 flex items-center gap-1">
+                                  <AlertTriangle size={12} /> Direct Contradiction
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
 
@@ -882,15 +959,42 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
                       >
                         <div className="space-y-2.5">
                           {/* Row 1: ID, Speaker & Era Badge */}
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs font-bold text-indigo-400">{q.quote_id}</span>
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold ${speakerTheme.badge} ${speakerTheme.text} border ${speakerTheme.border}`}
-                              >
-                                <span>{speakerTheme.emoji || '🎙️'}</span>
-                                <span>{q.speaker}</span>
-                              </span>
+                              {(() => {
+                                const qVer = resolveSpeakerVerification(q.speaker, q.speaker_verification);
+                                if (qVer === 'unverified') {
+                                  return (
+                                    <span
+                                      title={q.verification_note || 'Underlying transcript segment is unlabeled/unverified.'}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/40"
+                                    >
+                                      <AlertTriangle size={11} className="text-amber-300" />
+                                      <span>Speaker Unverified</span>
+                                      <span className="text-[10px] opacity-80 font-normal">({q.speaker})</span>
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <>
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold ${speakerTheme.badge} ${speakerTheme.text} border ${speakerTheme.border}`}
+                                    >
+                                      <span>{speakerTheme.emoji || '🎙️'}</span>
+                                      <span>{q.speaker}</span>
+                                    </span>
+                                    {qVer === 'needs_review' && (
+                                      <span
+                                        title={q.verification_note || 'Voice check flagged borderline match—verify by ear.'}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/35"
+                                      >
+                                        <AlertTriangle size={10} /> Needs Ear Check
+                                      </span>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded font-mono border ${

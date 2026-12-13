@@ -447,16 +447,10 @@ Sav was asking her friend to account for what she'd done. Angela had once explai
 
 ### ACT III — SCENE 8: THE RULE SHE SET FOR HERSELF
 
-**LOGAN**
-In February, Angela had a question she thought people ought to ask themselves before they posted something that could hurt somebody.
-
-[CLIP #022-M | AQ-0118 | Blame Mellow Demon (20260218_1YpKkgYPjkmKj), ~22:21:33; source date and audio cuts to verify]
-
-**ANGELA**
-"If your post or what you’re gonna add to it adds to it in a way that prevents it from happening again, then add it. It’s not to dig in or twist the knife. If it’s just for drama, if it’s gonna cause more, uh, whatever, then I say leave it."
+[NON-SPOKEN EDITORIAL CORRECTION (2026-12-13) — Removed `CLIP #022-M / AQ-0118` (*Blame Mellow Demon*, ~22:21:33, "twist the knife"). Audio and transcript verification confirmed the speaker is **Tupa (Sam)**, not Angela.]
 
 **LOGAN**
-On September 15, a week after Petty Space, she was talking about her own private Discord. She explained why she'd kept other people out of it.
+On September 15, a week after Petty Space, Angela laid out her own rule for her private Discord archive. She explained why she'd kept other people out of it.
 
 [CLIP #165 | AQ-0222 | Super Spy Tea Time Pt. 4 (20260915_1qGvvebNOARGB), around 6432s; verify audio trim]
 

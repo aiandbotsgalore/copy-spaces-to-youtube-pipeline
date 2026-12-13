@@ -415,18 +415,11 @@ Sav tried to find out what Angela actually wanted.
 
 ### Beat 4 — The rule she said she followed
 
-**LOGAN**
-
-Angela had once put a limit on what she thought people should post about someone else.
-
-[CLIP #022-M | AQ-0118 | Blame Mellow Demon (20260218_1YpKkgYPjkmKj), ~22:21:33; source date and audio cuts to verify]
-
-**ANGELA**
-"If your post or what you’re gonna add to it adds to it in a way that prevents it from happening again, then add it. It’s not to dig in or twist the knife. If it’s just for drama, if it’s gonna cause more, uh, whatever, then I say leave it."
+[NON-SPOKEN EDITORIAL CORRECTION (2026-12-13) — Removed `CLIP #022-M / AQ-0118` (*Blame Mellow Demon*, ~22:21:33, "twist the knife"). Audio and surrounding transcript verification confirmed the speaker is **Tupa (Sam)**, not Angela.]
 
 **LOGAN**
 
-On September 15, she said something similar about a private Discord archive.
+On September 15, Angela explained the rule she claimed to follow for her private Discord archive.
 
 [CLIP #165 | AQ-0222 | Super Spy Tea Time Pt. 4 (20260915_1qGvvebNOARGB), around 6432s; verify audio trim]
 
