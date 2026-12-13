@@ -628,9 +628,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const { layout, update: updateLayout, toggleSection, applyPreset, reset: resetLayout } = useTranscriptLayout();
   const [episodeQuery, setEpisodeQuery] = useState('');
-  const [episodeFilter, setEpisodeFilter] = useState<'all'|'ready'|'audio'|'hosts'>('all');
+  const [episodeFilter, setEpisodeFilter] = useState<'all'|'ready'|'audio'>('all');
+  const [sidebarDrawer, setSidebarDrawer] = useState<'none'|'hosts'|'speaker'>('none');
   const [selectedSidebarHost, setSelectedSidebarHost] = useState<string>('ALL');
   const [sidebarHostQuery, setSidebarHostQuery] = useState<string>('');
+  const [selectedSidebarSpeaker, setSelectedSidebarSpeaker] = useState<string>('ALL');
+  const [sidebarSpeakerQuery, setSidebarSpeakerQuery] = useState<string>('');
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [speakersMenuOpen, setSpeakersMenuOpen] = useState(false);
   const [syncMenuOpen, setSyncMenuOpen] = useState(false);
@@ -1003,6 +1006,62 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     }
   }, [selectedGlobalHostTags, selectedGlobalTag]);
 
+  const sidebarSpeakers = useMemo(() => {
+    const map = new Map<string, { name: string; episodeTags: Set<string> }>();
+    const validReleaseTags = new Set(effectiveReleases.map(r => r.tag_name));
+    const addSpeaker = (rawName: string | undefined | null, tag: string) => {
+      if (!rawName || !validReleaseTags.has(tag)) return;
+      const trimmed = rawName.trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.episodeTags.add(tag);
+      } else {
+        map.set(key, { name: trimmed, episodeTags: new Set([tag]) });
+      }
+    };
+
+    if (summaryIndex && summaryIndex.length > 0) {
+      for (const ep of summaryIndex) {
+        if (ep.speakers && Array.isArray(ep.speakers)) {
+          for (const spk of ep.speakers) addSpeaker(spk, ep.release_tag);
+        }
+      }
+    }
+    if (globalIndex && globalIndex.length > 0) {
+      for (const ep of globalIndex) {
+        if (ep.segments && ep.segments.length > 0) {
+          for (const seg of ep.segments) addSpeaker(seg.speaker, ep.release_tag);
+        }
+      }
+    }
+
+    const isGenericSpeaker = (name: string) =>
+      /^Speaker\s*(\d+|[A-Z]+)$/i.test(name) || /^(Multiple speakers|Unknown|Unidentified)$/i.test(name);
+
+    return Array.from(map.values())
+      .map(entry => ({ name: entry.name, episodeCount: entry.episodeTags.size }))
+      .sort((a, b) => {
+        const aGen = isGenericSpeaker(a.name);
+        const bGen = isGenericSpeaker(b.name);
+        if (aGen !== bGen) return aGen ? 1 : -1;
+        return b.episodeCount - a.episodeCount || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      });
+  }, [effectiveReleases, summaryIndex, globalIndex]);
+
+  const releaseHasSpeaker = useCallback((r: Release, targetSpeaker: string): boolean => {
+    const sumEp = summaryIndexMap.get(r.id) ?? summaryIndexMap.get(r.tag_name);
+    if (sumEp?.speakers && sumEp.speakers.some(s => isNormalizedSpeakerMatch(s, targetSpeaker))) {
+      return true;
+    }
+    const globEp = globalIndexMap.get(r.id) ?? globalIndexMap.get(r.tag_name);
+    if (globEp?.segments && globEp.segments.some(seg => isNormalizedSpeakerMatch(seg.speaker, targetSpeaker))) {
+      return true;
+    }
+    return false;
+  }, [summaryIndexMap, globalIndexMap]);
+
   const readyCount = useMemo(() => effectiveReleases.filter(transcriptAvailable).length, [effectiveReleases, transcriptAvailable]);
   const shownEpisodes = useMemo(() => effectiveReleases.filter(r => {
     if (episodeFilter === 'ready' && !transcriptAvailable(r)) return false;
@@ -1011,11 +1070,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       const host = getEpisodeHost(r);
       if (!host || host.toLowerCase() !== selectedSidebarHost.toLowerCase()) return false;
     }
+    if (selectedSidebarSpeaker !== 'ALL' && !releaseHasSpeaker(r, selectedSidebarSpeaker)) {
+      return false;
+    }
     const q = episodeQuery.toLowerCase().trim();
     if (!q) return true;
     const host = getEpisodeHost(r) || '';
     return [r.name || '', r.tag_name, host, `@${host}`].some(v => v.toLowerCase().includes(q));
-  }), [effectiveReleases, episodeFilter, selectedSidebarHost, episodeQuery, getEpisodeHost, transcriptAvailable]);
+  }), [effectiveReleases, episodeFilter, selectedSidebarHost, selectedSidebarSpeaker, episodeQuery, getEpisodeHost, transcriptAvailable, releaseHasSpeaker]);
   const selectedRelease = useMemo(() => effectiveReleases.find(r => r.id === selectedId), [effectiveReleases, selectedId]);
   // Open an episode requested by tag or id (e.g. from Logan Timeline or Investigative Radar) and sync deep-link timestamp
   useEffect(() => {
@@ -3213,7 +3275,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </button>
                   )}
                 </label>
-                <div className="sp-filter-pills" role="group" aria-label="Episode filter">
+                <div className="sp-filter-pills" role="group" aria-label="Episode status filter">
                   <button
                     type="button"
                     className={episodeFilter==='all'?'active':''}
@@ -3238,17 +3300,32 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   >
                     Audio <span className="opacity-70">{effectiveReleases.length - readyCount}</span>
                   </button>
+                </div>
+
+                <div className="sp-filter-people" role="group" aria-label="Filter episodes by host or speaker">
                   <button
                     type="button"
-                    className={episodeFilter==='hosts' || selectedSidebarHost !== 'ALL' ? 'active' : ''}
-                    onClick={() => {setEpisodeFilter(prev => prev === 'hosts' ? 'all' : 'hosts');setSidebarDisplayLimit(50);}}
+                    className={sidebarDrawer === 'hosts' || selectedSidebarHost !== 'ALL' ? 'active' : ''}
+                    onClick={() => setSidebarDrawer(prev => prev === 'hosts' ? 'none' : 'hosts')}
+                    aria-expanded={sidebarDrawer === 'hosts'}
                     title="Filter episodes by Space host"
                   >
-                    Hosts
+                    <User size={11} className="flex-shrink-0" />
+                    <span className="truncate">{selectedSidebarHost !== 'ALL' ? `@${selectedSidebarHost}` : 'Hosts'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={sidebarDrawer === 'speaker' || selectedSidebarSpeaker !== 'ALL' ? 'active-speaker' : ''}
+                    onClick={() => setSidebarDrawer(prev => prev === 'speaker' ? 'none' : 'speaker')}
+                    aria-expanded={sidebarDrawer === 'speaker'}
+                    title="Filter transcripts by speaker appearing in them"
+                  >
+                    <Users size={11} className="flex-shrink-0" />
+                    <span className="truncate">{selectedSidebarSpeaker !== 'ALL' ? selectedSidebarSpeaker : 'Speaker'}</span>
                   </button>
                 </div>
 
-                {/* Active Host Pill (persists across All/Ready/Audio tabs until dismissed) */}
+                {/* Active Host Pill */}
                 {selectedSidebarHost !== 'ALL' && (
                   <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-950/60 border border-indigo-500/40 text-xs">
                     <span className="flex items-center gap-1.5 min-w-0 text-indigo-200 font-medium truncate">
@@ -3281,8 +3358,41 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   </div>
                 )}
 
-                {/* Inline Host Picker Drawer (shown when Hosts tab is open) */}
-                {episodeFilter === 'hosts' && (
+                {/* Active Speaker Pill */}
+                {selectedSidebarSpeaker !== 'ALL' && (
+                  <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-xs">
+                    <span className="flex items-center gap-1.5 min-w-0 text-emerald-200 font-medium truncate">
+                      <Users size={12} className="text-emerald-400 flex-shrink-0" />
+                      <span className="truncate">{selectedSidebarSpeaker}</span>
+                    </span>
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedGlobalSpeaker(selectedSidebarSpeaker);
+                          setSearchScope('all');
+                          loadGlobalIndex();
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-600/40 hover:bg-emerald-600 text-emerald-100 rounded transition-colors cursor-pointer"
+                        title={`Search all spoken turns by ${selectedSidebarSpeaker}`}
+                      >
+                        Search
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedSidebarSpeaker('ALL'); setSidebarDisplayLimit(50); }}
+                        className="p-0.5 text-slate-400 hover:text-white rounded cursor-pointer"
+                        title="Clear speaker filter"
+                        aria-label="Clear speaker filter"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Host Picker Drawer */}
+                {sidebarDrawer === 'hosts' && (
                   <div className="min-w-0 w-full overflow-hidden bg-slate-950/90 border border-slate-800 rounded-lg p-2 space-y-2">
                     <div className="relative">
                       <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -3308,7 +3418,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     <div className="max-h-48 overflow-y-auto space-y-0.5 pr-0.5">
                       <button
                         type="button"
-                        onClick={() => { setSelectedSidebarHost('ALL'); setEpisodeFilter('all'); setSidebarDisplayLimit(50); }}
+                        onClick={() => { setSelectedSidebarHost('ALL'); setSidebarDrawer('none'); setSidebarDisplayLimit(50); }}
                         className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
                           selectedSidebarHost === 'ALL'
                             ? 'bg-indigo-600/30 text-white font-semibold'
@@ -3328,6 +3438,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               key={h.handle}
                               onClick={() => {
                                 setSelectedSidebarHost(isPicked ? 'ALL' : h.handle);
+                                setSidebarDrawer('none');
                                 setSidebarDisplayLimit(50);
                               }}
                               className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
@@ -3339,6 +3450,74 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               <span className="truncate">@{h.handle}</span>
                               <span className={`text-[11px] flex-shrink-0 ${isPicked ? 'text-indigo-100' : 'text-slate-400'}`}>
                                 {h.totalCount}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Speaker Picker Drawer */}
+                {sidebarDrawer === 'speaker' && (
+                  <div className="min-w-0 w-full overflow-hidden bg-slate-950/90 border border-emerald-500/30 rounded-lg p-2 space-y-2">
+                    <div className="relative">
+                      <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+                      <input
+                        type="text"
+                        aria-label="Find a speaker"
+                        placeholder={`Find speaker (${sidebarSpeakers.length})...`}
+                        value={sidebarSpeakerQuery}
+                        onChange={e => setSidebarSpeakerQuery(e.target.value)}
+                        className="w-full pl-7 pr-6 py-1 bg-slate-900 border border-slate-800 rounded text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                      {sidebarSpeakerQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSidebarSpeakerQuery('')}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                          aria-label="Clear speaker search"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-48 overflow-y-auto space-y-0.5 pr-0.5">
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedSidebarSpeaker('ALL'); setSidebarDrawer('none'); setSidebarDisplayLimit(50); }}
+                        className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                          selectedSidebarSpeaker === 'ALL'
+                            ? 'bg-emerald-600/30 text-white font-semibold'
+                            : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        }`}
+                      >
+                        <span>All Speakers</span>
+                        <span className="text-[11px] text-slate-400">{readyCount}</span>
+                      </button>
+                      {sidebarSpeakers
+                        .filter(s => !sidebarSpeakerQuery.trim() || s.name.toLowerCase().includes(sidebarSpeakerQuery.trim().toLowerCase()))
+                        .slice(0, 120)
+                        .map(s => {
+                          const isPicked = selectedSidebarSpeaker.toLowerCase() === s.name.toLowerCase();
+                          return (
+                            <button
+                              type="button"
+                              key={s.name}
+                              onClick={() => {
+                                setSelectedSidebarSpeaker(isPicked ? 'ALL' : s.name);
+                                setSidebarDrawer('none');
+                                setSidebarDisplayLimit(50);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                                isPicked
+                                  ? 'bg-emerald-600 text-white font-semibold'
+                                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                              }`}
+                            >
+                              <span className="truncate">{s.name}</span>
+                              <span className={`text-[11px] flex-shrink-0 ${isPicked ? 'text-emerald-100' : 'text-slate-400'}`}>
+                                {s.episodeCount}
                               </span>
                             </button>
                           );
@@ -3371,8 +3550,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
             </div>
 
             <div className="px-3 py-2 bg-slate-900/50 border-b border-slate-800 flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                {selectedSidebarHost !== 'ALL' ? `@${selectedSidebarHost} (${shownEpisodes.length})` : `Episodes (${shownEpisodes.length})`}
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider truncate">
+                {[
+                  selectedSidebarHost !== 'ALL' ? `@${selectedSidebarHost}` : null,
+                  selectedSidebarSpeaker !== 'ALL' ? selectedSidebarSpeaker : null,
+                ].filter(Boolean).join(' · ') || 'Episodes'} ({shownEpisodes.length})
               </span>
             </div>
             {shownEpisodes.slice(0, sidebarDisplayLimit).map(release => {
