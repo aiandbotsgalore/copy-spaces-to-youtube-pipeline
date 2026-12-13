@@ -1,11 +1,11 @@
 {
   "version": "1.0",
   "title": "The Paper Trail Investigative Knowledge Graph",
-  "updated_at": "2026-12-13T20:06:30.421813+00:00",
+  "updated_at": "2026-10-23",
   "stats": {
     "total_curated_quotes": 283,
-    "total_contradiction_pairs": 26,
-    "total_speakers": 24,
+    "total_contradiction_pairs": 8,
+    "total_speakers": 21,
     "total_categories": 277
   },
   "speakers": [
@@ -14,25 +14,22 @@
     "Angela Maggard",
     "Angela Maggard (dialogue with Logan Black)",
     "Angela Maggard (dialogue with Speaker 2 & Logan Black)",
+    "Cambian",
     "Glow Baby",
     "Glow Baby / Skittles",
-    "God Sauce",
     "Host (Speaker 1)",
     "Logan",
+    "Logan (speaking to Angela)",
     "Logan Black",
     "Mellow Demon",
-    "Oor (Third-Party Speaker)",
+    "Orr (Third-Party Speaker)",
     "Participant (Speaker 10)",
     "Sav",
-    "Sine",
-    "Sine & Panel (Speaker 1 & 7)",
-    "Sine (Speaker 1)",
+    "Sian & Panel (Speaker 1 & 7)",
+    "Sian (Speaker 1)",
     "Speaker 3 (Community Witness)",
     "Speaker 8 (Eyewitness Testimony)",
-    "Timmy",
-    "Tupa",
-    "Unidentified Speaker (Speaker 11)",
-    "Unidentified Speaker (Speaker 7)"
+    "Timmy"
   ],
   "categories": [
     "Account security / backup burner accounts / platform paranoia",
@@ -55,7 +52,7 @@
     "Accusation tactics / 'assume and accuse' / hypocrisy candidate",
     "Allegations / AI child abuse material / Gary Grinberg / failed doxxing",
     "Allegations of Nude Sharing, Blackmail & Financial Theft",
-    "Allegations of violence / Oor rape and murder threats / guilt by association",
+    "Allegations of violence / Orr rape and murder threats / guilt by association",
     "Alliance / pre-fallout bond / validation",
     "Armchair psychology / mommy issues / projection",
     "Attack on Logan / redefining predator terms / legal taxonomy pushback",
@@ -322,17 +319,47 @@
         "quote_id": "AQ-0097",
         "date": "February 17, 2026",
         "episode_tag": "20260217_1mnGeAPMdvEGX",
-        "verbatim": "",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
+        "verbatim": ""
       },
       "post_fallout": {
         "quote_id": "AQ-0002",
         "date": "September 18, 2026",
         "episode_tag": "20260918_1MJgNbdaAPlGL",
-        "verbatim": "",
-        "speaker_verification": "verified",
-        "verification_note": "Clean, high-confidence Angela voice match (0.82, clean=0.78, words=0.74)."
+        "verbatim": ""
+      }
+    },
+    {
+      "pairing_id": "PAIR-02",
+      "number": 2,
+      "title": "The Standard of Disclosure (\"Twisting the Knife\" vs. The \"Fuck It Bucket\")",
+      "pre_fallout": {
+        "quote_id": "AQ-0118",
+        "date": "February 18, 2026",
+        "episode_tag": "20260218_1eJ5zXNrkvdJn",
+        "verbatim": ""
+      },
+      "post_fallout": {
+        "quote_id": "AQ-0016",
+        "date": "September 18, 2026",
+        "episode_tag": "20260918_1MJgNbdaAPlGL",
+        "verbatim": ""
+      }
+    },
+    {
+      "pairing_id": "PAIR-03",
+      "number": 3,
+      "title": "Guilt by Association (\"Everyone's Their Own Person\" vs. Guilt by Association)",
+      "pre_fallout": {
+        "quote_id": "AQ-0119",
+        "date": "February 18, 2026",
+        "episode_tag": "20260218_1eJ5zXNrkvdJn",
+        "verbatim": ""
+      },
+      "post_fallout": {
+        "quote_id": "AQ-0225",
+        "date": "September 15, 2026",
+        "episode_tag": "20260915_1qGvvebNOARGB",
+        "verbatim": ""
       }
     },
     {
@@ -343,21 +370,14 @@
         "quote_id": "AQ-0146",
         "date": "February 17, 2026",
         "episode_tag": "20260217_1OwGWYlXpRmxQ",
-        "verbatim": "",
-        "speaker_verification": "unverified",
-        "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.12; Angela=0.27, profile=male_voice)."
+        "verbatim": ""
       },
       "post_fallout": {
         "quote_id": "",
         "date": "Sep 2026",
         "episode_tag": "",
-        "verbatim": "",
-        "speaker_verification": "unverified",
-        "verification_note": "Missing linked clip/quote on this side."
-      },
-      "incomplete_sides": [
-        "post_fallout"
-      ]
+        "verbatim": ""
+      }
     },
     {
       "pairing_id": "PAIR-05",
@@ -367,21 +387,14 @@
         "quote_id": "AQ-0101",
         "date": "February 17, 2026",
         "episode_tag": "20260217_1mnGeAPMdvEGX",
-        "verbatim": "",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.77)."
+        "verbatim": ""
       },
       "post_fallout": {
         "quote_id": "",
         "date": "Sep 2026",
         "episode_tag": "",
-        "verbatim": "",
-        "speaker_verification": "unverified",
-        "verification_note": "Missing linked clip/quote on this side."
-      },
-      "incomplete_sides": [
-        "post_fallout"
-      ]
+        "verbatim": ""
+      }
     },
     {
       "pairing_id": "PAIR-06",
@@ -391,17 +404,13 @@
         "quote_id": "AQ-0142",
         "date": "February 18, 2026",
         "episode_tag": "20260218_1yoKMwvrwkXJQ",
-        "verbatim": "",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
+        "verbatim": ""
       },
       "post_fallout": {
         "quote_id": "AQ-0022",
         "date": "September 18, 2026",
         "episode_tag": "20260918_1MJgNbdaAPlGL",
-        "verbatim": "",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.56), noisy/crosstalk (0.62)."
+        "verbatim": ""
       }
     },
     {
@@ -412,21 +421,14 @@
         "quote_id": "AQ-0217",
         "date": "February 16, 2026",
         "episode_tag": "20260216_1djxXNkreeNGZ",
-        "verbatim": "",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
+        "verbatim": ""
       },
       "post_fallout": {
         "quote_id": "",
         "date": "Sep 2026",
         "episode_tag": "",
-        "verbatim": "",
-        "speaker_verification": "unverified",
-        "verification_note": "Missing linked clip/quote on this side."
-      },
-      "incomplete_sides": [
-        "post_fallout"
-      ]
+        "verbatim": ""
+      }
     },
     {
       "pairing_id": "PAIR-08",
@@ -436,961 +438,14 @@
         "quote_id": "AQ-0031",
         "date": "September 30, 2026",
         "episode_tag": "20260930_1lJQRWLvWVzxE",
-        "verbatim": "",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.77)."
+        "verbatim": ""
       },
       "post_fallout": {
         "quote_id": "",
         "date": "Sep 2026",
         "episode_tag": "",
-        "verbatim": "",
-        "speaker_verification": "unverified",
-        "verification_note": "Missing linked clip/quote on this side."
-      },
-      "incomplete_sides": [
-        "post_fallout"
-      ]
-    },
-    {
-      "pairing_id": "PAIR_b7cde752",
-      "title": "From 'little evidence' to 'heard with my own ears'",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "In Claim A (Sept 21), Angela states she has 'very little evidence' that the person called heinous things, criticizing Logan for not pursuing them. In Claim B (Sept 26), she claims she personally listened anonymously to the recordings and 'heard it with my own motherfucking ears,' which would constitute direct evidence. This is a direct reversal from admitting a lack of evidence to asserting firsthand eyewitness knowledge of the same alleged incidents. The shift is not a mere clarification or phrasing nuance; it changes the factual basis of her accusation from speculation to personal testimony. Per the editorial axioms, the underlying allegations remain disputed unless corroborated, but the contradiction between her own statements is clear.",
-      "confidence": 0.856,
-      "pre_fallout": {
-        "episode_tag": "20260918_1AxRnZMeZNYxl",
-        "date": "2026-09-21T22:43:17Z",
-        "start_sec": 10756.64,
-        "end_sec": 10768.15,
-        "segment_idx": 1054,
-        "verbatim": "Logan, you're not even a man because you didn't take up this torch and go after this person that I have very little evidence of for calling them heinous things on the Internet. God. Lost so much respect for you.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela alleges that Logan is 'not even a man' for failing to go after a person she claims Angela Maggard called heinous things with very little evidence.",
-        "quote_id": "PAIR_b7cde752-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.36)."
-      },
-      "post_fallout": {
-        "episode_tag": "20260926_1OGwbnVyavLKB",
-        "date": "2026-09-26T19:29:09Z",
-        "start_sec": 9548.55,
-        "end_sec": 9561.75,
-        "segment_idx": 817,
-        "verbatim": "Okay. When you have Marie and you have fucking Ursula messaging me early in the fucking morning before I have to go to work because y'all dog and I come and listen anonymously. I was listening anonymously for a hot fucking minute before I popped in. Let's just be real. I heard it with my own motherfucking ears.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims she listened anonymously to the recordings and heard the alleged incidents with her own ears.",
-        "quote_id": "PAIR_b7cde752-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.51), noisy/crosstalk (0.67)."
-      },
-      "documentary_severity": 2.41,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.856,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.575,
-        "documentary_severity_0_4": 2.41,
-        "respects_ground_truth": 0.665
-      },
-      "number": 9
-    },
-    {
-      "pairing_id": "PAIR_76b4d69d",
-      "title": "Transparency claim vs. covert financial conduct",
-      "topic_anchor": "accountability_standards",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "In Claim A, Angela presents herself as a model of disclosure: using her real government name, posting NDAs and classified/declassified records, and refusing to sign NDAs. In Claim B, she admits to collecting disability and food stamps while conducting all financial activity off the books (cash, trade, barter), routing money through intermediaries to incarcerated individuals, and claiming the ability to intercept packages. These statements do not directly contradict each other factually — one could theoretically use a real name while hiding financial activity — but they represent a stark inversion of her stated standard of transparency and disclosure. She presents herself as fully transparent in one breath while admitting to systematic concealment and potentially fraudulent benefit collection in the next. This is not a mere phrasing nuance or honest clarification; it is a fundamental inconsistency in the standard of openness she claims to uphold versus the covert behavior she admits to.",
-      "confidence": 0.728,
-      "pre_fallout": {
-        "episode_tag": "20260218_1yNGaZzPWbXJj",
-        "date": "2026-02-18T03:44:53Z",
-        "start_sec": 2608.59,
-        "end_sec": 2616.93,
-        "segment_idx": 242,
-        "verbatim": "I use my real government name, and I post nondisclosure agreements as well as classified and declassified records. Um, I tell it all. I didn't sign the NDA. They did.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1yNGaZzPWbXJj/20260218_1yNGaZzPWbXJj_Exorcisms_-_Rising_to_the_surface_supernatural_paranormal.mp3",
-        "claim_summary": "Angela states she uses her real government name, posts NDAs and classified/declassified records, and asserts she did not sign the NDA but others did.",
-        "quote_id": "PAIR_76b4d69d-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.40)."
-      },
-      "post_fallout": {
-        "episode_tag": "20260218_1ynJOyzqLjXKR",
-        "date": "2026-02-18T05:06:42Z",
-        "start_sec": 23199.58,
-        "end_sec": 23234.28,
-        "segment_idx": 1686,
-        "verbatim": "As far as the government's concerned, I'm still collecting disability and on food stamps. Everything I do is off the fucking books, cash, trade, barter. I send money through other people to people that are incarcerated for years. I send them books. I write them letters. I teach them how to be a man. So when they get out, I have Uber drivers. I have truck drivers. I have oil delivery drivers. I have water truck drivers. I have Walmart drivers, USPS drivers. Oh, if I wanna intercept a package, it's mine. Oh.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1ynJOyzqLjXKR/20260218_1ynJOyzqLjXKR_Music_Chill_Vibes_No_Hands.mp3",
-        "claim_summary": "Angela admits she is still collecting disability and food stamps while conducting all her financial activity off the books (cash, trade, barter), sending money through intermediaries to incarcerated individuals, and claims she can intercept packages.",
-        "quote_id": "PAIR_76b4d69d-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.09; Angela=0.14, profile=male_voice)."
-      },
-      "documentary_severity": 2.39,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.728,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.342,
-        "documentary_severity_0_4": 2.39,
-        "respects_ground_truth": 0.673
-      },
-      "number": 10
-    },
-    {
-      "pairing_id": "PAIR_5a5044c0",
-      "title": "Angela condemns threats while planning retaliation",
-      "topic_anchor": "legal_threats",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "standard_inversion",
-      "editorial_notes": "Claim A establishes Angela's stated principle that threats of violence are never acceptable. Claim B reveals she hired someone for retaliation, which is a form of threatening or violent action. This constitutes a double standard: she condemns threats from others while engaging in similar behavior herself. This is not a factual reversal of events but a clear inversion of her stated moral standard.",
-      "confidence": 0.62,
-      "pre_fallout": {
-        "episode_tag": "20260218_1YpKkgYPjkmKj",
-        "date": "2026-02-18T09:21:09Z",
-        "start_sec": 63572.82,
-        "end_sec": 63579.86,
-        "segment_idx": 4365,
-        "verbatim": "Yeah. I think threats of violence are never cool. Okay? But I do know this, and I wanna acknowledge that he said that he would beat your boyfriend's ass, which I think",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1YpKkgYPjkmKj/20260218_1YpKkgYPjkmKj_Blame_Mellow_Demon.mp3",
-        "claim_summary": "Angela acknowledges the threat of violence against Speaker 3's boyfriend and states threats of violence are never acceptable.",
-        "quote_id": "PAIR_5a5044c0-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20260918_1MJgNbdaAPlGL",
-        "date": "2026-09-20T02:33:30Z",
-        "start_sec": 4041.09,
-        "end_sec": 4055.84,
-        "segment_idx": 200,
-        "verbatim": "I hired somebody for that specific retaliation just in case, and everything is legally already in the works. I just I'm hoping I don't have to follow through because real life doesn't take into consideration your emotions, what you're going through.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1MJgNbdaAPlGL/20260918_1MJgNbdaAPlGL_LOGAN_BLACK_UNMASKED_-_WEAPONIZING_WOMEN_ON_UFO_X.mp3",
-        "claim_summary": "Angela claims she hired someone for retaliation and that legal proceedings are already in the works.",
-        "quote_id": "PAIR_5a5044c0-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.17; Angela=0.54, profile=angela)."
-      },
-      "documentary_severity": 2.08,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.62,
-        "contradiction_type": "standard_inversion",
-        "contradiction_type_confidence": 0.66,
-        "documentary_severity_0_4": 2.08,
-        "respects_ground_truth": 0.617
-      },
-      "number": 11
-    },
-    {
-      "pairing_id": "PAIR_1eb66e8a",
-      "title": "Angela reverses stance on responsibility for sharing screenshots",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A (2026-09-16), Angela deflects blame, questioning how it is her fault or responsibility that screenshots/screen recordings were shared. In Claim B (2026-09-20), she explicitly admits, 'it was my fault that he shared those screenshots' and states she sent them to Logan, taking responsibility. This is a direct factual reversal of her earlier position, not a mere clarification or phrasing nuance.",
-      "confidence": 0.922,
-      "pre_fallout": {
-        "episode_tag": "20260916_1YxNrbXNjQLxw",
-        "date": "2026-09-16T21:14:37Z",
-        "start_sec": 2549.14,
-        "end_sec": 2565.24,
-        "segment_idx": 43,
-        "verbatim": "Screenshots Was it the Screen recordings Was it your Words You show me How that's my Fault You show me How it's my Responsibility or My problem to Silence myself Too And Megan I Hope you feel Better hon I appreciate For you even Stopping by",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260916_1YxNrbXNjQLxw/20260916_1YxNrbXNjQLxw_Space_Invaders_-_Narrative_Edition_Smoke_Sesh.mp3",
-        "claim_summary": "Angela deflects blame regarding screenshots and screen recordings, questioning how it is her fault or her responsibility to silence herself.",
-        "quote_id": "PAIR_1eb66e8a-PRE",
-        "speaker_verification": "verified",
-        "verification_note": "Clean, high-confidence Angela voice match (0.83, clean=0.76, words=0.81)."
-      },
-      "post_fallout": {
-        "episode_tag": "20260918_1MJgNbdaAPlGL",
-        "date": "2026-09-20T02:33:30Z",
-        "start_sec": 3505.64,
-        "end_sec": 3612.17,
-        "segment_idx": 164,
-        "verbatim": "So I'm not making excuses for past behavior, but it was my fault that he shared those screenshots, um, and I I sent them to him. So I'm not gonna sit here and act like, um, he did that on his own report. I did that because at that point in time, nobody in the UFO community would give me a microphone and let me say my my piece or my, like, voice whatsoever, and it was it was it was cut. They stole my voice from me, and I wanted a space to speak, and he provided it for it. And and he did apologize to his actions for me. Um, he he and and at the end of the day, all I'm about is change behavior, and and I want justice. I'm not trying to fight other people's fights. And I'm not saying you're not worth it, Heather, because you absolutely are. You know, I think you're a boss ass bitch, and I love the fuck out of you. I love your spite I love your spirit. Um, but at the end of the day, I hope you can understand that this is not out of place of malice. This is just out of place of trying to get what I've been forced to hold into for so long out. And this is one of many chapters because Logan isn't even the big bad wolf in all of this shit. There's worse. Okay? And, um, I didn't even wanna have to do this. I asked for change behavior and to pivot. Um, I I tried multiple times to avoid doing this, and I even utilized this manner because I felt like it was less abrasive than the screen recordings and the clips I have. Because most of our conversation is in voice clips. And the voice clips, there's no, like, interpretation. You can hear it. You know what I mean? So that is a last resort. I don't want to have to do all that. I don't even wanna go to court if I don't have to. I'd like to just be allowed to fight for justice whether people think it's trauma dumping or not. You know what I mean? I'd like to be allowed to do that. Um, but we'll go back to next questions before we go to the next ones. And then, Guy, I'm gonna go ahead and let you come up and do that before because it's not fair to let everybody else speak and not you either. So we'll go to Gabe. We'll go to Guy. Then we'll go back to Tom. If everything is done, um, and then we'll go back to that.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1MJgNbdaAPlGL/20260918_1MJgNbdaAPlGL_LOGAN_BLACK_UNMASKED_-_WEAPONIZING_WOMEN_ON_UFO_X.mp3",
-        "claim_summary": "Angela admits she shared screenshots with Logan and sent them to him, taking responsibility for that action.",
-        "quote_id": "PAIR_1eb66e8a-POST",
-        "speaker_verification": "verified",
-        "verification_note": "Clean, high-confidence Angela voice match (0.89, clean=0.86, words=0.86)."
-      },
-      "documentary_severity": 2.65,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.922,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.518,
-        "documentary_severity_0_4": 2.65,
-        "respects_ground_truth": 0.613
-      },
-      "number": 12
-    },
-    {
-      "pairing_id": "PAIR_a04dd521",
-      "title": "Exposure claim reversed: from 'trying to expose' to 'never expose'",
-      "topic_anchor": "wright_patt_claims",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A (2026-09-29), Angela states she is actively trying to expose legacy operations involving multiple generation families. In Claim B (2026-11-30), she states she 'don't ever expose' information. These are directly contradictory statements about her disclosure behavior: one affirms an active effort to expose, the other denies ever exposing. While Claim B's transcript is fragmentary, the core assertion 'i don't ever expose' directly reverses her earlier stated mission.",
-      "confidence": 0.801,
-      "pre_fallout": {
-        "episode_tag": "20260911_1pKkOXdbeRNKj",
-        "date": "2026-09-29T18:44:13Z",
-        "start_sec": 177607.72,
-        "end_sec": 177612.61,
-        "segment_idx": 39872,
-        "verbatim": "I'm trying to expose legacy operations involving multiple generation families.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part1.mp3",
-        "claim_summary": "Angela claims she is trying to expose legacy operations involving multiple generation families.",
-        "quote_id": "PAIR_a04dd521-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20261128_1lgdQpMkyKEZXp",
-        "date": "2026-11-30T14:48:12Z",
-        "start_sec": 390.01,
-        "end_sec": 396.3,
-        "segment_idx": 37,
-        "verbatim": "best for you oh i gotta i always do that before i talk to someone yeah but i don't ever expose",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
-        "claim_summary": "Angela says she always collects information before talking to someone but does not expose it.",
-        "quote_id": "PAIR_a04dd521-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.78, profile=angela)."
-      },
-      "documentary_severity": 2.45,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.801,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.805,
-        "documentary_severity_0_4": 2.45,
-        "respects_ground_truth": 0.526
-      },
-      "number": 13
-    },
-    {
-      "pairing_id": "PAIR_280a9102",
-      "title": "Adoption file status shifts from 'missing' to 'known location'",
-      "topic_anchor": "legal_threats",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A, Angela states her sealed adoption file is 'missing from vital records,' implying it cannot be located in official repositories. In Claim B, she asserts she 'know[s] where' the file is, has filed a police report to retrieve it, and claims to know 'exactly where it's at.' While these statements could theoretically be reconciled (the file could be absent from official records yet its location known to her), the narrative shifts from passive loss ('missing') to active, specific knowledge ('I know exactly where it is'), representing a meaningful change in how she frames the file's status and her own epistemic position.",
-      "confidence": 0.889,
-      "pre_fallout": {
-        "episode_tag": "20260911_1pKkOXdbeRNKj",
-        "date": "2026-09-29T18:44:13Z",
-        "start_sec": 177576.81,
-        "end_sec": 177579.21,
-        "segment_idx": 39867,
-        "verbatim": "My sealed adoption file is missing from vital records.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part1.mp3",
-        "claim_summary": "Angela claims her sealed adoption file is missing from vital records.",
-        "quote_id": "PAIR_280a9102-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20260930_1lJQRWLvWVzxE",
-        "date": "2026-09-30T21:09:57Z",
-        "start_sec": 4404.51,
-        "end_sec": 4468.86,
-        "segment_idx": 84,
-        "verbatim": "So I've really been since 1997. There's a couple years in between where, like, I didn't as much just because of trauma. So, like, um, 2007 is when I really hunkered down on getting, like, doing it regularly because my dad had died. And there's weird stuff. There's weird stuff that happened with that. So like I collected the car parts. I have, I have so much. I know the last man who was alive with my father. I know his rank. I know where he works. I know the man who kidnapped me. I already have that answer too. I already, I know where my sealed adoption file is. I know where it is. Filed a police report trying to get them to go get it. They won't do it. I know exactly where it's at. I have witnesses that'll literally speak up on my behalf that know everything. that hold security clearances today. But the problem is I can't say any more names. I've said 3 names on this app and they're dead. 2 of them were in a car accident, one of them choked. Not saying it's— it's—",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260930_1lJQRWLvWVzxE/20260930_1lJQRWLvWVzxE_The_Social_Cost_of_Taking_a_Suicide_Threat_Seriously.mp3",
-        "claim_summary": "Angela claims to have documented her life since 1997, knows the identity, rank, and workplace of the last man alive with her deceased father, knows the man who kidnapped her, knows the location of her sealed adoption file (which police refused to retrieve), and alleges that three people whose names she disclosed on the app have since died—two in a car accident and one by choking.",
-        "quote_id": "PAIR_280a9102-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.67), noisy/crosstalk (0.65)."
-      },
-      "documentary_severity": 2.34,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.889,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.811,
-        "documentary_severity_0_4": 2.34,
-        "respects_ground_truth": 0.538
-      },
-      "number": 14
-    },
-    {
-      "pairing_id": "PAIR_18c731ee",
-      "title": "Angela denies prior pedophile accusation",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A (2026-09-21), Angela explicitly states 'You are a pedophile if you do that,' directly labeling Logan a pedophile. In Claim B (2026-11-28), Angela denies ever calling anyone a pedophile, claiming she said 'predator' instead. These statements are mutually exclusive: she cannot have both called Logan a pedophile and never called him a pedophile. This constitutes a factual reversal where the speaker denies a documented prior statement. The distinction between 'pedophile' and 'predator' in Claim B does not reconcile with the explicit 'You are a pedophile' language in Claim A.",
-      "confidence": 0.935,
-      "pre_fallout": {
-        "episode_tag": "20260918_1AxRnZMeZNYxl",
-        "date": "2026-09-21T22:43:17Z",
-        "start_sec": 2305.09,
-        "end_sec": 2310.31,
-        "segment_idx": 162,
-        "verbatim": "You're supporting pedophiles after all. You are a pedophile if you do that.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela accuses Logan of supporting pedophiles and labels him a pedophile for doing so.",
-        "quote_id": "PAIR_18c731ee-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.37, profile=angela)."
-      },
-      "post_fallout": {
-        "episode_tag": "20261113_1nQJElZrMZoeRR",
-        "date": "2026-11-28T01:54:25Z",
-        "start_sec": 14072.33,
-        "end_sec": 14080.01,
-        "segment_idx": 2411,
-        "verbatim": "i didn't call you a pedophile i called you a predator did you swallow some helium",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261113_1nQJElZrMZoeRR/20261113_1nQJElZrMZoeRR_ready_continuity_of_gov_88_prepping_sovereign.mp3",
-        "claim_summary": "Angela denies calling someone a pedophile, clarifying she called them a predator instead.",
-        "quote_id": "PAIR_18c731ee-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.43)."
-      },
-      "documentary_severity": 2.31,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.935,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.829,
-        "documentary_severity_0_4": 2.31,
-        "respects_ground_truth": 0.738
-      },
-      "number": 15
-    },
-    {
-      "pairing_id": "PAIR_16b7b078",
-      "title": "Shift from accusation of lying to miscommunication",
-      "topic_anchor": "accountability_standards",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A, Angela directly accuses Speaker 6 of lying. In Claim B, she explicitly states she does not think it is lying, attributing the issue to miscommunication and inflated egos. This constitutes a reversal of her earlier factual assertion about the nature of the conduct.",
-      "confidence": 0.886,
-      "pre_fallout": {
-        "episode_tag": "20260216_1dRJZYLgYXMGB",
-        "date": "2026-02-16T19:41:54Z",
-        "start_sec": 39872.01,
-        "end_sec": 39872.57,
-        "segment_idx": 3876,
-        "verbatim": "You lied.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260216_1dRJZYLgYXMGB/20260216_1dRJZYLgYXMGB_Biotech_Realities.mp3",
-        "claim_summary": "Angela accuses Speaker 6 of lying.",
-        "quote_id": "PAIR_16b7b078-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20260926_1OGwbnVyavLKB",
-        "date": "2026-09-26T19:29:09Z",
-        "start_sec": 9581.0,
-        "end_sec": 9589.64,
-        "segment_idx": 827,
-        "verbatim": "I don't think it's lying. I think it's misconstrued. I think it's miscommunication is the root issue in all of this shit. I think inflated egos are getting in the fucking way of truth.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying.",
-        "quote_id": "PAIR_16b7b078-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.74)."
-      },
-      "documentary_severity": 2.21,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.886,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.508,
-        "documentary_severity_0_4": 2.21,
-        "respects_ground_truth": 0.716
-      },
-      "number": 16
-    },
-    {
-      "pairing_id": "PAIR_9738a632",
-      "title": "Shift from denial of photo content to eyewitness claim",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "Claim A states Angela could not see the alleged inappropriate content in a photo because it was not the main focal point and required zooming in. Claim B asserts she witnessed the alleged trafficking and experimentation firsthand. This represents a narrative shift from a position of not observing the specific evidence to claiming direct eyewitness knowledge of the underlying harm. While not a direct factual reversal (she did not explicitly deny witnessing the events), the later claim introduces a new level of personal knowledge that was absent and implicitly contradicted by her earlier emphasis on the photo's obscurity.",
-      "confidence": 0.812,
-      "pre_fallout": {
-        "episode_tag": "20260217_1mnGeAPMdvEGX",
-        "date": "2026-02-17T07:39:11Z",
-        "start_sec": 833.14,
-        "end_sec": 846.3,
-        "segment_idx": 88,
-        "verbatim": "I couldn't see it, though. You had to literally zoom in because that wasn't even the main focal point of the photo. You know? The photo was, like, this baby coming down from the sky in this big ball of light. Like, it that's not what I got from it.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela claims the alleged inappropriate content in the photo was not the main focal point and required zooming in to see.",
-        "quote_id": "PAIR_9738a632-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20260911_1pKkOXdbeRNKj",
-        "date": "2026-09-29T18:44:13Z",
-        "start_sec": 177633.32,
-        "end_sec": 177634.77,
-        "segment_idx": 39881,
-        "verbatim": "And I witnessed it.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260911_1pKkOXdbeRNKj/20260911_1pKkOXdbeRNKj_Being_positive_%2B_Part1.mp3",
-        "claim_summary": "Angela claims she witnessed the alleged trafficking and experimentation firsthand.",
-        "quote_id": "PAIR_9738a632-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "documentary_severity": 2.1,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.812,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.42,
-        "documentary_severity_0_4": 2.1,
-        "respects_ground_truth": 0.586
-      },
-      "number": 17
-    },
-    {
-      "pairing_id": "PAIR_8860352c",
-      "title": "Angela retracts prior affirmation of Fred's involvement",
-      "topic_anchor": "harassment_or_paranoia",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "Claim A affirms Fred's participation under an alias and his genius, while Claim B states Angela was trolling and does not remember the video, effectively retracting or undermining her earlier affirmation. This constitutes a factual reversal rather than a mere clarification.",
-      "confidence": 0.794,
-      "pre_fallout": {
-        "episode_tag": "20260216_1djxXNkreeNGZ",
-        "date": "2026-02-16T18:47:47Z",
-        "start_sec": 13668.31,
-        "end_sec": 13675.13,
-        "segment_idx": 1234,
-        "verbatim": "Name a few about what? Two two months back? He he is on here. You know? I he's under a different name.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260216_1djxXNkreeNGZ/20260216_1djxXNkreeNGZ_Entry_Level_Improv_and_Music_from_the_Beyond.mp3",
-        "claim_summary": "Angela claims Fred participates under the alias 'Mistress Morpho', and Speaker 9 affirms Fred is a genius.",
-        "quote_id": "PAIR_8860352c-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20260217_1mnGeAPMdvEGX",
-        "date": "2026-02-17T07:39:11Z",
-        "start_sec": 685.61,
-        "end_sec": 688.59,
-        "segment_idx": 69,
-        "verbatim": "I don't remember. I was I was trolling Kumar.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela admits she was trolling Kumar and doesn't remember the video of Fred.",
-        "quote_id": "PAIR_8860352c-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "documentary_severity": 2.08,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.794,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.511,
-        "documentary_severity_0_4": 2.08,
-        "respects_ground_truth": 0.705
-      },
-      "number": 18
-    },
-    {
-      "pairing_id": "PAIR_973eb509",
-      "title": "From caution against witch hunts to labeling Logan a pedophile",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "In Claim A, Angela explicitly distances herself from targeting innocent people and criticizes a 'modern-day male witch hunt,' stating she wants to reserve such behavior for real abusers. In Claim B, she directly labels Logan a pedophile for supporting pedophiles, without presenting corroborated evidence. This represents an inversion of her stated standard: she condemns the practice of accusing innocent people, yet applies the same severe label to Logan based on an assertion rather than verified facts.",
-      "confidence": 0.714,
-      "pre_fallout": {
-        "episode_tag": "20260217_1mnGeAPMdvEGX",
-        "date": "2026-02-17T07:39:11Z",
-        "start_sec": 790.36,
-        "end_sec": 815.68,
-        "segment_idx": 82,
-        "verbatim": "That's what it seems like. It's like a modern day male witch hunt. You know, how we have that with the women? It's now it's going overboard. When I was exposing and talking about these pedophiles, I was not trying to start, you know, this this this whole little thing to do this to innocent people. You know? Let's let's save that type of behavior for real abusers, real individuals that are are are hurting people, not egos. Yes. You know",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela describes the situation as a modern-day male witch hunt and states she never intended her pedophile exposés to target innocent people.",
-        "quote_id": "PAIR_973eb509-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20260918_1AxRnZMeZNYxl",
-        "date": "2026-09-21T22:43:17Z",
-        "start_sec": 2305.09,
-        "end_sec": 2310.31,
-        "segment_idx": 162,
-        "verbatim": "You're supporting pedophiles after all. You are a pedophile if you do that.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela accuses Logan of supporting pedophiles and labels him a pedophile for doing so.",
-        "quote_id": "PAIR_973eb509-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.37, profile=angela)."
-      },
-      "documentary_severity": 2.07,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.714,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.377,
-        "documentary_severity_0_4": 2.07,
-        "respects_ground_truth": 0.647
-      },
-      "number": 19
-    },
-    {
-      "pairing_id": "PAIR_20be095a",
-      "title": "Disclosure inconsistency in financial appeals",
-      "topic_anchor": "eviction_fundraiser",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "In Claim A, Angela presents herself as facing financial hardship, waiting for food stamps and her husband's paycheck, and launching a GoFundMe. In Claim B, she admits to still collecting disability and food stamps while conducting all financial activity off the books (cash, trade, barter) and claims to have substantial informal income sources. While not a direct factual reversal, this represents a standard of disclosure inversion: she omitted her off-the-books income and benefits when soliciting public financial help, creating an inconsistent standard of transparency.",
-      "confidence": 0.575,
-      "pre_fallout": {
-        "episode_tag": "20260217_1RDGlleabPOGL",
-        "date": "2026-02-17T20:01:33Z",
-        "start_sec": 6662.03,
-        "end_sec": 6687.39,
-        "segment_idx": 362,
-        "verbatim": "Oh, okay. I suppose. Got some lame news in the mail and, uh, and then trying to fix it, um, with the food stamp thing. And so, uh, we're expecting those today, but they're not there. So whatever. We're, uh, waiting for my husband's paycheck in a week, and, uh, we'll just I put out our fun our GoFundMe thing or whatever. And so I'm grateful somebody just donated.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1RDGlleabPOGL/20260217_1RDGlleabPOGL_GUITAR_JAM.mp3",
-        "claim_summary": "Angela mentions that they are putting out a GoFundMe due to financial difficulties, including waiting for food stamps and her husband's paycheck.",
-        "quote_id": "PAIR_20be095a-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.35; Angela=0.20, profile=angela)."
-      },
-      "post_fallout": {
-        "episode_tag": "20260218_1ynJOyzqLjXKR",
-        "date": "2026-02-18T05:06:42Z",
-        "start_sec": 23199.58,
-        "end_sec": 23234.28,
-        "segment_idx": 1686,
-        "verbatim": "As far as the government's concerned, I'm still collecting disability and on food stamps. Everything I do is off the fucking books, cash, trade, barter. I send money through other people to people that are incarcerated for years. I send them books. I write them letters. I teach them how to be a man. So when they get out, I have Uber drivers. I have truck drivers. I have oil delivery drivers. I have water truck drivers. I have Walmart drivers, USPS drivers. Oh, if I wanna intercept a package, it's mine. Oh.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1ynJOyzqLjXKR/20260218_1ynJOyzqLjXKR_Music_Chill_Vibes_No_Hands.mp3",
-        "claim_summary": "Angela admits she is still collecting disability and food stamps while conducting all her financial activity off the books (cash, trade, barter), sending money through intermediaries to incarcerated individuals, and claims she can intercept packages.",
-        "quote_id": "PAIR_20be095a-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.09; Angela=0.14, profile=male_voice)."
-      },
-      "documentary_severity": 2.06,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.575,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.359,
-        "documentary_severity_0_4": 2.06,
-        "respects_ground_truth": 0.519
-      },
-      "number": 20
-    },
-    {
-      "pairing_id": "PAIR_35088982",
-      "title": "Contradictory characterization of target",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "In Claim A, Angela attributes the target's behavior to unresolved trauma, framing it as a non-malicious coping mechanism. In Claim B, she directly labels the target as a predator, asserting a fixed harmful identity. These are mutually exclusive characterizations: one excuses behavior via trauma, the other condemns it as inherent predation. This constitutes a factual reversal in her stance, not a mere clarification or phrasing nuance.",
-      "confidence": 0.822,
-      "pre_fallout": {
-        "episode_tag": "20260918_1AxRnZMeZNYxl",
-        "date": "2026-09-21T22:43:17Z",
-        "start_sec": 2930.66,
-        "end_sec": 2937.86,
-        "segment_idx": 201,
-        "verbatim": "She's someone that's through, you know, trauma, and she's taking it out on people because she doesn't have a way to to deal with this. I",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela suggests the target acts out due to unresolved trauma rather than malice.",
-        "quote_id": "PAIR_35088982-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Sounds like Sav instead of Angela (Angela=0.33, Sav=0.70)."
-      },
-      "post_fallout": {
-        "episode_tag": "20261113_1nQJElZrMZoeRR",
-        "date": "2026-11-28T01:54:25Z",
-        "start_sec": 14089.06,
-        "end_sec": 14091.0,
-        "segment_idx": 2413,
-        "verbatim": "because that is what you are",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261113_1nQJElZrMZoeRR/20261113_1nQJElZrMZoeRR_ready_continuity_of_gov_88_prepping_sovereign.mp3",
-        "claim_summary": "Angela asserts the target is a predator, stating 'because that is what you are.'",
-        "quote_id": "PAIR_35088982-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.05; Angela=0.28, profile=male_voice)."
-      },
-      "documentary_severity": 2.02,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.822,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.536,
-        "documentary_severity_0_4": 2.02,
-        "respects_ground_truth": 0.643
-      },
-      "number": 21
-    },
-    {
-      "pairing_id": "PAIR_d70cd81a",
-      "title": "From 'miscommunication' to 'lying through his teeth': narrative reversal on root cause",
-      "topic_anchor": "accountability_standards",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "Claim A (2026-09-26) explicitly rejects lying as the root issue, attributing the dispute to miscommunication and inflated egos. Claim B (2026-10-11) directly accuses Speaker G of 'lying through his teeth.' This constitutes a narrative shift from deflection (miscommunication framing) to affirmation (direct lying accusation), reversing her earlier characterization of the situation's root cause. While the two statements could theoretically refer to different aspects of the dispute, the broad framing of Claim A as addressing 'the root issue in all of this shit' makes the reversal material.",
-      "confidence": 0.781,
-      "pre_fallout": {
-        "episode_tag": "20260926_1OGwbnVyavLKB",
-        "date": "2026-09-26T19:29:09Z",
-        "start_sec": 9581.0,
-        "end_sec": 9589.64,
-        "segment_idx": 827,
-        "verbatim": "I don't think it's lying. I think it's misconstrued. I think it's miscommunication is the root issue in all of this shit. I think inflated egos are getting in the fucking way of truth.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying.",
-        "quote_id": "PAIR_d70cd81a-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.74)."
-      },
-      "post_fallout": {
-        "episode_tag": "20260920_local_ioje3294yn",
-        "date": "2026-10-11T20:54:40Z",
-        "start_sec": 2315.23,
-        "end_sec": 2318.53,
-        "segment_idx": 398,
-        "verbatim": "He'd be lying through his teeth, bro. Go check your DMs. I mean, my—",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260920_local_ioje3294yn/20260920_local_ioje3294yn_deacon_angela_sav_logan_fight.mp3",
-        "claim_summary": "Angela alleges that Speaker G would be lying through his teeth and tells him to check his DMs.",
-        "quote_id": "PAIR_d70cd81a-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "documentary_severity": 1.95,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.781,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.44,
-        "documentary_severity_0_4": 1.95,
-        "respects_ground_truth": 0.57
-      },
-      "number": 22
-    },
-    {
-      "pairing_id": "PAIR_9cd68c5b",
-      "title": "Angela shifts from minimizing artist's conduct to alleging proxy harassment campaign",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "In Claim A (Feb 2026), Angela deflects criticism of the artist, stating his actions are not negative and that there are worse accounts warranting attention. In Claim B (Nov 2026), she affirmatively alleges the artist maintains a 'harem of followers' who attack others by proxy. While the specific behaviors referenced differ (AI photos versus follower dynamics), Angela's overall characterization of the same individual has shifted from defense/minimization to active accusation, representing a narrative goalpost shift rather than a direct factual reversal.",
-      "confidence": 0.851,
-      "pre_fallout": {
-        "episode_tag": "20260217_1mnGeAPMdvEGX",
-        "date": "2026-02-17T07:39:11Z",
-        "start_sec": 894.15,
-        "end_sec": 914.45,
-        "segment_idx": 93,
-        "verbatim": "think there's way worse accounts out here to deal with than worry about than somebody's little AI photos. And I'm not trying to talk crap about a step because I I don't think what he's doing is is negative in a way, but I just think that there's other focal points that we can focus on rather than just attacking anyone and anyone that we don't agree with. You know what I mean? That's what it feels like.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1mnGeAPMdvEGX/20260217_1mnGeAPMdvEGX_LiVE_Cambian_interviews_Tupacabra_Redpandakoala_UFO_Shane.mp3",
-        "claim_summary": "Angela states there are worse accounts to focus on and that she doesn't view the artist's actions as negative.",
-        "quote_id": "PAIR_9cd68c5b-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.18; Angela=0.36, profile=angela)."
-      },
-      "post_fallout": {
-        "episode_tag": "20261113_1nQJElZrMZoeRR",
-        "date": "2026-11-28T01:54:25Z",
-        "start_sec": 14118.58,
-        "end_sec": 14123.74,
-        "segment_idx": 2418,
-        "verbatim": "he has this little harem of followers that'll do as he pleases attack you by proxy just to be able",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261113_1nQJElZrMZoeRR/20261113_1nQJElZrMZoeRR_ready_continuity_of_gov_88_prepping_sovereign.mp3",
-        "claim_summary": "Angela alleges the target maintains a harem of followers who attack others by proxy to gain access to him.",
-        "quote_id": "PAIR_9cd68c5b-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.17; Angela=0.78, profile=angela)."
-      },
-      "documentary_severity": 1.93,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.851,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.516,
-        "documentary_severity_0_4": 1.93,
-        "respects_ground_truth": 0.683
-      },
-      "number": 23
-    },
-    {
-      "pairing_id": "PAIR_af5c7ebd",
-      "title": "Angela's evidence availability claim reverses earlier admission of little evidence",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A, Angela states she has 'very little evidence' against the person, criticizing Logan for not acting on it. In Claim B, she instructs others to 'go look at the evidence,' implying that evidence exists and is accessible. This directly contradicts her earlier admission of scant evidence, representing a factual reversal regarding the existence and availability of evidence.",
-      "confidence": 0.743,
-      "pre_fallout": {
-        "episode_tag": "20260918_1AxRnZMeZNYxl",
-        "date": "2026-09-21T22:43:17Z",
-        "start_sec": 10756.64,
-        "end_sec": 10768.15,
-        "segment_idx": 1054,
-        "verbatim": "Logan, you're not even a man because you didn't take up this torch and go after this person that I have very little evidence of for calling them heinous things on the Internet. God. Lost so much respect for you.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260918_1AxRnZMeZNYxl/20260918_1AxRnZMeZNYxl_Angela_Maggard_fan_club.mp3",
-        "claim_summary": "Angela alleges that Logan is 'not even a man' for failing to go after a person she claims Angela Maggard called heinous things with very little evidence.",
-        "quote_id": "PAIR_af5c7ebd-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.36)."
-      },
-      "post_fallout": {
-        "episode_tag": "20260920_local_ioje3294yn",
-        "date": "2026-10-11T20:54:40Z",
-        "start_sec": 2049.35,
-        "end_sec": 2051.34,
-        "segment_idx": 340,
-        "verbatim": "Just go type the names and go look at the evidence.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260920_local_ioje3294yn/20260920_local_ioje3294yn_deacon_angela_sav_logan_fight.mp3",
-        "claim_summary": "Angela asserts that evidence is available.",
-        "quote_id": "PAIR_af5c7ebd-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "documentary_severity": 1.9,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.743,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.6,
-        "documentary_severity_0_4": 1.9,
-        "respects_ground_truth": 0.593
-      },
-      "number": 24
-    },
-    {
-      "pairing_id": "PAIR_238996b0",
-      "title": "Angela's claim of exposing a military base contradicts her later statement that she never exposes information",
-      "topic_anchor": "wright_patt_claims",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "In Claim A, Angela states she is attempting to expose a military base with the help of a Rolling Stone journalist. In Claim B, she says she does not ever expose information. These statements are directly contradictory regarding her willingness or action to expose information. The later statement reverses her earlier position, constituting a factual reversal.",
-      "confidence": 0.658,
-      "pre_fallout": {
-        "episode_tag": "20260218_1yNGaZzPWbXJj",
-        "date": "2026-02-18T03:44:53Z",
-        "start_sec": 2476.78,
-        "end_sec": 2490.39,
-        "segment_idx": 232,
-        "verbatim": "Okay. So, yeah, um, an investigative journalist for Rolling Stone magazine messaged me and wants to collab, um, about helping me expose, uh, well, you know, the certain military base that I'm trying to expose.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1yNGaZzPWbXJj/20260218_1yNGaZzPWbXJj_Exorcisms_-_Rising_to_the_surface_supernatural_paranormal.mp3",
-        "claim_summary": "Angela states an investigative journalist for Rolling Stone messaged her and wants to collaborate to help expose a military base she is attempting to expose.",
-        "quote_id": "PAIR_238996b0-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20261128_1lgdQpMkyKEZXp",
-        "date": "2026-11-30T14:48:12Z",
-        "start_sec": 390.01,
-        "end_sec": 396.3,
-        "segment_idx": 37,
-        "verbatim": "best for you oh i gotta i always do that before i talk to someone yeah but i don't ever expose",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261128_1lgdQpMkyKEZXp/20261128_1lgdQpMkyKEZXp_While_the_Cat_s_Away._Part1.mp3",
-        "claim_summary": "Angela says she always collects information before talking to someone but does not expose it.",
-        "quote_id": "PAIR_238996b0-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.78, profile=angela)."
-      },
-      "documentary_severity": 1.87,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.658,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.706,
-        "documentary_severity_0_4": 1.87,
-        "respects_ground_truth": 0.524
-      },
-      "number": 25
-    },
-    {
-      "pairing_id": "PAIR_cc6fbef9",
-      "title": "From Miscommunication to Accusation of Lying",
-      "topic_anchor": "accountability_standards",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "In Claim A, Angela characterizes the root issue as miscommunication and inflated egos, explicitly rejecting lying as the cause. In Claim B, she directly accuses someone of lying in the space about who sent what. This represents a shift from a deflection stance to an affirmative accusation, altering the narrative from systemic miscommunication to deliberate deception. While she could be distinguishing between general root causes and a specific instance, the unqualified nature of both statements creates a genuine narrative goalpost shift.",
-      "confidence": 0.729,
-      "pre_fallout": {
-        "episode_tag": "20260926_1OGwbnVyavLKB",
-        "date": "2026-09-26T19:29:09Z",
-        "start_sec": 9581.0,
-        "end_sec": 9589.64,
-        "segment_idx": 827,
-        "verbatim": "I don't think it's lying. I think it's misconstrued. I think it's miscommunication is the root issue in all of this shit. I think inflated egos are getting in the fucking way of truth.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260926_1OGwbnVyavLKB/20260926_1OGwbnVyavLKB_Monkey_Island.mp3",
-        "claim_summary": "Angela claims the root issue is miscommunication and inflated egos, not lying.",
-        "quote_id": "PAIR_cc6fbef9-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Needs human ear check: borderline Angela score (0.74)."
-      },
-      "post_fallout": {
-        "episode_tag": "20261012_1yxBePojzaWJN",
-        "date": "2026-10-12T23:12:05Z",
-        "start_sec": 8724.73,
-        "end_sec": 8732.27,
-        "segment_idx": 922,
-        "verbatim": "Sitting here and lying in this very space about who sent what. Now y'all know I document everything because y'all— who are you talking about?",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261012_1yxBePojzaWJN/20261012_1yxBePojzaWJN_Who_or_What_has_Ruined_UFO_X_Spaces.mp3",
-        "claim_summary": "Angela alleges someone is lying in the space about who sent what, and states that she documents everything.",
-        "quote_id": "PAIR_cc6fbef9-POST",
-        "speaker_verification": "verified",
-        "verification_note": "Clean, high-confidence Angela voice match (0.85, clean=0.79, words=0.77)."
-      },
-      "documentary_severity": 1.83,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.729,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.625,
-        "documentary_severity_0_4": 1.83,
-        "respects_ground_truth": 0.72
-      },
-      "number": 26
-    },
-    {
-      "pairing_id": "PAIR_f2449334",
-      "title": "Shift from heroic military family to dark government abuse narrative",
-      "topic_anchor": "allegations_of_harm",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "narrative_shift",
-      "editorial_notes": "Claim A presents a proud family history of elite service (Special Forces, Green Beret, CIA). Claim B, months later, recasts the same relatives in sinister roles (CIA psychic remote viewer, Pentagon, government torture). While the specific roles are not strictly mutually exclusive, the overall narrative pivots from admiration to condemnation, moving the goalposts to support a new agenda about war crimes. This is a significant narrative shift rather than a minor clarification.",
-      "confidence": 0.787,
-      "pre_fallout": {
-        "episode_tag": "20260218_1yNGaZzPWbXJj",
-        "date": "2026-02-18T03:44:53Z",
-        "start_sec": 2597.7,
-        "end_sec": 2605.8,
-        "segment_idx": 241,
-        "verbatim": "My dad's third generation special forces. My grandfather was a Green Beret, and my grandmother worked for the CIA. So I come from a really interesting family.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1yNGaZzPWbXJj/20260218_1yNGaZzPWbXJj_Exorcisms_-_Rising_to_the_surface_supernatural_paranormal.mp3",
-        "claim_summary": "Angela claims her father is third-generation Special Forces, her grandfather was a Green Beret, and her grandmother worked for the CIA.",
-        "quote_id": "PAIR_f2449334-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Audio slice may have timestamp seek drift (words match=0.29; Angela=0.30, profile=angela)."
-      },
-      "post_fallout": {
-        "episode_tag": "20260907_1OxwbneDwBqJB",
-        "date": "2026-09-08T04:48:01Z",
-        "start_sec": 4755.984,
-        "end_sec": 4779.084,
-        "segment_idx": 140,
-        "verbatim": "So, like, I talk about esoterical things because, like, my grandma was a psychic remote viewer for the CIA. Like, my grandpa worked for the Pentagon, and my dad's job was to torture people for the government. So I try to bring awareness to, like, war crimes against humanity, CIA black sites that have retrofitted aircraft for torture. Like, block-offs?",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260907_1OxwbneDwBqJB/20260907_1OxwbneDwBqJB_CRACKHEADS_TAKING_OVER_DISCLOSURE_-_HERES_YOUR_SINE.mp3",
-        "claim_summary": "Angela alleges her grandmother was a CIA psychic remote viewer, her grandfather worked at the Pentagon, her father tortured people for the government, and CIA black sites have retrofitted aircraft for torture.",
-        "quote_id": "PAIR_f2449334-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.47)."
-      },
-      "documentary_severity": 1.77,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.787,
-        "contradiction_type": "narrative_shift",
-        "contradiction_type_confidence": 0.675,
-        "documentary_severity_0_4": 1.77,
-        "respects_ground_truth": 0.696
-      },
-      "number": 27
-    },
-    {
-      "pairing_id": "PAIR_480863e2",
-      "title": "Technology vs. Energy Explanation",
-      "topic_anchor": "general_dispute",
-      "speaker": "Angela",
-      "curated": false,
-      "contradiction_type": "factual_reversal",
-      "editorial_notes": "Claim A asserts that the phenomenon is black budget technology, meaning we are literally fighting ourselves. Claim B states that 'they' don't need technology and that everything is energy, which directly contradicts the earlier reliance on technology as the explanatory mechanism. This is not a minor phrasing difference but a substantive reversal in the causal explanation.",
-      "confidence": 0.724,
-      "pre_fallout": {
-        "episode_tag": "20260218_1ynJOyzqLjXKR",
-        "date": "2026-02-18T05:06:42Z",
-        "start_sec": 4955.11,
-        "end_sec": 4971.11,
-        "segment_idx": 361,
-        "verbatim": "So we're back to this is, uh, this is, um, black budget technology, and this has nothing to do with interdimensional beings. This is literally us fighting ourself. Right? Is what you're you're getting at? Am I clear? Well I think that's very interesting to think about. So I I",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260218_1ynJOyzqLjXKR/20260218_1ynJOyzqLjXKR_Music_Chill_Vibes_No_Hands.mp3",
-        "claim_summary": "Angela denies the interdimensional explanation, asserting that black budget technology means we are literally fighting ourselves, not interdimensional beings.",
-        "quote_id": "PAIR_480863e2-PRE",
-        "speaker_verification": "needs_review",
-        "verification_note": "Could not slice candidate audio from remote URL."
-      },
-      "post_fallout": {
-        "episode_tag": "20261109_1LPXAyrydVKWMy",
-        "date": "2026-11-13T07:04:51Z",
-        "start_sec": 3738.96,
-        "end_sec": 3740.18,
-        "segment_idx": 703,
-        "verbatim": "But they don't need technology.",
-        "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261109_1LPXAyrydVKWMy/20261109_1LPXAyrydVKWMy_Madness_15th_Anniversary_on_Twitter_%40X.mp3",
-        "claim_summary": "Angela claims they don't need technology; everything is energy; energy can be destroyed and transmitted.",
-        "quote_id": "PAIR_480863e2-POST",
-        "speaker_verification": "needs_review",
-        "verification_note": "Voice does not match Angela (profile=angela, Angela=0.36)."
-      },
-      "documentary_severity": 0.96,
-      "decision_evaluation": {
-        "model": "gemini-decision-1",
-        "passed": true,
-        "is_genuine_contradiction": 0.724,
-        "contradiction_type": "factual_reversal",
-        "contradiction_type_confidence": 0.548,
-        "documentary_severity_0_4": 0.96,
-        "respects_ground_truth": 0.763
-      },
-      "number": 29
+        "verbatim": ""
+      }
     }
   ],
   "quotes": [
@@ -1407,8 +462,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:01:00–00:04:33",
-      "speaker_verification": "verified"
+      "time_window": "00:01:00–00:04:33"
     },
     {
       "quote_id": "AQ-0002",
@@ -1423,9 +477,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:01:00–00:04:33",
-      "speaker_verification": "verified",
-      "verification_note": "Clean, high-confidence Angela voice match (0.82, clean=0.78, words=0.74)."
+      "time_window": "00:01:00–00:04:33"
     },
     {
       "quote_id": "AQ-0003",
@@ -1440,8 +492,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:01:00–00:04:33",
-      "speaker_verification": "verified"
+      "time_window": "00:01:00–00:04:33"
     },
     {
       "quote_id": "AQ-0004",
@@ -1456,9 +507,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:12:56–00:19:22",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 4); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.22)."
+      "time_window": "00:12:56–00:19:22"
     },
     {
       "quote_id": "AQ-0005",
@@ -1473,8 +522,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:12:56–00:19:22",
-      "speaker_verification": "verified"
+      "time_window": "00:12:56–00:19:22"
     },
     {
       "quote_id": "AQ-0006",
@@ -1489,8 +537,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:12:56–00:19:22",
-      "speaker_verification": "verified"
+      "time_window": "00:12:56–00:19:22"
     },
     {
       "quote_id": "AQ-0007",
@@ -1505,8 +552,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:12:56–00:19:22",
-      "speaker_verification": "verified"
+      "time_window": "00:12:56–00:19:22"
     },
     {
       "quote_id": "AQ-0008",
@@ -1521,8 +567,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:12:56–00:19:22",
-      "speaker_verification": "verified"
+      "time_window": "00:12:56–00:19:22"
     },
     {
       "quote_id": "AQ-0009",
@@ -1537,8 +582,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:21:08–00:21:20",
-      "speaker_verification": "verified"
+      "time_window": "00:21:08–00:21:20"
     },
     {
       "quote_id": "AQ-0010",
@@ -1553,8 +597,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:21:54–00:27:44",
-      "speaker_verification": "verified"
+      "time_window": "00:21:54–00:27:44"
     },
     {
       "quote_id": "AQ-0011",
@@ -1569,8 +612,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:31:20–00:31:45",
-      "speaker_verification": "verified"
+      "time_window": "00:31:20–00:31:45"
     },
     {
       "quote_id": "AQ-0012",
@@ -1585,8 +627,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:40:46–00:41:20",
-      "speaker_verification": "verified"
+      "time_window": "00:40:46–00:41:20"
     },
     {
       "quote_id": "AQ-0013",
@@ -1601,8 +642,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:53:58–00:54:19",
-      "speaker_verification": "verified"
+      "time_window": "00:53:58–00:54:19"
     },
     {
       "quote_id": "AQ-0014",
@@ -1617,9 +657,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:52:10–00:52:20",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 3); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.20)."
+      "time_window": "00:52:10–00:52:20"
     },
     {
       "quote_id": "AQ-0015",
@@ -1634,8 +672,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:58:14–01:00:12",
-      "speaker_verification": "verified"
+      "time_window": "00:58:14–01:00:12"
     },
     {
       "quote_id": "AQ-0016",
@@ -1650,9 +687,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:03:42–01:05:11",
-      "speaker_verification": "verified",
-      "verification_note": "Clean, high-confidence Angela voice match (0.82, clean=0.82, words=0.81)."
+      "time_window": "01:03:42–01:05:11"
     },
     {
       "quote_id": "AQ-0017",
@@ -1667,8 +702,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:07:21–01:07:35",
-      "speaker_verification": "verified"
+      "time_window": "01:07:21–01:07:35"
     },
     {
       "quote_id": "AQ-0018",
@@ -1683,8 +717,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:18:06–01:21:13",
-      "speaker_verification": "verified"
+      "time_window": "01:18:06–01:21:13"
     },
     {
       "quote_id": "AQ-0019",
@@ -1699,8 +732,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:21:17–01:24:33",
-      "speaker_verification": "verified"
+      "time_window": "01:21:17–01:24:33"
     },
     {
       "quote_id": "AQ-0020",
@@ -1715,8 +747,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:44:01–00:44:39",
-      "speaker_verification": "verified"
+      "time_window": "00:44:01–00:44:39"
     },
     {
       "quote_id": "AQ-0021",
@@ -1731,8 +762,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:37:13–01:37:54",
-      "speaker_verification": "verified"
+      "time_window": "01:37:13–01:37:54"
     },
     {
       "quote_id": "AQ-0022",
@@ -1747,9 +777,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:34:03–01:37:10",
-      "speaker_verification": "needs_review",
-      "verification_note": "Needs human ear check: borderline Angela score (0.56), noisy/crosstalk (0.62)."
+      "time_window": "01:34:03–01:37:10"
     },
     {
       "quote_id": "AQ-0023",
@@ -1764,8 +792,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:51:21–01:52:17",
-      "speaker_verification": "verified"
+      "time_window": "01:51:21–01:52:17"
     },
     {
       "quote_id": "AQ-0024",
@@ -1780,8 +807,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:52:22–01:56:57",
-      "speaker_verification": "verified"
+      "time_window": "01:52:22–01:56:57"
     },
     {
       "quote_id": "AQ-0025",
@@ -1796,8 +822,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:57:14–01:57:18",
-      "speaker_verification": "verified"
+      "time_window": "01:57:14–01:57:18"
     },
     {
       "quote_id": "AQ-0026",
@@ -1812,8 +837,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:57:45–01:59:53",
-      "speaker_verification": "verified"
+      "time_window": "01:57:45–01:59:53"
     },
     {
       "quote_id": "AQ-0027",
@@ -1828,8 +852,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:59:56–02:00:43",
-      "speaker_verification": "verified"
+      "time_window": "01:59:56–02:00:43"
     },
     {
       "quote_id": "AQ-0028",
@@ -1844,8 +867,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:11:40–02:11:45",
-      "speaker_verification": "verified"
+      "time_window": "02:11:40–02:11:45"
     },
     {
       "quote_id": "AQ-0029",
@@ -1860,8 +882,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:02:47–02:03:02",
-      "speaker_verification": "verified"
+      "time_window": "02:02:47–02:03:02"
     },
     {
       "quote_id": "AQ-0030",
@@ -1876,9 +897,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:03:25–02:03:42",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 8); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.13; Angela=0.27, profile=angela)."
+      "time_window": "02:03:25–02:03:42"
     },
     {
       "quote_id": "AQ-0031",
@@ -1893,9 +912,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:00:37–00:01:32",
-      "speaker_verification": "needs_review",
-      "verification_note": "Needs human ear check: borderline Angela score (0.77)."
+      "time_window": "00:00:37–00:01:32"
     },
     {
       "quote_id": "AQ-0032",
@@ -1910,8 +927,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:03:13–00:05:14",
-      "speaker_verification": "verified"
+      "time_window": "00:03:13–00:05:14"
     },
     {
       "quote_id": "AQ-0033",
@@ -1926,8 +942,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:07:59–00:33:04",
-      "speaker_verification": "verified"
+      "time_window": "00:07:59–00:33:04"
     },
     {
       "quote_id": "AQ-0034",
@@ -1942,8 +957,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:07:59–00:33:04",
-      "speaker_verification": "verified"
+      "time_window": "00:07:59–00:33:04"
     },
     {
       "quote_id": "AQ-0035",
@@ -1958,8 +972,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:07:59–00:33:04",
-      "speaker_verification": "verified"
+      "time_window": "00:07:59–00:33:04"
     },
     {
       "quote_id": "AQ-0036",
@@ -1974,8 +987,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:07:59–00:33:04",
-      "speaker_verification": "verified"
+      "time_window": "00:07:59–00:33:04"
     },
     {
       "quote_id": "AQ-0037",
@@ -1990,8 +1002,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:07:59–00:33:04",
-      "speaker_verification": "verified"
+      "time_window": "00:07:59–00:33:04"
     },
     {
       "quote_id": "AQ-0038",
@@ -2006,8 +1017,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:07:59–00:33:04",
-      "speaker_verification": "verified"
+      "time_window": "00:07:59–00:33:04"
     },
     {
       "quote_id": "AQ-0039",
@@ -2022,8 +1032,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:35:05–00:35:52",
-      "speaker_verification": "verified"
+      "time_window": "00:35:05–00:35:52"
     },
     {
       "quote_id": "AQ-0040",
@@ -2038,8 +1047,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "00:01:38–00:02:37",
-      "speaker_verification": "verified"
+      "time_window": "00:01:38–00:02:37"
     },
     {
       "quote_id": "AQ-0041",
@@ -2054,8 +1062,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:35:05–00:35:52",
-      "speaker_verification": "verified"
+      "time_window": "00:35:05–00:35:52"
     },
     {
       "quote_id": "AQ-0042",
@@ -2070,8 +1077,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:46:31–00:49:24",
-      "speaker_verification": "verified"
+      "time_window": "00:46:31–00:49:24"
     },
     {
       "quote_id": "AQ-0043",
@@ -2086,8 +1092,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:46:31–00:49:24",
-      "speaker_verification": "verified"
+      "time_window": "00:46:31–00:49:24"
     },
     {
       "quote_id": "AQ-0044",
@@ -2102,8 +1107,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "00:42:22–00:42:57",
-      "speaker_verification": "verified"
+      "time_window": "00:42:22–00:42:57"
     },
     {
       "quote_id": "AQ-0045",
@@ -2118,8 +1122,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:43:06–00:44:05",
-      "speaker_verification": "verified"
+      "time_window": "00:43:06–00:44:05"
     },
     {
       "quote_id": "AQ-0046",
@@ -2134,8 +1137,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:14:32–01:15:45",
-      "speaker_verification": "verified"
+      "time_window": "01:14:32–01:15:45"
     },
     {
       "quote_id": "AQ-0047",
@@ -2150,8 +1152,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:37:43–00:37:55",
-      "speaker_verification": "verified"
+      "time_window": "00:37:43–00:37:55"
     },
     {
       "quote_id": "AQ-0048",
@@ -2166,8 +1167,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:12:02–01:13:10",
-      "speaker_verification": "verified"
+      "time_window": "01:12:02–01:13:10"
     },
     {
       "quote_id": "AQ-0049",
@@ -2182,9 +1182,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "00:02:46–00:03:05",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.69)."
+      "time_window": "00:02:46–00:03:05"
     },
     {
       "quote_id": "AQ-0050",
@@ -2199,9 +1197,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:19:50–00:20:25",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "00:19:50–00:20:25"
     },
     {
       "quote_id": "AQ-0051",
@@ -2216,9 +1212,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:20:29–00:20:51",
-      "speaker_verification": "verified",
-      "verification_note": "Clean, high-confidence Angela voice match (0.95, clean=0.86, words=0.85)."
+      "time_window": "00:20:29–00:20:51"
     },
     {
       "quote_id": "AQ-0052",
@@ -2233,9 +1227,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:21:25–00:21:53",
-      "speaker_verification": "verified",
-      "verification_note": "Clean, high-confidence Angela voice match (0.82, clean=0.79, words=0.61)."
+      "time_window": "00:21:25–00:21:53"
     },
     {
       "quote_id": "AQ-0053",
@@ -2250,9 +1242,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:22:31–00:24:44",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.61)."
+      "time_window": "00:22:31–00:24:44"
     },
     {
       "quote_id": "AQ-0054",
@@ -2267,9 +1257,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:25:21–00:26:37",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.29; Angela=0.45, profile=angela)."
+      "time_window": "00:25:21–00:26:37"
     },
     {
       "quote_id": "AQ-0055",
@@ -2284,9 +1272,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "00:26:51–00:27:05",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.67)."
+      "time_window": "00:26:51–00:27:05"
     },
     {
       "quote_id": "AQ-0056",
@@ -2301,9 +1287,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:35:43–01:36:27",
-      "speaker_verification": "verified",
-      "verification_note": "Clean, high-confidence Angela voice match (0.88, clean=0.84, words=0.88)."
+      "time_window": "01:35:43–01:36:27"
     },
     {
       "quote_id": "AQ-0057",
@@ -2318,9 +1302,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:39:08–01:41:02",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.25)."
+      "time_window": "01:39:08–01:41:02"
     },
     {
       "quote_id": "AQ-0058",
@@ -2335,8 +1317,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "12:51:21–12:51:27",
-      "speaker_verification": "verified"
+      "time_window": "12:51:21–12:51:27"
     },
     {
       "quote_id": "AQ-0059",
@@ -2351,8 +1332,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "12:51:36–12:51:43",
-      "speaker_verification": "verified"
+      "time_window": "12:51:36–12:51:43"
     },
     {
       "quote_id": "AQ-0060",
@@ -2367,8 +1347,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "12:51:36–12:51:43",
-      "speaker_verification": "verified"
+      "time_window": "12:51:36–12:51:43"
     },
     {
       "quote_id": "AQ-0061",
@@ -2383,8 +1362,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "12:51:49–12:52:03",
-      "speaker_verification": "verified"
+      "time_window": "12:51:49–12:52:03"
     },
     {
       "quote_id": "AQ-0062",
@@ -2399,8 +1377,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "12:29:06–12:30:48",
-      "speaker_verification": "verified"
+      "time_window": "12:29:06–12:30:48"
     },
     {
       "quote_id": "AQ-0063",
@@ -2415,8 +1392,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "13:33:00–13:33:13",
-      "speaker_verification": "verified"
+      "time_window": "13:33:00–13:33:13"
     },
     {
       "quote_id": "AQ-0064",
@@ -2431,8 +1407,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "13:44:59–13:45:12",
-      "speaker_verification": "verified"
+      "time_window": "13:44:59–13:45:12"
     },
     {
       "quote_id": "AQ-0065",
@@ -2447,8 +1422,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:32:56–05:33:11",
-      "speaker_verification": "verified"
+      "time_window": "05:32:56–05:33:11"
     },
     {
       "quote_id": "AQ-0066",
@@ -2463,8 +1437,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:48:37–05:48:43",
-      "speaker_verification": "verified"
+      "time_window": "05:48:37–05:48:43"
     },
     {
       "quote_id": "AQ-0067",
@@ -2479,8 +1452,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "10:24:15–10:24:20",
-      "speaker_verification": "verified"
+      "time_window": "10:24:15–10:24:20"
     },
     {
       "quote_id": "AQ-0068",
@@ -2495,8 +1467,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:50:14–02:50:43",
-      "speaker_verification": "verified"
+      "time_window": "02:50:14–02:50:43"
     },
     {
       "quote_id": "AQ-0069",
@@ -2511,8 +1482,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:50:14–02:50:43",
-      "speaker_verification": "verified"
+      "time_window": "02:50:14–02:50:43"
     },
     {
       "quote_id": "AQ-0070",
@@ -2527,8 +1497,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:52:28–02:52:58",
-      "speaker_verification": "verified"
+      "time_window": "02:52:28–02:52:58"
     },
     {
       "quote_id": "AQ-0071",
@@ -2543,12 +1512,11 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:52:28–02:52:58",
-      "speaker_verification": "verified"
+      "time_window": "02:52:28–02:52:58"
     },
     {
       "quote_id": "AQ-0072",
-      "speaker": "Logan",
+      "speaker": "Logan (speaking to Angela)",
       "date": "2026-02-17",
       "episode_title": "Cult Signups  🥳",
       "release_tag": "20260217_1lPKqbPREoeGb",
@@ -2559,9 +1527,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:53:00–02:53:09",
-      "speaker_verification": "verified",
-      "verification_note": "Confirmed Logan speaking to Angela. Removed false Angela label."
+      "time_window": "02:53:00–02:53:09"
     },
     {
       "quote_id": "AQ-0073",
@@ -2576,8 +1542,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:53:09–02:53:18",
-      "speaker_verification": "verified"
+      "time_window": "02:53:09–02:53:18"
     },
     {
       "quote_id": "AQ-0074",
@@ -2592,8 +1557,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "03:19:38–03:20:10",
-      "speaker_verification": "verified"
+      "time_window": "03:19:38–03:20:10"
     },
     {
       "quote_id": "AQ-0075",
@@ -2608,8 +1572,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:57:42–02:59:56",
-      "speaker_verification": "verified"
+      "time_window": "02:57:42–02:59:56"
     },
     {
       "quote_id": "AQ-0076",
@@ -2624,8 +1587,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:21:16–02:21:50",
-      "speaker_verification": "verified"
+      "time_window": "02:21:16–02:21:50"
     },
     {
       "quote_id": "AQ-0077",
@@ -2640,8 +1602,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:26:32–02:26:45",
-      "speaker_verification": "verified"
+      "time_window": "02:26:32–02:26:45"
     },
     {
       "quote_id": "AQ-0078",
@@ -2656,8 +1617,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:27:31–02:28:15",
-      "speaker_verification": "verified"
+      "time_window": "02:27:31–02:28:15"
     },
     {
       "quote_id": "AQ-0079",
@@ -2672,8 +1632,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:28:20–02:30:17",
-      "speaker_verification": "verified"
+      "time_window": "02:28:20–02:30:17"
     },
     {
       "quote_id": "AQ-0080",
@@ -2688,8 +1647,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:33:55–02:34:30",
-      "speaker_verification": "verified"
+      "time_window": "02:33:55–02:34:30"
     },
     {
       "quote_id": "AQ-0081",
@@ -2704,8 +1662,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:38:31–02:38:50",
-      "speaker_verification": "verified"
+      "time_window": "02:38:31–02:38:50"
     },
     {
       "quote_id": "AQ-0082",
@@ -2720,8 +1677,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:41:48–02:41:52",
-      "speaker_verification": "verified"
+      "time_window": "02:41:48–02:41:52"
     },
     {
       "quote_id": "AQ-0083",
@@ -2736,8 +1692,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:41:57–02:42:18",
-      "speaker_verification": "verified"
+      "time_window": "02:41:57–02:42:18"
     },
     {
       "quote_id": "AQ-0084",
@@ -2752,8 +1707,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:43:41–02:44:24",
-      "speaker_verification": "verified"
+      "time_window": "02:43:41–02:44:24"
     },
     {
       "quote_id": "AQ-0085",
@@ -2768,8 +1722,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "06:29:29–06:29:37",
-      "speaker_verification": "verified"
+      "time_window": "06:29:29–06:29:37"
     },
     {
       "quote_id": "AQ-0086",
@@ -2784,8 +1737,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:13:28–00:14:16",
-      "speaker_verification": "verified"
+      "time_window": "00:13:28–00:14:16"
     },
     {
       "quote_id": "AQ-0087",
@@ -2800,8 +1752,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:16:38–00:17:24",
-      "speaker_verification": "verified"
+      "time_window": "00:16:38–00:17:24"
     },
     {
       "quote_id": "AQ-0088",
@@ -2816,8 +1767,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:22:42–00:23:36",
-      "speaker_verification": "verified"
+      "time_window": "00:22:42–00:23:36"
     },
     {
       "quote_id": "AQ-0089",
@@ -2832,8 +1782,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:34:25–00:36:55",
-      "speaker_verification": "verified"
+      "time_window": "00:34:25–00:36:55"
     },
     {
       "quote_id": "AQ-0090",
@@ -2848,8 +1797,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:44:40–00:44:56",
-      "speaker_verification": "verified"
+      "time_window": "00:44:40–00:44:56"
     },
     {
       "quote_id": "AQ-0091",
@@ -2864,8 +1812,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:05:47–01:07:05",
-      "speaker_verification": "verified"
+      "time_window": "01:05:47–01:07:05"
     },
     {
       "quote_id": "AQ-0092",
@@ -2880,8 +1827,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:10:41–01:11:19",
-      "speaker_verification": "verified"
+      "time_window": "01:10:41–01:11:19"
     },
     {
       "quote_id": "AQ-0093",
@@ -2896,8 +1842,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:28:52–01:29:17",
-      "speaker_verification": "verified"
+      "time_window": "01:28:52–01:29:17"
     },
     {
       "quote_id": "AQ-0094",
@@ -2912,8 +1857,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:47:42–01:47:46",
-      "speaker_verification": "verified"
+      "time_window": "01:47:42–01:47:46"
     },
     {
       "quote_id": "AQ-0095",
@@ -2928,8 +1872,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:11:43–00:11:56",
-      "speaker_verification": "verified"
+      "time_window": "00:11:43–00:11:56"
     },
     {
       "quote_id": "AQ-0096",
@@ -2944,8 +1887,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:12:23–00:13:03",
-      "speaker_verification": "verified"
+      "time_window": "00:12:23–00:13:03"
     },
     {
       "quote_id": "AQ-0097",
@@ -2960,9 +1902,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:13:10–00:13:35",
-      "speaker_verification": "needs_review",
-      "verification_note": "Could not slice candidate audio from remote URL."
+      "time_window": "00:13:10–00:13:35"
     },
     {
       "quote_id": "AQ-0098",
@@ -2977,8 +1917,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:27:47–00:27:58",
-      "speaker_verification": "verified"
+      "time_window": "00:27:47–00:27:58"
     },
     {
       "quote_id": "AQ-0099",
@@ -2993,8 +1932,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:28:15–00:28:20",
-      "speaker_verification": "verified"
+      "time_window": "00:28:15–00:28:20"
     },
     {
       "quote_id": "AQ-0100",
@@ -3009,8 +1947,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:38:57–00:40:37",
-      "speaker_verification": "verified"
+      "time_window": "00:38:57–00:40:37"
     },
     {
       "quote_id": "AQ-0101",
@@ -3025,9 +1962,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:46:11–00:47:42",
-      "speaker_verification": "needs_review",
-      "verification_note": "Needs human ear check: borderline Angela score (0.77)."
+      "time_window": "00:46:11–00:47:42"
     },
     {
       "quote_id": "AQ-0102",
@@ -3042,8 +1977,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:48:52–00:49:27",
-      "speaker_verification": "verified"
+      "time_window": "00:48:52–00:49:27"
     },
     {
       "quote_id": "AQ-0103",
@@ -3058,8 +1992,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:49:50–00:51:17",
-      "speaker_verification": "verified"
+      "time_window": "00:49:50–00:51:17"
     },
     {
       "quote_id": "AQ-0104",
@@ -3074,8 +2007,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:52:21–00:54:57",
-      "speaker_verification": "verified"
+      "time_window": "00:52:21–00:54:57"
     },
     {
       "quote_id": "AQ-0105",
@@ -3090,8 +2022,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:58:28–00:59:27",
-      "speaker_verification": "verified"
+      "time_window": "00:58:28–00:59:27"
     },
     {
       "quote_id": "AQ-0106",
@@ -3106,8 +2037,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:53:46–01:54:27",
-      "speaker_verification": "verified"
+      "time_window": "01:53:46–01:54:27"
     },
     {
       "quote_id": "AQ-0107",
@@ -3122,9 +2052,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "09:55:51–09:56:17",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 17); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "09:55:51–09:56:17"
     },
     {
       "quote_id": "AQ-0108",
@@ -3139,9 +2067,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:33:11–00:33:21",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "00:33:11–00:33:21"
     },
     {
       "quote_id": "AQ-0109",
@@ -3156,9 +2082,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:36:06–00:36:07",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "00:36:06–00:36:07"
     },
     {
       "quote_id": "AQ-0110",
@@ -3173,9 +2097,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:38:57–00:39:11",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "00:38:57–00:39:11"
     },
     {
       "quote_id": "AQ-0111",
@@ -3190,9 +2112,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:42:15–00:42:21",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.26; Angela=0.25, profile=angela)."
+      "time_window": "00:42:15–00:42:21"
     },
     {
       "quote_id": "AQ-0112",
@@ -3207,8 +2127,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:24:06–01:26:31",
-      "speaker_verification": "verified"
+      "time_window": "01:24:06–01:26:31"
     },
     {
       "quote_id": "AQ-0113",
@@ -3223,8 +2142,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:28:00–01:29:16",
-      "speaker_verification": "verified"
+      "time_window": "01:28:00–01:29:16"
     },
     {
       "quote_id": "AQ-0114",
@@ -3239,9 +2157,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "15:22:36–15:23:12",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "15:22:36–15:23:12"
     },
     {
       "quote_id": "AQ-0115",
@@ -3256,9 +2172,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "15:25:20–15:26:36",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "15:25:20–15:26:36"
     },
     {
       "quote_id": "AQ-0116",
@@ -3273,9 +2187,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "15:26:51–15:26:59",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.13; Angela=0.17, profile=angela)."
+      "time_window": "15:26:51–15:26:59"
     },
     {
       "quote_id": "AQ-0117",
@@ -3290,13 +2202,11 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "15:27:38–15:28:17",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 9); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.20; Angela=0.14, profile=male_voice)."
+      "time_window": "15:27:38–15:28:17"
     },
     {
       "quote_id": "AQ-0118",
-      "speaker": "Tupa",
+      "speaker": "Angela",
       "date": "2026-02-18",
       "episode_title": "Blame Mellow Demon",
       "release_tag": "20260218_1YpKkgYPjkmKj",
@@ -3305,15 +2215,13 @@
       "target": "online community / drama posters",
       "why_it_matters": "Philosophical statement on public exposure: asserts that bringing things into 'sunlight' should only be done to prevent future harm, not to 'twist the knife' or fuel drama.",
       "pre_or_post_fallout": "PRE-FALLOUT",
-      "contradiction_candidate": false,
+      "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "22:21:33–22:22:30",
-      "speaker_verification": "verified",
-      "verification_note": "Confirmed Tupa (man) via audio & surrounding transcript ('Hey, Supa'). Removed false Angela label."
+      "time_window": "22:21:33–22:22:30"
     },
     {
       "quote_id": "AQ-0119",
-      "speaker": "Tupa",
+      "speaker": "Angela",
       "date": "2026-02-18",
       "episode_title": "Blame Mellow Demon",
       "release_tag": "20260218_1YpKkgYPjkmKj",
@@ -3322,11 +2230,9 @@
       "target": "Spaces hosts / associates",
       "why_it_matters": "Explicitly argues against guilt by association: insists individuals cannot be held responsible for what friends or panel guests say once they leave the room.",
       "pre_or_post_fallout": "PRE-FALLOUT",
-      "contradiction_candidate": false,
+      "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "22:23:40–22:24:09",
-      "speaker_verification": "verified",
-      "verification_note": "Confirmed Tupa (same speaker 2 min after AQ-0118). Removed false Angela label."
+      "time_window": "22:23:40–22:24:09"
     },
     {
       "quote_id": "AQ-0120",
@@ -3341,8 +2247,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "04:09:41–04:10:02",
-      "speaker_verification": "verified"
+      "time_window": "04:09:41–04:10:02"
     },
     {
       "quote_id": "AQ-0121",
@@ -3357,8 +2262,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "04:10:05–04:10:21",
-      "speaker_verification": "verified"
+      "time_window": "04:10:05–04:10:21"
     },
     {
       "quote_id": "AQ-0122",
@@ -3373,8 +2277,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "04:10:29–04:10:33",
-      "speaker_verification": "verified"
+      "time_window": "04:10:29–04:10:33"
     },
     {
       "quote_id": "AQ-0123",
@@ -3389,8 +2292,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "04:12:16–04:12:33",
-      "speaker_verification": "verified"
+      "time_window": "04:12:16–04:12:33"
     },
     {
       "quote_id": "AQ-0124",
@@ -3405,8 +2307,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "04:30:57–04:32:35",
-      "speaker_verification": "verified"
+      "time_window": "04:30:57–04:32:35"
     },
     {
       "quote_id": "AQ-0125",
@@ -3421,8 +2322,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "04:49:19–04:49:39",
-      "speaker_verification": "verified"
+      "time_window": "04:49:19–04:49:39"
     },
     {
       "quote_id": "AQ-0126",
@@ -3437,8 +2337,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "04:49:50–04:50:17",
-      "speaker_verification": "verified"
+      "time_window": "04:49:50–04:50:17"
     },
     {
       "quote_id": "AQ-0127",
@@ -3453,8 +2352,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:14:46–05:14:51",
-      "speaker_verification": "verified"
+      "time_window": "05:14:46–05:14:51"
     },
     {
       "quote_id": "AQ-0128",
@@ -3469,8 +2367,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:14:56–05:15:03",
-      "speaker_verification": "verified"
+      "time_window": "05:14:56–05:15:03"
     },
     {
       "quote_id": "AQ-0129",
@@ -3485,8 +2382,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:15:49–05:15:53",
-      "speaker_verification": "verified"
+      "time_window": "05:15:49–05:15:53"
     },
     {
       "quote_id": "AQ-0130",
@@ -3501,8 +2397,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:16:17–05:16:49",
-      "speaker_verification": "verified"
+      "time_window": "05:16:17–05:16:49"
     },
     {
       "quote_id": "AQ-0131",
@@ -3517,8 +2412,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:18:26–05:19:08",
-      "speaker_verification": "verified"
+      "time_window": "05:18:26–05:19:08"
     },
     {
       "quote_id": "AQ-0132",
@@ -3533,8 +2427,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:19:14–05:19:20",
-      "speaker_verification": "verified"
+      "time_window": "05:19:14–05:19:20"
     },
     {
       "quote_id": "AQ-0133",
@@ -3549,8 +2442,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "04:57:24–04:57:32",
-      "speaker_verification": "verified"
+      "time_window": "04:57:24–04:57:32"
     },
     {
       "quote_id": "AQ-0134",
@@ -3565,9 +2457,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "06:53:05–06:53:18",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "06:53:05–06:53:18"
     },
     {
       "quote_id": "AQ-0135",
@@ -3582,8 +2472,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "06:57:39–06:57:59",
-      "speaker_verification": "verified"
+      "time_window": "06:57:39–06:57:59"
     },
     {
       "quote_id": "AQ-0136",
@@ -3598,8 +2487,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "07:02:55–07:03:00",
-      "speaker_verification": "verified"
+      "time_window": "07:02:55–07:03:00"
     },
     {
       "quote_id": "AQ-0137",
@@ -3614,8 +2502,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "07:08:01–07:08:36",
-      "speaker_verification": "verified"
+      "time_window": "07:08:01–07:08:36"
     },
     {
       "quote_id": "AQ-0138",
@@ -3630,8 +2517,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "07:17:58–07:18:05",
-      "speaker_verification": "verified"
+      "time_window": "07:17:58–07:18:05"
     },
     {
       "quote_id": "AQ-0139",
@@ -3646,9 +2532,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "07:21:05–07:21:12",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.27; Angela=0.17, profile=male_voice)."
+      "time_window": "07:21:05–07:21:12"
     },
     {
       "quote_id": "AQ-0140",
@@ -3663,8 +2547,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "07:21:19–07:21:32",
-      "speaker_verification": "verified"
+      "time_window": "07:21:19–07:21:32"
     },
     {
       "quote_id": "AQ-0141",
@@ -3679,8 +2562,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "07:31:49–07:31:55",
-      "speaker_verification": "verified"
+      "time_window": "07:31:49–07:31:55"
     },
     {
       "quote_id": "AQ-0142",
@@ -3695,9 +2577,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "07:32:29–07:32:50",
-      "speaker_verification": "needs_review",
-      "verification_note": "Could not slice candidate audio from remote URL."
+      "time_window": "07:32:29–07:32:50"
     },
     {
       "quote_id": "AQ-0143",
@@ -3712,8 +2592,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "07:33:01–07:33:14",
-      "speaker_verification": "verified"
+      "time_window": "07:33:01–07:33:14"
     },
     {
       "quote_id": "AQ-0144",
@@ -3728,9 +2607,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:48:19–05:49:40",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.22)."
+      "time_window": "05:48:19–05:49:40"
     },
     {
       "quote_id": "AQ-0145",
@@ -3745,9 +2622,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:50:37–05:51:08",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.17)."
+      "time_window": "05:50:37–05:51:08"
     },
     {
       "quote_id": "AQ-0146",
@@ -3762,9 +2637,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:52:48–05:53:12",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.12; Angela=0.27, profile=male_voice)."
+      "time_window": "05:52:48–05:53:12"
     },
     {
       "quote_id": "AQ-0147",
@@ -3779,9 +2652,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:53:24–05:53:37",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.39)."
+      "time_window": "05:53:24–05:53:37"
     },
     {
       "quote_id": "AQ-0148",
@@ -3796,9 +2667,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:53:48–05:54:42",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.43)."
+      "time_window": "05:53:48–05:54:42"
     },
     {
       "quote_id": "AQ-0149",
@@ -3813,9 +2682,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:55:49–05:56:17",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.43)."
+      "time_window": "05:55:49–05:56:17"
     },
     {
       "quote_id": "AQ-0150",
@@ -3830,9 +2697,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:56:55–05:57:19",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.78), possible Angela/Sav similarity (Sav=0.58)."
+      "time_window": "05:56:55–05:57:19"
     },
     {
       "quote_id": "AQ-0151",
@@ -3847,12 +2712,11 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "06:12:15–06:15:09",
-      "speaker_verification": "verified"
+      "time_window": "06:12:15–06:15:09"
     },
     {
       "quote_id": "AQ-0152",
-      "speaker": "Logan",
+      "speaker": "Angela",
       "date": "2026-02-17",
       "episode_title": "John Keel Confidential Research 🎸👽🛸",
       "release_tag": "20260217_1OwGWYlXpRmxQ",
@@ -3861,11 +2725,9 @@
       "target": "Angela",
       "why_it_matters": "Captures Logan's sincere, warm encouragement of Angela before the fallout: tells her on mic that he wants to read her book and urges her to keep him posted.",
       "pre_or_post_fallout": "PRE-FALLOUT",
-      "contradiction_candidate": false,
+      "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "06:15:35–06:16:03",
-      "speaker_verification": "verified",
-      "verification_note": "Confirmed Logan speaking to Angela. Removed false Angela label."
+      "time_window": "06:15:35–06:16:03"
     },
     {
       "quote_id": "AQ-0153",
@@ -3880,8 +2742,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "06:23:03–06:23:48",
-      "speaker_verification": "verified"
+      "time_window": "06:23:03–06:23:48"
     },
     {
       "quote_id": "AQ-0154",
@@ -3896,8 +2757,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "04:22:44–04:23:01",
-      "speaker_verification": "verified"
+      "time_window": "04:22:44–04:23:01"
     },
     {
       "quote_id": "AQ-0155",
@@ -3912,8 +2772,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "04:23:08–04:23:20",
-      "speaker_verification": "verified"
+      "time_window": "04:23:08–04:23:20"
     },
     {
       "quote_id": "AQ-0156",
@@ -3928,8 +2787,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "OPTIONAL",
-      "time_window": "04:30:36–04:30:51",
-      "speaker_verification": "verified"
+      "time_window": "04:30:36–04:30:51"
     },
     {
       "quote_id": "AQ-0157",
@@ -3944,8 +2802,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:47:18–05:47:54",
-      "speaker_verification": "verified"
+      "time_window": "05:47:18–05:47:54"
     },
     {
       "quote_id": "AQ-0158",
@@ -3960,8 +2817,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "08:43:15–08:44:12",
-      "speaker_verification": "verified"
+      "time_window": "08:43:15–08:44:12"
     },
     {
       "quote_id": "AQ-0159",
@@ -3976,8 +2832,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "STRONG",
-      "time_window": "09:00:53–09:01:06",
-      "speaker_verification": "verified"
+      "time_window": "09:00:53–09:01:06"
     },
     {
       "quote_id": "AQ-0160",
@@ -3992,8 +2847,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:13:30–02:13:37",
-      "speaker_verification": "verified"
+      "time_window": "02:13:30–02:13:37"
     },
     {
       "quote_id": "AQ-0161",
@@ -4008,8 +2862,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "02:13:41–02:13:47",
-      "speaker_verification": "verified"
+      "time_window": "02:13:41–02:13:47"
     },
     {
       "quote_id": "AQ-0162",
@@ -4024,8 +2877,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "STRONG",
-      "time_window": "02:19:30–02:19:33",
-      "speaker_verification": "verified"
+      "time_window": "02:19:30–02:19:33"
     },
     {
       "quote_id": "AQ-0163",
@@ -4040,8 +2892,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "02:17:55–02:18:20",
-      "speaker_verification": "verified"
+      "time_window": "02:17:55–02:18:20"
     },
     {
       "quote_id": "AQ-0164",
@@ -4056,8 +2907,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "SUPPORTING",
-      "time_window": "02:15:35–02:15:46",
-      "speaker_verification": "verified"
+      "time_window": "02:15:35–02:15:46"
     },
     {
       "quote_id": "AQ-0165",
@@ -4072,8 +2922,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "02:02:55–02:03:05",
-      "speaker_verification": "verified"
+      "time_window": "02:02:55–02:03:05"
     },
     {
       "quote_id": "AQ-0166",
@@ -4088,8 +2937,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "BACKGROUND",
-      "time_window": "02:20:51–02:21:03",
-      "speaker_verification": "verified"
+      "time_window": "02:20:51–02:21:03"
     },
     {
       "quote_id": "AQ-0167",
@@ -4104,9 +2952,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "03:42:45–03:42:49",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.24)."
+      "time_window": "03:42:45–03:42:49"
     },
     {
       "quote_id": "AQ-0168",
@@ -4121,9 +2967,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "03:15:47–03:16:30",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.40)."
+      "time_window": "03:15:47–03:16:30"
     },
     {
       "quote_id": "AQ-0169",
@@ -4138,13 +2982,11 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "03:14:11–03:14:41",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.29; Angela=0.32, profile=angela)."
+      "time_window": "03:14:11–03:14:41"
     },
     {
       "quote_id": "AQ-0170",
-      "speaker": "Unidentified Speaker (Speaker 7)",
+      "speaker": "Angela",
       "date": "2026-02-18",
       "episode_title": "Afterspace (highly secret)",
       "release_tag": "20260218_1ZkKzjngDnaKv",
@@ -4153,11 +2995,9 @@
       "target": "Online participants / Writers online",
       "why_it_matters": "Articulates her belief that all written digital communications constitute actionable evidence ('can and will be used against you') and that hypocrisy causes entire edifices to collapse.",
       "pre_or_post_fallout": "PRE-FALLOUT",
-      "contradiction_candidate": false,
+      "contradiction_candidate": true,
       "recommendation": "STRONG",
-      "time_window": "03:26:54–03:27:14",
-      "speaker_verification": "unverified",
-      "verification_note": "Voice audit detected a male voice (Angela match 0.06). Removed false Angela label."
+      "time_window": "03:26:54–03:27:14"
     },
     {
       "quote_id": "AQ-0171",
@@ -4172,9 +3012,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "03:41:17–03:41:48",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "03:41:17–03:41:48"
     },
     {
       "quote_id": "AQ-0172",
@@ -4189,9 +3027,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "SUPPORTING",
-      "time_window": "03:28:58–03:29:46",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "03:28:58–03:29:46"
     },
     {
       "quote_id": "AQ-0173",
@@ -4206,9 +3042,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "03:35:14–03:36:51",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.29)."
+      "time_window": "03:35:14–03:36:51"
     },
     {
       "quote_id": "AQ-0174",
@@ -4223,9 +3057,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "03:31:45–03:31:52",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 7); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.11; Angela=0.09, profile=male_voice)."
+      "time_window": "03:31:45–03:31:52"
     },
     {
       "quote_id": "AQ-0175",
@@ -4240,8 +3072,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:26:44–00:28:19",
-      "speaker_verification": "verified"
+      "time_window": "00:26:44–00:28:19"
     },
     {
       "quote_id": "AQ-0176",
@@ -4256,8 +3087,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:31:44–00:31:55",
-      "speaker_verification": "verified"
+      "time_window": "00:31:44–00:31:55"
     },
     {
       "quote_id": "AQ-0177",
@@ -4272,8 +3102,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:34:05–00:34:31",
-      "speaker_verification": "verified"
+      "time_window": "00:34:05–00:34:31"
     },
     {
       "quote_id": "AQ-0178",
@@ -4288,8 +3117,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:35:15–00:35:48",
-      "speaker_verification": "verified"
+      "time_window": "00:35:15–00:35:48"
     },
     {
       "quote_id": "AQ-0179",
@@ -4304,8 +3132,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:36:48–00:37:48",
-      "speaker_verification": "verified"
+      "time_window": "00:36:48–00:37:48"
     },
     {
       "quote_id": "AQ-0180",
@@ -4320,8 +3147,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:38:04–00:38:24",
-      "speaker_verification": "verified"
+      "time_window": "00:38:04–00:38:24"
     },
     {
       "quote_id": "AQ-0181",
@@ -4336,8 +3162,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:38:59–00:39:40",
-      "speaker_verification": "verified"
+      "time_window": "00:38:59–00:39:40"
     },
     {
       "quote_id": "AQ-0182",
@@ -4352,8 +3177,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:40:47–00:41:42",
-      "speaker_verification": "verified"
+      "time_window": "00:40:47–00:41:42"
     },
     {
       "quote_id": "AQ-0183",
@@ -4368,8 +3192,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:41:50–00:42:32",
-      "speaker_verification": "verified"
+      "time_window": "00:41:50–00:42:32"
     },
     {
       "quote_id": "AQ-0184",
@@ -4384,8 +3207,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:46:45–00:48:41",
-      "speaker_verification": "verified"
+      "time_window": "00:46:45–00:48:41"
     },
     {
       "quote_id": "AQ-0185",
@@ -4400,8 +3222,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "SUPPORTING",
-      "time_window": "00:51:10–00:51:55",
-      "speaker_verification": "verified"
+      "time_window": "00:51:10–00:51:55"
     },
     {
       "quote_id": "AQ-0186",
@@ -4416,9 +3237,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:54:46–00:54:55",
-      "speaker_verification": "needs_review",
-      "verification_note": "Voice does not match Angela (profile=angela, Angela=0.23)."
+      "time_window": "00:54:46–00:54:55"
     },
     {
       "quote_id": "AQ-0187",
@@ -4433,8 +3252,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:55:09–00:55:23",
-      "speaker_verification": "verified"
+      "time_window": "00:55:09–00:55:23"
     },
     {
       "quote_id": "AQ-0188",
@@ -4449,8 +3267,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:57:11–00:57:30",
-      "speaker_verification": "verified"
+      "time_window": "00:57:11–00:57:30"
     },
     {
       "quote_id": "AQ-0189",
@@ -4465,8 +3282,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:01:44–00:05:01",
-      "speaker_verification": "verified"
+      "time_window": "00:01:44–00:05:01"
     },
     {
       "quote_id": "AQ-0190",
@@ -4481,8 +3297,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:09:11–00:12:15",
-      "speaker_verification": "verified"
+      "time_window": "00:09:11–00:12:15"
     },
     {
       "quote_id": "AQ-0191",
@@ -4497,8 +3312,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:25:30–00:27:04",
-      "speaker_verification": "verified"
+      "time_window": "00:25:30–00:27:04"
     },
     {
       "quote_id": "AQ-0192",
@@ -4513,8 +3327,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:33:07–00:35:51",
-      "speaker_verification": "verified"
+      "time_window": "00:33:07–00:35:51"
     },
     {
       "quote_id": "AQ-0193",
@@ -4529,8 +3342,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "STRONG",
-      "time_window": "01:03:15–01:03:40",
-      "speaker_verification": "verified"
+      "time_window": "01:03:15–01:03:40"
     },
     {
       "quote_id": "AQ-0194",
@@ -4545,13 +3357,11 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:04:10–02:05:30",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.06; Angela=0.18, profile=angela)."
+      "time_window": "02:04:10–02:05:30"
     },
     {
       "quote_id": "AQ-0195",
-      "speaker": "Unidentified Speaker (Speaker 11)",
+      "speaker": "Angela",
       "date": "2026-02-17",
       "episode_title": "GUITAR JAM 🎸🔥",
       "release_tag": "20260217_1RDGlleabPOGL",
@@ -4562,9 +3372,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:02:09–02:03:19",
-      "speaker_verification": "unverified",
-      "verification_note": "Voice audit detected a different female voice (Angela match 0.15). Removed false Angela label."
+      "time_window": "02:02:09–02:03:19"
     },
     {
       "quote_id": "AQ-0196",
@@ -4579,9 +3387,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "SUPPORTING",
-      "time_window": "02:01:05–02:01:23",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.22)."
+      "time_window": "02:01:05–02:01:23"
     },
     {
       "quote_id": "AQ-0197",
@@ -4596,9 +3402,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:58:54–02:00:01",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.16)."
+      "time_window": "01:58:54–02:00:01"
     },
     {
       "quote_id": "AQ-0198",
@@ -4613,13 +3417,11 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:06:12–02:06:30",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.32; Angela=0.28, profile=angela)."
+      "time_window": "02:06:12–02:06:30"
     },
     {
       "quote_id": "AQ-0199",
-      "speaker": "God Sauce",
+      "speaker": "Cambian",
       "date": "2026-09-18",
       "episode_title": "Angela_Maggard_fan_club",
       "release_tag": "20260918_1AxRnZMeZNYxl",
@@ -4630,9 +3432,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:24:33–00:25:48",
-      "speaker_verification": "verified",
-      "verification_note": "Confirmed God Sauce by Logan's direct audio review (was mislabeled Cambian)."
+      "time_window": "00:24:33–00:25:48"
     },
     {
       "quote_id": "AQ-0200",
@@ -4647,8 +3447,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:23:14–00:24:32",
-      "speaker_verification": "verified"
+      "time_window": "00:23:14–00:24:32"
     },
     {
       "quote_id": "AQ-0201",
@@ -4663,8 +3462,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:36:11–00:37:16",
-      "speaker_verification": "verified"
+      "time_window": "00:36:11–00:37:16"
     },
     {
       "quote_id": "AQ-0202",
@@ -4675,16 +3473,15 @@
       "exact_quote": "Just being honest? Alright. Well, if you say so. Yes, sir. Let's let's play. Uh Nothing about lies and beliefs, though. So you don't make a crew stab when me him out. Yeah. Yeah. You'll be going at Logan. And feel love. I'm at me like that. Like I'm going at it like both of you to this way. Okay? No, dude. I'm not talking to you. Yes. I what you said. Yes. I am. Maybe you should talk to Did she even let her speak the entire time? Just talk to over her the entire time. It sucks. Now. Okay? Because that's what's backing up. He doesn't have the fuck to. That's the whole reason I had to talk to Natalie. That's the whole reason I had to set this shit up. Always about their dick. By the way, you see you see, she's like, I had to talk to Natalie. Natalie from my ex girlfriend from, like, two years ago that, like, uh, I threw all my belongings away and, like, dumped me on the street in Mississippi with, like, nothing, put my dog in, like, a homeless shelter or whatever. Like, uh, you try to contact that chick for what? Like, for because I I let Ore talk in my space? That's why. Like, what the fuck?",
       "category": "Third-party testimony / real-world ex-partner contact / retaliatory digging / boundary violations",
       "target": "Angela / Natalie (ex-partner)",
-      "why_it_matters": "Logan reveals Angela crossed boundaries by tracking down and contacting his ex-girlfriend Natalie in Mississippi from two years prior to dig up dirt on him, simply because Logan allowed Oor to speak in his Space.",
+      "why_it_matters": "Logan reveals Angela crossed boundaries by tracking down and contacting his ex-girlfriend Natalie in Mississippi from two years prior to dig up dirt on him, simply because Logan allowed Orr to speak in his Space.",
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:37:30–00:38:22",
-      "speaker_verification": "verified"
+      "time_window": "00:37:30–00:38:22"
     },
     {
       "quote_id": "AQ-0203",
-      "speaker": "Sine",
+      "speaker": "Cambian",
       "date": "2026-09-18",
       "episode_title": "Angela_Maggard_fan_club",
       "release_tag": "20260918_1AxRnZMeZNYxl",
@@ -4695,9 +3492,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:38:54–00:40:30",
-      "speaker_verification": "verified",
-      "verification_note": "Confirmed Sine by Logan's direct audio review (was mislabeled Cambian / Angela)."
+      "time_window": "00:38:54–00:40:30"
     },
     {
       "quote_id": "AQ-0204",
@@ -4712,8 +3507,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "00:53:01–00:53:21",
-      "speaker_verification": "verified"
+      "time_window": "00:53:01–00:53:21"
     },
     {
       "quote_id": "AQ-0205",
@@ -4728,8 +3522,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:54:43–00:55:59",
-      "speaker_verification": "verified"
+      "time_window": "00:54:43–00:55:59"
     },
     {
       "quote_id": "AQ-0206",
@@ -4744,8 +3537,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:56:01–00:56:34",
-      "speaker_verification": "verified"
+      "time_window": "00:56:01–00:56:34"
     },
     {
       "quote_id": "AQ-0207",
@@ -4760,8 +3552,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:56:36–00:56:46",
-      "speaker_verification": "verified"
+      "time_window": "00:56:36–00:56:46"
     },
     {
       "quote_id": "AQ-0208",
@@ -4776,8 +3567,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:56:46–00:57:50",
-      "speaker_verification": "verified"
+      "time_window": "00:56:46–00:57:50"
     },
     {
       "quote_id": "AQ-0209",
@@ -4792,8 +3582,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "STRONG",
-      "time_window": "01:10:40–01:12:54",
-      "speaker_verification": "verified"
+      "time_window": "01:10:40–01:12:54"
     },
     {
       "quote_id": "AQ-0210",
@@ -4808,8 +3597,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:49:41–01:50:22",
-      "speaker_verification": "verified"
+      "time_window": "01:49:41–01:50:22"
     },
     {
       "quote_id": "AQ-0211",
@@ -4824,8 +3612,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:51:08–01:51:34",
-      "speaker_verification": "verified"
+      "time_window": "01:51:08–01:51:34"
     },
     {
       "quote_id": "AQ-0212",
@@ -4840,8 +3627,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:01:51–02:04:25",
-      "speaker_verification": "verified"
+      "time_window": "02:01:51–02:04:25"
     },
     {
       "quote_id": "AQ-0213",
@@ -4856,8 +3642,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:51:04–02:53:33",
-      "speaker_verification": "verified"
+      "time_window": "02:51:04–02:53:33"
     },
     {
       "quote_id": "AQ-0214",
@@ -4872,8 +3657,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:43:17–05:43:48",
-      "speaker_verification": "verified"
+      "time_window": "05:43:17–05:43:48"
     },
     {
       "quote_id": "AQ-0215",
@@ -4888,8 +3672,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:44:40–05:44:55",
-      "speaker_verification": "verified"
+      "time_window": "05:44:40–05:44:55"
     },
     {
       "quote_id": "AQ-0216",
@@ -4904,8 +3687,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:51:16–05:51:46",
-      "speaker_verification": "verified"
+      "time_window": "05:51:16–05:51:46"
     },
     {
       "quote_id": "AQ-0217",
@@ -4920,9 +3702,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:52:32–05:53:10",
-      "speaker_verification": "needs_review",
-      "verification_note": "Could not slice candidate audio from remote URL."
+      "time_window": "05:52:32–05:53:10"
     },
     {
       "quote_id": "AQ-0218",
@@ -4937,8 +3717,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "05:54:30–05:54:35",
-      "speaker_verification": "verified"
+      "time_window": "05:54:30–05:54:35"
     },
     {
       "quote_id": "AQ-0219",
@@ -4953,8 +3732,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:57:00–05:58:15",
-      "speaker_verification": "verified"
+      "time_window": "05:57:00–05:58:15"
     },
     {
       "quote_id": "AQ-0220",
@@ -4969,8 +3747,7 @@
       "pre_or_post_fallout": "PRE-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "05:43:48–05:44:39",
-      "speaker_verification": "verified"
+      "time_window": "05:43:48–05:44:39"
     },
     {
       "quote_id": "AQ-0221",
@@ -4985,9 +3762,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:31:28–01:32:52",
-      "speaker_verification": "verified",
-      "verification_note": "Clean, high-confidence Angela voice match (0.88, clean=0.75, words=0.64)."
+      "time_window": "01:31:28–01:32:52"
     },
     {
       "quote_id": "AQ-0222",
@@ -5002,9 +3777,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:47:11–01:48:12",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.37)."
+      "time_window": "01:47:11–01:48:12"
     },
     {
       "quote_id": "AQ-0223",
@@ -5019,9 +3792,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:48:37–01:48:58",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.59), possible Angela/Sav similarity (Sav=0.56)."
+      "time_window": "01:48:37–01:48:58"
     },
     {
       "quote_id": "AQ-0224",
@@ -5036,9 +3807,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:51:08–01:54:20",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.53), noisy/crosstalk (0.66), possible Angela/Sav similarity (Sav=0.49)."
+      "time_window": "01:51:08–01:54:20"
     },
     {
       "quote_id": "AQ-0225",
@@ -5053,9 +3822,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:58:24–02:01:40",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.27)."
+      "time_window": "01:58:24–02:01:40"
     },
     {
       "quote_id": "AQ-0226",
@@ -5070,9 +3837,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:05:24–02:09:13",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.56), possible Angela/Sav similarity (Sav=0.51)."
+      "time_window": "02:05:24–02:09:13"
     },
     {
       "quote_id": "AQ-0227",
@@ -5087,9 +3852,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:13:03–02:13:05",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.34; Angela=0.43, profile=angela)."
+      "time_window": "02:13:03–02:13:05"
     },
     {
       "quote_id": "AQ-0228",
@@ -5104,9 +3867,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:13:39–02:13:43",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.64), noisy/crosstalk (0.67)."
+      "time_window": "02:13:39–02:13:43"
     },
     {
       "quote_id": "AQ-0229",
@@ -5121,9 +3882,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:14:40–02:14:58",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "02:14:40–02:14:58"
     },
     {
       "quote_id": "AQ-0230",
@@ -5132,15 +3891,13 @@
       "episode_title": "Super_Spy_Tea_Time_Red_String_Therapy_pt.4",
       "release_tag": "20260915_1qGvvebNOARGB",
       "exact_quote": "You're in spaces with Orr, right? And Orr is threatened to rape people. And Orr is threatened not only to murder myself, but the mother of his child. The judge threatened to push freaking Ophelia down the stairs. There's multiple other incidents. He's threatened my life more than once. But he's threatened to rape people.",
-      "category": "Allegations of violence / Oor rape and murder threats / guilt by association",
-      "target": "Oor / Space panel",
-      "why_it_matters": "Angela attacks panel members for sharing stages with Oor, detailing allegations of rape and murder threats against herself and others to enforce platform boycotts.",
+      "category": "Allegations of violence / Orr rape and murder threats / guilt by association",
+      "target": "Orr / Space panel",
+      "why_it_matters": "Angela attacks panel members for sharing stages with Orr, detailing allegations of rape and murder threats against herself and others to enforce platform boycotts.",
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:15:02–02:15:22",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.11; Angela=0.13, profile=angela)."
+      "time_window": "02:15:02–02:15:22"
     },
     {
       "quote_id": "AQ-0231",
@@ -5155,9 +3912,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:15:33–02:15:46",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.32; Angela=0.26, profile=angela)."
+      "time_window": "02:15:33–02:15:46"
     },
     {
       "quote_id": "AQ-0232",
@@ -5172,9 +3927,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "02:23:03–02:24:14",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "02:23:03–02:24:14"
     },
     {
       "quote_id": "AQ-0233",
@@ -5189,9 +3942,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:36:43–02:36:52",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 12); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.52), noisy/crosstalk (0.66)."
+      "time_window": "02:36:43–02:36:52"
     },
     {
       "quote_id": "AQ-0234",
@@ -5206,13 +3957,11 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "02:37:01–02:38:24",
-      "speaker_verification": "unverified",
-      "verification_note": "Generic/unlabeled speaker in transcript."
+      "time_window": "02:37:01–02:38:24"
     },
     {
       "quote_id": "AQ-0235",
-      "speaker": "Sine (Speaker 1)",
+      "speaker": "Sian (Speaker 1)",
       "date": "2026-09-04",
       "episode_title": "Breaking olds 2026-09-04 16:20",
       "release_tag": "20260904_1OxwbnpyBjLJB",
@@ -5223,12 +3972,11 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL",
-      "time_window": "00:30:42–00:31:50",
-      "speaker_verification": "verified"
+      "time_window": "00:30:42–00:31:50"
     },
     {
       "quote_id": "AQ-0236",
-      "speaker": "Sine & Panel (Speaker 1 & 7)",
+      "speaker": "Sian & Panel (Speaker 1 & 7)",
       "date": "2026-09-04",
       "episode_title": "Breaking olds 2026-09-04 16:20",
       "release_tag": "20260904_1OxwbnpyBjLJB",
@@ -5239,8 +3987,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:01:28–01:04:10",
-      "speaker_verification": "verified"
+      "time_window": "01:01:28–01:04:10"
     },
     {
       "quote_id": "AQ-0237",
@@ -5255,12 +4002,11 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:10:26–01:12:54",
-      "speaker_verification": "verified"
+      "time_window": "01:10:26–01:12:54"
     },
     {
       "quote_id": "AQ-0238",
-      "speaker": "Sine (Speaker 1)",
+      "speaker": "Sian (Speaker 1)",
       "date": "2026-09-04",
       "episode_title": "Breaking olds 2026-09-04 16:20",
       "release_tag": "20260904_1OxwbnpyBjLJB",
@@ -5271,12 +4017,11 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "STRONG",
-      "time_window": "01:12:54–01:13:38",
-      "speaker_verification": "verified"
+      "time_window": "01:12:54–01:13:38"
     },
     {
       "quote_id": "AQ-0239",
-      "speaker": "Sine (Speaker 1)",
+      "speaker": "Sian (Speaker 1)",
       "date": "2026-09-04",
       "episode_title": "Breaking olds 2026-09-04 16:20",
       "release_tag": "20260904_1OxwbnpyBjLJB",
@@ -5287,8 +4032,7 @@
       "pre_or_post_fallout": "POST-FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL",
-      "time_window": "01:19:15–01:20:00",
-      "speaker_verification": "verified"
+      "time_window": "01:19:15–01:20:00"
     },
     {
       "quote_id": "AQ-0240",
@@ -5303,9 +4047,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "31435.0s - 31470.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "31435.0s - 31470.0s"
     },
     {
       "quote_id": "AQ-0241",
@@ -5320,9 +4062,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "31760.0s - 31800.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "31760.0s - 31800.0s"
     },
     {
       "quote_id": "AQ-0242",
@@ -5337,9 +4077,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "31790.0s - 31825.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 6); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "31790.0s - 31825.0s"
     },
     {
       "quote_id": "AQ-0243",
@@ -5354,9 +4092,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "32695.0s - 32765.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "32695.0s - 32765.0s"
     },
     {
       "quote_id": "AQ-0244",
@@ -5371,9 +4107,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "32770.0s - 32800.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.13; Angela=0.22, profile=angela)."
+      "time_window": "32770.0s - 32800.0s"
     },
     {
       "quote_id": "AQ-0245",
@@ -5388,9 +4122,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "33755.0s - 33790.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.22; Angela=0.24, profile=angela)."
+      "time_window": "33755.0s - 33790.0s"
     },
     {
       "quote_id": "AQ-0246",
@@ -5405,9 +4137,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "HIGH_VALUE",
-      "time_window": "33910.0s - 33950.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "33910.0s - 33950.0s"
     },
     {
       "quote_id": "AQ-0247",
@@ -5422,9 +4152,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "33965.0s - 34015.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "33965.0s - 34015.0s"
     },
     {
       "quote_id": "AQ-0248",
@@ -5439,9 +4167,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "35445.0s - 35500.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 11); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "35445.0s - 35500.0s"
     },
     {
       "quote_id": "AQ-0249",
@@ -5456,9 +4182,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "37835.0s - 37910.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "37835.0s - 37910.0s"
     },
     {
       "quote_id": "AQ-0250",
@@ -5473,9 +4197,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "37980.0s - 38040.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "37980.0s - 38040.0s"
     },
     {
       "quote_id": "AQ-0251",
@@ -5490,9 +4212,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "38690.0s - 38720.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "38690.0s - 38720.0s"
     },
     {
       "quote_id": "AQ-0252",
@@ -5507,9 +4227,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "38725.0s - 38800.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 15); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "38725.0s - 38800.0s"
     },
     {
       "quote_id": "AQ-0253",
@@ -5524,8 +4242,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "39140.0s - 39160.0s",
-      "speaker_verification": "verified"
+      "time_window": "39140.0s - 39160.0s"
     },
     {
       "quote_id": "AQ-0254",
@@ -5540,8 +4257,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "39155.0s - 39175.0s",
-      "speaker_verification": "verified"
+      "time_window": "39155.0s - 39175.0s"
     },
     {
       "quote_id": "AQ-0255",
@@ -5556,8 +4272,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "39170.0s - 39200.0s",
-      "speaker_verification": "verified"
+      "time_window": "39170.0s - 39200.0s"
     },
     {
       "quote_id": "AQ-0256",
@@ -5572,9 +4287,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "6020.0s - 6055.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 4); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.53), possible Angela/Sav similarity (Sav=0.60)."
+      "time_window": "6020.0s - 6055.0s"
     },
     {
       "quote_id": "AQ-0257",
@@ -5589,9 +4302,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "6050.0s - 6095.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 4); not yet voice-confirmed. Could not slice candidate audio from remote URL."
+      "time_window": "6050.0s - 6095.0s"
     },
     {
       "quote_id": "AQ-0258",
@@ -5606,8 +4317,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "17750.0s - 17825.0s",
-      "speaker_verification": "verified"
+      "time_window": "17750.0s - 17825.0s"
     },
     {
       "quote_id": "AQ-0259",
@@ -5622,8 +4332,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "17965.0s - 18010.0s",
-      "speaker_verification": "verified"
+      "time_window": "17965.0s - 18010.0s"
     },
     {
       "quote_id": "AQ-0260",
@@ -5638,8 +4347,7 @@
       "pre_or_post_fallout": "PRE_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "18010.0s - 18035.0s",
-      "speaker_verification": "verified"
+      "time_window": "18010.0s - 18035.0s"
     },
     {
       "quote_id": "AQ-0261",
@@ -5654,8 +4362,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "0.0s - 110.0s",
-      "speaker_verification": "verified"
+      "time_window": "0.0s - 110.0s"
     },
     {
       "quote_id": "AQ-0262",
@@ -5670,8 +4377,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "110.0s - 195.0s",
-      "speaker_verification": "verified"
+      "time_window": "110.0s - 195.0s"
     },
     {
       "quote_id": "AQ-0263",
@@ -5686,8 +4392,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "1050.0s - 1160.0s",
-      "speaker_verification": "verified"
+      "time_window": "1050.0s - 1160.0s"
     },
     {
       "quote_id": "AQ-0264",
@@ -5702,8 +4407,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "1235.0s - 1285.0s",
-      "speaker_verification": "verified"
+      "time_window": "1235.0s - 1285.0s"
     },
     {
       "quote_id": "AQ-0265",
@@ -5718,8 +4422,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "1275.0s - 1335.0s",
-      "speaker_verification": "verified"
+      "time_window": "1275.0s - 1335.0s"
     },
     {
       "quote_id": "AQ-0266",
@@ -5734,8 +4437,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "1325.0s - 1380.0s",
-      "speaker_verification": "verified"
+      "time_window": "1325.0s - 1380.0s"
     },
     {
       "quote_id": "AQ-0267",
@@ -5750,8 +4452,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "1370.0s - 1420.0s",
-      "speaker_verification": "verified"
+      "time_window": "1370.0s - 1420.0s"
     },
     {
       "quote_id": "AQ-0268",
@@ -5766,8 +4467,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "1540.0s - 1605.0s",
-      "speaker_verification": "verified"
+      "time_window": "1540.0s - 1605.0s"
     },
     {
       "quote_id": "AQ-0269",
@@ -5782,9 +4482,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "3300.0s - 3400.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.28)."
+      "time_window": "3300.0s - 3400.0s"
     },
     {
       "quote_id": "AQ-0270",
@@ -5799,9 +4497,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "3430.0s - 3495.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Voice does not match Angela (profile=angela, Angela=0.28)."
+      "time_window": "3430.0s - 3495.0s"
     },
     {
       "quote_id": "AQ-0271",
@@ -5816,9 +4512,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "3630.4s - 3677.6s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 3); not yet voice-confirmed. Male voice detected (Angela match=0.06, words match=0.40)."
+      "time_window": "3625.0s - 3685.0s"
     },
     {
       "quote_id": "AQ-0272",
@@ -5833,9 +4527,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "95.0s - 180.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Audio slice may have timestamp seek drift (words match=0.29; Angela=0.32, profile=angela)."
+      "time_window": "95.0s - 180.0s"
     },
     {
       "quote_id": "AQ-0273",
@@ -5845,14 +4537,12 @@
       "release_tag": "20260913_1lJQRWAWpvVxE",
       "exact_quote": "Today in Logan's space Orr completely showed his ass again, communicating threats like he's done numerous times in this community. But everybody gives him a get out of free jail card just because he's established trauma and he's gone through things... And now this man who's already threatened me numerous times is talking about wanting to put me in a fucking wood chipper. Bitch, you live three fucking hours away. Do I need to sign a fucking contract and you put your money in your little fucking jujitsu, little whatever shit to the fucking test? I will hogtie your bitch ass. I don't know who the fuck you think you're talking to first and foremost. I wish you motherfucking wood.",
       "category": "Physical Threats, Violent Rhetoric & Confrontation in Logan's Space",
-      "target": "Oor & Logan Black",
-      "why_it_matters": "Captures raw, violent escalation between Spaces participants: responding to Oor's alleged threats in Logan's broadcast with vows to 'hogtie your bitch ass' and challenges to physical combat.",
+      "target": "Orr & Logan Black",
+      "why_it_matters": "Captures raw, violent escalation between Spaces participants: responding to Orr's alleged threats in Logan's broadcast with vows to 'hogtie your bitch ass' and challenges to physical combat.",
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "195.0s - 275.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.62)."
+      "time_window": "195.0s - 275.0s"
     },
     {
       "quote_id": "AQ-0274",
@@ -5862,14 +4552,12 @@
       "release_tag": "20260913_1lJQRWAWpvVxE",
       "exact_quote": "And in the same fucking space, you talking about wanting to murder the mother of your child? You sitting here talking about wanting to kill the judge? You know damn well where that shit's going, right? You want to fucking threaten me again? I don't give a fuck how any of you or any of my old friends or mutuals feel about it. First and foremost, don't use the friend card. You've seen this harassment. You've seen this shit going for fucking years. And none of you stepped in.",
       "category": "Court/Law Enforcement Weaponization & Threat Reporting",
-      "target": "Oor / Judicial Threats",
+      "target": "Orr / Judicial Threats",
       "why_it_matters": "Direct warning that Angela is packaging audio recordings of opponents threatening judges and domestic partners and forwarding them to judicial/law enforcement authorities ('You know damn well where that shit's going, right?').",
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "265.0s - 335.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.62)."
+      "time_window": "265.0s - 335.0s"
     },
     {
       "quote_id": "AQ-0275",
@@ -5884,9 +4572,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "325.0s - 405.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Transcript segment is unlabeled (Speaker 1); not yet voice-confirmed. Needs human ear check: borderline Angela score (0.62)."
+      "time_window": "325.0s - 405.0s"
     },
     {
       "quote_id": "AQ-0276",
@@ -5901,8 +4587,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "2395.0s - 2485.0s",
-      "speaker_verification": "verified"
+      "time_window": "2395.0s - 2485.0s"
     },
     {
       "quote_id": "AQ-0277",
@@ -5917,8 +4602,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "2850.0s - 2925.0s",
-      "speaker_verification": "verified"
+      "time_window": "2850.0s - 2925.0s"
     },
     {
       "quote_id": "AQ-0278",
@@ -5933,8 +4617,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "380.0s - 420.0s",
-      "speaker_verification": "verified"
+      "time_window": "380.0s - 420.0s"
     },
     {
       "quote_id": "AQ-0279",
@@ -5949,9 +4632,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "410.0s - 425.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Generic/unlabeled speaker in transcript."
+      "time_window": "410.0s - 425.0s"
     },
     {
       "quote_id": "AQ-0280",
@@ -5966,24 +4647,22 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "195.0s - 265.0s",
-      "speaker_verification": "verified"
+      "time_window": "195.0s - 265.0s"
     },
     {
       "quote_id": "AQ-0281",
-      "speaker": "Oor (Third-Party Speaker)",
+      "speaker": "Orr (Third-Party Speaker)",
       "date": "2026-09-09",
       "episode_title": "Clearing the air",
       "release_tag": "20260909_1pKkOXAZPMZKj",
       "exact_quote": "I'll be the one, bro. I've already exposed her, bro. She's batshit. Oh, and if you got friends, she'll turn on you. She'll turn on you. If you're her friends, she'll turn on you. When she gets bored. Or Shane, you know, when they run out of shit to talk about. They talk about you.",
       "category": "Third-Party Testimony & Witness Account",
       "target": "Angela Maggard (Pattern of Betrayal)",
-      "why_it_matters": "Oor's assessment of Angela's predictable trajectory with allies: inevitable betrayal once personal amusement fades or conversational content runs dry ('If you're her friends, she'll turn on you. When she gets bored').",
+      "why_it_matters": "Orr's assessment of Angela's predictable trajectory with allies: inevitable betrayal once personal amusement fades or conversational content runs dry ('If you're her friends, she'll turn on you. When she gets bored').",
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": false,
       "recommendation": "HIGH_VALUE",
-      "time_window": "2045.0s - 2080.0s",
-      "speaker_verification": "verified"
+      "time_window": "2045.0s - 2080.0s"
     },
     {
       "quote_id": "AQ-0282",
@@ -5998,9 +4677,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "3880.0s - 3915.0s",
-      "speaker_verification": "unverified",
-      "verification_note": "Generic/unlabeled speaker in transcript."
+      "time_window": "3880.0s - 3915.0s"
     },
     {
       "quote_id": "AQ-0283",
@@ -6015,8 +4692,7 @@
       "pre_or_post_fallout": "POST_FALLOUT",
       "contradiction_candidate": true,
       "recommendation": "ESSENTIAL_CORE",
-      "time_window": "375.0s - 450.0s",
-      "speaker_verification": "verified"
+      "time_window": "375.0s - 450.0s"
     }
   ]
 }
