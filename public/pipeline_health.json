@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-12T21:38:06.219063+00:00",
+  "timestamp": "2026-12-13T11:49:19.888228+00:00",
   "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 15,
@@ -7,10 +7,10 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 940,
-    "indexed_transcripts": 940,
-    "expected_releases_live": 1024,
-    "gap_estimate": 84
+    "on_disk_transcripts": 945,
+    "indexed_transcripts": 945,
+    "expected_releases_live": 1026,
+    "gap_estimate": 81
   },
   "transcript_quality": {
     "cached_audited_total": 0,
@@ -40,26 +40,26 @@
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
       {
+        "episode": "20261212_1NgVzVmolvjjWK",
+        "generic_speakers": 25
+      },
+      {
+        "episode": "20261211_1brvKQrEmypQLK",
+        "generic_speakers": 41
+      },
+      {
         "episode": "20261208_1vyaqPVyQkvdBY",
         "generic_speakers": 28
-      },
-      {
-        "episode": "20261208_1WXpzqkyjyWQnQ",
-        "generic_speakers": 39
-      },
-      {
-        "episode": "20261205_1ZByyddXekXrMY",
-        "generic_speakers": 34
       }
     ],
-    "recent_automated_label_changes": 0,
+    "recent_automated_label_changes": 1108,
     "recent_human_labels_protected": 0
   },
   "four_areas": {
     "tracking": {
-      "status": "warning",
-      "what_broke": "Auto-Detect has not finished in 14 hours.",
-      "why": "Scheduled GitHub cron may be delayed or paused."
+      "status": "ok",
+      "what_broke": "",
+      "why": "Tracking ran cleanly recently."
     },
     "downloading": {
       "status": "ok",
@@ -67,9 +67,9 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "warning",
-      "what_broke": "1 recent episode(s) are still waiting for a transcript.",
-      "why": "Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)."
+      "status": "broken",
+      "what_broke": "The scheduled Kaggle transcription batch failed or stalled in queue.",
+      "why": "Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)."
     },
     "speaker_labels": {
       "status": "warning",
@@ -77,55 +77,37 @@
       "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 17,
+  "recent_failures_count": 11,
   "triaged_failures": [
     {
-      "run_id": 48966288464,
-      "name": "Update RSS Feed & Deploy Web App",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48966288464",
+      "run_id": 49049033528,
+      "name": "Transcribe 20261211_1YReEoKWvZvABp via zerogpu",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/49049033528",
+      "root_cause": "Transient ZeroGPU Quota Exhausted",
+      "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
+      "is_transient": true,
+      "action": "auto_retried"
+    },
+    {
+      "run_id": 49048998527,
+      "name": "Transcript Workbench Validation",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/49048998527",
       "root_cause": "Transient Network / Rate Limit or Timeout",
       "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
       "is_transient": true,
       "action": "auto_retried"
     },
     {
-      "run_id": 48964006569,
-      "name": "Fast Scan (VC Smart)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48964006569",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    },
-    {
-      "run_id": 48959617689,
-      "name": "Approved transcript UI checks",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48959617689",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    },
-    {
-      "run_id": 48952187887,
-      "name": "Clips missing (15 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48952187887",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    },
-    {
-      "run_id": 48940231145,
+      "run_id": 49036304877,
       "name": "Kaggle GPU T4 x2 Batch (22 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/48940231145",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/49036304877",
       "root_cause": "Transient ZeroGPU Quota Exhausted",
       "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
       "is_transient": true,
       "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 5,
+  "auto_retried_count": 3,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-12 21:38:06 UTC_\n\n## What Broke and Why\n- **Tracking (NEEDS ATTENTION):** Auto-Detect has not finished in 14 hours. \u2014 _Scheduled GitHub cron may be delayed or paused._\n- **Transcribing (NEEDS ATTENTION):** 1 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Update RSS Feed & Deploy Web App):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Fast Scan (VC Smart)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Approved transcript UI checks):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Downloading.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-13 11:49:19 UTC_\n\n## What Broke and Why\n- **Transcribing (BROKEN):** The scheduled Kaggle transcription batch failed or stalled in queue. \u2014 _Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Transcribe 20261211_1YReEoKWvZvABp via zerogpu):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n- **Workflow failed (Transcript Workbench Validation):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (22 episodes)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 1108 automated turn change(s) logged, 0 human-corrected turn(s) protected from overwrite.\n"
 }
