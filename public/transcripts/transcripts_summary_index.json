@@ -377,10 +377,10 @@
     "host_handle": null,
     "speakers": [
       "Alana",
+      "Sav",
       "Speaker 1",
       "Speaker 10",
       "Speaker 11",
-      "Speaker 12",
       "Speaker 13",
       "Speaker 14",
       "Speaker 2",
@@ -2398,6 +2398,7 @@
       "God Sauce",
       "Oor",
       "Rose",
+      "Sav",
       "Shane",
       "Sine",
       "Speaker 1",
@@ -2447,7 +2448,6 @@
       "Speaker 5",
       "Speaker 6",
       "Speaker 7",
-      "Speaker 8",
       "Speaker 9"
     ]
   },
@@ -3990,6 +3990,7 @@
       "Alana",
       "Oor",
       "Rose",
+      "Sav",
       "Speaker 1",
       "Speaker 10",
       "Speaker 11",
@@ -3998,7 +3999,6 @@
       "Speaker 2",
       "Speaker 3",
       "Speaker 4",
-      "Speaker 5",
       "Speaker 6",
       "Speaker 7",
       "Speaker 8",
@@ -4176,12 +4176,12 @@
       "God Sauce",
       "Logan",
       "Rick Doty",
+      "Sav",
       "Speaker B",
       "Speaker D",
       "Speaker E",
       "Speaker F",
       "Speaker G",
-      "Speaker H",
       "Speaker I"
     ]
   },
@@ -4771,9 +4771,9 @@
     "host_handle": null,
     "speakers": [
       "Oor",
+      "Sav",
       "Speaker A",
       "Speaker B",
-      "Speaker D",
       "Speaker D_B",
       "Speaker F",
       "Speaker G",
@@ -4994,9 +4994,9 @@
     "duration_sec": 655,
     "host_handle": null,
     "speakers": [
+      "Sav",
       "Speaker A",
       "Speaker B",
-      "Speaker C",
       "Speaker D"
     ]
   },
@@ -5160,8 +5160,8 @@
     "host_handle": null,
     "speakers": [
       "Lana",
+      "Sav",
       "Speaker A",
-      "Speaker C",
       "Speaker D",
       "Speaker E",
       "Speaker F",
@@ -5273,6 +5273,7 @@
       "Logan",
       "Oor",
       "Rose",
+      "Sav",
       "Speaker 1",
       "Speaker 10",
       "Speaker 11",
@@ -5283,7 +5284,6 @@
       "Speaker 16",
       "Speaker 17",
       "Speaker 18",
-      "Speaker 19",
       "Speaker 2",
       "Speaker 20",
       "Speaker 21",
@@ -5393,6 +5393,7 @@
       "Chan",
       "Logan",
       "Minnie",
+      "Sav",
       "Speaker 10",
       "Speaker 12",
       "Speaker 13",
@@ -5407,7 +5408,6 @@
       "Speaker 3",
       "Speaker 4",
       "Speaker 5",
-      "Speaker 6",
       "Speaker 7",
       "Speaker 8",
       "Speaker 9"
@@ -5450,6 +5450,7 @@
     "duration_sec": 8925,
     "host_handle": null,
     "speakers": [
+      "Sav",
       "Speaker 0",
       "Speaker 1",
       "Speaker 10",
@@ -5459,7 +5460,6 @@
       "Speaker 14",
       "Speaker 2",
       "Speaker 3",
-      "Speaker 4",
       "Speaker 5",
       "Speaker 6",
       "Speaker 7",
@@ -5555,10 +5555,10 @@
     "speakers": [
       "Angela",
       "Logan",
+      "Sav",
       "Speaker 1",
       "Speaker 10",
       "Speaker 11",
-      "Speaker 12",
       "Speaker 13",
       "Speaker 14",
       "Speaker 15",
@@ -29128,7 +29128,7 @@
     "host_handle": null,
     "speakers": [
       "Logan",
-      "Speaker 1",
+      "Sav",
       "Speaker 2",
       "Speaker 3",
       "Speaker 4",
