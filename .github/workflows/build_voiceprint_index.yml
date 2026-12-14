@@ -1,0 +1,118 @@
+name: Build Archive Voiceprint Index
+run-name: Build Voiceprint Index (${{ inputs.mode || 'incremental' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'incremental (only new episodes) or full (rebuild entire archive)'
+        required: false
+        default: 'incremental'
+        type: choice
+        options:
+          - incremental
+          - full
+      clips_per_cluster:
+        description: 'Clean clips averaged per unlabeled speaker cluster (default: 2)'
+        required: false
+        default: '2'
+        type: string
+  schedule:
+    # Weekly incremental refresh (Sundays at 07:00 UTC) to index newly transcribed Spaces
+    - cron: '0 7 * * 0'
+
+permissions:
+  contents: write
+  actions: write
+  packages: read
+
+concurrency:
+  group: build-voiceprint-index
+  cancel-in-progress: false
+
+jobs:
+  build_shards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/${{ github.repository_owner }}/spacepipe-runner:latest
+      options: --user root
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract Unlabeled Speaker Voiceprints (Shard ${{ matrix.shard }}/16)
+        env:
+          BUILD_MODE: ${{ inputs.mode || 'incremental' }}
+          CLIPS_PER_CLUSTER: ${{ inputs.clips_per_cluster || '2' }}
+        run: |
+          INC_FLAG=""
+          if [ "$BUILD_MODE" = "incremental" ]; then
+            INC_FLAG="--incremental"
+          fi
+          python scripts/voiceprint_index.py \
+            --build \
+            $INC_FLAG \
+            --shard-index ${{ matrix.shard }} \
+            --shard-total 16 \
+            --clips-per-cluster "$CLIPS_PER_CLUSTER" \
+            --workers 12 \
+            --out-shard "voice_shards/shard_${{ matrix.shard }}.npz"
+
+      - name: Upload Voiceprint Index Shard
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voiceprint-index-shard-${{ matrix.shard }}
+          path: voice_shards/shard_${{ matrix.shard }}.npz
+          if-no-files-found: ignore
+          retention-days: 3
+
+  merge_index:
+    needs: build_shards
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install NumPy
+        run: pip install --quiet numpy
+
+      - name: Download All Voiceprint Shards
+        uses: actions/download-artifact@v4
+        with:
+          path: all_voice_shards
+          pattern: voiceprint-index-shard-*
+
+      - name: Merge Shards into Persistent Voiceprint Index
+        env:
+          BUILD_MODE: ${{ inputs.mode || 'incremental' }}
+        run: |
+          BASE_ARGS=""
+          if [ "$BUILD_MODE" = "incremental" ] && [ -f "voice_index/speaker_voiceprints.npz" ]; then
+            BASE_ARGS="--base-index voice_index/speaker_voiceprints.npz"
+          fi
+          python3 scripts/voiceprint_index.py \
+            --merge-dir all_voice_shards \
+            $BASE_ARGS \
+            --out voice_index/speaker_voiceprints.npz \
+            --meta-out voice_index/speaker_voiceprints_meta.json
+
+      - name: Commit and Push Persistent Voiceprint Index
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add voice_index/speaker_voiceprints.npz voice_index/speaker_voiceprints_meta.json
+          git diff --staged --quiet || (git commit -m "feat(voice): update persistent archive voiceprint index [skip ci]" && git pull --rebase origin master && git push origin master)

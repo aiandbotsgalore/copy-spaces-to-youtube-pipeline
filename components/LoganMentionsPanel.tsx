@@ -625,13 +625,31 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
       if (!res.ok || !data?.ok) {
         throw new Error(data?.error || `HTTP ${res.status}`);
       }
+      if (data.mode === 'instant_index') {
+        const secs = Math.max(1, Math.round(Number(data.elapsedSec || 0)));
+        const eps = Number(data.episodesIndexed || 0);
+        const applied = Number(data.appliedEpisodes || 0);
+        const turns = Number(data.appliedTurns || 0);
+        const message =
+          applied > 0
+            ? `Done in ${secs}s — labeled ${speakerName} in ${applied} Space${applied === 1 ? '' : 's'} (${turns} turns) across ${eps} Spaces.`
+            : `Scanned ${eps} Spaces in ${secs}s — no new unlabeled matches for ${speakerName}.`;
+        setIdentifyFeedback({
+          cardKey,
+          speaker: speakerName,
+          enrolled: false,
+          scanning: false,
+          message,
+        });
+        return;
+      }
       setIdentifyFeedback({
         cardKey,
         speaker: speakerName,
         enrolled: false,
         scanning: false,
         scanUrl: data.runUrl || undefined,
-        message: `16-shard cloud scan launched for ${speakerName} (~20 min).`,
+        message: `Cloud scan launched for ${speakerName} (fast index path if available, else ~20 min).`,
       });
     } catch (err: any) {
       setIdentifyFeedback({

@@ -165,7 +165,7 @@ export const VoiceProfileLibrary: React.FC<Props> = ({ config, onOpenTranscript 
 
   const handleFastRescanArchive = async (speakerName: string) => {
     setRescanningId(speakerName);
-    setSampleFeedback({ id: speakerName, text: `Launching 16-shard cloud scan for ${speakerName}…` });
+    setSampleFeedback({ id: speakerName, text: `Scanning archive for ${speakerName}…` });
     try {
       if (isLocal) {
         const res = await fetch('/api/voice-profiles/fast-rescan', {
@@ -177,10 +177,22 @@ export const VoiceProfileLibrary: React.FC<Props> = ({ config, onOpenTranscript 
         if (!res.ok || !data?.ok) {
           throw new Error(data?.error || `HTTP ${res.status}`);
         }
+        if (data.mode === 'instant_index') {
+          const secs = Math.max(1, Math.round(Number(data.elapsedSec || 0)));
+          const eps = Number(data.episodesIndexed || 0);
+          const applied = Number(data.appliedEpisodes || 0);
+          const turns = Number(data.appliedTurns || 0);
+          const msg =
+            applied > 0
+              ? `Done in ${secs}s — labeled ${applied} Space${applied === 1 ? '' : 's'} (${turns} turns) across ${eps} indexed Spaces.`
+              : `Scanned ${eps} indexed Spaces in ${secs}s — no new unlabeled matches found.`;
+          setSampleFeedback({ id: speakerName, text: msg });
+          return;
+        }
         if (data.runUrl) {
           setRescanUrls(prev => ({ ...prev, [speakerName]: String(data.runUrl) }));
         }
-        setSampleFeedback({ id: speakerName, text: '16-shard cloud scan started (~20 min).' });
+        setSampleFeedback({ id: speakerName, text: 'Cloud scan started (fast index path if available, otherwise ~20 min).' });
         return;
       }
       if (hasGitHub) {
@@ -192,7 +204,7 @@ export const VoiceProfileLibrary: React.FC<Props> = ({ config, onOpenTranscript 
           ...prev,
           [speakerName]: `https://github.com/${owner}/${repo}/actions/workflows/fast_rescan_speaker.yml`,
         }));
-        setSampleFeedback({ id: speakerName, text: '16-shard cloud scan started (~20 min).' });
+        setSampleFeedback({ id: speakerName, text: 'Cloud scan started (~1–2 min with voiceprint index).' });
       }
     } catch (err: any) {
       setSampleFeedback({ id: speakerName, text: `Couldn’t start scan: ${err?.message || 'error'}` });
@@ -1216,11 +1228,11 @@ export const VoiceProfileLibrary: React.FC<Props> = ({ config, onOpenTranscript 
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                disabled={rescanningId === id}
+                                disabled={rescanningId === (profile.name || id)}
                                 onClick={() => void handleFastRescanArchive(profile.name || id)}
                                 className="px-2 py-0.5 rounded-md text-[11px] font-medium border border-slate-700 bg-slate-950/70 text-slate-200 hover:border-indigo-400/60 hover:text-indigo-200 disabled:opacity-50 cursor-pointer transition-colors"
                               >
-                                {rescanningId === id ? 'Starting…' : 'Scan all Spaces'}
+                                {rescanningId === (profile.name || id) ? 'Scanning…' : 'Scan all Spaces'}
                               </button>
                               {rescanUrls[profile.name || id] && (
                                 <a

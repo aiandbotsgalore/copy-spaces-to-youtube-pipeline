@@ -238,11 +238,16 @@ export function createVoiceProfileAutoEnrollHandler({ rootDir, getEnv }: VoiceAu
 }
 
 /**
- * Loopback-only endpoint (`POST /api/voice-profiles/fast-rescan`) that:
- * 1. Verifies the requested speaker exists as an enrolled profile in `voice_profiles.json`.
- * 2. Syncs `voice_profiles.json` + `public/voice_profiles.json` + `speaker_samples/<speaker>`
- *    cleanly to `origin/master` via a temporary detached git worktree (without touching dirty working files).
- * 3. Dispatches `.github/workflows/fast_rescan_speaker.yml` (16-shard ~20m cloud archive scanner) via `gh`.
+ * Loopback-only endpoint (`/api/voice-profiles/fast-rescan`) that:
+ * - GET: returns whether the persistent voiceprint index (`voice_index/speaker_voiceprints.npz`) is ready.
+ * - POST:
+ *   1. Verifies the requested speaker exists as an enrolled 192-dim profile in `voice_profiles.json`.
+ *   2. Fast Path (when `voice_index/speaker_voiceprints.npz` exists and `!force_full_scan`):
+ *      Runs `scripts/voiceprint_index.py --scan-speaker` locally (~15-30 seconds!), applies verified
+ *      labels + refreshes `transcripts_summary_index.json` & `logan_mentions`, and syncs changes to
+ *      `origin/master` via a detached worktree.
+ *   3. Fallback Path (no index yet or `force_full_scan: true`):
+ *      Syncs `voice_profiles.json` to `origin/master` and dispatches `.github/workflows/fast_rescan_speaker.yml`.
  */
 export function createVoiceProfileFastRescanHandler({ rootDir, getEnv }: VoiceAutoEnrollDeps) {
   return async (req: IncomingMessage, res: ServerResponse) => {
@@ -252,6 +257,27 @@ export function createVoiceProfileFastRescanHandler({ rootDir, getEnv }: VoiceAu
       sendJson(res, 403, { ok: false, error: 'This endpoint only accepts local requests.' });
       return;
     }
+
+    const indexPath = path.resolve(rootDir, 'voice_index', 'speaker_voiceprints.npz');
+    const metaPath = path.resolve(rootDir, 'voice_index', 'speaker_voiceprints_meta.json');
+
+    if (req.method === 'GET') {
+      let meta: Record<string, unknown> | null = null;
+      if (fs.existsSync(metaPath)) {
+        try {
+          meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+        } catch {
+          meta = null;
+        }
+      }
+      sendJson(res, 200, {
+        ok: true,
+        indexReady: fs.existsSync(indexPath),
+        meta,
+      });
+      return;
+    }
+
     if (req.method !== 'POST') {
       sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
       return;
@@ -271,6 +297,7 @@ export function createVoiceProfileFastRescanHandler({ rootDir, getEnv }: VoiceAu
         }
         const minSimRaw = Number(body.min_similarity ?? 0.54);
         const minSim = Number.isFinite(minSimRaw) ? Math.min(0.9, Math.max(0.45, minSimRaw)).toFixed(2) : '0.54';
+        const forceFullScan = Boolean(body.force_full_scan);
 
         const vpPath = path.resolve(rootDir, 'voice_profiles.json');
         if (!fs.existsSync(vpPath)) {
@@ -289,7 +316,118 @@ export function createVoiceProfileFastRescanHandler({ rootDir, getEnv }: VoiceAu
 
         const env = { ...process.env, ...(getEnv ? getEnv() : {}) };
 
-        // Sync voice_profiles.json + sample files to origin/master cleanly if local differs from origin/master
+        // Fast Path: persistent voiceprint index exists -> instant screen (<0.1s) + Stage-2 verify (~15-30s)
+        const scriptPath = path.resolve(rootDir, 'scripts', 'voiceprint_index.py');
+        if (!forceFullScan && fs.existsSync(indexPath) && fs.existsSync(scriptPath)) {
+          const pyOut = await execFileAsync(
+            'python',
+            [
+              scriptPath,
+              '--scan-speaker',
+              speakerRaw,
+              '--min-sim',
+              minSim,
+              '--workers',
+              '12',
+              '--refresh-logan-mentions',
+            ],
+            { cwd: rootDir, env, timeout: 300000, maxBuffer: 16 * 1024 * 1024 }
+          );
+
+          const marker = 'VOICEPRINT_SCAN_RESULT_JSON:';
+          const lines = (pyOut.stdout || '').split(/\r?\n/);
+          let parsedResult: any = null;
+          for (let i = lines.length - 1; i >= 0; i--) {
+            const idx = lines[i].indexOf(marker);
+            if (idx !== -1) {
+              parsedResult = JSON.parse(lines[i].slice(idx + marker.length).trim());
+              break;
+            }
+          }
+          if (!parsedResult || !parsedResult.ok) {
+            throw new Error(`Instant voiceprint scan produced unexpected output: ${(pyOut.stderr || pyOut.stdout || '').slice(-400)}`);
+          }
+
+          // Best-effort sync of updated transcripts + voice profile to origin/master via detached worktree
+          let syncedToGitHub = false;
+          if (parsedResult.applied_episodes > 0) {
+            try {
+              await execFileAsync('git', ['fetch', 'origin', 'master'], { cwd: rootDir, env, timeout: 45000 });
+              wtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-voice-instant-sync-'));
+              await execFileAsync('git', ['worktree', 'add', '--detach', wtDir, 'origin/master'], { cwd: rootDir, env, timeout: 60000 });
+
+              const toStage: string[] = [];
+              const copyIfExists = (relPath: string) => {
+                const src = path.resolve(rootDir, relPath);
+                if (!fs.existsSync(src)) return;
+                const dst = path.join(wtDir, relPath);
+                fs.mkdirSync(path.dirname(dst), { recursive: true });
+                fs.copyFileSync(src, dst);
+                toStage.push(relPath.replace(/\\/g, '/'));
+              };
+
+              copyIfExists('voice_profiles.json');
+              copyIfExists('public/voice_profiles.json');
+              copyIfExists('public/transcripts/transcripts_summary_index.json');
+              copyIfExists('public/transcripts/speaker_label_audit.jsonl');
+              copyIfExists('voice_index/speaker_voiceprints.npz');
+              copyIfExists('voice_index/speaker_voiceprints_meta.json');
+
+              for (const m of parsedResult.matches || []) {
+                if (m?.tag && m?.turns > 0) {
+                  copyIfExists(`public/transcripts/episodes/${m.tag}.json`);
+                }
+              }
+
+              const loganDir = path.resolve(rootDir, 'public', 'logan_mentions');
+              if (fs.existsSync(loganDir)) {
+                for (const fn of fs.readdirSync(loganDir)) {
+                  const sfp = path.join(loganDir, fn);
+                  if (fs.statSync(sfp).isFile()) {
+                    copyIfExists(path.join('public', 'logan_mentions', fn));
+                  }
+                }
+              }
+
+              if (toStage.length > 0) {
+                await execFileAsync('git', ['add', '-f', '--', ...toStage], { cwd: wtDir, env, timeout: 30000 });
+                const diffRes = await execFileAsync('git', ['status', '--porcelain'], { cwd: wtDir, env, timeout: 15000 });
+                if (diffRes.stdout.trim().length > 0) {
+                  await execFileAsync(
+                    'git',
+                    ['commit', '-m', `feat(transcripts): label '${speakerRaw}' across ${parsedResult.applied_episodes} Spaces via instant voiceprint index [skip ci]`],
+                    { cwd: wtDir, env, timeout: 30000 }
+                  );
+                  await execFileAsync('git', ['push', 'origin', 'HEAD:master'], { cwd: wtDir, env, timeout: 60000 });
+                  syncedToGitHub = true;
+                }
+              }
+              await execFileAsync('git', ['worktree', 'remove', '--force', wtDir], { cwd: rootDir, env, timeout: 30000 });
+              wtDir = '';
+            } catch {
+              // Local transcript updates already succeeded; GitHub sync is best-effort
+            }
+          }
+
+          sendJson(res, 200, {
+            ok: true,
+            mode: 'instant_index',
+            speaker: parsedResult.speaker || speakerRaw,
+            elapsedSec: parsedResult.elapsed_sec,
+            screenMs: parsedResult.screen_ms,
+            episodesIndexed: parsedResult.episodes_indexed,
+            clustersScreened: parsedResult.clusters_screened,
+            shortlistCount: parsedResult.shortlist_count,
+            stage2Checked: parsedResult.stage2_checked,
+            appliedEpisodes: parsedResult.applied_episodes,
+            appliedTurns: parsedResult.applied_turns,
+            matches: parsedResult.matches || [],
+            syncedToGitHub,
+          });
+          return;
+        }
+
+        // Cloud Fallback Path: sync voice_profiles.json + dispatch fast_rescan_speaker.yml
         await execFileAsync('git', ['fetch', 'origin', 'master'], { cwd: rootDir, env, timeout: 45000 });
         wtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-voice-sync-'));
         await execFileAsync('git', ['worktree', 'add', '--detach', wtDir, 'origin/master'], { cwd: rootDir, env, timeout: 60000 });
@@ -331,7 +469,7 @@ export function createVoiceProfileFastRescanHandler({ rootDir, getEnv }: VoiceAu
         await execFileAsync('git', ['worktree', 'remove', '--force', wtDir], { cwd: rootDir, env, timeout: 30000 });
         wtDir = '';
 
-        // Dispatch 16-shard fast_rescan_speaker.yml
+        // Dispatch fast_rescan_speaker.yml (uses index in cloud if present, else 16-shard scan)
         await execFileAsync(
           'gh',
           [
@@ -364,9 +502,9 @@ export function createVoiceProfileFastRescanHandler({ rootDir, getEnv }: VoiceAu
           // optional convenience URL
         }
 
-        sendJson(res, 200, { ok: true, speaker: speakerRaw, runUrl });
+        sendJson(res, 200, { ok: true, mode: 'cloud_sharded', speaker: speakerRaw, runUrl });
       } catch (err: any) {
-        sendJson(res, 500, { ok: false, error: err?.stderr || err?.message || 'Failed to trigger cloud archive scan.' });
+        sendJson(res, 500, { ok: false, error: err?.stderr || err?.message || 'Failed to trigger archive scan.' });
       } finally {
         if (wtDir) {
           try {
