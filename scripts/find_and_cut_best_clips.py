@@ -2272,6 +2272,99 @@ def slice_audio_clip(
         return False, None, str(exc)
 
 
+def slice_cross_part_audio_clip(
+    part1_path: str,
+    part1_start: float,
+    part1_duration: float,
+    part2_path: str,
+    part2_end: float,
+    out_path: str,
+    pre_roll: float = 1.5,
+    trailing_pad: float = 0.8,
+) -> Tuple[bool, Optional[float], str]:
+    """Slices a clip that straddles a multi-part boundary and concatenates tail + head seamlessly."""
+    cfg = get_config()
+    if not (
+        math.isfinite(part1_start)
+        and math.isfinite(part1_duration)
+        and math.isfinite(part2_end)
+        and part1_duration > 0
+        and part2_end > 0
+    ):
+        return False, None, "invalid cross-part bounds"
+
+    safe_p1_start = max(0.0, part1_start - pre_roll)
+    dur_p1 = max(0.0, part1_duration - safe_p1_start)
+    dur_p2 = max(0.1, part2_end + trailing_pad)
+    total_dur = dur_p1 + dur_p2
+    if total_dur < cfg.min_buildable_seconds:
+        return False, None, f"cross-part clip too short ({total_dur:.2f}s)"
+
+    ffmpeg_bin = find_ffmpeg(validate=True) or find_ffmpeg(validate=False)
+    if not ffmpeg_bin:
+        return False, None, "ffmpeg binary not found"
+
+    out_target = Path(out_path)
+    out_target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = out_target.parent / f".tmp_{out_target.stem}_{os.getpid()}{out_target.suffix}"
+
+    vbr_buf = cfg.vbr_seek_buffer_seconds
+    pre_seek = max(0.0, safe_p1_start - vbr_buf)
+    trim_p1 = safe_p1_start - pre_seek
+    fade_len = min(cfg.fade_seconds, total_dur / 8.0)
+    fade_out_start = max(0.0, total_dur - fade_len)
+
+    fc = (
+        f"[0:a]asetpts=PTS-STARTPTS,atrim=start={trim_p1:.3f}:duration={dur_p1:.3f},asetpts=PTS-STARTPTS[a0];"
+        f"[1:a]asetpts=PTS-STARTPTS,atrim=start=0:duration={dur_p2:.3f},asetpts=PTS-STARTPTS[a1];"
+        f"[a0][a1]concat=n=2:v=0:a=1,"
+        f"afade=t=in:st=0:d={fade_len:.2f},"
+        f"afade=t=out:st={fade_out_start:.2f}:d={fade_len:.2f}[out]"
+    )
+    cmd = [ffmpeg_bin, "-y", "-nostdin"]
+    if pre_seek > 0.0:
+        cmd.extend(["-ss", f"{pre_seek:.3f}"])
+    cmd.extend([
+        "-i", part1_path,
+        "-i", part2_path,
+        "-filter_complex", fc,
+        "-map", "[out]",
+        "-c:a", "libmp3lame",
+        "-b:a", "192k",
+        str(tmp_out),
+    ])
+    try:
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=cfg.ffmpeg_timeout * 2,
+            env=build_subprocess_env("ffmpeg"),
+        )
+        if res.returncode != 0:
+            err_tail = (res.stderr or "").strip().splitlines()[-1:] or ["ffmpeg failed"]
+            tmp_out.unlink(missing_ok=True)
+            return False, None, err_tail[0][:200]
+        if not tmp_out.exists() or tmp_out.stat().st_size == 0:
+            tmp_out.unlink(missing_ok=True)
+            return False, None, "ffmpeg produced empty cross-part output"
+
+        actual_dur = probe_audio_duration(str(tmp_out))
+        healthy, health_err = probe_clip_audio_health(str(tmp_out), actual_dur or total_dur)
+        if not healthy:
+            tmp_out.unlink(missing_ok=True)
+            return False, actual_dur, health_err
+
+        _replace_with_retry(tmp_out, out_target)
+        return True, actual_dur or round(total_dur, 2), ""
+    except Exception as exc:
+        try:
+            tmp_out.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False, None, str(exc)
+
+
 _MD_ESCAPE_RE = re.compile(r"([\\`*_\[\]<>|#])")
 
 
@@ -2983,6 +3076,28 @@ def map_timestamp_to_audio_part(
     return None
 
 
+def detect_cross_part_span(
+    start_sec: float,
+    end_sec: float,
+    part_boundaries: List[Tuple[int, Dict[str, Any], float, float]],
+    trailing_pad: float = 0.8,
+) -> Optional[Tuple[int, int, float, float]]:
+    """
+    Detects when an episode-timeline [start_sec, end_sec + trailing_pad] straddles into the next part.
+    Returns (part_idx, next_part_idx, local_p1_start, local_p2_end) or None.
+    """
+    for idx, (part_idx, _, part_offset, part_dur) in enumerate(part_boundaries):
+        part_end = part_offset + part_dur
+        if part_offset <= start_sec < part_end:
+            if end_sec + trailing_pad > part_end + 0.1 and idx + 1 < len(part_boundaries):
+                next_idx, _, next_offset, next_dur = part_boundaries[idx + 1]
+                local_p1_start = max(0.0, start_sec - part_offset)
+                local_p2_end = min(next_dur, max(0.5, (end_sec - next_offset)))
+                return part_idx, next_idx, round(local_p1_start, 3), round(local_p2_end, 3)
+            return None
+    return None
+
+
 def _delete_stale_release_clip_assets(
     repo: str,
     release_tag: str,
@@ -3454,35 +3569,53 @@ def process_release(
                 print(f"  [*] Part {p_idx}: {p_asset['name']} covers {cumulative_offset:.1f}s .. {cumulative_offset + probed_dur:.1f}s ({probed_dur:.1f}s)")
                 cumulative_offset += float(probed_dur)
 
-            # Group highlights by target part so each needed part is downloaded once and deleted right after
+            # Group highlights by target part; also detect any highlight straddling a part boundary
             highlights_by_part: Dict[int, List[Tuple[Dict[str, Any], float, float, float]]] = {}
+            cross_part_highlights: List[Tuple[Dict[str, Any], int, int, float, float, float]] = []
+            needed_parts: set = set()
             for h in highlights:
-                mapped = map_timestamp_to_audio_part(float(h["start_seconds"]), float(h["end_seconds"]), part_boundaries)
+                st_f, en_f = float(h["start_seconds"]), float(h["end_seconds"])
+                cross = detect_cross_part_span(st_f, en_f, part_boundaries, trailing_pad=cfg.trailing_pad_seconds)
+                if cross:
+                    p1_idx, p2_idx, local_p1_st, local_p2_en = cross
+                    p1_offset = next(po for pi, _, po, _ in part_boundaries if pi == p1_idx)
+                    cross_part_highlights.append((h, p1_idx, p2_idx, local_p1_st, local_p2_en, p1_offset))
+                    needed_parts.add(p1_idx)
+                    needed_parts.add(p2_idx)
+                    continue
+                mapped = map_timestamp_to_audio_part(st_f, en_f, part_boundaries)
                 if not mapped:
                     failed_slices += 1
                     print(f"    [!] Could not map highlight {h.get('title')!r} ({h['start_seconds']}s) to any audio part.", flush=True)
                     continue
                 p_idx, p_asset, local_st, local_en, p_offset = mapped
                 highlights_by_part.setdefault(p_idx, []).append((h, local_st, local_en, p_offset))
+                needed_parts.add(p_idx)
 
             providers_seen = []
             part_asset_by_idx = {p_idx: (p_asset, p_dur) for p_idx, p_asset, _, p_dur in part_boundaries}
-            for p_idx in sorted(highlights_by_part.keys()):
+
+            def _ensure_part_downloaded(p_idx: int) -> Tuple[Optional[Path], float]:
                 p_asset, p_dur = part_asset_by_idx[p_idx]
-                local_part = downloaded_parts.get(p_idx)
-                if local_part is None:
-                    try:
-                        print(f"  [*] Downloading Part {p_idx}/{len(mp3_parts)} ({p_asset.get('size', 0)/(1024*1024):.1f} MB): {p_asset['name']}...")
-                        local_part = _download_asset_to_tmp(p_asset, tmp_path, headers, read_timeout=cfg.download_read_timeout)
-                        downloaded_parts[p_idx] = local_part
-                        exact_p_dur = probe_audio_duration(str(local_part))
-                        if exact_p_dur:
-                            p_dur = exact_p_dur
-                    except Exception as p_err:
-                        print(f"  [!] Failed downloading Part {p_idx}: {p_err}", flush=True)
-                        failed_slices += len(highlights_by_part[p_idx])
-                        continue
-                if not audio_sha:
+                lp = downloaded_parts.get(p_idx)
+                if lp is None:
+                    print(f"  [*] Downloading Part {p_idx}/{len(mp3_parts)} ({p_asset.get('size', 0)/(1024*1024):.1f} MB): {p_asset['name']}...")
+                    lp = _download_asset_to_tmp(p_asset, tmp_path, headers, read_timeout=cfg.download_read_timeout)
+                    downloaded_parts[p_idx] = lp
+                    exact_p_dur = probe_audio_duration(str(lp))
+                    if exact_p_dur:
+                        p_dur = exact_p_dur
+                        part_asset_by_idx[p_idx] = (p_asset, p_dur)
+                return lp, p_dur
+
+            for p_idx in sorted(highlights_by_part.keys()):
+                try:
+                    local_part, p_dur = _ensure_part_downloaded(p_idx)
+                except Exception as p_err:
+                    print(f"  [!] Failed downloading Part {p_idx}: {p_err}", flush=True)
+                    failed_slices += len(highlights_by_part[p_idx])
+                    continue
+                if not audio_sha and local_part:
                     audio_sha = sha256_file(local_part)
 
                 for h, local_st, local_en, p_offset in highlights_by_part[p_idx]:
@@ -3521,7 +3654,10 @@ def process_release(
                         h["part_offset_sec"] = round(p_offset, 2)
                         h["pre_roll_seconds"] = actual_pre
                         h["clip_start_seconds"] = round(max(0.0, float(h["start_seconds"]) - actual_pre), 2)
-                        h["clip_end_seconds"] = round(float(h["end_seconds"]) + cfg.trailing_pad_seconds, 2)
+                        # Clamp end bounds if the source part ended before requested end_seconds
+                        clamped_end = min(float(h["end_seconds"]), round(p_offset + p_dur, 2))
+                        h["end_seconds"] = round(clamped_end, 2)
+                        h["clip_end_seconds"] = round(min(clamped_end + cfg.trailing_pad_seconds, p_offset + p_dur), 2)
                         h["duration"] = round(actual_dur, 2) if actual_dur else round(local_en - local_st, 2)
                         h["source_duration_sec"] = round(tx_max_end, 2)
                         h["file_path"] = to_repo_relative_posix(out_clip_path)
@@ -3531,9 +3667,76 @@ def process_release(
                     else:
                         failed_slices += 1
                         print(f"    [!] Failed slicing multi-part clip: {s_err}", flush=True)
-                # Free temp part MP3 immediately to keep disk usage small on CI runners
+
+                # Keep part on disk only if a cross-part clip still needs it
+                still_needed = any(p_idx in (p1, p2) for _, p1, p2, _, _, _ in cross_part_highlights)
+                if not still_needed and local_part:
+                    try:
+                        local_part.unlink(missing_ok=True)
+                        downloaded_parts.pop(p_idx, None)
+                    except Exception:
+                        pass
+
+            for h, p1_idx, p2_idx, local_p1_st, local_p2_en, p1_offset in cross_part_highlights:
                 try:
-                    local_part.unlink(missing_ok=True)
+                    lp1, p1_dur = _ensure_part_downloaded(p1_idx)
+                    lp2, _ = _ensure_part_downloaded(p2_idx)
+                except Exception as cp_err:
+                    print(f"  [!] Failed downloading Parts {p1_idx}/{p2_idx} for cross-part clip: {cp_err}", flush=True)
+                    failed_slices += 1
+                    continue
+                if not audio_sha and lp1:
+                    audio_sha = sha256_file(lp1)
+                cat_clean = sanitize_filename(h.get("category", "Highlights"), preserve_extension=False)
+                cat_dir = clips_work_dir / cat_clean
+                clip_filename = build_clip_filename(
+                    release_tag,
+                    h["start_seconds"],
+                    h["end_seconds"],
+                    h.get("title", "Clip"),
+                    out_dir=cat_dir,
+                )
+                out_clip_path = cat_dir / clip_filename
+                print(
+                    f"  [Parts {p1_idx}+{p2_idx}] Cross-part slicing \"{h['title']}\" "
+                    f"(Part {p1_idx} {local_p1_st:.1f}s..{p1_dur:.1f}s + Part {p2_idx} 0..{local_p2_en:.1f}s)"
+                )
+                ok, actual_dur, s_err = slice_cross_part_audio_clip(
+                    str(lp1),
+                    local_p1_st,
+                    p1_dur,
+                    str(lp2),
+                    local_p2_en,
+                    str(out_clip_path),
+                    pre_roll=cfg.pre_roll_seconds,
+                    trailing_pad=cfg.trailing_pad_seconds,
+                )
+                if ok:
+                    actual_pre = round(min(cfg.pre_roll_seconds, max(0.0, local_p1_st)), 2)
+                    h["schema_version"] = CLIP_SCHEMA_VERSION
+                    h["id"] = make_clip_id(release_tag, float(h["start_seconds"]), clip_filename)
+                    h["release_tag"] = release_tag
+                    h["episode"] = canonical_title
+                    if episode_date:
+                        h["episode_date"] = episode_date
+                    h["part_index"] = p1_idx
+                    h["part_offset_sec"] = round(p1_offset, 2)
+                    h["pre_roll_seconds"] = actual_pre
+                    h["clip_start_seconds"] = round(max(0.0, float(h["start_seconds"]) - actual_pre), 2)
+                    h["clip_end_seconds"] = round(float(h["end_seconds"]) + cfg.trailing_pad_seconds, 2)
+                    h["duration"] = round(actual_dur, 2) if actual_dur else round(float(h["end_seconds"]) - float(h["start_seconds"]), 2)
+                    h["source_duration_sec"] = round(tx_max_end, 2)
+                    h["file_path"] = to_repo_relative_posix(out_clip_path)
+                    if h.get("provider") and h["provider"] not in providers_seen:
+                        providers_seen.append(str(h["provider"]))
+                    clips.append(h)
+                else:
+                    failed_slices += 1
+                    print(f"    [!] Failed cross-part clip slice: {s_err}", flush=True)
+
+            for lp in list(downloaded_parts.values()):
+                try:
+                    lp.unlink(missing_ok=True)
                 except Exception:
                     pass
             provider_used = ",".join(providers_seen) if providers_seen else "none"

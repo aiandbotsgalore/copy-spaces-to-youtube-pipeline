@@ -39,4 +39,13 @@ describe('clipUtils.getAudioUrl', () => {
     expect(url).toContain('start=962.22');
     expect(url).toContain('end=1035.56');
   });
+
+  it('does not treat full-episode R2 /streams/ M4As as standalone pre-cut clips', () => {
+    const streamUrl = `${CLOUDFLARE_R2_BASE_URL}/streams/20261212_1ngvzvmolvjjwk/ep.m4a`;
+    expect(isStandaloneClipUrl(streamUrl)).toBe(false);
+    const url = getAudioUrl({ ...baseClip, download_url: streamUrl });
+    expect(url).toContain('/api/montage/audio?');
+    expect(url).toContain('start=962.22');
+    expect(url).toContain('end=1035.56');
+  });
 });

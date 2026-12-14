@@ -89,7 +89,7 @@ export function isStandaloneClipUrl(rawUrl: string): boolean {
   const fileName = cleanPath.split('/').pop()?.split('?')[0]?.trim() || '';
   if (!fileName) return false;
   return (
-    cleanPath.includes('.r2.dev/') ||
+    (cleanPath.includes('.r2.dev/') && !cleanPath.includes('/streams/')) ||
     cleanPath.includes('/clips/') ||
     cleanPath.includes('best_saved_clips/') ||
     STANDALONE_CLIP_NAME_RE.test(fileName)

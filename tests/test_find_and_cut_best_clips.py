@@ -766,4 +766,20 @@ def test_call_gemini_api_highlight_discovery_parses_response(monkeypatch):
     assert clips[0]["provider"].startswith("gemini_api:")
 
 
+def test_detect_cross_part_span_identifies_boundary_clips():
+    boundaries = [
+        (1, {"name": "ep_Part1.mp3"}, 0.0, 36000.0),
+        (2, {"name": "ep_Part2.mp3"}, 36000.0, 30000.0),
+    ]
+    # Straddles 36000s boundary
+    span = clipper.detect_cross_part_span(35980.7, 36055.8, boundaries, trailing_pad=0.8)
+    assert span == (1, 2, 35980.7, 55.8)
+
+    # Wholly inside Part 1
+    assert clipper.detect_cross_part_span(1000.0, 1060.0, boundaries, trailing_pad=0.8) is None
+    # Wholly inside Part 2
+    assert clipper.detect_cross_part_span(39316.5, 39386.4, boundaries, trailing_pad=0.8) is None
+
+
+
 

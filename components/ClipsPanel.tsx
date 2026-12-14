@@ -98,6 +98,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   const [volume, setVolume] = useState(1.0);
   const [isMuted, setIsMuted] = useState(false);
   const [autoNext, setAutoNext] = useState(true);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedRss, setCopiedRss] = useState(false);
 
@@ -607,8 +608,10 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
         if (globalPlayer.isPlaying) {
           globalPlayer.close();
         }
+        setAudioError(null);
         audioRef.current.play().catch(err => {
           console.warn('Clip playback prevented or stalled:', err);
+          setAudioError('Could not play this clip audio.');
           setIsPlaying(false);
         });
         setIsPlaying(true);
@@ -621,6 +624,9 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     }
 
     setActiveClip(clip);
+    setCurrentTime(0);
+    setDuration(clip.duration || 0);
+    setAudioError(null);
     const url = getAudioUrl(clip);
     if (audioRef.current) {
       audioRef.current.src = url;
@@ -629,6 +635,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
       audioRef.current.volume = isMuted ? 0 : volume;
       audioRef.current.play().catch(err => {
         console.warn('Clip playback prevented or stalled:', err);
+        setAudioError('Could not load this clip audio.');
         setIsPlaying(false);
       });
       setIsPlaying(true);
@@ -719,9 +726,16 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
         ref={audioRef}
         crossOrigin="anonymous"
         preload="metadata"
+        onLoadedMetadata={() => {
+          if (audioRef.current && Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
+            setDuration(audioRef.current.duration);
+          }
+        }}
+        onCanPlay={() => setAudioError(null)}
         onError={() => {
           const err = audioRef.current?.error;
           console.warn('Clip audio element error:', err?.code, err?.message);
+          setAudioError('Clip audio failed to load or decode.');
           setIsPlaying(false);
         }}
         onTimeUpdate={() => {
@@ -1207,6 +1221,12 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                   <span className="font-mono text-slate-300">
                     {formatSec(currentTime)} / {formatSec(duration || activeClip.duration || 0)}
                   </span>
+                  {audioError && (
+                    <>
+                      <span>•</span>
+                      <span className="text-rose-400 font-medium">{audioError}</span>
+                    </>
+                  )}
                 </p>
               </div>
             </div>

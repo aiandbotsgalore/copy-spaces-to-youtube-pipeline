@@ -8,6 +8,7 @@
 import type { PlanClip, SequencePlan } from './sequencePlan';
 import { toFetchableUrl, toSliceableUrl } from './audioUrl';
 import { reconcileWindow } from './clipProbe';
+import { isStandaloneClipUrl } from '../components/clips/clipUtils';
 import type { ClipLike } from './directorTypes';
 
 export interface PlayerClip extends PlanClip {
@@ -163,7 +164,7 @@ export function createSequencePlayer<T extends PlayerClip>(opts: SequencePlayerO
       const it = items[i];
       const clip = it.clip as any;
       let url = clip?.audioUrl;
-      if (url && (clip?.startSec > 0 || (clip?.sourceDurationSec && clip.sourceDurationSec > 180))) {
+      if (url && !isStandaloneClipUrl(url) && (clip?.startSec > 0 || (clip?.sourceDurationSec && clip.sourceDurationSec > 180))) {
         url = toSliceableUrl(url, clip.startSec, clip.endSec, clip.sourceDurationSec);
       }
       buffers.push(url ? await decode(url, ctx) : null);

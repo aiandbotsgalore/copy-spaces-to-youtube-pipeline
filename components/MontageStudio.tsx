@@ -54,6 +54,8 @@ import { CandidateClipCard } from './montage/CandidateClipCard';
 import { StudioExportBar } from './montage/StudioExportBar';
 import { probeFileDuration, reconcileWindow } from '../utils/clipProbe';
 import { toSliceableUrl } from '../utils/audioUrl';
+import { isStandaloneClipUrl } from './clips/clipUtils';
+import { getClipRecordedDate } from '../utils/dates';
 import { SORT_MAX_CLIPS, SORT_MIN_CLIPS, applySortOrder, buildSortItems, orderChangesTimeline } from '../utils/aiSort';
 import { callSortClips } from '../utils/directorClient';
 import type { CanonicalClip as RawCatalogClip, ManifestClip as RawManifestClip } from '../types';
@@ -340,17 +342,33 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
             if (!seenQuotes.has(quoteKey)) {
               seenQuotes.add(quoteKey);
               const isHardExcluded = quoteKey.includes(HARD_EXCLUDE_PHRASE.toLowerCase());
+              const audioUrl = c.download_url || c.file_path;
+              const isStandalone = Boolean(audioUrl && isStandaloneClipUrl(audioUrl));
+              const clipDur = (c.duration && c.duration > 0)
+                ? c.duration
+                : Math.max(1, (c.end_seconds || 0) - (c.start_seconds || 0));
+              const recordedDate = c.episode_date || getClipRecordedDate(c as any).rawDateStr || '2026-09-08';
               combined.push({
                 id: `cat_${idx}_${c.start_seconds}`,
                 title: c.title,
                 quote: c.transcript_snippet || c.title,
                 speaker: (c.speakers && c.speakers[0]) || 'Speaker',
                 sourceTitle: c.episode || 'Twitter Space',
-                sourceTag: c.episode,
-                sourceDate: c.episode?.match(/2026\d{4}/)?.[0].replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3') || '2026-09-08',
-                audioUrl: c.download_url || c.file_path,
-                startSec: c.start_seconds,
-                endSec: c.end_seconds,
+                sourceTag: c.release_tag || c.episode,
+                sourceDate: recordedDate,
+                audioUrl,
+                startSec: isStandalone ? 0 : c.start_seconds,
+                endSec: isStandalone ? clipDur : c.end_seconds,
+                ...(isStandalone
+                  ? {
+                      origStartSec: 0,
+                      origEndSec: clipDur,
+                      episodeStartSec: c.start_seconds,
+                      episodeEndSec: c.end_seconds,
+                      sourceDurationSec: clipDur,
+                      windowVerified: true,
+                    }
+                  : {}),
                 category: c.category || 'Highlights',
                 severity: c.viral_score || 7,
                 status: 'EXISTS',
@@ -500,8 +518,11 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
       soloTimeUpdateRef.current = null;
     }
 
-    const playUrl = toSliceableUrl(clip.audioUrl, clip.startSec, clip.endSec, clip.sourceDurationSec);
-    const isSliced = playUrl !== clip.audioUrl && playUrl.includes('/slice?');
+    const skipSlicing = isStandaloneClipUrl(clip.audioUrl) && clip.startSec <= 0;
+    const playUrl = skipSlicing
+      ? clip.audioUrl
+      : toSliceableUrl(clip.audioUrl, clip.startSec, clip.endSec, clip.sourceDurationSec);
+    const isSliced = playUrl !== clip.audioUrl && (playUrl.includes('/slice?') || playUrl.includes('/api/montage/audio?'));
     audio.src = playUrl;
     audio.currentTime = isSliced ? 0 : Math.max(0, clip.startSec);
 
