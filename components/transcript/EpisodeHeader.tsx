@@ -52,7 +52,7 @@ export const EpisodeHeader: React.FC<EpisodeHeaderProps> = (p) => (
         <button
           onClick={p.onToggleCache}
           disabled={p.isCaching}
-          title={p.isCached ? 'Audio is cached for instant seeking. Click to purge.' : 'Cache the MP3 for instant offline scrubbing'}
+          title={p.isCached ? 'Audio is cached for instant seeking. Click to purge.' : 'Cache audio for instant offline scrubbing'}
           className={`${btn} ${p.isCached ? '!border-emerald/50 !text-emerald' : ''}`}
         >
           {p.isCaching

@@ -99,7 +99,8 @@ def _prefetch_and_decode_part(
         raise RuntimeError(f"Prefetch cancelled before start for part {part_idx}")
 
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"sp_gpu_p{part_idx}_"))
-    mp3_path = tmp_dir / f"part_{part_idx}.mp3"
+    part_ext = ".m4a" if url.lower().split("?")[0].endswith(".m4a") else ".mp3"
+    mp3_path = tmp_dir / f"part_{part_idx}{part_ext}"
     headers = {"User-Agent": "SpacePipe-GPUWorker"}
     if token:
         headers["Authorization"] = f"token {token}"

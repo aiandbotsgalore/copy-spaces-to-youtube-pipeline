@@ -427,12 +427,13 @@ def _build_episode_record(r: dict, raw_str: str, transcript_asset: dict, is_txt_
 
     eligible_mp3_assets = [
         a for a in assets
-        if a.get("name", "").endswith(".mp3")
+        if a.get("name", "").lower().endswith((".m4a", ".mp3"))
         and not _is_clip_prefixed_asset(a.get("name", ""))
     ]
+    eligible_mp3_assets.sort(key=lambda a: (0 if a.get("name", "").lower().endswith(".m4a") else 1, a.get("name", "")))
     mp3_asset = eligible_mp3_assets[0] if eligible_mp3_assets else None
     if not mp3_asset:
-        mp3_asset = next((a for a in assets if a.get("name", "").endswith(".mp3")), None)
+        mp3_asset = next((a for a in assets if a.get("name", "").lower().endswith((".m4a", ".mp3"))), None)
 
     body = r.get("body") or ""
     host_h = _host_handle(body)
@@ -614,7 +615,7 @@ def run_local_split(include_tags: list[str] | None = None, sync_parts: bool = Fa
                 continue
             mp3s = [
                 a for a in rel.get("assets", [])
-                if a.get("name", "").endswith(".mp3") and not _is_clip_prefixed_asset(a.get("name", ""))
+                if a.get("name", "").lower().endswith((".m4a", ".mp3")) and not _is_clip_prefixed_asset(a.get("name", ""))
             ]
             audio_parts = _build_audio_parts(mp3s)
             if audio_parts and r_tag in existing_summary_by_tag:
@@ -688,7 +689,7 @@ def sync_summary_audio_parts():
             continue
         mp3s = [
             a for a in rel.get("assets", [])
-            if a.get("name", "").endswith(".mp3") and not _is_clip_prefixed_asset(a.get("name", ""))
+            if a.get("name", "").lower().endswith((".m4a", ".mp3")) and not _is_clip_prefixed_asset(a.get("name", ""))
         ]
         audio_parts = _build_audio_parts(mp3s)
         if audio_parts:

@@ -413,7 +413,11 @@ export function pickTranscriptAsset(release: Release, partNum = 1): Release['ass
 
 export function pickAudioMp3Asset(release?: Release | null): Release['assets'][number] | undefined {
   if (!release?.assets) return undefined;
-  return release.assets.find(a => /\.(mp3|m4a|wav|aac)$/i.test(a.name));
+  const audioAssets = release.assets.filter(a => /\.(m4a|mp3|wav|aac)$/i.test(a.name));
+  if (!audioAssets.length) return undefined;
+  const nonClip = audioAssets.filter(a => !/^(?:\d+(?:h\d+)?m\d+s_|clip_)/i.test(a.name));
+  const pool = nonClip.length > 0 ? nonClip : audioAssets;
+  return pool.find(a => /\.m4a$/i.test(a.name)) ?? pool[0];
 }
 
 export function parseTranscriptMetadata(rawContent: string): TranscriptMetadata {

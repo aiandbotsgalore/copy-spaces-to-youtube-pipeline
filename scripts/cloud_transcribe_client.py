@@ -1154,7 +1154,8 @@ def _ensure_speaker_resolution_cpu(segments: List[Dict[str, Any]], audio_url: st
         unverified_prep.append(ns)
 
     with tempfile.TemporaryDirectory(prefix="sp_cpu_diar_") as tmp_audio_dir:
-        local_mp3 = Path(tmp_audio_dir) / f"{tag}.mp3"
+        src_ext = ".m4a" if audio_url.lower().split("?")[0].endswith(".m4a") else ".mp3"
+        local_mp3 = Path(tmp_audio_dir) / f"{tag}{src_ext}"
         import requests as _req
         with _req.get(audio_url, stream=True, timeout=180) as r:
             r.raise_for_status()
@@ -1229,7 +1230,8 @@ def main():
             try:
                 with tempfile.TemporaryDirectory(prefix="sp_mp_rediar_") as tmp_dir:
                     for idx_p, u_p in enumerate(audio_urls, 1):
-                        p_mp3 = Path(tmp_dir) / f"part_{idx_p}.mp3"
+                        p_ext = ".m4a" if u_p.lower().split("?")[0].endswith(".m4a") else ".mp3"
+                        p_mp3 = Path(tmp_dir) / f"part_{idx_p}{p_ext}"
                         with _req.get(u_p, stream=True, timeout=180) as r:
                             r.raise_for_status()
                             with open(p_mp3, "wb") as f_out:

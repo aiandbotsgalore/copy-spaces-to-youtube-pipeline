@@ -146,14 +146,16 @@ export function buildLocalReleasePayload(
   const releaseTag = `${episodeDateCompact}_${sourceId}`;
 
   const extMatch = file.name.match(/\.([a-zA-Z0-9]{2,5})$/);
-  const ext = extMatch ? extMatch[1].toLowerCase() : 'mp3';
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'm4a';
   const safeTitle = title
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 80) || 'Episode';
 
   const assetName = `${episodeDateCompact}_${sourceId}_${safeTitle}.${ext}`;
-  const contentType = file.type || (ext === 'mp3' ? 'audio/mpeg' : 'application/octet-stream');
+  const contentType =
+    file.type ||
+    (ext === 'm4a' ? 'audio/mp4' : ext === 'mp3' ? 'audio/mpeg' : 'application/octet-stream');
 
   const bodyLines = [
     `- **Title:** ${title}`,

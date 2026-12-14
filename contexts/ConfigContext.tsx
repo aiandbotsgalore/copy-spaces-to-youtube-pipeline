@@ -49,7 +49,7 @@ export const DEFAULT_CONFIG: EnhancedConfig = {
     'YOIMSTEVE_'
   ],
   ingestConcurrency: 1,
-  audioFormat: 'mp3',
+  audioFormat: 'm4a',
   strictMode: false,
   transcriptionModel: 'large-v3',
   transcriptionLanguage: 'en',

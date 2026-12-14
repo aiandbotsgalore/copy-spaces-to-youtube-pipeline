@@ -97,7 +97,7 @@ def split_mp3_file(input_path: str, output_dir: str, chunk_seconds: int = CHUNK_
         return [input_path]
 
     base_stem = Path(input_path).stem
-    ext = Path(input_path).suffix.lower() if Path(input_path).suffix.lower() in (".mp3", ".m4a") else ".mp3"
+    ext = Path(input_path).suffix.lower() if Path(input_path).suffix.lower() in (".mp3", ".m4a") else ".m4a"
     # Clean any trailing _Part\d+ to avoid recursive double numbering
     base_stem = re.sub(r"[-_]Part\d+$", "", base_stem, flags=re.IGNORECASE)
 
@@ -279,11 +279,11 @@ def main():
                 mp3s = [
                     a["name"]
                     for a in r.get("assets", [])
-                    if a["name"].endswith(".mp3")
+                    if a["name"].lower().endswith((".m4a", ".mp3"))
                     and not a["name"].startswith("clip_")
                     and not re.match(r"^(?:(\d+)h)?(\d+)m(\d+)s_", a["name"])
                 ]
-                has_parts = any(re.search(r"[-_]Part\d+\.mp3$", m, re.IGNORECASE) for m in mp3s)
+                has_parts = any(re.search(r"[-_]Part\d+\.(?:m4a|mp3)$", m, re.IGNORECASE) for m in mp3s)
                 if not has_parts and mp3s:
                     print(f"  {r.get('tag_name')} | Duration: {dur} | Assets: {mp3s}")
                     count += 1

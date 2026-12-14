@@ -198,7 +198,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const handleRerun = async (release: Release) => {
     const mp3Asset = pickFullEpisodeMp3Asset(release.assets);
     if (!mp3Asset) {
-      setDispatchMsg(m => ({ ...m, [release.id]: 'No MP3 asset found to re-run.' }));
+      setDispatchMsg(m => ({ ...m, [release.id]: 'No audio asset found to re-run.' }));
       return;
     }
     const body = release.body || '';
@@ -311,10 +311,14 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   }, [releases, search, sort]);
 
   const { mp3Count, txtCount, untranscribedCount, dupCount } = useMemo(() => {
-    const mp3s = releases.reduce((n, r) => n + r.assets.filter(a => a.name.endsWith('.mp3')).length, 0);
+    const isEpisodeAudio = (name: string) => {
+      const lower = name.toLowerCase();
+      return lower.endsWith('.m4a') || lower.endsWith('.mp3');
+    };
+    const mp3s = releases.reduce((n, r) => n + r.assets.filter(a => isEpisodeAudio(a.name)).length, 0);
     const txts = releases.reduce((n, r) => n + (r.assets.some(a => a.name.endsWith('.txt') || (a.name.endsWith('.json') && !a.name.endsWith('_clips.json') && a.name !== 'clips_catalog.json')) ? 1 : 0), 0);
     const untranscribed = releases.filter(r =>
-      r.assets.some(a => a.name.endsWith('.mp3')) &&
+      r.assets.some(a => isEpisodeAudio(a.name)) &&
       !r.assets.some(a => (a.name.endsWith('.txt') || a.name.endsWith('.json')) && !a.name.endsWith('_clips.json') && a.name !== 'clips_catalog.json')
     ).length;
     const dups = findDuplicates(releases).length;
@@ -791,7 +795,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                             <a
                               href={mp3.browser_download_url}
                               className="p-1.5 text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors"
-                              title="Download MP3"
+                              title={mp3.name.toLowerCase().endsWith('.m4a') ? 'Download M4A' : 'Download MP3'}
                             >
                               <Download size={13} />
                             </a>

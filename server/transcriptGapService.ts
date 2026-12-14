@@ -90,8 +90,15 @@ export function diffTranscriptGaps(
     if (!tag) continue;
 
     const assets = rel.assets || [];
-    const mp3Assets = assets.filter(a => a.name.endsWith('.mp3') && !/^\d+(?:h\d+)?m\d+s_/.test(a.name));
-    const audioAsset = mp3Assets[0] || assets.find(a => a.name.endsWith('.mp3'));
+    const isEpisodeAudio = (name: string) => {
+      const lower = name.toLowerCase();
+      return lower.endsWith('.m4a') || lower.endsWith('.mp3');
+    };
+    const episodeAudioAssets = assets.filter(a => isEpisodeAudio(a.name) && !/^\d+(?:h\d+)?m\d+s_/.test(a.name) && !/^clip_/i.test(a.name));
+    const audioAsset =
+      episodeAudioAssets.find(a => a.name.toLowerCase().endsWith('.m4a')) ||
+      episodeAudioAssets[0] ||
+      assets.find(a => isEpisodeAudio(a.name));
 
     const isPlaceholder = tag.startsWith('test-placeholder') || (rel.name || '').toLowerCase().includes('placeholder') || (audioAsset?.size || 0) < 5000;
     if (!audioAsset || isPlaceholder) {

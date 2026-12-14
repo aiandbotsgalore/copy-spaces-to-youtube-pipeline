@@ -15,10 +15,10 @@
     }
   },
   "audio_ingest": {
-    "default_format": "mp3",
+    "default_format": "m4a",
     "supported_formats": ["m4a", "mp3"],
     "m4a_faststart": true,
-    "m4a_canary_verified": false,
+    "m4a_canary_verified": true,
     "mp3_bitrate": "160k",
     "mp3_write_xing": true,
     "audio_proxy_usetoc_disabled": true,

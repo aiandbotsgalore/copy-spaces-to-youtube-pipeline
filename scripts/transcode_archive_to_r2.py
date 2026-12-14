@@ -170,11 +170,11 @@ def collect_archive_targets() -> List[Dict[str, Any]]:
             dur = float(ep.get("duration_sec") or 0)
             title = ep.get("title") or tag
             register(tag, url, dur, title)
-            # Marathon multi-part chunks (_Part1.mp3 -> _Part2.mp3, _Part3.mp3, ...)
-            if dur > 36000 and re.search(r"_Part1\.mp3$", url, re.I):
+            # Marathon multi-part chunks (_Part1.m4a/_Part1.mp3 -> _Part2, _Part3, ...)
+            if dur > 36000 and re.search(r"_Part1\.(?:m4a|mp3)$", url, re.I):
                 num_parts = int(dur // 36000) + 1
                 for part_n in range(2, min(num_parts + 1, 8)):
-                    part_url = re.sub(r"_Part1(\.mp3)$", f"_Part{part_n}\\1", url, flags=re.I)
+                    part_url = re.sub(r"_Part1(\.(?:m4a|mp3))$", f"_Part{part_n}\\1", url, flags=re.I)
                     register(tag, part_url, 36000.0, f"{title} (Part {part_n})")
 
     # Also include any URLs referenced in Logan Mentions manifest
@@ -343,7 +343,8 @@ def run_batch(args) -> None:
 
             tag = item["tag"]
             r2_key = item["r2_key"]
-            in_file = tmp_dir / "src.mp3"
+            src_ext = ".m4a" if str(item.get("url", "")).lower().endswith(".m4a") else ".mp3"
+            in_file = tmp_dir / f"src{src_ext}"
             out_file = tmp_dir / "out.m4a"
             try:
                 t_ep = time.time()

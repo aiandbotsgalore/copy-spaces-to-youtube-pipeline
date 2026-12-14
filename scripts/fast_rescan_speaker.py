@@ -72,9 +72,20 @@ def resolve_mp3_meta(audio_url: str) -> Optional[Dict[str, Any]]:
         if cl < 10000:
             return None
 
-        req0 = urllib.request.Request(direct, headers={**UA, "Range": "bytes=0-9"})
+        req0 = urllib.request.Request(direct, headers={**UA, "Range": "bytes=0-11"})
         with urllib.request.urlopen(req0, timeout=15) as r0:
             hdr = r0.read()
+        is_m4a = audio_url.lower().split("?")[0].endswith(".m4a") or direct.lower().split("?")[0].endswith(".m4a") or (len(hdr) >= 8 and hdr[4:8] == b"ftyp")
+        if is_m4a:
+            return {
+                "direct_url": direct,
+                "content_length": cl,
+                "is_cbr": False,
+                "is_m4a": True,
+                "total_dur": None,
+                "audio_start": 0,
+                "avg_bps": 16000.0,
+            }
         audio_start = 0
         if len(hdr) >= 10 and hdr[:3] == b"ID3":
             sz = ((hdr[6] & 0x7F) << 21) | ((hdr[7] & 0x7F) << 14) | ((hdr[8] & 0x7F) << 7) | (hdr[9] & 0x7F)
@@ -169,12 +180,14 @@ def fetch_clip_pcm(meta: Dict[str, Any], start_sec: float, dur_sec: float, force
                 input=mp3_bytes, capture_output=True, timeout=15
             )
         else:
-            proc = subprocess.run(
-                [FFMPEG, "-nostdin", "-loglevel", "error", "-usetoc", "1",
-                 "-ss", f"{max(0.0, start_sec):.2f}", "-i", meta["direct_url"],
-                 "-t", f"{dur_sec:.2f}", "-vn", "-ar", "16000", "-ac", "1", "-f", "f32le", "pipe:1"],
-                capture_output=True, timeout=25
-            )
+            ffmpeg_cmd = [FFMPEG, "-nostdin", "-loglevel", "error"]
+            if not meta.get("is_m4a"):
+                ffmpeg_cmd.extend(["-usetoc", "1"])
+            ffmpeg_cmd.extend([
+                "-ss", f"{max(0.0, start_sec):.2f}", "-i", meta["direct_url"],
+                "-t", f"{dur_sec:.2f}", "-vn", "-ar", "16000", "-ac", "1", "-f", "f32le", "pipe:1",
+            ])
+            proc = subprocess.run(ffmpeg_cmd, capture_output=True, timeout=25)
 
         if proc.returncode != 0 or len(proc.stdout) < 16000 * 4 * 2:
             return None

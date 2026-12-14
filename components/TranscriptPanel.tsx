@@ -773,20 +773,26 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       list = summaryIndex.map(ep => {
         const stableId = stableEpisodeNumericId(ep.release_id, ep.release_tag);
         const synthAssets = ep.audio_parts && ep.audio_parts.length > 1
-          ? ep.audio_parts.map(p => ({
-              id: stableId * 100 + p.part,
-              name: p.name || `${ep.release_tag}_Part${p.part}.mp3`,
-              browser_download_url: p.audio_url,
-              size: p.size || 0,
-              content_type: 'audio/mpeg',
-            }))
-          : (ep.audio_url ? [{
-              id: stableId,
-              name: `${ep.release_tag}.mp3`,
-              browser_download_url: ep.audio_url,
-              size: 0,
-              content_type: 'audio/mpeg',
-            }] : []);
+          ? ep.audio_parts.map(p => {
+              const isM4a = (p.name || p.audio_url || '').toLowerCase().split('?')[0].endsWith('.m4a');
+              return {
+                id: stableId * 100 + p.part,
+                name: p.name || `${ep.release_tag}_Part${p.part}.${isM4a ? 'm4a' : 'mp3'}`,
+                browser_download_url: p.audio_url,
+                size: p.size || 0,
+                content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
+              };
+            })
+          : (ep.audio_url ? (() => {
+              const isM4a = ep.audio_url.toLowerCase().split('?')[0].endsWith('.m4a');
+              return [{
+                id: stableId,
+                name: `${ep.release_tag}.${isM4a ? 'm4a' : 'mp3'}`,
+                browser_download_url: ep.audio_url,
+                size: 0,
+                content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
+              }];
+            })() : []);
         return {
           id: stableId,
           tag_name: ep.release_tag,
@@ -810,13 +816,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           body: ep.body || null,
           published_at: ep.published_at,
           html_url: '',
-          assets: ep.audio_url ? [{
-            id: stableId,
-            name: `${ep.release_tag}.mp3`,
-            browser_download_url: ep.audio_url,
-            size: 0,
-            content_type: 'audio/mpeg'
-          }] : [],
+          assets: ep.audio_url ? (() => {
+            const isM4a = ep.audio_url.toLowerCase().split('?')[0].endsWith('.m4a');
+            return [{
+              id: stableId,
+              name: `${ep.release_tag}.${isM4a ? 'm4a' : 'mp3'}`,
+              browser_download_url: ep.audio_url,
+              size: 0,
+              content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
+            }];
+          })() : [],
           draft: false,
           prerelease: false,
           episode_date: ep.episode_date,

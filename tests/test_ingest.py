@@ -181,19 +181,19 @@ class TestIngestEngine(unittest.TestCase):
             fake_rel = {
                 "name": "Staged Show",
                 "body": "METADATA::HOST::@AngelaMaggard3\nMETADATA::SOURCE_ID::1abcde1234567",
-                "assets": [{"id": 999, "name": "raw_audio.m4a", "size": 50000, "browser_download_url": "https://example.com/a.m4a"}],
+                "assets": [{"id": 999, "name": "raw_audio.wav", "size": 50000, "browser_download_url": "https://example.com/a.wav"}],
             }
 
             def fake_dl(asset, dest: Path):
-                dest.write_bytes(b"M4A")
+                dest.write_bytes(b"WAV")
 
-            def fake_transcode(**kwargs):
-                kwargs["dest_path"].write_bytes(b"MP3")
+            def fake_package(**kwargs):
+                kwargs["dest_path"].write_bytes(b"M4A")
 
             with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}), \
                  patch.object(gh, "get_release_by_tag", return_value=fake_rel), \
                  patch.object(gh, "download_asset", side_effect=fake_dl), \
-                 patch.object(ingest_mod, "parallel_transcode_to_mp3", side_effect=fake_transcode), \
+                 patch.object(ingest_mod, "package_faststart_m4a", side_effect=fake_package), \
                  patch.object(ingest_mod, "probe_duration_secs", return_value=600.0):
                 rc = ingest_mod.process_staged_release(cfg, gh)
 

@@ -771,7 +771,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed">
                     Uploads your audio file to a new GitHub Release with structured metadata, then triggers{' '}
-                    <code className="text-indigo-300">ingest.yml</code> to normalize MP3 audio, run neural speaker diarization &amp; transcription, extract highlight clips, and update your RSS feeds.
+                    <code className="text-indigo-300">ingest.yml</code> to package fast-start M4A audio, run neural speaker diarization &amp; transcription, extract highlight clips, and update your RSS feeds.
                   </p>
                 </div>
               </div>

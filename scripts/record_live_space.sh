@@ -40,9 +40,15 @@ export MANUAL_URL="$SPACE_URL"
 # We run ingest.sh to stream the live audio
 bash ./scripts/ingest.sh
 
-# 2. Check the recorded MP3 file(s), including multi-part marathon chunks
+# 2. Check the recorded audio file(s) (.m4a preferred, .mp3 fallback), including multi-part marathon chunks
 shopt -s nullglob
-PART_FILES=( "$WORK_DIR"/*"${SPACE_ID}"*_Part*.mp3 )
+PART_FILES=( "$WORK_DIR"/*"${SPACE_ID}"*_Part*.m4a )
+if [[ ${#PART_FILES[@]} -eq 0 ]]; then
+    PART_FILES=( "$WORK_DIR"/*"${SPACE_ID}"*_Part*.mp3 )
+fi
+if [[ ${#PART_FILES[@]} -eq 0 ]]; then
+    PART_FILES=( "$WORK_DIR"/*_Part*.m4a )
+fi
 if [[ ${#PART_FILES[@]} -eq 0 ]]; then
     PART_FILES=( "$WORK_DIR"/*_Part*.mp3 )
 fi
@@ -52,12 +58,12 @@ if [[ ${#PART_FILES[@]} -gt 0 ]]; then
     UPLOAD_FILES=("${PART_FILES[@]}")
     MP3_FILE="${PART_FILES[0]}"
 else
-    MP3_FILE=$(find "$WORK_DIR" -maxdepth 1 -name "*${SPACE_ID}*.mp3" 2>/dev/null | head -n 1 || find "$WORK_DIR" -maxdepth 1 -name "*.mp3" 2>/dev/null | head -n 1 || echo "")
+    MP3_FILE=$(find "$WORK_DIR" -maxdepth 1 \( -name "*${SPACE_ID}*.m4a" -o -name "*${SPACE_ID}*.mp3" \) 2>/dev/null | head -n 1 || find "$WORK_DIR" -maxdepth 1 \( -name "*.m4a" -o -name "*.mp3" \) 2>/dev/null | head -n 1 || echo "")
     UPLOAD_FILES=("$MP3_FILE")
 fi
 
 if [[ -z "$MP3_FILE" || ! -f "$MP3_FILE" ]]; then
-    echo "::warning::No MP3 file was found after stream ended. It may have been aborted before any chunks arrived."
+    echo "::warning::No audio file (.m4a/.mp3) was found after stream ended. It may have been aborted before any chunks arrived."
     exit 0
 fi
 
@@ -83,8 +89,9 @@ fi
 # Format duration as HH:MM:SS
 FORMATTED_DUR=$(awk -v s="${DURATION_SECS:-0}" 'BEGIN {printf "%02d:%02d:%02d", int(s/3600), int((s%3600)/60), int(s%60)}')
 
-# 4. Extract Title and Release Tag (strip trailing _PartN so Part1 never bakes into release title)
-BASENAME=$(basename "$MP3_FILE" .mp3)
+# 4. Extract Title and Release Tag (strip extension and trailing _PartN so Part1 never bakes into release title)
+BASENAME=$(basename "$MP3_FILE")
+BASENAME="${BASENAME%.*}"
 BASENAME=$(echo "$BASENAME" | sed -E 's/[-_][Pp][Aa][Rr][Tt][0-9]+$//')
 EPISODE_DATE="${BASENAME:0:8}"
 if [[ ! "$EPISODE_DATE" =~ ^[0-9]{8}$ ]]; then

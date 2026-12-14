@@ -305,10 +305,10 @@ if [[ -n "\${MANUAL_RELEASE_TAG:-}" ]]; then
     echo "Using Manual Pre-Staged Release Tag: $MANUAL_RELEASE_TAG"
     RELEASE_TAG="$MANUAL_RELEASE_TAG"
     mkdir -p "$WORK_DIR"
-    MP3_FILE=$(find "$WORK_DIR" -name "*.mp3" 2>/dev/null | head -n 1 || true)
+    MP3_FILE=$(find "$WORK_DIR" \\( -name "*.m4a" -o -name "*.mp3" \\) 2>/dev/null | head -n 1 || true)
     if [[ -z "$MP3_FILE" && -n "\${GITHUB_TOKEN:-}" && -n "\${GITHUB_REPOSITORY:-}" ]]; then
-        gh release download "$RELEASE_TAG" --pattern "*.mp3" --dir "$WORK_DIR" || true
-        MP3_FILE=$(find "$WORK_DIR" -name "*.mp3" 2>/dev/null | head -n 1 || true)
+        gh release download "$RELEASE_TAG" --pattern "*.m4a" --dir "$WORK_DIR" || gh release download "$RELEASE_TAG" --pattern "*.mp3" --dir "$WORK_DIR" || true
+        MP3_FILE=$(find "$WORK_DIR" \\( -name "*.m4a" -o -name "*.mp3" \\) 2>/dev/null | head -n 1 || true)
     fi
     if [[ -n "$MP3_FILE" ]]; then
         SPACE_TITLE="$MANUAL_RELEASE_TAG"
@@ -531,9 +531,9 @@ yt-dlp \\
     --no-playlist \\
     --restrict-filenames \\
     --extract-audio \\
-    --audio-format mp3 \\
-    --audio-quality 160k \\
-    --postprocessor-args "ExtractAudio:-b:a 160k" \\
+    --audio-format m4a \\
+    --audio-quality 0 \\
+    --postprocessor-args "ExtractAudio:-movflags +faststart" \\
     --embed-metadata \\
     --embed-thumbnail \\
     --output "$WORK_DIR/%(release_date,upload_date)s_%(id)s_%(title)s.%(ext)s" \\
@@ -542,7 +542,7 @@ YTDLP_STATUS=\${PIPESTATUS[0]}
 set -e
 
 # 7. Verify Output & Auto-Quarantine Permanent Errors
-MP3_FILE=$(find "$WORK_DIR" -name "*.mp3" 2>/dev/null | head -n 1 || echo "")
+MP3_FILE=$(find "$WORK_DIR" \\( -name "*.m4a" -o -name "*.mp3" \\) 2>/dev/null | head -n 1 || echo "")
 if [[ -z "$MP3_FILE" || "$YTDLP_STATUS" -ne 0 ]]; then
     DL_ERROR=$(grep -i "ERROR:" "$DOWNLOAD_LOG" 2>/dev/null | head -n 2 | tr '\\n' ' ' || echo "Unknown download error")
     rm -f "$DOWNLOAD_LOG"
@@ -598,14 +598,15 @@ except Exception:
         exit 0
     fi
 
-    echo "::error::Download failed and no MP3 file was generated: $DL_ERROR"
+    echo "::error::Download failed and no audio file was generated: $DL_ERROR"
     exit 1
 fi
 rm -f "$DOWNLOAD_LOG"
 echo "Successfully created: $MP3_FILE"
 
 # 8. Extract Metadata
-BASENAME=$(basename "$MP3_FILE" .mp3)
+BASENAME=$(basename "$MP3_FILE")
+BASENAME="\${BASENAME%.*}"
 EPISODE_DATE="\${BASENAME:0:8}"
 if [[ -n "$SPACE_ID" ]]; then
     RELEASE_TAG="\${BASENAME:0:8}_$SPACE_ID"

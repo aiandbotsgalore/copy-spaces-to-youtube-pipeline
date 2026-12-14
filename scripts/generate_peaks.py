@@ -129,8 +129,8 @@ def main():
         print(f"[!] Directory not found: {target_dir}")
         sys.exit(1)
 
-    mp3s = list(target_dir.rglob("*.mp3"))
-    print(f"[*] Found {len(mp3s)} MP3 files in {target_dir}")
+    mp3s = sorted(list(target_dir.rglob("*.m4a")) + list(target_dir.rglob("*.mp3")))
+    print(f"[*] Found {len(mp3s)} audio files (.m4a/.mp3) in {target_dir}")
     generated = 0
     for mp3 in mp3s:
         if process_file(mp3, ffmpeg_bin, args.bars):

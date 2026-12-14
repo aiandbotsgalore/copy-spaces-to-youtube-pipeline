@@ -141,9 +141,9 @@ export const PipelineSettings: React.FC = () => {
             <NumberField value={config.ingestConcurrency ?? 1} min={1} max={4} onChange={n => updateConfig({ ingestConcurrency: n })} label="Concurrent downloads" />
           </Row>
           <Row label="Audio format" tag="pending">
-            <select aria-label="Audio format" value={config.audioFormat ?? 'mp3'} onChange={e => updateConfig({ audioFormat: e.target.value as 'mp3' | 'm4a' | 'opus' })} className={fieldCls}>
-              <option value="mp3">MP3</option>
-              <option value="m4a">M4A</option>
+            <select aria-label="Audio format" value={config.audioFormat ?? 'm4a'} onChange={e => updateConfig({ audioFormat: e.target.value as 'mp3' | 'm4a' | 'opus' })} className={fieldCls}>
+              <option value="m4a">M4A (Fast-Start)</option>
+              <option value="mp3">MP3 (Legacy)</option>
               <option value="opus">Opus</option>
             </select>
           </Row>

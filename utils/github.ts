@@ -1052,14 +1052,20 @@ export async function dataUrlToBase64(dataUrl: string): Promise<string> {
 
 export const HIGHLIGHT_CLIP_MP3_RE = /^(?:\d+(?:h\d+)?m\d+s_|clip_)/i;
 
-/** Pick the full episode MP3 from release assets without colliding with highlight clips. */
+/** Pick the full episode audio (.m4a preferred, .mp3 fallback) from release assets without colliding with highlight clips. */
 export function pickFullEpisodeMp3Asset(assets?: ReleaseAsset[] | null): ReleaseAsset | null {
   if (!assets || assets.length === 0) return null;
-  const mp3s = assets.filter(a => a.name.toLowerCase().endsWith('.mp3'));
-  if (mp3s.length === 0) return null;
-  const nonClip = mp3s.filter(a => !HIGHLIGHT_CLIP_MP3_RE.test(a.name));
+  const audioAssets = assets.filter(a => {
+    const lower = a.name.toLowerCase();
+    return lower.endsWith('.m4a') || lower.endsWith('.mp3');
+  });
+  if (audioAssets.length === 0) return null;
+  const nonClip = audioAssets.filter(a => !HIGHLIGHT_CLIP_MP3_RE.test(a.name));
+  const pool = nonClip.length > 0 ? nonClip : audioAssets;
+  const m4a = pool.find(a => a.name.toLowerCase().endsWith('.m4a'));
+  if (m4a) return m4a;
   if (nonClip.length > 0) return nonClip[0];
-  return [...mp3s].sort((a, b) => (b.size || 0) - (a.size || 0))[0] || mp3s[0];
+  return [...audioAssets].sort((a, b) => (b.size || 0) - (a.size || 0))[0] || audioAssets[0];
 }
 
 /** Return a collision-free non-zero numeric ID when release_id is missing (0/null). */
@@ -1079,10 +1085,13 @@ export function stableEpisodeNumericId(releaseId: number | null | undefined, tag
 export function getReleaseParts(release: Release): EpisodePart[] {
   if (!release || !release.assets) return [];
 
-  // Filter full MP3 assets (excluding short cut highlight clips starting with timing patterns)
-  const fullMp3s = release.assets.filter(
-    a => a.name.endsWith('.mp3') && !HIGHLIGHT_CLIP_MP3_RE.test(a.name)
-  );
+  // Filter full episode audio assets (.m4a preferred, .mp3 fallback; excluding short highlight clips)
+  const rawFullAudio = release.assets.filter(a => {
+    const lower = a.name.toLowerCase();
+    return (lower.endsWith('.m4a') || lower.endsWith('.mp3')) && !HIGHLIGHT_CLIP_MP3_RE.test(a.name);
+  });
+  const m4aFullAudio = rawFullAudio.filter(a => a.name.toLowerCase().endsWith('.m4a'));
+  const fullMp3s = m4aFullAudio.length > 0 ? m4aFullAudio : rawFullAudio;
 
   // Find all valid transcript text/json assets (excluding clip catalogs, embeddings, word sidecars, checkpoints)
   const textAssets = release.assets.filter(a => isLikelyTranscriptAsset(a));

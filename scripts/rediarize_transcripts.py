@@ -339,7 +339,7 @@ def main():
             else:
                 targets.append({
                     "release_tag": t_tag,
-                    "audio_url": f"https://github.com/{args.repo}/releases/download/{t_tag}/{t_tag}.mp3",
+                    "audio_url": f"https://github.com/{args.repo}/releases/download/{t_tag}/{t_tag}.m4a",
                     "title": t_tag,
                 })
     else:

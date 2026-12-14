@@ -276,17 +276,17 @@ class Config:
     max_live_record_secs: int = DEFAULT_MAX_LIVE_RECORD_SECS
     screen_audio_quality: bool = True
     junk_confidence_threshold: float = 0.85
-    audio_format: str = "mp3"
+    audio_format: str = "m4a"
 
     @classmethod
     def from_env(cls) -> Config:
         # Load default audio_format from repo config/pipeline_models.json if present
-        cfg_default_fmt = "mp3"
+        cfg_default_fmt = "m4a"
         try:
             models_cfg = REPO_ROOT / "config" / "pipeline_models.json"
             if models_cfg.is_file():
                 loaded = json.loads(models_cfg.read_text(encoding="utf-8"))
-                cfg_fmt = str((loaded.get("audio_ingest") or {}).get("default_format") or "mp3").strip().lower()
+                cfg_fmt = str((loaded.get("audio_ingest") or {}).get("default_format") or "m4a").strip().lower()
                 if cfg_fmt in ("mp3", "m4a"):
                     cfg_default_fmt = cfg_fmt
         except Exception:
@@ -1006,7 +1006,23 @@ def process_staged_release(cfg: Config, gh: GitHubClient) -> int:
     needs_release_upload = False
     delete_asset_id = ""
 
-    if raw_path.suffix.lower() != ".mp3":
+    target_ext = ".m4a" if cfg.audio_format == "m4a" else ".mp3"
+    if target_ext == ".m4a":
+        if raw_path.suffix.lower() not in (".m4a", ".mp3"):
+            dest_audio = cfg.work_dir / f"{raw_path.stem}.m4a"
+            package_faststart_m4a(
+                src_path=raw_path,
+                dest_path=dest_audio,
+                bitrate="128k",
+                metadata_tags={"title": title, "artist": host_handle, "date": ep_date},
+            )
+            raw_path.unlink(missing_ok=True)
+            mp3_path = dest_audio
+            needs_release_upload = True
+            delete_asset_id = raw_asset_id
+        else:
+            mp3_path = raw_path
+    elif raw_path.suffix.lower() != ".mp3":
         mp3_path = cfg.work_dir / f"{raw_path.stem}.mp3"
         parallel_transcode_to_mp3(
             src_path=raw_path,
@@ -1625,27 +1641,31 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
             thumb_path = find_sidecar_thumbnail(raw_media_path)
             target_ext = ".m4a" if cfg.audio_format == "m4a" else ".mp3"
             if target_ext == ".m4a":
-                dest_audio = raw_media_path.with_suffix(".m4a")
-                if dest_audio == raw_media_path:
-                    dest_audio = raw_media_path.with_name(f"{raw_media_path.stem}_faststart.m4a")
-                package_faststart_m4a(
-                    src_path=raw_media_path,
-                    dest_path=dest_audio,
-                    bitrate="128k",
-                    thumbnail_path=thumb_path,
-                    metadata_tags={
-                        "title": space_title,
-                        "artist": host_handle,
-                        "date": episode_date,
-                    },
-                )
-                if dest_audio != raw_media_path:
-                    final_m4a = raw_media_path.with_suffix(".m4a")
-                    raw_media_path.unlink(missing_ok=True)
-                    if dest_audio != final_m4a:
-                        os.replace(dest_audio, final_m4a)
-                        dest_audio = final_m4a
-                mp3_path = dest_audio
+                if raw_media_path.suffix.lower() == ".mp3":
+                    # Native MP3 source (e.g. SoundCloud/podcast feed): avoid lossy MP3->AAC re-encode
+                    mp3_path = raw_media_path
+                else:
+                    dest_audio = raw_media_path.with_suffix(".m4a")
+                    if dest_audio == raw_media_path:
+                        dest_audio = raw_media_path.with_name(f"{raw_media_path.stem}_faststart.m4a")
+                    package_faststart_m4a(
+                        src_path=raw_media_path,
+                        dest_path=dest_audio,
+                        bitrate="128k",
+                        thumbnail_path=thumb_path,
+                        metadata_tags={
+                            "title": space_title,
+                            "artist": host_handle,
+                            "date": episode_date,
+                        },
+                    )
+                    if dest_audio != raw_media_path:
+                        final_m4a = raw_media_path.with_suffix(".m4a")
+                        raw_media_path.unlink(missing_ok=True)
+                        if dest_audio != final_m4a:
+                            os.replace(dest_audio, final_m4a)
+                            dest_audio = final_m4a
+                    mp3_path = dest_audio
             elif raw_media_path.suffix.lower() != ".mp3":
                 mp3_path = raw_media_path.with_suffix(".mp3")
                 parallel_transcode_to_mp3(

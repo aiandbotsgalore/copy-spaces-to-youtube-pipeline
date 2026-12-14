@@ -30,13 +30,13 @@ on:
         required: false
         type: string
       audio_format:
-        description: 'Output audio container format (mp3 default; choose m4a for lossless fast-start AAC canary)'
+        description: 'Output audio container format (fast-start m4a default; mp3 legacy fallback)'
         required: false
         type: choice
-        default: 'mp3'
+        default: 'm4a'
         options:
-          - 'mp3'
           - 'm4a'
+          - 'mp3'
   repository_dispatch:
     types: [ingest_space, ingest_url]
 
@@ -109,7 +109,7 @@ jobs:
           fi
           bash ./scripts/ingest.sh 2>&1 | tee ingest.log
 
-      - name: Extract MP3 Duration
+      - name: Extract Audio Duration
         id: duration
         if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
         env:
@@ -129,7 +129,7 @@ jobs:
               except Exception:
                   paths = []
           if not paths:
-              paths = sorted(glob.glob("work/*.mp3"))
+              paths = sorted(glob.glob("work/*.m4a") + glob.glob("work/*.mp3"))
           if not paths:
               p = os.environ.get("MP3_PATH", "")
               if p and os.path.isfile(p):
