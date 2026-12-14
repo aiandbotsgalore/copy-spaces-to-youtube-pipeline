@@ -1,0 +1,118 @@
+name: Repair Silent Highlight Clips
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional single release_tag to repair (blank = all broken clips in catalog)'
+        required: false
+        default: ''
+        type: string
+      workers:
+        description: 'Parallel worker threads (default 10)'
+        required: false
+        default: '10'
+        type: string
+      audit_only:
+        description: 'Only audit clips without repairing'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: repair-silent-clips
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies & FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet requests boto3
+
+      - name: Audit All Clips via FFmpeg
+        env:
+          PYTHONUNBUFFERED: "1"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'documentary-audio-clips' }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL || 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          TAG_ARG=""
+          if [ -n "$INPUT_TAG" ]; then
+            TAG_ARG="--release-tag $INPUT_TAG"
+          fi
+          python3 scripts/repair_silent_clips.py \
+            --audit \
+            --workers 24 \
+            --report /tmp/clip_silence_audit_before.json \
+            $TAG_ARG
+
+      - name: Re-cut & Re-upload Affected Clips to R2 and GitHub Releases
+        if: ${{ !inputs.audit_only }}
+        env:
+          PYTHONUNBUFFERED: "1"
+          GH_TOKEN: ${{ secrets.RELEASE_UPLOAD_PAT || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_UPLOAD_PAT || secrets.GITHUB_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'documentary-audio-clips' }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL || 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+          INPUT_WORKERS: ${{ inputs.workers || '10' }}
+        run: |
+          TAG_ARG=""
+          if [ -n "$INPUT_TAG" ]; then
+            TAG_ARG="--release-tag $INPUT_TAG"
+          fi
+          python3 scripts/repair_silent_clips.py \
+            --repair \
+            --workers "$INPUT_WORKERS" \
+            --report /tmp/clip_silence_audit_before.json \
+            --state /tmp/repair_state.json \
+            --repo "${{ github.repository }}" \
+            $TAG_ARG
+
+      - name: Post-Repair Verification Audit
+        if: ${{ !inputs.audit_only }}
+        env:
+          PYTHONUNBUFFERED: "1"
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          TAG_ARG=""
+          if [ -n "$INPUT_TAG" ]; then
+            TAG_ARG="--release-tag $INPUT_TAG"
+          fi
+          python3 scripts/repair_silent_clips.py \
+            --audit \
+            --workers 24 \
+            --report /tmp/clip_silence_audit_after.json \
+            $TAG_ARG
+
+      - name: Refresh Clips RSS Feed
+        if: ${{ !inputs.audit_only }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run update_rss.yml --ref master || echo "[!] Notice: Could not trigger update_rss.yml"

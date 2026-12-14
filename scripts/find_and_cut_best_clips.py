@@ -2098,6 +2098,67 @@ def probe_audio_duration(audio_path: str) -> Optional[float]:
         return None
 
 
+_VOL_MAX_RE = re.compile(r"max_volume:\s*(-?inf|[+-]?\d+(?:\.\d+)?)\s*dB", re.IGNORECASE)
+_SILENCE_START_RE = re.compile(r"silence_start:\s*([0-9]+(?:\.[0-9]+)?)")
+_SILENCE_END_RE = re.compile(r"silence_end:\s*([0-9]+(?:\.[0-9]+)?)\s*\|\s*silence_duration:\s*([0-9]+(?:\.[0-9]+)?)")
+
+
+def probe_clip_audio_health(audio_path: str, duration_sec: float) -> Tuple[bool, str]:
+    """Verifies a freshly cut clip is not completely silent or truncated by trailing silence."""
+    ffmpeg_bin = find_ffmpeg(validate=False)
+    if not ffmpeg_bin or not audio_path or not math.isfinite(duration_sec) or duration_sec <= 0:
+        return True, ""
+    cfg = get_config()
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-nostdin",
+        "-i", str(audio_path),
+        "-af", "silencedetect=n=-50dB:d=3.0,volumedetect",
+        "-f", "null",
+        "-",
+    ]
+    try:
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=cfg.ffprobe_timeout,
+            env=build_subprocess_env("ffmpeg"),
+        )
+        stderr = res.stderr or ""
+        if res.returncode != 0 or not stderr:
+            return True, ""
+
+        vol_match = _VOL_MAX_RE.search(stderr)
+        if vol_match:
+            raw_vol = vol_match.group(1).lower()
+            if raw_vol == "-inf" or float(raw_vol) < -65.0:
+                return False, f"output clip is silent (max_volume={raw_vol} dB)"
+
+        trailing_silence = 0.0
+        open_start: Optional[float] = None
+        for line in stderr.splitlines():
+            m_start = _SILENCE_START_RE.search(line)
+            if m_start:
+                open_start = float(m_start.group(1))
+            m_end = _SILENCE_END_RE.search(line)
+            if m_end:
+                end_t = float(m_end.group(1))
+                dur_t = float(m_end.group(2))
+                open_start = None
+                if end_t >= duration_sec - 0.5:
+                    trailing_silence = max(trailing_silence, dur_t)
+        if open_start is not None:
+            trailing_silence = max(trailing_silence, max(0.0, duration_sec - open_start))
+
+        if trailing_silence >= 20.0 or (trailing_silence >= 12.0 and trailing_silence >= 0.4 * duration_sec):
+            return False, f"excessive trailing silence ({trailing_silence:.1f}s of {duration_sec:.1f}s)"
+        return True, ""
+    except Exception:
+        return True, ""
+
+
 def slice_audio_clip(
     audio_path: str,
     start: float,
@@ -2107,7 +2168,7 @@ def slice_audio_clip(
     trailing_pad: float = 0.8,
     media_duration_sec: Optional[float] = None,
 ) -> Tuple[bool, Optional[float], str]:
-    """Slices an audio segment using hybrid VBR seek, bounds clamping, and ffprobe verification."""
+    """Slices an audio segment using hybrid VBR seek, in-graph trim+fade, and ffprobe/silence verification."""
     cfg = get_config()
     if not (math.isfinite(start) and math.isfinite(end) and math.isfinite(pre_roll) and math.isfinite(trailing_pad)):
         return False, None, "non-finite timestamp"
@@ -2136,18 +2197,32 @@ def slice_audio_clip(
     out_target.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = out_target.parent / f".tmp_{out_target.stem}_{os.getpid()}{out_target.suffix}"
 
-    fade_len = min(cfg.fade_seconds, duration / 8.0)
-    fade_out_start = max(0.0, duration - fade_len)
-    af_filter = f"afade=t=in:ss=0:d={fade_len:.2f},afade=t=out:st={fade_out_start:.2f}:d={fade_len:.2f}"
-
-    cmd = [ffmpeg_bin, "-y", "-nostdin"]
     vbr_buf = cfg.vbr_seek_buffer_seconds
     if safe_start > vbr_buf:
-        cmd.extend(["-ss", f"{safe_start - vbr_buf:.3f}", "-i", audio_path, "-ss", f"{vbr_buf:.3f}"])
+        pre_seek = safe_start - vbr_buf
+        trim_offset = vbr_buf
     else:
-        cmd.extend(["-i", audio_path, "-ss", f"{safe_start:.3f}"])
+        pre_seek = 0.0
+        trim_offset = safe_start
+
+    fade_len = min(cfg.fade_seconds, duration / 8.0)
+    fade_out_start = max(0.0, duration - fade_len)
+    # Trim the VBR seek buffer INSIDE the filtergraph and reset PTS to 0 BEFORE
+    # applying afade; using output `-ss` after `-i` causes afade to run on the
+    # unshifted buffer timestamps and silence the last `vbr_buf` seconds of every clip.
+    af_filter = (
+        f"asetpts=PTS-STARTPTS,"
+        f"atrim=start={trim_offset:.3f}:duration={duration:.3f},"
+        f"asetpts=PTS-STARTPTS,"
+        f"afade=t=in:st=0:d={fade_len:.2f},"
+        f"afade=t=out:st={fade_out_start:.2f}:d={fade_len:.2f}"
+    )
+
+    cmd = [ffmpeg_bin, "-y", "-nostdin"]
+    if pre_seek > 0.0:
+        cmd.extend(["-ss", f"{pre_seek:.3f}"])
     cmd.extend([
-        "-t", f"{duration:.3f}",
+        "-i", audio_path,
         "-af", af_filter,
         "-c:a", "libmp3lame",
         "-b:a", "192k",
@@ -2179,6 +2254,11 @@ def slice_audio_clip(
             if actual_dur < min_acceptable:
                 tmp_out.unlink()
                 return False, actual_dur, f"truncated output ({actual_dur:.2f}s < {min_acceptable:.2f}s expected)"
+
+        healthy, health_err = probe_clip_audio_health(str(tmp_out), actual_dur or duration)
+        if not healthy:
+            tmp_out.unlink()
+            return False, actual_dur, health_err
 
         _replace_with_retry(tmp_out, out_target)
         return True, actual_dur or round(duration, 2), ""
@@ -2837,9 +2917,13 @@ def select_episode_mp3_assets(assets: List[Dict[str, Any]], expected_stem: str =
     """
     mp3s = [
         a for a in assets
-        if str(a.get("name", "")).lower().endswith(".mp3")
+        if str(a.get("name", "")).lower().endswith((".m4a", ".mp3"))
         and not is_clip_mp3_asset_name(str(a.get("name", "")))
     ]
+    # If both .m4a and .mp3 full-episode copies exist, prefer lossless fast-start .m4a
+    m4as = [a for a in mp3s if str(a.get("name", "")).lower().endswith(".m4a")]
+    if m4as:
+        mp3s = m4as
     if not mp3s:
         return []
 
@@ -3744,7 +3828,7 @@ def main():
             stem = jf.stem
             matching_mp3 = None
             if work_dir.is_dir():
-                for cand in sorted(work_dir.glob("*.mp3")):
+                for cand in sorted(list(work_dir.glob("*.m4a")) + list(work_dir.glob("*.mp3"))):
                     if stem in cand.stem or cand.stem in stem:
                         matching_mp3 = str(cand)
                         break

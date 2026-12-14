@@ -344,11 +344,12 @@ def test_slice_audio_clip_hybrid_vbr_seek_30s_and_tolerance(tmp_path, monkeypatc
 
     def fake_run(cmd, **kw):
         captured_cmds.append(cmd)
-        Path(cmd[-1]).write_bytes(b"ID3valid")
+        if cmd[-1] != "-":
+            Path(cmd[-1]).write_bytes(b"ID3valid")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(clipper.subprocess, "run", fake_run)
-    # start=120 -> safe_start=118.5 -> pre_input=88.5, post_input=30.0; target=22.3s, probed=22.0s (within 0.5s tolerance)
+    # start=120 -> safe_start=118.5 -> pre_input=88.5, in-graph atrim start=30.0; target=22.3s, probed=22.0s (within 0.5s tolerance)
     monkeypatch.setattr(clipper, "probe_audio_duration", lambda p: 22.0)
 
     ok, actual_dur, err = clipper.slice_audio_clip("in.mp3", 120.0, 140.0, str(out), media_duration_sec=500.0)
@@ -359,10 +360,88 @@ def test_slice_audio_clip_hybrid_vbr_seek_30s_and_tolerance(tmp_path, monkeypatc
     cmd = captured_cmds[0]
     i_idx = cmd.index("-i")
     pre_ss_idx = cmd.index("-ss")
-    post_ss_idx = cmd.index("-ss", i_idx + 1)
-    assert pre_ss_idx < i_idx < post_ss_idx
+    assert pre_ss_idx < i_idx
     assert float(cmd[pre_ss_idx + 1]) == pytest.approx(88.5)
-    assert float(cmd[post_ss_idx + 1]) == pytest.approx(30.0)
+    # Must NOT place `-ss` after `-i` (that causes afade to run on unshifted buffer timestamps)
+    assert "-ss" not in cmd[i_idx + 1 :]
+    af_val = cmd[cmd.index("-af") + 1]
+    assert "atrim=start=30.000:duration=22.300" in af_val
+    assert af_val.index("atrim=") < af_val.index("afade=t=in")
+    assert "afade=t=out:st=22.00:d=0.30" in af_val
+
+
+def test_slice_audio_clip_real_ffmpeg_preserves_full_audio_after_vbr_seek(tmp_path):
+    ffmpeg_bin = clipper.find_ffmpeg(validate=True)
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg not available")
+
+    src = tmp_path / "tone_90s.mp3"
+    gen = subprocess.run(
+        [
+            ffmpeg_bin, "-y", "-nostdin",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=90",
+            "-c:a", "libmp3lame", "-b:a", "128k",
+            str(src),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert gen.returncode == 0, gen.stderr
+
+    # 1) 40s clip past 30s VBR buffer (previously lost last 30s to silence)
+    out_40 = tmp_path / "clip_40s.mp3"
+    ok40, dur40, err40 = clipper.slice_audio_clip(str(src), 45.0, 82.7, str(out_40), media_duration_sec=90.0)
+    assert ok40, err40
+    assert dur40 == pytest.approx(40.0, abs=0.4)
+
+    # 2) 22s clip past 30s VBR buffer (previously 100% silent!)
+    out_22 = tmp_path / "clip_22s.mp3"
+    ok22, dur22, err22 = clipper.slice_audio_clip(str(src), 45.0, 64.7, str(out_22), media_duration_sec=90.0)
+    assert ok22, err22
+    assert dur22 == pytest.approx(22.0, abs=0.4)
+
+    # 3) 15s clip within first 30s (pre_seek == 0)
+    out_15 = tmp_path / "clip_15s.mp3"
+    ok15, dur15, err15 = clipper.slice_audio_clip(str(src), 6.5, 19.2, str(out_15), media_duration_sec=90.0)
+    assert ok15, err15
+    assert dur15 == pytest.approx(15.0, abs=0.4)
+
+    # Verify silence detector finds NO long silence on any of the three outputs
+    for p, expected_dur in ((out_40, 40.0), (out_22, 22.0), (out_15, 15.0)):
+        healthy, health_err = clipper.probe_clip_audio_health(str(p), expected_dur)
+        assert healthy, f"{p.name}: {health_err}"
+
+
+def test_probe_clip_audio_health_rejects_silent_and_trailing_silence(tmp_path, monkeypatch):
+    monkeypatch.setattr(clipper, "find_ffmpeg", lambda validate=False: "ffmpeg")
+
+    monkeypatch.setattr(
+        clipper.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[0], 0, "", "[Parsed_volumedetect_1] max_volume: -91.0 dB\n"
+        ),
+    )
+    ok_silent, err_silent = clipper.probe_clip_audio_health("x.mp3", 25.0)
+    assert not ok_silent
+    assert "silent" in err_silent.lower()
+
+    monkeypatch.setattr(
+        clipper.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[0],
+            0,
+            "",
+            "[Parsed_silencedetect_0] silence_start: 10.42\n"
+            "[Parsed_silencedetect_0] silence_end: 40.70 | silence_duration: 30.28\n"
+            "[Parsed_volumedetect_1] max_volume: -0.8 dB\n",
+        ),
+    )
+    ok_trail, err_trail = clipper.probe_clip_audio_health("x.mp3", 40.7)
+    assert not ok_trail
+    assert "trailing silence" in err_trail.lower()
 
 
 def test_slice_audio_clip_fails_when_truncated_beyond_tolerance(tmp_path, monkeypatch):
