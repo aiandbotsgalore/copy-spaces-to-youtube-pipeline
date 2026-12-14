@@ -271,8 +271,8 @@ def build_source_audio_maps() -> Tuple[Dict[str, List[str]], Dict[str, List[str]
     return r2_map, gh_map
 
 
-def _fetch_episode_mp3_url_from_gh(repo: str, tag: str) -> Optional[str]:
-    """Queries GitHub Release assets via gh CLI to find the main episode MP3."""
+def _fetch_episode_mp3_assets_from_gh(repo: str, tag: str) -> Tuple[Optional[str], List[str]]:
+    """Queries GitHub Release assets via gh CLI to find (single_mp3_url, ordered_part_urls)."""
     try:
         res = subprocess.run(
             ["gh", "release", "view", tag, "--repo", repo, "--json", "assets"],
@@ -281,9 +281,8 @@ def _fetch_episode_mp3_url_from_gh(repo: str, tag: str) -> Optional[str]:
             timeout=30,
         )
         if res.returncode != 0:
-            return None
+            return None, []
         assets = (json.loads(res.stdout) or {}).get("assets") or []
-        # Main episode MP3 is usually the largest .mp3 that doesn't start with a clip timestamp like 01h23m45s_ or 47m14s_
         clip_prefix = re.compile(r"^(?:\d+h)?\d+m\d+s_", re.IGNORECASE)
         candidates = []
         for a in assets:
@@ -293,13 +292,25 @@ def _fetch_episode_mp3_url_from_gh(repo: str, tag: str) -> Optional[str]:
             if name.lower().endswith(".mp3") and url and not clip_prefix.match(name):
                 candidates.append((size, name, url))
         if not candidates:
-            return None
-        # Prefer non-part full episode MP3; otherwise largest
+            return None, []
         non_part = [c for c in candidates if not _PART_RE.search(c[1])]
-        pick = max(non_part or candidates, key=lambda x: x[0])
-        return pick[2]
+        parts = [c for c in candidates if _PART_RE.search(c[1])]
+        single_url = max(non_part, key=lambda x: x[0])[2] if non_part else None
+
+        def _pnum(item: Tuple[int, str, str]) -> int:
+            m = re.search(r"[_-]part(\d+)\.", item[1], re.IGNORECASE)
+            return int(m.group(1)) if m else 0
+
+        part_urls = [c[2] for c in sorted(parts, key=_pnum)]
+        return single_url, part_urls
     except Exception:
-        return None
+        return None, []
+
+
+def _fetch_episode_mp3_url_from_gh(repo: str, tag: str) -> Optional[str]:
+    """Queries GitHub Release assets via gh CLI to find the main episode MP3."""
+    single, parts = _fetch_episode_mp3_assets_from_gh(repo, tag)
+    return single or (parts[0] if parts else None)
 
 
 def _download_file(url: str, dest: Path, token: Optional[str] = None) -> bool:
@@ -413,6 +424,8 @@ def repair_episode_group(
 
     source_audio: Optional[str] = None
     media_dur: Optional[float] = None
+    gh_part_urls: List[str] = []
+    downloaded_gh_parts: Dict[str, Tuple[Path, float]] = {}
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"repair_{tag}_"))
     try:
         if len(r2_single) == 1:
@@ -420,14 +433,17 @@ def repair_episode_group(
             media_dur = clipper.probe_audio_duration(source_audio)
         elif not r2_parts:
             gh_candidates = [u for u in gh_map.get(tag, []) if not _PART_RE.search(u)]
-            gh_url = gh_candidates[0] if gh_candidates else _fetch_episode_mp3_url_from_gh(repo, tag)
+            if gh_candidates:
+                gh_url = gh_candidates[0]
+            else:
+                gh_url, gh_part_urls = _fetch_episode_mp3_assets_from_gh(repo, tag)
             if gh_url:
                 local_src = tmp_dir / "source_episode.mp3"
                 if _download_file(gh_url, local_src, token=token):
                     source_audio = str(local_src)
                     media_dur = clipper.probe_audio_duration(source_audio)
 
-        if not source_audio and not r2_parts:
+        if not source_audio and not r2_parts and not gh_part_urls:
             stats["failed"] = len(rows)
             stats["errors"].append(f"No usable source audio found for {tag}")
             return stats
@@ -476,6 +492,30 @@ def repair_episode_group(
                             source_audio = str(local_src)
                             media_dur = clipper.probe_audio_duration(source_audio)
                             clip_src, clip_dur = source_audio, media_dur
+            elif not clip_src and gh_part_urls:
+                # Marathon episode split into ~10h (36000s) GitHub Release MP3 parts
+                target_start = max(0.0, st - pre)
+                target_end = en + trail
+                cum = 0.0
+                for p_idx, p_url in enumerate(gh_part_urls):
+                    if p_url not in downloaded_gh_parts:
+                        # Estimate 36000s per 10h part so we only download parts we actually need!
+                        if target_start >= cum + 36000.0 and p_idx < len(gh_part_urls) - 1:
+                            cum += 36000.0
+                            continue
+                        p_file = tmp_dir / f"source_part{p_idx + 1}.mp3"
+                        if not _download_file(p_url, p_file, token=token):
+                            break
+                        p_dur = clipper.probe_audio_duration(str(p_file)) or 36000.0
+                        downloaded_gh_parts[p_url] = (p_file, p_dur)
+                    p_file, p_dur = downloaded_gh_parts[p_url]
+                    if target_start >= cum and target_end <= cum + p_dur + 0.5:
+                        clip_src = str(p_file)
+                        clip_dur = p_dur
+                        clip_st = st - cum
+                        clip_en = en - cum
+                        break
+                    cum += p_dur
 
             if not clip_src:
                 stats["failed"] += 1
