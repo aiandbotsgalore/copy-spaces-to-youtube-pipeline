@@ -1,18 +1,24 @@
 {
-  "last_updated": "2026-12-13T01:59:27.262388+00:00",
-  "total_episodes_with_audio": 979,
-  "transcribed_count": 978,
-  "untranscribed_count": 1,
+  "last_updated": "2026-12-14T10:49:14.259807+00:00",
+  "total_episodes_with_audio": 981,
+  "transcribed_count": 979,
+  "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 1,
+  "recent_untranscribed_count": 2,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.9,
+  "percent_complete": 99.8,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
+    {
+      "tag": "20261213_1XynAvyOKgWEnk",
+      "name": "balm barding\u2026",
+      "date": "Dec 13, 2026",
+      "is_recent": true
+    },
     {
       "tag": "20261211_1YReEoKWvZvABp",
       "name": "UFOintros Intv. 117: Gabe @Gabe_Trust",
