@@ -1,5 +1,20 @@
 [
   {
+    "release_id": 482388782,
+    "release_tag": "20261214_1XynmrNykajeWj",
+    "title": "420",
+    "published_at": "2026-12-14T22:29:28Z",
+    "episode_date": "2026-12-14",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261214_1XynmrNykajeWj/20261214_1XynmrNykajeWj_420.mp3",
+    "segment_count": 1,
+    "body": "- **Space Title:** 420\n- **Duration:** 00:04:14\n- **Processed:** 20261214_1XynmrNykajeWj\n- **Source ID:** 1XynmrNykajeWj\n\n---\nMETADATA::DURATION::00:04:14\nMETADATA::SOURCE_ID::1XynmrNykajeWj\nMETADATA::EPISODE_DATE::20261214\nMETADATA::HOST::LoganBlack\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 254,
+    "host_handle": "LoganBlack",
+    "speakers": [
+      "Speaker 1"
+    ]
+  },
+  {
     "release_id": 481450835,
     "release_tag": "20261214_1QnQXaoalqWJVm",
     "title": "⚠️⚠️⚠️⚠️[test:doNotEnter]⚡️ 2026-12-14 05:03",

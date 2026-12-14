@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-14T10:49:05Z",
-  "total_candidates": 10186,
+  "updated_at": "2026-12-14T22:48:18Z",
+  "total_candidates": 10435,
   "candidates": [
     {
-      "id": "cand_70168",
+      "id": "cand_524753",
       "suggested_name": "Brad",
       "raw_speaker": "Speaker 23",
       "episode_count": 1,
@@ -37,7 +37,7 @@
       ]
     },
     {
-      "id": "cand_11468",
+      "id": "cand_905312",
       "suggested_name": "Matt",
       "raw_speaker": "Speaker 0",
       "episode_count": 1,
@@ -71,7 +71,7 @@
       ]
     },
     {
-      "id": "cand_159784",
+      "id": "cand_470736",
       "suggested_name": "Anthony",
       "raw_speaker": "Speaker 12",
       "episode_count": 1,
@@ -105,7 +105,7 @@
       ]
     },
     {
-      "id": "cand_182132",
+      "id": "cand_994684",
       "suggested_name": "Tiff",
       "raw_speaker": "Speaker 44",
       "episode_count": 1,
@@ -139,7 +139,7 @@
       ]
     },
     {
-      "id": "cand_547041",
+      "id": "cand_616746",
       "suggested_name": "John",
       "raw_speaker": "Speaker 6",
       "episode_count": 1,
@@ -173,7 +173,7 @@
       ]
     },
     {
-      "id": "cand_209449",
+      "id": "cand_795805",
       "suggested_name": "Jeremy",
       "raw_speaker": "Speaker 3",
       "episode_count": 1,
@@ -207,7 +207,7 @@
       ]
     },
     {
-      "id": "cand_763887",
+      "id": "cand_137764",
       "suggested_name": "Roy",
       "raw_speaker": "Speaker 9",
       "episode_count": 1,
@@ -241,7 +241,41 @@
       ]
     },
     {
-      "id": "cand_54598",
+      "id": "cand_114192",
+      "suggested_name": "Adam",
+      "raw_speaker": "Speaker 4",
+      "episode_count": 1,
+      "episodes": [
+        "20261120_1JQXedaRjYqEpY"
+      ],
+      "total_turns": 114,
+      "total_duration_sec": 1594.0,
+      "sample_clips": [
+        {
+          "episode_tag": "20261120_1JQXedaRjYqEpY",
+          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261120_1JQXedaRjYqEpY/20261120_1JQXedaRjYqEpY_Ep.6_Unbiased_AIs_Pod_Human-AI_hybrid_living_semantic_understanding_Nov19.mp3",
+          "start": 1697.41,
+          "end": 1716.55,
+          "snippet": "I'm doing good. Did I find incredibly hilarious the ironic that they were referring to themselves Not really. They were "
+        },
+        {
+          "episode_tag": "20261120_1JQXedaRjYqEpY",
+          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261120_1JQXedaRjYqEpY/20261120_1JQXedaRjYqEpY_Ep.6_Unbiased_AIs_Pod_Human-AI_hybrid_living_semantic_understanding_Nov19.mp3",
+          "start": 1720.38,
+          "end": 1752.24,
+          "snippet": "Yes, and he said the handle wrong like unbiased dash AI or whatever I'm like where does what did that even come I'm tryi"
+        },
+        {
+          "episode_tag": "20261120_1JQXedaRjYqEpY",
+          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261120_1JQXedaRjYqEpY/20261120_1JQXedaRjYqEpY_Ep.6_Unbiased_AIs_Pod_Human-AI_hybrid_living_semantic_understanding_Nov19.mp3",
+          "start": 1754.5,
+          "end": 1774.19,
+          "snippet": "Didn't verify the no I thought we had the notes right because clearly the upload notes are that oh you know what they di"
+        }
+      ]
+    },
+    {
+      "id": "cand_632582",
       "suggested_name": "Andre",
       "raw_speaker": "Speaker 9",
       "episode_count": 1,
@@ -275,7 +309,7 @@
       ]
     },
     {
-      "id": "cand_209029",
+      "id": "cand_753645",
       "suggested_name": "Corbel",
       "raw_speaker": "Speaker 11",
       "episode_count": 1,
@@ -309,7 +343,7 @@
       ]
     },
     {
-      "id": "cand_506667",
+      "id": "cand_730580",
       "suggested_name": "Magnus",
       "raw_speaker": "Speaker 11",
       "episode_count": 1,
@@ -343,7 +377,7 @@
       ]
     },
     {
-      "id": "cand_488725",
+      "id": "cand_237032",
       "suggested_name": "Davey",
       "raw_speaker": "Speaker 4",
       "episode_count": 1,
@@ -377,7 +411,7 @@
       ]
     },
     {
-      "id": "cand_958384",
+      "id": "cand_678254",
       "suggested_name": "Tupacaba",
       "raw_speaker": "Speaker 13",
       "episode_count": 1,
@@ -411,7 +445,7 @@
       ]
     },
     {
-      "id": "cand_190999",
+      "id": "cand_559761",
       "suggested_name": "Larry",
       "raw_speaker": "Speaker 17",
       "episode_count": 1,
@@ -445,7 +479,7 @@
       ]
     },
     {
-      "id": "cand_980626",
+      "id": "cand_873035",
       "suggested_name": "Sowan",
       "raw_speaker": "Speaker 5",
       "episode_count": 1,
@@ -479,7 +513,7 @@
       ]
     },
     {
-      "id": "cand_488906",
+      "id": "cand_776910",
       "suggested_name": "Sorry",
       "raw_speaker": "Speaker 26",
       "episode_count": 1,
@@ -513,7 +547,7 @@
       ]
     },
     {
-      "id": "cand_171481",
+      "id": "cand_604587",
       "suggested_name": "Tupacaba",
       "raw_speaker": "Speaker 14",
       "episode_count": 1,
@@ -547,7 +581,7 @@
       ]
     },
     {
-      "id": "cand_7187",
+      "id": "cand_240138",
       "suggested_name": "Augustus",
       "raw_speaker": "Speaker 38",
       "episode_count": 1,
@@ -567,7 +601,7 @@
       ]
     },
     {
-      "id": "cand_610894",
+      "id": "cand_709951",
       "suggested_name": "Natalie",
       "raw_speaker": "Speaker 6",
       "episode_count": 1,
@@ -579,7 +613,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_653126",
+      "id": "cand_13439",
       "suggested_name": "Morris",
       "raw_speaker": "Speaker 20",
       "episode_count": 1,
@@ -613,7 +647,7 @@
       ]
     },
     {
-      "id": "cand_966762",
+      "id": "cand_122982",
       "suggested_name": "Anyway",
       "raw_speaker": "Speaker 19",
       "episode_count": 1,
@@ -647,7 +681,7 @@
       ]
     },
     {
-      "id": "cand_371614",
+      "id": "cand_912902",
       "suggested_name": "Lacey",
       "raw_speaker": "Speaker 11",
       "episode_count": 1,
@@ -681,7 +715,7 @@
       ]
     },
     {
-      "id": "cand_623853",
+      "id": "cand_518505",
       "suggested_name": "Andrew",
       "raw_speaker": "Speaker 9",
       "episode_count": 1,
@@ -715,7 +749,7 @@
       ]
     },
     {
-      "id": "cand_21888",
+      "id": "cand_799334",
       "suggested_name": "Disturb",
       "raw_speaker": "Speaker 14",
       "episode_count": 1,
@@ -742,7 +776,7 @@
       ]
     },
     {
-      "id": "cand_496581",
+      "id": "cand_378378",
       "suggested_name": "Taylor",
       "raw_speaker": "Speaker 38",
       "episode_count": 1,
@@ -754,7 +788,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_503620",
+      "id": "cand_587359",
       "suggested_name": "Natalie",
       "raw_speaker": "Speaker 21",
       "episode_count": 1,
@@ -774,7 +808,7 @@
       ]
     },
     {
-      "id": "cand_781985",
+      "id": "cand_941697",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -808,7 +842,7 @@
       ]
     },
     {
-      "id": "cand_638711",
+      "id": "cand_466384",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -842,7 +876,7 @@
       ]
     },
     {
-      "id": "cand_106236",
+      "id": "cand_319724",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -876,7 +910,7 @@
       ]
     },
     {
-      "id": "cand_662005",
+      "id": "cand_534830",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -910,7 +944,7 @@
       ]
     },
     {
-      "id": "cand_895668",
+      "id": "cand_307853",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -944,7 +978,7 @@
       ]
     },
     {
-      "id": "cand_808452",
+      "id": "cand_908072",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -978,7 +1012,7 @@
       ]
     },
     {
-      "id": "cand_961929",
+      "id": "cand_660425",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1012,7 +1046,7 @@
       ]
     },
     {
-      "id": "cand_969986",
+      "id": "cand_78906",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 22",
       "episode_count": 1,
@@ -1046,7 +1080,7 @@
       ]
     },
     {
-      "id": "cand_225118",
+      "id": "cand_697522",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1080,7 +1114,7 @@
       ]
     },
     {
-      "id": "cand_978139",
+      "id": "cand_580297",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1114,7 +1148,7 @@
       ]
     },
     {
-      "id": "cand_506375",
+      "id": "cand_983582",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1148,7 +1182,7 @@
       ]
     },
     {
-      "id": "cand_676081",
+      "id": "cand_993465",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1182,7 +1216,7 @@
       ]
     },
     {
-      "id": "cand_570814",
+      "id": "cand_310448",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 12",
       "episode_count": 1,
@@ -1216,7 +1250,7 @@
       ]
     },
     {
-      "id": "cand_833424",
+      "id": "cand_397760",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1250,7 +1284,7 @@
       ]
     },
     {
-      "id": "cand_245644",
+      "id": "cand_568937",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1284,7 +1318,7 @@
       ]
     },
     {
-      "id": "cand_745685",
+      "id": "cand_401360",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1318,7 +1352,7 @@
       ]
     },
     {
-      "id": "cand_320818",
+      "id": "cand_786033",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 4",
       "episode_count": 1,
@@ -1352,7 +1386,7 @@
       ]
     },
     {
-      "id": "cand_84173",
+      "id": "cand_778269",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 3",
       "episode_count": 1,
@@ -1386,7 +1420,7 @@
       ]
     },
     {
-      "id": "cand_759775",
+      "id": "cand_727598",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1420,7 +1454,7 @@
       ]
     },
     {
-      "id": "cand_456053",
+      "id": "cand_73589",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 42",
       "episode_count": 1,
@@ -1454,7 +1488,7 @@
       ]
     },
     {
-      "id": "cand_460784",
+      "id": "cand_589505",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 20",
       "episode_count": 1,
@@ -1488,7 +1522,7 @@
       ]
     },
     {
-      "id": "cand_486350",
+      "id": "cand_443893",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 24",
       "episode_count": 1,
@@ -1522,7 +1556,7 @@
       ]
     },
     {
-      "id": "cand_446819",
+      "id": "cand_52236",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 36",
       "episode_count": 1,
@@ -1556,7 +1590,7 @@
       ]
     },
     {
-      "id": "cand_286026",
+      "id": "cand_56958",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1586,40 +1620,6 @@
           "start": 106.44,
           "end": 119.62,
           "snippet": "What's crazy is every single time I've ever been sharing this story every time right at the specific part I was about to"
-        }
-      ]
-    },
-    {
-      "id": "cand_378137",
-      "suggested_name": "Unidentified Speaker",
-      "raw_speaker": "Speaker 3",
-      "episode_count": 1,
-      "episodes": [
-        "20261024_1lKQRWbDaAXGE"
-      ],
-      "total_turns": 2241,
-      "total_duration_sec": 5323.5,
-      "sample_clips": [
-        {
-          "episode_tag": "20261024_1lKQRWbDaAXGE",
-          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261024_1lKQRWbDaAXGE/20261024_1lKQRWbDaAXGE_Red_String_Theory_-_The_Exorcist.mp3",
-          "start": 229.17,
-          "end": 236.16,
-          "snippet": "Alright, thank fucking fuck all."
-        },
-        {
-          "episode_tag": "20261024_1lKQRWbDaAXGE",
-          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261024_1lKQRWbDaAXGE/20261024_1lKQRWbDaAXGE_Red_String_Theory_-_The_Exorcist.mp3",
-          "start": 275.3,
-          "end": 280.59,
-          "snippet": "I'm trying, but it's a lot less fun when I'm sound testing between both my ears."
-        },
-        {
-          "episode_tag": "20261024_1lKQRWbDaAXGE",
-          "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261024_1lKQRWbDaAXGE/20261024_1lKQRWbDaAXGE_Red_String_Theory_-_The_Exorcist.mp3",
-          "start": 322.14,
-          "end": 328.21,
-          "snippet": "For some reason, my microphone access was turned off on X, and that's why my shit wasn't working last night."
         }
       ]
     }
