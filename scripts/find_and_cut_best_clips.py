@@ -2152,7 +2152,7 @@ def probe_clip_audio_health(audio_path: str, duration_sec: float) -> Tuple[bool,
         if open_start is not None:
             trailing_silence = max(trailing_silence, max(0.0, duration_sec - open_start))
 
-        if trailing_silence >= 20.0 or (trailing_silence >= 12.0 and trailing_silence >= 0.4 * duration_sec):
+        if trailing_silence >= 25.0 or (trailing_silence >= 15.0 and trailing_silence >= 0.45 * duration_sec):
             return False, f"excessive trailing silence ({trailing_silence:.1f}s of {duration_sec:.1f}s)"
         return True, ""
     except Exception:

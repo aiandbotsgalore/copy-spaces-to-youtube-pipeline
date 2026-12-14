@@ -71,8 +71,8 @@ jobs:
         if: ${{ !inputs.audit_only }}
         env:
           PYTHONUNBUFFERED: "1"
-          GH_TOKEN: ${{ secrets.RELEASE_UPLOAD_PAT || secrets.GITHUB_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.RELEASE_UPLOAD_PAT || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -93,6 +93,25 @@ jobs:
             --state /tmp/repair_state.json \
             --repo "${{ github.repository }}" \
             $TAG_ARG
+
+      - name: Mirror Repaired R2 Clips to GitHub Releases
+        if: ${{ !inputs.audit_only && inputs.release_tag == '' }}
+        env:
+          PYTHONUNBUFFERED: "1"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'documentary-audio-clips' }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL || 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev' }}
+        run: |
+          python3 scripts/repair_silent_clips.py \
+            --sync-r2-to-github \
+            --since-iso "2026-12-14T00:00:00" \
+            --workers 8 \
+            --repo "${{ github.repository }}"
 
       - name: Post-Repair Verification Audit
         if: ${{ !inputs.audit_only }}

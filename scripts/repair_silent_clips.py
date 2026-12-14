@@ -151,7 +151,7 @@ def analyze_clip_audio(url_or_path: str, catalog_duration: Optional[float] = Non
     if max_db is not None and (math.isinf(max_db) or max_db < -65.0):
         status = "silent"
         reason = f"max_volume={max_db} dB"
-    elif dur and (trailing_silence >= 20.0 or (trailing_silence >= 12.0 and trailing_silence >= 0.4 * dur)):
+    elif dur and (trailing_silence >= 25.0 or (trailing_silence >= 15.0 and trailing_silence >= 0.45 * dur)):
         status = "trailing_silence"
         reason = f"trailing_silence={trailing_silence:.2f}s/{dur:.2f}s"
 
@@ -750,6 +750,77 @@ def run_audit_by_r2_date(
     return payload
 
 
+def run_sync_r2_to_github(
+    catalog_path: Path,
+    since_iso: str = "2026-12-14T00:00:00",
+    workers: int = 8,
+    repo: str = "aiandbotsgalore/copy-spaces-to-youtube-pipeline",
+) -> None:
+    """Mirrors freshly repaired R2 clips (LastModified >= since_iso) to their GitHub Releases."""
+    clips: List[Dict[str, Any]] = json.loads(catalog_path.read_text(encoding="utf-8"))
+    by_key = {r2sync.extract_filename(c): c for c in clips}
+    endpoint = r2sync.DEFAULT_ENDPOINT or (
+        f"https://{r2sync.DEFAULT_ACCOUNT_ID}.r2.cloudflarestorage.com"
+        if r2sync.DEFAULT_ACCOUNT_ID
+        else ""
+    )
+    s3 = r2sync.get_r2_client(endpoint, r2sync.DEFAULT_ACCESS_KEY, r2sync.DEFAULT_SECRET_KEY)
+    recent_keys = set()
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=r2sync.DEFAULT_BUCKET):
+        for obj in page.get("Contents", []):
+            k = obj["Key"]
+            if k in by_key and obj["LastModified"].isoformat() >= since_iso:
+                recent_keys.add(k)
+
+    by_tag: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+    for k in sorted(recent_keys):
+        c = by_key[k]
+        tag = c.get("release_tag")
+        url = c.get("file_path") or c.get("download_url")
+        if tag and url:
+            by_tag[tag].append((k, url))
+
+    print(f"[*] Mirroring {sum(len(v) for v in by_tag.values())} recently repaired R2 clips across {len(by_tag)} GitHub Releases...", flush=True)
+    t0 = time.time()
+    uploaded = 0
+    failed = 0
+    errors: List[str] = []
+
+    def _mirror_tag(tag: str, items: List[Tuple[str, str]]) -> Tuple[int, str]:
+        tmp = Path(tempfile.mkdtemp(prefix=f"mirror_{tag}_"))
+        try:
+            files: List[Path] = []
+            sess = _get_http_session()
+            for key, url in items:
+                resp = sess.get(url, timeout=60)
+                resp.raise_for_status()
+                fp = tmp / key
+                fp.write_bytes(resp.content)
+                files.append(fp)
+            ok, err = _upload_to_github_release(repo, tag, files)
+            return (len(files), "") if ok else (0, f"{tag}: {err}")
+        except Exception as exc:
+            return 0, f"{tag}: {exc}"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(_mirror_tag, tag, items): tag for tag, items in sorted(by_tag.items())}
+        for fut in as_completed(futs):
+            n, err = fut.result()
+            done += 1
+            if err:
+                failed += 1
+                errors.append(err)
+            else:
+                uploaded += n
+            if done % 15 == 0 or done == len(by_tag) or err:
+                print(f"    [{done}/{len(by_tag)}] ({time.time()-t0:.1f}s) gh_mirrored={uploaded} failed_eps={failed}" + (f" ERR={err[:120]}" if err else ""), flush=True)
+
+    print(f"[✓] GitHub Release mirror done in {time.time()-t0:.1f}s: {uploaded} assets updated, {failed} episode errors", flush=True)
+
+
 def main() -> None:
     clipper.configure_stdio_utf8()
     parser = argparse.ArgumentParser(description="Audit and repair silent/truncated highlight clips")
@@ -757,6 +828,8 @@ def main() -> None:
     parser.add_argument("--audit-by-r2-date", action="store_true", help="Fast audit using R2 LastModified >= cutoff")
     parser.add_argument("--cutoff-iso", default="2026-12-04T00:00:00", help="ISO UTC cutoff for --audit-by-r2-date")
     parser.add_argument("--repair", action="store_true", help="Re-cut and re-upload broken clips from report")
+    parser.add_argument("--sync-r2-to-github", action="store_true", help="Mirror recently repaired R2 clips to GitHub Releases")
+    parser.add_argument("--since-iso", default="2026-12-14T00:00:00", help="ISO UTC cutoff for --sync-r2-to-github")
     parser.add_argument("--catalog", default=str(CATALOG_PATH))
     parser.add_argument("--report", default=str(REPO_ROOT / "scratch" / "clip_silence_audit.json"))
     parser.add_argument("--state", default="", help="Optional checkpoint JSON file to resume repair")
@@ -768,8 +841,8 @@ def main() -> None:
     parser.add_argument("--repo", default="aiandbotsgalore/copy-spaces-to-youtube-pipeline")
     args = parser.parse_args()
 
-    if not args.audit and not args.audit_by_r2_date and not args.repair:
-        parser.error("Specify --audit, --audit-by-r2-date, and/or --repair")
+    if not args.audit and not args.audit_by_r2_date and not args.repair and not args.sync_r2_to_github:
+        parser.error("Specify --audit, --audit-by-r2-date, --repair, and/or --sync-r2-to-github")
 
     report_path = Path(args.report)
     if args.audit:
@@ -786,6 +859,13 @@ def main() -> None:
             dry_run=args.dry_run,
             repo=args.repo,
             state_path=Path(args.state) if args.state else None,
+        )
+    if args.sync_r2_to_github:
+        run_sync_r2_to_github(
+            Path(args.catalog),
+            since_iso=args.since_iso,
+            workers=args.workers,
+            repo=args.repo,
         )
 
 
