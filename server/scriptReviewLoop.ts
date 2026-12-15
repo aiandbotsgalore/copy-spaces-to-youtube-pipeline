@@ -37,6 +37,12 @@ const PAUSE_CODES = new Set(['USAGE_LIMIT', 'RATE_LIMIT', 'NOT_SIGNED_IN', 'NOT_
 export const RERANK_COST_USD = 0.003;
 /** A targeted fix handles at most this many findings; more than that is a full rewrite. */
 export const TARGETED_MAX_FINDINGS = 8;
+/** Claude Pro is deliberately constrained to one explicitly approved call per review run. */
+export const CLAUDE_MAX_CALLS_PER_RUN = 1;
+/** Hard ceiling across the exact system prompt, user prompt and JSON schema sent by Script Studio. */
+export const CLAUDE_MAX_PROMPT_CHARS = 24_000;
+/** An estimate for the approval screen only; actual usage is recorded from Claude's result envelope. */
+export const estimateClaudeInputTokens = (promptChars: number) => Math.ceil(Math.max(0, promptChars) / 3);
 /** The excerpts sent for a targeted fix stay under this share of the body (or 4,000 characters for a short body). */
 export const TARGETED_MAX_SHARE = 0.3;
 /** A focused review is used only while the changed scenes stay under this share of the body; above it, a full review. */
@@ -66,9 +72,9 @@ export interface ReviewLoopConfig {
 /** Keeps the current Studio provider and model selections. */
 export const DEFAULT_CONFIG: ReviewLoopConfig = {
   reviewers: { gemini: 'agy_cli:gemini-3.8-flash-high', chatgpt: 'codex_cli' },
-  // Logan, 2026-11-20: ChatGPT gpt-6.2-sol at high effort does full rewrites; Claude Pro only does small passage fixes.
+  // ChatGPT does full rewrites. Claude is opt-in per run and separately requires approval for the exact request.
   reviser: 'codex_cli:gpt-6.2-sol:high',
-  targetedReviser: 'claude_cli:sonnet',
+  targetedReviser: '',
   structure: 'inception:mercury-3',
   rerankModel: 'rerank-v5.0-fast',
   maxUsd: 1,
@@ -141,6 +147,16 @@ export interface FinalCheck {
   issues: string[]; unavailable?: string;
 }
 
+/** Exact application-supplied request shown to Logan before any Claude subscription call. */
+export interface ClaudeApprovalRecord {
+  id: string; createdAt: number; provider: 'claude_cli'; model: string; role: Role; label: string;
+  promptVersion: string; promptChars: number; estimatedInputTokens: number; promptHash: string;
+  status: 'pending' | 'approved' | 'declined' | 'expired' | 'cancelled' | 'blocked' | 'sent' | 'failed' | 'interrupted';
+  system?: string; user?: string; schema?: object;
+  decidedAt?: number; message?: string;
+  actualUsage?: { inTok: number; outTok: number; cachedTok?: number };
+}
+
 export interface DraftRecord { hash: string; n: number; file: string; createdAt: number; parentHash?: string; origin: 'start' | 'revision' | 'source_fix' | 'unjudged' }
 
 export type ReviewRunStatus = 'running' | 'complete' | 'unfinished' | 'cancelled' | 'failed';
@@ -154,6 +170,8 @@ export interface ReviewRun {
   spentUsd: number; calls: number;
   /** Tokens each service reported, by provider (claude_cli, codex_cli, agy_cli, inception). A CLI that reports nothing adds calls only. */
   usage?: Record<string, { calls: number; inTok: number; outTok: number; cachedTok?: number; toolCalls?: number }>;
+  /** One optional Claude request per run; its exact prompt and decision remain visible for audit. */
+  claudeApproval?: ClaudeApprovalRecord;
   round: number; consecutiveFails: number; reviewFailStreak: number; tacticIndex: number;
   drafts: DraftRecord[]; currentHash: string; bestHash: string;
   rounds: RoundRecord[];
@@ -659,6 +677,7 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
   const controllers = new Map<string, AbortController>();
+  const claudeApprovalWaiters = new Map<string, { requestId: string; resolve: (approved: boolean) => void }>();
   const dir = (projectId: string) => path.join(deps.base, 'projects', projectId, 'review');
   const runDir = (projectId: string, runId: string) => path.join(dir(projectId), 'runs', runId);
   const runFile = (projectId: string, runId: string) => path.join(dir(projectId), 'runs', `${runId}.json`);
@@ -735,26 +754,102 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
     return run;
   }
 
+  /* Claude approval gate -------------------------------------------------------------------------- */
+  async function requestClaudeApproval(run: ReviewRun, spec: string, role: Role, prompt: Prompt, label: string, signal: AbortSignal): Promise<boolean> {
+    const schemaText = JSON.stringify(prompt.schema);
+    const promptChars = prompt.system.length + prompt.user.length + schemaText.length;
+    if (promptChars > CLAUDE_MAX_PROMPT_CHARS) {
+      run.claudeApproval = {
+        id: randomUUID(), createdAt: now(), provider: 'claude_cli', model: spec, role, label, promptVersion: prompt.version,
+        promptChars, estimatedInputTokens: estimateClaudeInputTokens(promptChars),
+        promptHash: sha256(`${prompt.system}\n${prompt.user}\n${schemaText}`), status: 'blocked',
+        message: `Claude was not called: the request is ${promptChars.toLocaleString()} characters, above the ${CLAUDE_MAX_PROMPT_CHARS.toLocaleString()}-character safety ceiling. ChatGPT will handle the revision.`,
+      };
+      save(run);
+      return false;
+    }
+    if (run.claudeApproval || (run.usage?.claude_cli?.calls ?? 0) >= CLAUDE_MAX_CALLS_PER_RUN) return false;
+    if (signal.aborted) return false;
+
+    const requestId = randomUUID();
+    const record: ClaudeApprovalRecord = {
+      id: requestId, createdAt: now(), provider: 'claude_cli', model: spec, role, label, promptVersion: prompt.version,
+      promptChars, estimatedInputTokens: estimateClaudeInputTokens(promptChars),
+      promptHash: sha256(`${prompt.system}\n${prompt.user}\n${schemaText}`), status: 'pending',
+      system: prompt.system, user: prompt.user, schema: prompt.schema,
+      message: 'Waiting for Logan. Claude has not been called.',
+    };
+    run.claudeApproval = record;
+    save(run);
+
+    return new Promise<boolean>(resolve => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout>;
+      const settle = (approved: boolean, status: ClaudeApprovalRecord['status'], message: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        claudeApprovalWaiters.delete(run.id);
+        record.status = status;
+        record.decidedAt = now();
+        record.message = message;
+        save(run);
+        resolve(approved);
+      };
+      const onAbort = () => settle(false, 'cancelled', 'Run cancelled before Claude was called.');
+      timer = setTimeout(
+        () => settle(false, 'expired', 'Approval expired after ten minutes. Claude was not called; ChatGPT will handle the revision.'),
+        10 * 60_000,
+      );
+      claudeApprovalWaiters.set(run.id, {
+        requestId,
+        resolve: approved => settle(
+          approved,
+          approved ? 'approved' : 'declined',
+          approved ? 'Logan approved this one Claude call.' : 'Logan declined. Claude was not called; ChatGPT will handle the revision.',
+        ),
+      });
+      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) onAbort();
+    });
+  }
+
   /* Model calls ----------------------------------------------------------------------------------- */
   async function call(run: ReviewRun, budget: Budget, spec: string, role: Role, prompt: Prompt, label: string, signal: AbortSignal, paid = false): Promise<CompleteResult> {
     const adapter = deps.registry.adapterFor(spec, budget);
     if (!adapter) return { ok: false, code: 'NOT_ALLOWED', message: `Unknown provider "${spec}".`, rawOutput: '', durationMs: 0, provider: 'claude_cli', model: spec } as CompleteResult;
-    if (!paid) {
-      if (run.calls + 1 > run.config.maxCalls) throw new Stop('unfinished', 'spending_limit', `Reached the limit of ${run.config.maxCalls} model calls.`);
-      run.calls++;
+    if (!paid && run.calls + 1 > run.config.maxCalls) throw new Stop('unfinished', 'spending_limit', `Reached the limit of ${run.config.maxCalls} model calls.`);
+    if (spec.startsWith('claude_cli')) {
+      const approved = await requestClaudeApproval(run, spec, role, prompt, label, signal);
+      if (!approved) {
+        if (signal.aborted) return { ok: false, code: 'ABORTED', message: 'Cancelled before Claude was called.', rawOutput: '', durationMs: 0, provider: 'claude_cli', model: spec };
+        return { ok: false, code: 'NOT_ALLOWED', message: run.claudeApproval?.message || 'Claude request not approved; ChatGPT will handle the revision.', rawOutput: '', durationMs: 0, provider: 'claude_cli', model: spec };
+      }
     }
+    if (!paid) run.calls++;
     const r = await adapter.complete({ role, system: prompt.system, user: prompt.user, schema: prompt.schema, schemaName: prompt.schemaName, maxTokens: prompt.maxTokens, timeoutMs: CALL_TIMEOUT_MS, signal });
     run.spentUsd = budget.spentUsd;
     const u = ((run.usage ??= {})[r.provider] ??= { calls: 0, inTok: 0, outTok: 0 });
     u.calls++;
     if (r.ok && r.usage) { u.inTok += r.usage.inTok || 0; u.outTok += r.usage.outTok || 0; u.cachedTok = (u.cachedTok || 0) + (r.usage.cachedTok || 0); if (r.usage.toolCalls) u.toolCalls = (u.toolCalls || 0) + r.usage.toolCalls; }
+    if (spec.startsWith('claude_cli') && run.claudeApproval) {
+      run.claudeApproval.status = r.ok ? 'sent' : 'failed';
+      run.claudeApproval.message = r.ok
+        ? 'Approved request sent to Claude.'
+        : `Claude request failed (${r.code}): ${r.message}`;
+      if (r.ok && r.usage) run.claudeApproval.actualUsage = {
+        inTok: r.usage.inTok || 0, outTok: r.usage.outTok || 0, ...(r.usage.cachedTok !== undefined ? { cachedTok: r.usage.cachedTok } : {}),
+      };
+    }
+    save(run);
     deps.appendLog?.(run.id, {
       at: now(), role, label, provider: r.provider, model: r.model, promptVersion: prompt.version, ok: r.ok, code: r.ok ? undefined : r.code,
       durationMs: r.durationMs, inTok: r.ok ? r.usage?.inTok : undefined, outTok: r.ok ? r.usage?.outTok : undefined, cachedTok: r.ok ? r.usage?.cachedTok : undefined, toolCalls: r.ok ? r.usage?.toolCalls : undefined, costUsd: r.ok ? r.usage?.costUsd : undefined,
       message: r.ok ? undefined : r.message,
     });
     if (!r.ok && r.code === 'ABORTED') throw new Stop('cancelled', 'cancelled', 'Cancelled.');
-    if (!r.ok && r.code === 'BUDGET_EXCEEDED') throw new Stop('unfinished', 'spending_limit', `Reached the $${run.config.maxUsd.toFixed(2)} spending limit: ${r.message}`);
+    if (!r.ok && r.code === 'BUDGET_EXCEEDED') throw new Stop('unfinished', 'spending_limit', `Reached the ${run.config.maxUsd.toFixed(2)} spending limit: ${r.message}`);
     return r;
   }
 
@@ -1077,7 +1172,7 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
         // that spans the script (structure, a missing connection, new material, a changed tactic) is a full rewrite.
         const excerpts = !changeTactic && !persistent && !wants.length ? targetedExcerpts(run, round, split.body, pendingSourceIssues) : null;
         let rev: CompleteResult | null = null;
-        if (excerpts) {
+        if (excerpts && run.config.targetedReviser) {
           const tp = RP.targetedRevisePrompt({
             brief: ctx.brief, directive: ctx.directive, reviews: reviewsForReviser(round.reviews), tactic: tacticText, excerpts,
             sourceIssues: pendingSourceIssues || undefined, rejectedEdits: rejectedLastRound || undefined,
@@ -1085,7 +1180,9 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
           revision.excerptChars = excerpts.reduce((a, e) => a + e.text.length, 0);
           const t = await call(run, budget, run.config.targetedReviser, 'reviser', tp, `targeted fix (round ${round.n})`, ctl.signal);
           if (t.ok) { rev = t; revision.mode = 'targeted'; revision.by = run.config.targetedReviser; }
-          else revision.note = `Targeted fix unavailable (${t.code}); used a full rewrite instead.`;
+          else revision.note = `Targeted fix unavailable (${t.code}): ${t.message}; used a full rewrite instead.`;
+        } else if (excerpts) {
+          revision.note = 'Claude targeted fix disabled for this run; used a ChatGPT full rewrite instead.';
         }
         if (!rev) {
           // A full rewrite is usually major, so it needs room for its blind comparison too. Stop before paying for one that couldn't be judged.
@@ -1178,6 +1275,14 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
       if (c) { c.abort(); return true; }
       return false;
     },
+    decideClaudeApproval(projectId: string, runId: string, requestId: string, approved: boolean): boolean {
+      const run = getRun(projectId, runId);
+      const record = run?.claudeApproval;
+      const waiter = claudeApprovalWaiters.get(runId);
+      if (!run || !record || record.id !== requestId || record.status !== 'pending' || !waiter || waiter.requestId !== requestId) return false;
+      waiter.resolve(approved);
+      return true;
+    },
     /** Continues an unfinished run (for example with a higher limit). The threshold never changes. */
     resume(projectId: string, runId: string, limits: { maxUsd?: number; maxCalls?: number; maxRounds?: number } = {}): ReviewRun {
       const run = getRun(projectId, runId);
@@ -1194,7 +1299,14 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
     },
     /** On server start: a run left running by a restart is saved as unfinished, with its strongest draft. */
     markInterrupted(projectIds: string[]) {
-      for (const pid of projectIds) for (const r of listRuns(pid)) if (r.status === 'running' && !controllers.has(r.id)) finish(r, 'unfinished', 'interrupted', 'Interrupted by a server restart. Resume continues from the saved draft.');
+      for (const pid of projectIds) for (const r of listRuns(pid)) if (r.status === 'running' && !controllers.has(r.id)) {
+        if (r.claudeApproval?.status === 'pending') {
+          r.claudeApproval.status = 'interrupted';
+          r.claudeApproval.decidedAt = now();
+          r.claudeApproval.message = 'Server restarted before approval. Claude was not called.';
+        }
+        finish(r, 'unfinished', 'interrupted', 'Interrupted by a server restart. Resume continues from the saved draft.');
+      }
     },
   };
 }

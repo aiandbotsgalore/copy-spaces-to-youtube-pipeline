@@ -1374,12 +1374,21 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
         text = f.text;
         file = f.name;
       }
-      const limits = { maxUsd: body?.maxUsd, maxCalls: body?.maxCalls, maxRounds: body?.maxRounds };
+      const limits = { maxUsd: body?.maxUsd, maxCalls: body?.maxCalls, maxRounds: body?.maxRounds, targetedReviser: typeof body?.targetedReviser === 'string' ? body.targetedReviser : undefined };
       let run;
       try { run = reviewLoop.createRun(p.id, text, { ...limits, file, fromRunId: body?.fromRunId ? String(body.fromRunId) : undefined }); }
       catch (e: any) { throw new StepError('BAD_REQUEST', e?.message || String(e)); }
       reviewLoop.start(run);
       return send(res, 202, { ok: true, run });
+    }
+    if (route === '/review/claude-approval' && method === 'POST') {
+      const body = await readBody(req);
+      const p = getProject(body?.projectId);
+      const decision = body?.decision === 'approve' ? true : body?.decision === 'decline' ? false : null;
+      if (decision === null) throw new StepError('BAD_REQUEST', 'Decision must be approve or decline.');
+      const accepted = reviewLoop.decideClaudeApproval(p.id, String(body?.runId || ''), String(body?.requestId || ''), decision);
+      if (!accepted) throw new StepError('CONFLICT', 'That Claude request is no longer waiting for approval.');
+      return send(res, 200, { ok: true, approved: decision });
     }
     if (route === '/review/run' && method === 'GET') {
       const p = getProject(q('projectId'));

@@ -302,7 +302,8 @@ export function claudeArgs(model: 'sonnet' | 'haiku', schema: object, sysPromptP
     '--tools', '',
     '--strict-mcp-config',
     '--disable-slash-commands',
-    '--max-turns', '3', '--no-session-persistence',
+    '--no-chrome',
+    '--max-turns', '1', '--no-session-persistence',
     '--permission-prompts', 'none',
   ];
 }

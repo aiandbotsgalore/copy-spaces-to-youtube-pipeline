@@ -1,0 +1,39 @@
+name: Claude usage guard checks
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'server/scriptReviewLoop.ts'
+      - 'server/scriptProviders.ts'
+      - 'server/scriptStudioMiddleware.ts'
+      - 'components/ScriptReviewLoop.tsx'
+      - 'utils/scriptClient.ts'
+      - 'utils/__tests__/scriptReviewLoop.test.ts'
+      - 'utils/__tests__/scriptProviders.test.ts'
+      - '.github/workflows/claude-usage-guard-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claude-usage-guard-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: TypeScript typecheck
+        run: npm run typecheck
+      - name: Claude guard and review-loop tests
+        run: npx vitest run utils/__tests__/scriptReviewLoop.test.ts utils/__tests__/scriptProviders.test.ts
+      - name: Production build
+        run: npm run build

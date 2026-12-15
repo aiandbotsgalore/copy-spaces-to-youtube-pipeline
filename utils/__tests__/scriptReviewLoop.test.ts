@@ -83,6 +83,15 @@ function makeLoop(handler: Handler, research?: Partial<{ search: any; rerank: an
   });
 }
 
+async function waitForClaudeApproval(loop: ReturnType<typeof makeLoop>, runId: string) {
+  for (let i = 0; i < 200; i++) {
+    const request = loop.getRun(PID, runId)?.claudeApproval;
+    if (request?.status === 'pending') return request;
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  throw new Error('Claude approval request did not become pending.');
+}
+
 /** The tests in sections 1 to 5 exercise full rewrites; targeted fixes have their own section. */
 function startRun(loop: ReturnType<typeof makeLoop>, limits: Record<string, number | string> = {}, text = SCRIPT): ReviewRun {
   loop.setIntroLock(PID, SCRIPT, BODY_START, 'master.md');
@@ -458,7 +467,7 @@ describe('Claude Pro only for targeted fixes', () => {
 
   it('defaults to ChatGPT gpt-6.2-sol at high effort for full rewrites and Claude only for targeted fixes', () => {
     expect(DEFAULT_CONFIG.reviser).toBe('codex_cli:gpt-6.2-sol:high');
-    expect(DEFAULT_CONFIG.targetedReviser).toBe('claude_cli:sonnet');
+    expect(DEFAULT_CONFIG.targetedReviser).toBe('');
     expect(DEFAULT_CONFIG.reviewers.chatgpt).toBe('codex_cli');
     expect(parseRoleSpec('codex_cli:gpt-6.2-sol:high')).toEqual({ provider: 'codex_cli', model: 'gpt-6.2-sol', effort: 'high' });
     expect(parseRoleSpec('codex_cli:gpt-6.2-sol:bogus')).toBeNull();
@@ -474,8 +483,17 @@ describe('Claude Pro only for targeted fixes', () => {
       if (req.schemaName === 'source_check') return { claims: [] };
       return {};
     });
-    const run = loop.createRun(PID, SCRIPT, (loop.setIntroLock(PID, SCRIPT, BODY_START, 'master.md'), { file: 'master.md', maxCalls: 40, maxUsd: 1, maxRounds: 12 }));
-    await loop.runToEnd(run);
+    const run = loop.createRun(PID, SCRIPT, (loop.setIntroLock(PID, SCRIPT, BODY_START, 'master.md'), { file: 'master.md', maxCalls: 40, maxUsd: 1, maxRounds: 12, targetedReviser: 'claude_cli:sonnet' }));
+    const running = loop.runToEnd(run);
+    const approval = await waitForClaudeApproval(loop, run.id);
+    expect(approval.promptChars).toBeLessThanOrEqual(24_000);
+    expect(approval.estimatedInputTokens).toBeGreaterThan(0);
+    expect(approval.system).toContain('small, targeted fixes');
+    expect(approval.user).toContain('sets things up for the listener today.');
+    expect(approval.user).not.toContain('The ending closes the story');
+    expect(approval.schema).toBeTruthy();
+    expect(loop.decideClaudeApproval(PID, run.id, approval.id, true)).toBe(true);
+    await running;
     const done = loop.getRun(PID, run.id)!;
     expect(done.status).toBe('complete');
     const rev = done.rounds[0].revision!;
@@ -495,6 +513,28 @@ describe('Claude Pro only for targeted fixes', () => {
     expect(text.startsWith(INTRO)).toBe(true);
     // No full rewrite was needed.
     expect(seen.some(x => x.spec === DEFAULT_CONFIG.reviser && x.schemaName === 'body_revision')).toBe(false);
+  });
+
+  it('does not call Claude when Logan declines the exact request, and falls back to ChatGPT', async () => {
+    const loop = makeLoop((spec, req) => {
+      if (req.schemaName === 'script_review') return req.user.includes('REV1') ? review(95) : review(80);
+      if (req.schemaName === 'body_revision') return { edits: [edit('sets things up for the listener today.', 'sets things up for the listener today. REV1')], resolutions: [], summary: '' };
+      if (req.schemaName === 'source_check') return { claims: [] };
+      return {};
+    });
+    loop.setIntroLock(PID, SCRIPT, BODY_START, 'master.md');
+    const run = loop.createRun(PID, SCRIPT, { file: 'master.md', maxCalls: 40, maxUsd: 1, maxRounds: 12, targetedReviser: 'claude_cli:sonnet' });
+    const running = loop.runToEnd(run);
+    const approval = await waitForClaudeApproval(loop, run.id);
+    expect(approval.status).toBe('pending');
+    expect(loop.decideClaudeApproval(PID, run.id, approval.id, false)).toBe(true);
+    await running;
+    const done = loop.getRun(PID, run.id)!;
+    expect(done.status).toBe('complete');
+    expect(done.claudeApproval?.status).toBe('declined');
+    expect(claudeCalls()).toHaveLength(0);
+    expect(done.rounds[0].revision?.by).toBe('codex_cli:gpt-6.2-sol:high');
+    expect(done.rounds[0].revision?.note).toContain('Logan declined');
   });
 
   it('uses a ChatGPT full rewrite for a structural problem, and Claude never sees it', async () => {
@@ -528,8 +568,11 @@ describe('Claude Pro only for targeted fixes', () => {
       return {};
     });
     loop.setIntroLock(PID, SCRIPT, BODY_START, 'master.md');
-    const run = loop.createRun(PID, SCRIPT, { file: 'master.md', maxCalls: 40, maxUsd: 1, maxRounds: 12 });
-    await loop.runToEnd(run);
+    const run = loop.createRun(PID, SCRIPT, { file: 'master.md', maxCalls: 40, maxUsd: 1, maxRounds: 12, targetedReviser: 'claude_cli:sonnet' });
+    const running = loop.runToEnd(run);
+    const approval = await waitForClaudeApproval(loop, run.id);
+    expect(loop.decideClaudeApproval(PID, run.id, approval.id, true)).toBe(true);
+    await running;
     const done = loop.getRun(PID, run.id)!;
     expect(done.status).toBe('complete');
     const rev = done.rounds[0].revision!;
