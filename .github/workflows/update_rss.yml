@@ -53,7 +53,7 @@ jobs:
         run: |
           python3 scripts/sync_clips_catalog.py || echo "[!] Clips sync notice"
 
-      - name: Sync Highlight Clips to Cloudflare R2 CDN
+      - name: Sync Highlight Clips & Full Transcripts to Cloudflare R2 CDN
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -65,6 +65,7 @@ jobs:
         run: |
           pip install --quiet boto3
           python3 scripts/sync_clips_to_r2.py || echo "[!] Notice: R2 clips sync completed with warnings"
+          python3 scripts/sync_transcripts_to_r2.py || echo "[!] Notice: R2 transcript sync completed with warnings"
 
       - name: Commit Verified Clips Catalog (if changed)
         run: |

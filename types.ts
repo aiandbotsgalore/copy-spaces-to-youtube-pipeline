@@ -89,6 +89,7 @@ export interface Release {
   assets: ReleaseAsset[];
   draft: boolean;
   prerelease: boolean;
+  episode_date?: string;
 }
 
 export interface EpisodePart {

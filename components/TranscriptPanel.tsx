@@ -13,7 +13,7 @@ import {
   Tag, Bot, PanelLeftOpen, PanelLeftClose, PanelRightOpen, Bookmark, BookOpen
 } from 'lucide-react';
 import { Release, ReleaseAsset, EnhancedConfig } from '../types';
-import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTranscriptAssets, getReleaseParts, pickFullEpisodeMp3Asset, stableEpisodeNumericId } from '../utils/github';
+import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTranscriptAssets, getReleaseParts, pickFullEpisodeMp3Asset, stableEpisodeNumericId, mergeReleasesWithSummaryIndex } from '../utils/github';
 import { usePlayerControls, usePlayerTime, usePlayerTimeSelector, NowPlayingEpisode, StitchedAudioPart } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import type { SlicerTurnTarget } from './AudioSlicerModal';
@@ -761,51 +761,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   const effectiveReleases = useMemo((): Release[] => {
     let list: Release[] = [];
-    if (releases.length > 0) {
-      // Exclude empty/non-episode shell releases (no audio file and no transcript asset)
+    if (releases.length > 0 || (summaryIndex && summaryIndex.length > 0)) {
       const indexedTags = new Set((summaryIndex || []).map(ep => ep.release_tag));
-      list = releases.filter(r => {
-        if (pickTranscriptAsset(r) || pickAudioMp3Asset(r)) return true;
-        if (indexedTags.has(r.tag_name)) return true;
-        return false;
-      });
-    } else if (summaryIndex && summaryIndex.length > 0) {
-      list = summaryIndex.map(ep => {
-        const stableId = stableEpisodeNumericId(ep.release_id, ep.release_tag);
-        const synthAssets = ep.audio_parts && ep.audio_parts.length > 1
-          ? ep.audio_parts.map(p => {
-              const isM4a = (p.name || p.audio_url || '').toLowerCase().split('?')[0].endsWith('.m4a');
-              return {
-                id: stableId * 100 + p.part,
-                name: p.name || `${ep.release_tag}_Part${p.part}.${isM4a ? 'm4a' : 'mp3'}`,
-                browser_download_url: p.audio_url,
-                size: p.size || 0,
-                content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
-              };
-            })
-          : (ep.audio_url ? (() => {
-              const isM4a = ep.audio_url.toLowerCase().split('?')[0].endsWith('.m4a');
-              return [{
-                id: stableId,
-                name: `${ep.release_tag}.${isM4a ? 'm4a' : 'mp3'}`,
-                browser_download_url: ep.audio_url,
-                size: 0,
-                content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
-              }];
-            })() : []);
-        return {
-          id: stableId,
-          tag_name: ep.release_tag,
-          name: ep.title,
-          body: ep.body || null,
-          published_at: ep.published_at,
-          html_url: '',
-          assets: synthAssets,
-          draft: false,
-          prerelease: false,
-          episode_date: ep.episode_date,
-        };
-      });
+      // Exclude empty/non-episode shell releases (no audio file and no transcript asset)
+      const validLive = releases.filter(r =>
+        Boolean(pickTranscriptAsset(r) || pickAudioMp3Asset(r) || indexedTags.has(r.tag_name))
+      );
+      // Merge live GitHub releases with full summaryIndex so episodes past REST's 1,000 cap never drop off
+      list = mergeReleasesWithSummaryIndex(validLive, summaryIndex, owner, repo);
     } else if (globalIndex && globalIndex.length > 0) {
       list = globalIndex.map(ep => {
         const stableId = stableEpisodeNumericId(ep.release_id, ep.release_tag);
@@ -828,12 +791,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           })() : [],
           draft: false,
           prerelease: false,
-          episode_date: ep.episode_date,
+          episode_date: ep.episode_date ?? undefined,
         };
       });
     }
     return sortReleasesByRecordedDate(list, 'desc');
-  }, [releases, summaryIndex, globalIndex]);
+  }, [releases, summaryIndex, globalIndex, owner, repo]);
 
   const summaryIndexMap = useMemo(() => {
     const map = new Map<string | number, EpisodeSummary>();

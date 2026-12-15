@@ -1,6 +1,6 @@
 import { GitHubUser, WorkflowRun, Release, ReleaseAsset, EpisodePart } from '../types';
 import { sortReleasesByRecordedDate } from './dates';
-import { estimatePartDurationSec, isLikelyTranscriptAsset, transcriptAssetScore } from './transcriptData';
+import { estimatePartDurationSec, isLikelyTranscriptAsset, transcriptAssetScore, type EpisodeSummary } from './transcriptData';
 
 const BASE = 'https://api.github.com';
 
@@ -583,6 +583,170 @@ export function clearReleasesCache(owner?: string, repo?: string): void {
   }
 }
 
+const RELEASES_GRAPHQL_QUERY = `
+  query FetchAllReleases($owner: String!, $repo: String!, $cursor: String) {
+    repository(owner: $owner, name: $repo) {
+      releases(first: 100, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          databaseId
+          tagName
+          name
+          description
+          url
+          publishedAt
+          createdAt
+          isDraft
+          isPrerelease
+          releaseAssets(first: 100) {
+            nodes {
+              id
+              name
+              downloadUrl
+              size
+              contentType
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+async function fetchReleasesViaGraphQL(token: string, owner: string, repo: string): Promise<Release[] | null> {
+  if (!token) return null;
+  const collected: Release[] = [];
+  let cursor: string | null = null;
+  const MAX_GQL_PAGES = 100; // Up to 10,000 releases safely without runaway loops
+
+  for (let page = 0; page < MAX_GQL_PAGES; page++) {
+    const res: Response = await fetch(`${BASE}/graphql`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: RELEASES_GRAPHQL_QUERY,
+        variables: { owner, repo, cursor },
+      }),
+    });
+    if (!res.ok) return null;
+    const payload: any = await res.json();
+    const relConn: any = payload?.data?.repository?.releases;
+    if (!relConn || !Array.isArray(relConn.nodes)) return null;
+
+    for (const node of relConn.nodes) {
+      if (!node || !node.tagName) continue;
+      const numericId = typeof node.databaseId === 'number' && node.databaseId > 0
+        ? node.databaseId
+        : stableEpisodeNumericId(undefined, node.tagName);
+      const rawAssets = Array.isArray(node.releaseAssets?.nodes) ? node.releaseAssets.nodes : [];
+      const assets: ReleaseAsset[] = rawAssets
+        .filter((a: any) => a && a.name && a.downloadUrl)
+        .map((a: any, idx: number) => ({
+          id: stableEpisodeNumericId(undefined, `${node.tagName}:${a.name}:${idx}`),
+          name: String(a.name),
+          browser_download_url: String(a.downloadUrl),
+          size: Number(a.size) || 0,
+          content_type: String(a.contentType || 'application/octet-stream'),
+        }));
+
+      collected.push({
+        id: numericId,
+        tag_name: String(node.tagName),
+        name: node.name || String(node.tagName),
+        body: node.description ?? null,
+        published_at: node.publishedAt || node.createdAt || '',
+        html_url: node.url || `https://github.com/${owner}/${repo}/releases/tag/${encodeURIComponent(node.tagName)}`,
+        assets,
+        draft: Boolean(node.isDraft),
+        prerelease: Boolean(node.isPrerelease),
+      });
+    }
+
+    if (!relConn.pageInfo?.hasNextPage || !relConn.pageInfo?.endCursor) break;
+    cursor = relConn.pageInfo.endCursor;
+  }
+
+  return collected;
+}
+
+/**
+ * Synthesizes a Release record from a static EpisodeSummary entry.
+ * Ensures episodes beyond GitHub REST's 1,000-release ceiling (or while offline)
+ * remain fully visible, playable, and searchable across the entire studio.
+ */
+export function summaryToSyntheticRelease(ep: EpisodeSummary, owner?: string, repo?: string): Release {
+  const stableId = stableEpisodeNumericId(ep.release_id, ep.release_tag);
+  const synthAssets: ReleaseAsset[] = ep.audio_parts && ep.audio_parts.length > 1
+    ? ep.audio_parts.map(p => {
+        const isM4a = (p.name || p.audio_url || '').toLowerCase().split('?')[0].endsWith('.m4a');
+        return {
+          id: stableId * 100 + p.part,
+          name: p.name || `${ep.release_tag}_Part${p.part}.${isM4a ? 'm4a' : 'mp3'}`,
+          browser_download_url: p.audio_url,
+          size: p.size || 0,
+          content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
+        };
+      })
+    : (ep.audio_url ? (() => {
+        const isM4a = ep.audio_url.toLowerCase().split('?')[0].endsWith('.m4a');
+        return [{
+          id: stableId,
+          name: `${ep.release_tag}.${isM4a ? 'm4a' : 'mp3'}`,
+          browser_download_url: ep.audio_url,
+          size: 0,
+          content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
+        }];
+      })() : []);
+
+  const htmlUrl = owner && repo
+    ? `https://github.com/${owner}/${repo}/releases/tag/${encodeURIComponent(ep.release_tag)}`
+    : '';
+
+  return {
+    id: stableId,
+    tag_name: ep.release_tag,
+    name: ep.title || ep.release_tag,
+    body: ep.body || null,
+    published_at: ep.published_at || '',
+    html_url: htmlUrl,
+    assets: synthAssets,
+    draft: false,
+    prerelease: false,
+    episode_date: ep.episode_date ?? undefined,
+  };
+}
+
+/**
+ * Merges live GitHub Releases with the complete transcripts_summary_index.json catalog.
+ * Live Release objects take precedence (freshest assets/metadata); any older episode
+ * truncated by GitHub REST's 1,000-result cap is preserved from summaryIndex.
+ */
+export function mergeReleasesWithSummaryIndex(
+  releases: Release[],
+  summaryIndex: EpisodeSummary[] | null | undefined,
+  owner?: string,
+  repo?: string
+): Release[] {
+  const byTag = new Map<string, Release>();
+  for (const r of releases || []) {
+    if (r?.tag_name) byTag.set(r.tag_name, r);
+  }
+  if (summaryIndex && summaryIndex.length > 0) {
+    for (const ep of summaryIndex) {
+      if (!ep?.release_tag || byTag.has(ep.release_tag)) continue;
+      byTag.set(ep.release_tag, summaryToSyntheticRelease(ep, owner, repo));
+    }
+  }
+  return sortReleasesByRecordedDate(Array.from(byTag.values()), 'desc');
+}
+
 function parseLastPageFromLinkHeader(linkHeader: string | null): number | null {
   if (!linkHeader) return null;
   const match = linkHeader.match(/<[^>]*[?&]page=(\d+)[^>]*>\s*;\s*rel="last"/i);
@@ -659,6 +823,28 @@ export async function getReleases(token: string, owner: string, repo: string, fo
           if (next.batch.length < 100) break;
           page++;
         }
+      }
+    }
+
+    // When authenticated and the repo exceeds GitHub REST's 1,000-release ceiling,
+    // transparently continue via GitHub GraphQL cursor pagination (no 1,000 cap).
+    const hitRestCeiling = Boolean(
+      (first.lastPage && first.lastPage > MAX_RELEASES_REST_PAGES) || all.length >= MAX_RELEASES_REST_PAGES * 100
+    );
+    if (token && hitRestCeiling) {
+      try {
+        const gqlAll = await fetchReleasesViaGraphQL(token, owner, repo);
+        if (gqlAll && gqlAll.length > all.length) {
+          const seenTags = new Set(all.map(r => r.tag_name));
+          for (const rel of gqlAll) {
+            if (!seenTags.has(rel.tag_name)) {
+              all.push(rel);
+              seenTags.add(rel.tag_name);
+            }
+          }
+        }
+      } catch {
+        // Keep the 1,000 REST releases cleanly if GraphQL is unavailable
       }
     }
 

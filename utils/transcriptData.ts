@@ -1,5 +1,6 @@
 import type { Release } from '../types';
 import { parseEpisodeSummaries } from './contracts/transcript';
+import { R2_STREAM_CDN_BASE } from './r2AudioStreams';
 
 export interface UtteranceWord {
   word: string;
@@ -656,13 +657,34 @@ const EPISODE_FETCH_INFLIGHT = new Map<string, Promise<string | null>>();
 const EPISODE_WORDS_CACHE = new Map<string, UtteranceWord[][]>();
 const EPISODE_WORDS_INFLIGHT = new Map<string, Promise<UtteranceWord[][] | null>>();
 
-function buildLocalAndRemoteCandidateUrls(relPath: string, owner?: string, repo?: string): string[] {
+function isLocalDevHost(): boolean {
+  if (typeof window === 'undefined' || !window.location?.hostname) return false;
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(window.location.hostname);
+}
+
+export function buildLocalAndRemoteCandidateUrls(relPath: string, owner?: string, repo?: string): string[] {
   const base = (((import.meta as any).env?.BASE_URL as string) || '/').replace(/\/$/, '');
   const cleanRel = relPath.replace(/^\/+/, '');
   const primary = `${base}/${cleanRel}`.replace(/\/{2,}/g, '/');
   const rootFallback = `/${cleanRel}`;
-  const urls = [primary];
-  if (rootFallback !== primary) urls.push(rootFallback);
+  const r2Url = `${R2_STREAM_CDN_BASE.replace(/\/$/, '')}/${cleanRel}`;
+  const isEpisodeJson = /^transcripts\/episodes\//i.test(cleanRel);
+  const localDev = isLocalDevHost();
+
+  const urls: string[] = [];
+  if (isEpisodeJson && !localDev) {
+    // Production (GitHub Pages): episode JSONs are not bundled into Pages dist/;
+    // serve directly from Cloudflare R2 edge CDN first (gzipped, zero egress, no wasted 404).
+    urls.push(r2Url);
+    urls.push(primary);
+    if (rootFallback !== primary) urls.push(rootFallback);
+  } else {
+    urls.push(primary);
+    if (rootFallback !== primary) urls.push(rootFallback);
+    if (/^transcripts\//i.test(cleanRel)) {
+      urls.push(r2Url);
+    }
+  }
   if (owner && repo) {
     urls.push(`https://raw.githubusercontent.com/${owner}/${repo}/master/public/${cleanRel}`);
   }

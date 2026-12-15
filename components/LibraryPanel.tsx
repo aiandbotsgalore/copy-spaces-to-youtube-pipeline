@@ -5,7 +5,8 @@ import {
   CheckCircle, Loader, Music, FileText, RotateCcw, Copy, Trash2, X, Sparkles
 } from 'lucide-react';
 import { Release, EnhancedConfig } from '../types';
-import { getReleases, dispatchWorkflow, deleteRelease, getReleaseParts, pickFullEpisodeMp3Asset } from '../utils/github';
+import { getReleases, dispatchWorkflow, deleteRelease, getReleaseParts, pickFullEpisodeMp3Asset, mergeReleasesWithSummaryIndex } from '../utils/github';
+import { fetchSummaryIndex } from '../utils/transcriptData';
 import { usePlayerControls } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import { createMachine } from '../utils/stateMachine';
@@ -116,8 +117,12 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     machineRef.current.send('FETCH_START');
     setError('');
     try {
-      const data = await getReleases(config.githubToken, owner, repo);
-      setReleases(sortReleasesByRecordedDate(data, 'desc'));
+      const [liveReleases, summaryIndex] = await Promise.all([
+        getReleases(config.githubToken, owner, repo),
+        fetchSummaryIndex(owner, repo).catch(() => []),
+      ]);
+      const merged = mergeReleasesWithSummaryIndex(liveReleases, summaryIndex, owner, repo);
+      setReleases(merged);
       setLoaded(true);
       setDupMode(false);
       setSelected(new Set());

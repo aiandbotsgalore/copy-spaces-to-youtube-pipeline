@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { EnhancedConfig, Release } from '../types';
-import { getReleases } from '../utils/github';
+import { getReleases, mergeReleasesWithSummaryIndex } from '../utils/github';
+import { fetchSummaryIndex } from '../utils/transcriptData';
 import { fetchJsonCandidates } from '../utils/safeFetch';
 import { sortReleasesByRecordedDate } from '../utils/dates';
 
@@ -14,8 +15,16 @@ export function useReleasesQuery(config: EnhancedConfig) {
     queryKey: ['releases', owner, repo, Boolean(token)],
     enabled,
     queryFn: async () => {
-      const data = await getReleases(token, owner, repo);
-      return sortReleasesByRecordedDate(data, 'desc');
+      const [liveReleases, summaryIndex] = await Promise.all([
+        getReleases(token, owner, repo).catch(() => [] as Release[]),
+        fetchSummaryIndex(owner, repo).catch(() => []),
+      ]);
+      if (liveReleases.length === 0 && summaryIndex.length === 0) {
+        // Surface real error if both live and local archive failed
+        const data = await getReleases(token, owner, repo);
+        return sortReleasesByRecordedDate(data, 'desc');
+      }
+      return mergeReleasesWithSummaryIndex(liveReleases, summaryIndex, owner, repo);
     },
     staleTime: 1000 * 60 * 3,
     gcTime: 1000 * 60 * 30,
