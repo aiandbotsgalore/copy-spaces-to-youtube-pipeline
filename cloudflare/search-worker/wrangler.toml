@@ -11,3 +11,10 @@ database_id = "d9336ead-4926-44aa-bb2e-0cda1400b10e"
 binding = "DB2"
 database_name = "spacepipe-transcripts-2"
 database_id = "c35ee07e-fd4b-4196-9e67-b186ddd744ee"
+
+[[r2_buckets]]
+binding = "TRANSCRIPTS_BUCKET"
+bucket_name = "documentary-audio-clips"
+
+[vars]
+GITHUB_REPO = "aiandbotsgalore/copy-spaces-to-youtube-pipeline"

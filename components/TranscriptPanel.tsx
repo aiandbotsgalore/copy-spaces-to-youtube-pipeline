@@ -10,7 +10,7 @@ import {
   SlidersHorizontal, ArrowDownCircle, Sparkles, Pencil, Users, X, RotateCcw,
   Save, CheckCircle2, Star, Plus, User, Clock,
   Globe, Radio, Layers, ArrowRight, Headphones, Scissors, Film, HardDriveDownload,
-  Tag, Bot, PanelLeftOpen, PanelLeftClose, PanelRightOpen, Bookmark, BookOpen
+  Tag, Bot, PanelLeftOpen, PanelLeftClose, PanelRightOpen, Bookmark, BookOpen, Split
 } from 'lucide-react';
 import { Release, ReleaseAsset, EnhancedConfig } from '../types';
 import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTranscriptAssets, getReleaseParts, pickFullEpisodeMp3Asset, stableEpisodeNumericId, mergeReleasesWithSummaryIndex } from '../utils/github';
@@ -19,6 +19,8 @@ import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dat
 import type { SlicerTurnTarget } from './AudioSlicerModal';
 import { TranscriptSearchBar, type ArchiveHostSummary } from './transcript/TranscriptSearchBar';
 import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModals';
+import { FixOverlapModal, type FixOverlapTarget, type MappedOverlapTurn } from './transcript/FixOverlapModal';
+import { syncSavedEpisodeTranscript } from '../utils/overlapFixApi';
 import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
 import {
   getCssHighlightsRegistry,
@@ -627,6 +629,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const [savingGitHub, setSavingGitHub] = useState(false);
   const [saveGitHubSuccess, setSaveGitHubSuccess] = useState('');
   const [saveGitHubError, setSaveGitHubError] = useState('');
+  const [overlapTarget, setOverlapTarget] = useState<FixOverlapTarget | null>(null);
+  const [undoOverlap, setUndoOverlap] = useState<{ releaseId: number; previousPayload: ParsedTranscriptPayload; turnCountDiff: number } | null>(null);
   const [selectedPartNum, setSelectedPartNum] = useState<number>(1);
   const [sidebarDisplayLimit, setSidebarDisplayLimit] = useState<number>(50);
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
@@ -1460,6 +1464,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       }
     } catch { setAudioSeekOffsetSec(0); }
     setQuickRenameTarget(null);
+    setOverlapTarget(null);
+    setUndoOverlap(null);
     setSaveGitHubSuccess('');
     setSaveGitHubError('');
 
@@ -3013,56 +3019,146 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     [clipMatcher],
   );
 
-  const handleSaveToGitHub = async () => {
-    const saveSource = partSlice.sliced ? parsedUtterances : utterances;
-    if (!selectedRelease || !hasCredentials || !saveSource.length) return;
+  const persistTranscriptList = async (sourceList: ParsedUtterance[]) => {
+    if (!selectedRelease || !hasCredentials || !sourceList.length) return;
     setSavingGitHub(true);
     setSaveGitHubSuccess('');
     setSaveGitHubError('');
     try {
-      const saveList = partSlice.sliced
-        ? parsedUtterances.map(u => {
-            const adjStart = Math.max(0, u.rawStartSec + timeOffsetSec);
-            const adjEnd = u.rawEndSec !== null ? Math.max(0, u.rawEndSec + timeOffsetSec) : null;
-            const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
-            const turnOv = turnSpeakerAssignments[turnKey];
-            const resolvedTurnOv = turnOv ? { ...turnOv, name: resolveSpeakerName(voiceProfiles, turnOv.name, turnOv.profileId) } : undefined;
-            return {
-              ...u,
-              startSec: adjStart,
-              endSec: adjEnd,
-              startLabel: formatSeconds(adjStart),
-              endLabel: adjEnd !== null ? formatSeconds(adjEnd) : '',
-              speaker: resolveUtteranceSpeaker({
-                turnOverride: resolvedTurnOv,
-                clusterOverride: effectiveSpeakerMap[u.rawSpeaker],
-                defaultName: resolveSpeakerName(
-                  voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
-                ),
-              }),
-            };
-          })
-        : utterances;
-      const text = formatTranscriptPlainText(saveList);
+      const text = formatTranscriptPlainText(sourceList);
       const jsonData = JSON.stringify({
         episode: selectedRelease.name || selectedRelease.tag_name,
         tag: selectedRelease.tag_name,
         published_at: selectedRelease.published_at,
-        segments: buildTranscriptExportSegments(saveList, speakerMap, speakerAssignments, turnSpeakerAssignments),
+        segments: buildTranscriptExportSegments(sourceList, speakerMap, speakerAssignments, turnSpeakerAssignments),
       }, null, 2);
       await updateReleaseTranscriptAssets(config.githubToken, owner, repo, selectedRelease, text, jsonData);
+      const syncResult = await syncSavedEpisodeTranscript({
+        releaseTag: selectedRelease.tag_name,
+        jsonText: jsonData,
+        githubToken: config.githubToken,
+      });
       // Offset is now baked into saved timestamps — clear both id and tag keys to prevent double-apply on reload
       try {
         localStorage.removeItem(`spk_offset_${selectedRelease.id}`);
         if (selectedRelease.tag_name) localStorage.removeItem(`spk_offset_${selectedRelease.tag_name}`);
       } catch {}
       setTimeOffsetSec(0);
-      setSaveGitHubSuccess('Saved permanently to GitHub Release assets! All devices, downloads, and apps will now see these speaker names and timestamps.');
+      const syncNote = syncResult.r2Synced
+        ? ' GitHub Releases and R2 edge cache are both updated immediately.'
+        : (syncResult.warning ? ` (${syncResult.warning})` : '');
+      setSaveGitHubSuccess(`Saved permanently to GitHub Release assets!${syncNote} All devices, downloads, and apps will now see these updates.`);
       setTimeout(() => setSaveGitHubSuccess(''), 6000);
     } catch (e: unknown) {
       setSaveGitHubError(`Failed to save to GitHub: ${getErrorMessage(e)}`);
     } finally {
       setSavingGitHub(false);
+    }
+  };
+
+  const handleSaveToGitHub = async () => {
+    const saveSource = partSlice.sliced ? parsedUtterances : utterances;
+    if (!selectedRelease || !hasCredentials || !saveSource.length) return;
+    const saveList = partSlice.sliced
+      ? parsedUtterances.map(u => {
+          const adjStart = Math.max(0, u.rawStartSec + timeOffsetSec);
+          const adjEnd = u.rawEndSec !== null ? Math.max(0, u.rawEndSec + timeOffsetSec) : null;
+          const turnKey = makeTurnOverrideKey(u.rawStartSec, u.rawEndSec, u.rawSpeaker);
+          const turnOv = turnSpeakerAssignments[turnKey];
+          const resolvedTurnOv = turnOv ? { ...turnOv, name: resolveSpeakerName(voiceProfiles, turnOv.name, turnOv.profileId) } : undefined;
+          return {
+            ...u,
+            startSec: adjStart,
+            endSec: adjEnd,
+            startLabel: formatSeconds(adjStart),
+            endLabel: adjEnd !== null ? formatSeconds(adjEnd) : '',
+            speaker: resolveUtteranceSpeaker({
+              turnOverride: resolvedTurnOv,
+              clusterOverride: effectiveSpeakerMap[u.rawSpeaker],
+              defaultName: resolveSpeakerName(
+                voiceProfiles, u.speaker, typeof u.attribution?.profile_id === 'string' ? u.attribution.profile_id : undefined,
+              ),
+            }),
+          };
+        })
+      : utterances;
+    await persistTranscriptList(saveList);
+  };
+
+  const openFixOverlap = (utterance: ParsedUtterance) => {
+    const slice = resolveTurnAudioSlice(utterance.startSec, utterance.endSec);
+    if (!slice.audioUrl) return;
+    const idx = utterances.findIndex(u => u.id === utterance.id);
+    const contextBefore = idx > 0
+      ? utterances.slice(Math.max(0, idx - 2), idx).map(u => ({ speaker: u.speaker, text: u.text }))
+      : [];
+    const contextAfter = idx >= 0 && idx < utterances.length - 1
+      ? utterances.slice(idx + 1, idx + 3).map(u => ({ speaker: u.speaker, text: u.text }))
+      : [];
+    const summaryEntry = selectedRelease?.tag_name ? summaryIndexMap.get(selectedRelease.tag_name) : undefined;
+    const accurateDurationSec =
+      (summaryEntry?.duration_sec && summaryEntry.duration_sec > 60 ? summaryEntry.duration_sec : undefined) ||
+      (transcriptMetadata.audioDurationSec && transcriptMetadata.audioDurationSec > 60 ? transcriptMetadata.audioDurationSec : undefined);
+    setOverlapTarget({
+      utterance,
+      audioUrl: slice.audioUrl,
+      startSec: slice.startSec,
+      endSec: slice.endSec,
+      episodeDurationSec: accurateDurationSec,
+      contextBefore,
+      contextAfter,
+    });
+  };
+
+  const handleApplyOverlapFix = async (
+    target: FixOverlapTarget,
+    mappedTurns: MappedOverlapTurn[],
+    alsoSaveToGitHub: boolean,
+  ) => {
+    if (!selectedRelease || !transcript.payload || transcript.releaseId !== selectedRelease.id) return;
+    const previousPayload = transcript.payload;
+    const targetIdx = previousPayload.utterances.findIndex(u => u.id === target.utterance.id);
+    if (targetIdx < 0) return;
+
+    // Preserve every untouched turn's sourceIndex so sidecarWords karaoke highlighting stays 100% aligned
+    const replacementUtterances: ParsedUtterance[] = mappedTurns.map((mt, idx) => ({
+      id: `overlap-${target.utterance.id}-${idx}-${Math.round(mt.startSec * 1000)}`,
+      startSec: mt.startSec,
+      endSec: mt.endSec,
+      rawStartSec: mt.startSec,
+      rawEndSec: mt.endSec,
+      startLabel: formatSeconds(mt.startSec),
+      endLabel: formatSeconds(mt.endSec),
+      speaker: mt.speaker,
+      rawSpeaker: mt.speaker,
+      speakerVerified: true,
+      sourceIndex: undefined,
+      words: undefined,
+      text: mt.text,
+      raw: `[${formatSeconds(mt.startSec)} - ${formatSeconds(mt.endSec)}] ${mt.speaker}: ${mt.text}`,
+      wordCount: mt.text.split(/\s+/).filter(Boolean).length,
+    }));
+
+    const nextUtterances = [
+      ...previousPayload.utterances.slice(0, targetIdx),
+      ...replacementUtterances,
+      ...previousPayload.utterances.slice(targetIdx + 1),
+    ];
+    const nextPayload: ParsedTranscriptPayload = {
+      ...previousPayload,
+      utterances: nextUtterances,
+    };
+
+    setUndoOverlap({
+      releaseId: selectedRelease.id,
+      previousPayload,
+      turnCountDiff: replacementUtterances.length - 1,
+    });
+    setTranscript({ releaseId: selectedRelease.id, payload: nextPayload });
+    setOverlapTarget(null);
+
+    if (alsoSaveToGitHub && hasCredentials) {
+      await persistTranscriptList(nextUtterances);
     }
   };
 
@@ -4764,6 +4860,40 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                       <Sparkles size={15} className="text-purple-300 flex-shrink-0" /><span>{transcribeSuccess}</span>
                     </div>
                   )}
+                  {undoOverlap && undoOverlap.releaseId === selectedRelease?.id && (
+                    <div className="mx-4 md:mx-6 mt-3 flex items-center justify-between gap-3 p-2.5 px-3.5 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-indigo-200 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Split size={14} className="text-indigo-300 flex-shrink-0" />
+                        <span>
+                          Overlap separated ({undoOverlap.turnCountDiff >= 0 ? `+${undoOverlap.turnCountDiff}` : undoOverlap.turnCountDiff} turns).
+                          {hasCredentials ? ' Click Save in the header to persist permanently.' : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (selectedRelease) {
+                              setTranscript({ releaseId: selectedRelease.id, payload: undoOverlap.previousPayload });
+                            }
+                            setUndoOverlap(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 cursor-pointer font-medium"
+                        >
+                          <RotateCcw size={11} />
+                          Undo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUndoOverlap(null)}
+                          aria-label="Dismiss overlap notice"
+                          className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {saveGitHubSuccess && (
                     <div className="mx-4 md:mx-6 mt-3 flex items-center gap-2 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-300 text-xs">
                       <CheckCircle2 size={15} className="text-emerald-400 flex-shrink-0" /><span>{saveGitHubSuccess}</span>
@@ -5300,6 +5430,21 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                       <span>Slice</span>
                                     </button>
 
+                                    {(mp3Asset?.browser_download_url || episodeParts.length > 0) && (
+                                      <button
+                                        type="button"
+                                        onClick={e => {
+                                          e.stopPropagation();
+                                          openFixOverlap(utterance);
+                                        }}
+                                        className="opacity-70 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 hover:text-white border border-sky-500/30 cursor-pointer"
+                                        title="Separate overlapping speakers with Gemini Audio"
+                                      >
+                                        <Split size={10} className="text-sky-400" />
+                                        <span>Fix Overlap</span>
+                                      </button>
+                                    )}
+
                                     <button
                                       type="button"
                                       onClick={e => {
@@ -5474,6 +5619,21 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         isSlicerOpen={isSlicerOpen}
         setIsSlicerOpen={setIsSlicerOpen}
         slicerTarget={slicerTarget}
+      />
+
+      {/* Separate Overlapping Speakers Modal (Gemini Audio) */}
+      <FixOverlapModal
+        target={overlapTarget}
+        episodeSpeakers={speakerStats.map(s => s.displayName)}
+        savedSpeakers={savedSpeakers}
+        hasCredentials={hasCredentials}
+        githubToken={config.githubToken}
+        onPlaySec={sec => {
+          const offset = overlapTarget ? (overlapTarget.utterance.startSec - overlapTarget.startSec) : 0;
+          handlePlayUtterance(Math.max(0, sec + offset));
+        }}
+        onApply={handleApplyOverlapFix}
+        onClose={() => setOverlapTarget(null)}
       />
     </div>
   );

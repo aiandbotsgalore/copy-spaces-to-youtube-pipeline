@@ -270,6 +270,152 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
     rootDir: __dirname,
     getEnv: () => ({ ...process.env, ...loadEnv(mode, process.cwd(), ''), ...(env || {}) }),
   }));
+
+  // Local Dev Overlap Separation via scripts/fix_overlap_gemini.py (loopback-only)
+  middlewares.use('/api/fix-overlap', async (req: any, res: any) => {
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      return res.end();
+    }
+    if (!allowRemote() && !isLoopbackAddr(req.socket?.remoteAddress)) {
+      res.statusCode = 403;
+      return res.end(JSON.stringify({ ok: false, error: 'Forbidden: loopback only' }));
+    }
+    if (req.method !== 'POST') {
+      res.statusCode = 405;
+      return res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+    }
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}');
+      const audioUrl = String(body?.audioUrl || '').trim();
+      const startSec = Number(body?.startSec);
+      const endSec = Number(body?.endSec);
+      const padSec = Math.min(10, Math.max(0, Number.isFinite(Number(body?.padSec)) ? Number(body.padSec) : 2.5));
+      const episodeDurationSec = Number(body?.episodeDurationSec);
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(audioUrl);
+      } catch {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ ok: false, error: 'Invalid audioUrl' }));
+      }
+      if (!isAllowedFetchAssetUrl(parsedUrl)) {
+        res.statusCode = 403;
+        return res.end(JSON.stringify({ ok: false, error: 'Disallowed audio host' }));
+      }
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec || endSec - startSec > 90) {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ ok: false, error: 'Invalid startSec / endSec range (max 90s)' }));
+      }
+
+      const fs = await import('node:fs');
+      const os = await import('node:os');
+      const { spawn } = await import('node:child_process');
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp_dev_overlap_'));
+      const outJsonPath = path.join(tmpDir, 'out.json');
+      const ctxJsonPath = path.join(tmpDir, 'ctx.json');
+      fs.writeFileSync(ctxJsonPath, JSON.stringify({
+        contextBefore: Array.isArray(body?.contextBefore) ? body.contextBefore : [],
+        contextAfter: Array.isArray(body?.contextAfter) ? body.contextAfter : [],
+      }), 'utf-8');
+
+      const args = [
+        '-u',
+        path.join(__dirname, 'scripts', 'fix_overlap_gemini.py'),
+        '--audio-url', audioUrl,
+        '--start', String(startSec),
+        '--end', String(endSec),
+        '--pad', String(padSec),
+        '--context-json', ctxJsonPath,
+        '--json-out', outJsonPath,
+      ];
+      if (Number.isFinite(episodeDurationSec) && episodeDurationSec > 60) {
+        args.push('--duration', String(episodeDurationSec));
+      }
+
+      const pyExe = process.platform === 'win32' ? 'python' : 'python3';
+      const mergedEnv = { ...process.env, ...loadEnv(mode, process.cwd(), ''), ...(env || {}) };
+      const resultJson: string = await new Promise((resolve, reject) => {
+        const proc = spawn(pyExe, args, { cwd: __dirname, env: mergedEnv, windowsHide: true });
+        let stderr = '';
+        let stdout = '';
+        const timer = setTimeout(() => {
+          try { proc.kill(); } catch {}
+          reject(new Error('Local overlap separation timed out after 110s'));
+        }, 110_000);
+        proc.stdout.on('data', d => { stdout += d.toString(); });
+        proc.stderr.on('data', d => { stderr += d.toString(); });
+        proc.on('error', err => { clearTimeout(timer); reject(err); });
+        proc.on('close', code => {
+          clearTimeout(timer);
+          if (code === 0 && fs.existsSync(outJsonPath)) {
+            resolve(fs.readFileSync(outJsonPath, 'utf-8'));
+          } else {
+            const lines = (stderr || stdout || `Exited with code ${code}`)
+              .split(/\r?\n/)
+              .map(l => l.trim())
+              .filter(Boolean);
+            const cleanErr = lines[lines.length - 1] || `Exited with code ${code}`;
+            reject(new Error(cleanErr.slice(0, 320)));
+          }
+        });
+      });
+
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.end(resultJson);
+    } catch (err: any) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.end(JSON.stringify({ ok: false, error: err?.message || 'Overlap fix failed' }));
+    }
+  });
+
+  // Loopback-only local transcript save so localhost refreshes reflect saved edits too
+  middlewares.use('/api/save-local-transcript', async (req: any, res: any) => {
+    if (!allowRemote() && !isLoopbackAddr(req.socket?.remoteAddress)) {
+      res.statusCode = 403;
+      return res.end(JSON.stringify({ ok: false, error: 'Forbidden: loopback only' }));
+    }
+    if (req.method !== 'POST') {
+      res.statusCode = 405;
+      return res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+    }
+    try {
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > 25 * 1024 * 1024) {
+          res.statusCode = 413;
+          return res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+        }
+        chunks.push(buf);
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}');
+      const releaseTag = String(body?.releaseTag || '').trim();
+      const jsonText = typeof body?.jsonText === 'string' ? body.jsonText : '';
+      if (!releaseTag || !/^[A-Za-z0-9._-]+$/.test(releaseTag) || !jsonText) {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ ok: false, error: 'Invalid releaseTag or jsonText' }));
+      }
+      JSON.parse(jsonText);
+      const fs = await import('node:fs');
+      const targetPath = path.join(__dirname, 'public', 'transcripts', 'episodes', `${releaseTag}.json`);
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.writeFileSync(targetPath, jsonText, 'utf-8');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.end(JSON.stringify({ ok: true, path: targetPath }));
+    } catch (err: any) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.end(JSON.stringify({ ok: false, error: err?.message || 'Failed to save local transcript' }));
+    }
+  });
 }
 
 export default defineConfig(({ mode }) => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Film, Pencil, Scissors, Clock } from 'lucide-react';
+import { Film, Pencil, Scissors, Clock, Split } from 'lucide-react';
 import { ParsedUtterance, UtteranceWord, formatSeconds, getSpeakerTheme } from '../../utils/transcriptData';
 
 type Theme = ReturnType<typeof getSpeakerTheme>;
@@ -10,6 +10,7 @@ export interface RowActions {
   slice: (u: ParsedUtterance) => void;
   addToReel: (u: ParsedUtterance) => void;
   syncAudio: (u: ParsedUtterance) => void;
+  fixOverlap?: (u: ParsedUtterance) => void;
 }
 
 export interface TranscriptRowProps {
@@ -155,6 +156,16 @@ const TranscriptRowBase: React.FC<TranscriptRowProps> = ({
         >
           <Scissors size={12} />
         </button>
+        {actions.fixOverlap && (
+          <button
+            onClick={() => actions.fixOverlap?.(u)}
+            title="Fix overlapping speakers (Gemini)"
+            aria-label="Fix overlapping speakers (Gemini)"
+            className="p-1.5 rounded-md text-slate-400 hover:text-indigo-300 hover:bg-line/60 cursor-pointer"
+          >
+            <Split size={12} />
+          </button>
+        )}
         <button
           onClick={() => actions.addToReel(u)}
           title="Add to Reel"

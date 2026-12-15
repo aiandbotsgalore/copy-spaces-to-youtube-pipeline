@@ -10,6 +10,9 @@ interface Env {
   DB2?: D1Database;
   DB3?: D1Database;
   DB4?: D1Database;
+  GEMINI_API_KEY?: string;
+  TRANSCRIPTS_BUCKET?: R2Bucket;
+  GITHUB_REPO?: string;
 }
 
 type CompactTurn = [string, number, number | null, string];
@@ -50,8 +53,8 @@ const MENTION_KEYWORDS: Record<string, string[]> = {
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
 function jsonResponse(body: unknown, status = 200, cacheSeconds = 30): Response {
@@ -159,17 +162,464 @@ function turnMatchesQuery(textLower: string, speakerLower: string, parsed: Parse
   return true;
 }
 
+const DEFAULT_GITHUB_REPO = 'aiandbotsgalore/copy-spaces-to-youtube-pipeline';
+const TOKEN_CACHE_TTL_MS = 5 * 60 * 1000;
+const tokenPushCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+
+async function hashToken(token: string): Promise<string> {
+  const bytes = new TextEncoder().encode(token);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function verifyRepoPushToken(request: Request, env: Env): Promise<{ ok: boolean; status: number; error?: string }> {
+  const authHeader = request.headers.get('Authorization') || '';
+  const m = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = m ? m[1].trim() : '';
+  if (!token) {
+    return { ok: false, status: 401, error: 'Missing GitHub Bearer token' };
+  }
+  const repoSlug = (env.GITHUB_REPO || DEFAULT_GITHUB_REPO).trim();
+  const key = `${repoSlug}:${await hashToken(token)}`;
+  const cached = tokenPushCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.allowed
+      ? { ok: true, status: 200 }
+      : { ok: false, status: 403, error: `GitHub token does not have push access to ${repoSlug}` };
+  }
+
+  const ghRes = await fetch(`https://api.github.com/repos/${repoSlug}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'SpacePipe-Worker/1.0',
+    },
+  });
+  if (ghRes.status === 401) {
+    tokenPushCache.set(key, { allowed: false, expiresAt: Date.now() + 60_000 });
+    return { ok: false, status: 401, error: 'Invalid or expired GitHub token' };
+  }
+  if (!ghRes.ok) {
+    return { ok: false, status: 403, error: `Unable to verify repository permissions (HTTP ${ghRes.status})` };
+  }
+  const repoData = (await ghRes.json()) as { permissions?: { push?: boolean; admin?: boolean; maintain?: boolean } };
+  const allowed = Boolean(repoData?.permissions?.push || repoData?.permissions?.admin || repoData?.permissions?.maintain);
+  tokenPushCache.set(key, { allowed, expiresAt: Date.now() + TOKEN_CACHE_TTL_MS });
+  if (!allowed) {
+    return { ok: false, status: 403, error: `GitHub token does not have push access to ${repoSlug}` };
+  }
+  return { ok: true, status: 200 };
+}
+
+function isAllowedAudioUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
+    const h = u.hostname.toLowerCase();
+    return (
+      h === 'github.com' ||
+      h === 'githubusercontent.com' ||
+      h.endsWith('.githubusercontent.com') ||
+      h === 'r2.dev' ||
+      h.endsWith('.r2.dev')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseId3v2Size(bytes: Uint8Array): number {
+  if (bytes.length >= 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    const size =
+      ((bytes[6] & 0x7f) << 21) |
+      ((bytes[7] & 0x7f) << 14) |
+      ((bytes[8] & 0x7f) << 7) |
+      (bytes[9] & 0x7f);
+    return size + 10;
+  }
+  return 0;
+}
+
+interface MpegHeaderInfo {
+  bitRate: number;
+  sampleRate: number;
+  frameLength: number;
+}
+
+function parseMpegHeader(bytes: Uint8Array, offset: number): MpegHeaderInfo | null {
+  if (offset + 4 > bytes.length) return null;
+  const b0 = bytes[offset];
+  const b1 = bytes[offset + 1];
+  const b2 = bytes[offset + 2];
+  if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) return null;
+  const ver = (b1 >> 3) & 3;
+  const layer = (b1 >> 1) & 3;
+  const bri = (b2 >> 4) & 15;
+  const sri = (b2 >> 2) & 3;
+  const pad = (b2 >> 1) & 1;
+  if (ver === 1 || layer !== 1 || bri === 0 || bri === 15 || sri === 3) return null;
+
+  const brMpeg1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+  const brMpeg2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+  const srTable: Record<number, number[]> = {
+    3: [44100, 48000, 32000],
+    2: [22050, 24000, 16000],
+    0: [11025, 12000, 8000],
+  };
+  const bitRate = (ver === 3 ? brMpeg1[bri] : brMpeg2[bri]) * 1000;
+  const sampleRate = srTable[ver]?.[sri];
+  if (!bitRate || !sampleRate) return null;
+  const frameLength = ver === 3 ? Math.floor((144 * bitRate) / sampleRate) + pad : Math.floor((72 * bitRate) / sampleRate) + pad;
+  return { bitRate, sampleRate, frameLength };
+}
+
+function findFirstSyncOffset(bytes: Uint8Array, startOffset = 0): { offset: number; header: MpegHeaderInfo | null } {
+  const maxScan = Math.min(bytes.length - 8, startOffset + 32768);
+  for (let i = Math.max(0, startOffset); i < maxScan; i++) {
+    const hdr = parseMpegHeader(bytes, i);
+    if (hdr && i + hdr.frameLength + 4 <= bytes.length && parseMpegHeader(bytes, i + hdr.frameLength)) {
+      return { offset: i, header: hdr };
+    }
+  }
+  return { offset: 0, header: null };
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    parts.push(String.fromCharCode.apply(null, Array.from(slice)));
+  }
+  return btoa(parts.join(''));
+}
+
+async function gzipText(text: string): Promise<ArrayBuffer> {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
+}
+
+function formatHms(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+interface ContextTurnInput {
+  speaker?: string;
+  text?: string;
+}
+
+async function handleFixOverlap(request: Request, env: Env): Promise<Response> {
+  const auth = await verifyRepoPushToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: auth.error || 'Unauthorized' }, auth.status, 0);
+  }
+  const apiKey = (env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    return jsonResponse({ ok: false, error: 'GEMINI_API_KEY secret is not configured on Worker' }, 500, 0);
+  }
+
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400, 0);
+  }
+
+  const audioUrl = String(body?.audioUrl || '').trim();
+  const startSec = Number(body?.startSec);
+  const endSec = Number(body?.endSec);
+  const rawPad = body?.padSec !== undefined ? Number(body.padSec) : 2.5;
+  const padSec = Number.isFinite(rawPad) ? Math.min(10, Math.max(0, rawPad)) : 2.5;
+  const episodeDurationSec = Number(body?.episodeDurationSec);
+
+  if (!audioUrl || !isAllowedAudioUrl(audioUrl)) {
+    return jsonResponse({ ok: false, error: 'Invalid or disallowed audioUrl (must be HTTPS GitHub or R2 URL)' }, 400, 0);
+  }
+  if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec) {
+    return jsonResponse({ ok: false, error: 'Invalid startSec / endSec range' }, 400, 0);
+  }
+  if (endSec - startSec > 90) {
+    return jsonResponse({ ok: false, error: 'Clip window too long (max 90 seconds per overlap fix)' }, 400, 0);
+  }
+
+  const clipStart = Math.max(0, startSec - padSec);
+  const clipEnd = Math.max(clipStart + 1, endSec + padSec);
+  const clipDur = clipEnd - clipStart;
+
+  // Follow redirects manually to keep our allowed-host policy tight
+  let resolvedUrl = audioUrl;
+  let contentLength = 0;
+  let acceptRanges = '';
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isAllowedAudioUrl(resolvedUrl)) {
+      return jsonResponse({ ok: false, error: 'Audio redirect pointed to disallowed host' }, 403, 0);
+    }
+    const headRes = await fetch(resolvedUrl, {
+      method: 'HEAD',
+      redirect: 'manual',
+      headers: { 'User-Agent': 'SpacePipe-Worker/1.0', 'Accept-Encoding': 'identity' },
+    });
+    if (headRes.status >= 300 && headRes.status < 400) {
+      const loc = headRes.headers.get('location');
+      if (!loc) break;
+      resolvedUrl = new URL(loc, resolvedUrl).toString();
+      continue;
+    }
+    contentLength = Number.parseInt(headRes.headers.get('content-length') || '0', 10) || 0;
+    acceptRanges = (headRes.headers.get('accept-ranges') || '').toLowerCase();
+    break;
+  }
+
+  if (contentLength <= 65536 || !acceptRanges.includes('bytes')) {
+    return jsonResponse({ ok: false, error: 'Remote audio host does not expose Content-Length + byte ranges' }, 422, 0);
+  }
+
+  const headRangeRes = await fetch(resolvedUrl, {
+    headers: { 'User-Agent': 'SpacePipe-Worker/1.0', Range: 'bytes=0-65535' },
+  });
+  if (headRangeRes.status !== 200 && headRangeRes.status !== 206) {
+    return jsonResponse({ ok: false, error: `Failed to read audio header (HTTP ${headRangeRes.status})` }, 502, 0);
+  }
+  const headBytes = new Uint8Array(await headRangeRes.arrayBuffer());
+  const id3Size = parseId3v2Size(headBytes);
+
+  let headerInfo: MpegHeaderInfo | null = null;
+  if (id3Size + 16384 <= headBytes.length) {
+    headerInfo = findFirstSyncOffset(headBytes, id3Size).header;
+  } else {
+    const postId3End = Math.min(contentLength - 1, id3Size + 32767);
+    const postId3Res = await fetch(resolvedUrl, {
+      headers: { 'User-Agent': 'SpacePipe-Worker/1.0', Range: `bytes=${id3Size}-${postId3End}` },
+    });
+    if (postId3Res.ok) {
+      const postBytes = new Uint8Array(await postId3Res.arrayBuffer());
+      headerInfo = findFirstSyncOffset(postBytes, 0).header;
+    }
+  }
+
+  const cbrBps = headerInfo && headerInfo.bitRate >= 32000 && headerInfo.bitRate <= 320000 ? headerInfo.bitRate / 8 : null;
+  const avgBps =
+    Number.isFinite(episodeDurationSec) && episodeDurationSec > 60 && contentLength > id3Size
+      ? (contentLength - id3Size) / episodeDurationSec
+      : null;
+  // Prefer the MPEG frame header CBR bitrate; only fall back to duration estimate if header parsing failed.
+  const bytesPerSec = cbrBps || avgBps || 16000;
+
+  const byteStart = Math.max(id3Size, Math.min(contentLength - 4096, id3Size + Math.floor(clipStart * bytesPerSec)));
+  const byteEnd = Math.min(contentLength - 1, Math.max(byteStart + 4096, id3Size + Math.ceil(clipEnd * bytesPerSec) + 2048));
+  if (byteEnd - byteStart > 4 * 1024 * 1024) {
+    return jsonResponse({ ok: false, error: 'Audio slice exceeded 4 MB safety limit' }, 400, 0);
+  }
+
+  const sliceRes = await fetch(resolvedUrl, {
+    headers: { 'User-Agent': 'SpacePipe-Worker/1.0', Range: `bytes=${byteStart}-${byteEnd}` },
+  });
+  if (sliceRes.status !== 200 && sliceRes.status !== 206) {
+    return jsonResponse({ ok: false, error: `Failed to fetch MP3 byte slice (HTTP ${sliceRes.status})` }, 502, 0);
+  }
+  const rawSlice = new Uint8Array(await sliceRes.arrayBuffer());
+  const { offset: snapOffset } = findFirstSyncOffset(rawSlice, 0);
+  const alignedSlice = snapOffset > 0 && snapOffset < rawSlice.length - 1024 ? rawSlice.subarray(snapOffset) : rawSlice;
+  const audioBase64 = uint8ToBase64(alignedSlice);
+
+  const ctxBefore: ContextTurnInput[] = Array.isArray(body?.contextBefore) ? body.contextBefore.slice(-2) : [];
+  const ctxAfter: ContextTurnInput[] = Array.isArray(body?.contextAfter) ? body.contextAfter.slice(0, 2) : [];
+  const formatCtx = (label: string, items: ContextTurnInput[]) =>
+    items.length
+      ? `${label}:\n` + items.map(it => `- ${String(it?.speaker || 'Speaker')}: "${String(it?.text || '').slice(0, 220)}"`).join('\n')
+      : '';
+  const contextBlock = [formatCtx('Context immediately BEFORE this clip', ctxBefore), formatCtx('Context immediately AFTER this clip', ctxAfter)]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const prompt = `You are an expert forensic audio transcriber and speaker diarizer analyzing a ${clipDur.toFixed(1)}-second clip (${formatHms(clipStart)} to ${formatHms(clipEnd)}) from a live Twitter Space conversation where multiple people interrupt or talk over each other.
+${contextBlock ? `\n${contextBlock}\n` : ''}
+Instructions:
+1. Listen carefully to vocal timbre, pitch, cadence, and conversational turn-taking. Distinguish EVERY distinct speaker consistently across the entire clip as "Voice A", "Voice B", "Voice C", etc. If a voice clearly matches a speaker named in the surrounding context above, note it in "voice_profile".
+2. When two or more people speak at the same time or interrupt mid-sentence, DO NOT merge them into one turn and DO NOT drop the interrupter's words. Emit a separate turn for each speaker with accurate start/end offsets (in seconds from 0.0 to ${clipDur.toFixed(1)}) and set "overlaps_previous": true when they jump in over the previous speaker.
+3. Transcribe every spoken word verbatim (including slang, profanity, false starts, and quick 1-3 word interjections). Never summarize or skip content.
+
+Return strictly valid JSON matching this schema:
+{
+  "speakers_detected": <integer>,
+  "overlap_summary": "<brief 1-sentence note on who interrupted whom>",
+  "turns": [
+    {
+      "speaker": "Voice A",
+      "voice_profile": "<short vocal description, e.g. calm male mid-register>",
+      "start_offset_sec": <float>,
+      "end_offset_sec": <float>,
+      "overlaps_previous": <boolean>,
+      "text": "<exact verbatim words>"
+    }
+  ]
+}`;
+
+  const models = ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite'];
+  let lastErr = 'Unknown Gemini error';
+  for (const model of models) {
+    const gemRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { inlineData: { mimeType: 'audio/mp3', data: audioBase64 } },
+                { text: prompt },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+          },
+        }),
+      }
+    );
+
+    if (!gemRes.ok) {
+      const errText = await gemRes.text();
+      lastErr = `${model}: HTTP ${gemRes.status} ${errText.slice(0, 240)}`;
+      if (gemRes.status === 404 || gemRes.status === 400) continue;
+      return jsonResponse({ ok: false, error: lastErr }, 502, 0);
+    }
+
+    const gemData = (await gemRes.json()) as any;
+    const rawText = gemData?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) {
+      lastErr = `${model}: empty Gemini response`;
+      continue;
+    }
+
+    let parsed: any;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      lastErr = `${model}: invalid JSON returned by Gemini`;
+      continue;
+    }
+
+    const rawTurns: any[] = Array.isArray(parsed?.turns) ? parsed.turns : [];
+    const turns = rawTurns.map(t => {
+      const sOff = Number(t?.start_offset_sec) || 0;
+      const eOffRaw = Number(t?.end_offset_sec);
+      const eOff = Number.isFinite(eOffRaw) && eOffRaw >= sOff ? eOffRaw : sOff + 1;
+      const absStart = Math.round((clipStart + sOff) * 100) / 100;
+      const absEnd = Math.round((clipStart + eOff) * 100) / 100;
+      return {
+        speaker: String(t?.speaker || 'Voice A'),
+        voice_profile: String(t?.voice_profile || ''),
+        start_offset_sec: sOff,
+        end_offset_sec: eOff,
+        abs_start_sec: absStart,
+        abs_end_sec: absEnd,
+        abs_start_hms: formatHms(absStart),
+        abs_end_hms: formatHms(absEnd),
+        overlaps_previous: Boolean(t?.overlaps_previous),
+        text: String(t?.text || '').trim(),
+      };
+    }).filter(t => t.text.length > 0);
+
+    return jsonResponse({
+      ok: true,
+      model,
+      speakers_detected: Number(parsed?.speakers_detected) || 0,
+      overlap_summary: String(parsed?.overlap_summary || ''),
+      clip_start_sec: Math.round(clipStart * 100) / 100,
+      clip_end_sec: Math.round(clipEnd * 100) / 100,
+      slice_bytes: alignedSlice.length,
+      turns,
+    }, 200, 0);
+  }
+
+  return jsonResponse({ ok: false, error: `All Gemini models failed: ${lastErr}` }, 502, 0);
+}
+
+async function handleSyncEpisodeR2(request: Request, env: Env): Promise<Response> {
+  const auth = await verifyRepoPushToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: auth.error || 'Unauthorized' }, auth.status, 0);
+  }
+  if (!env.TRANSCRIPTS_BUCKET) {
+    return jsonResponse({ ok: false, error: 'TRANSCRIPTS_BUCKET R2 binding is not configured' }, 500, 0);
+  }
+
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400, 0);
+  }
+
+  const releaseTag = String(body?.releaseTag || '').trim();
+  const jsonText = typeof body?.jsonText === 'string' ? body.jsonText : '';
+  if (!releaseTag || !/^[A-Za-z0-9._-]+$/.test(releaseTag)) {
+    return jsonResponse({ ok: false, error: 'Invalid releaseTag' }, 400, 0);
+  }
+  if (!jsonText || jsonText.length > 25 * 1024 * 1024) {
+    return jsonResponse({ ok: false, error: 'Missing or oversized jsonText payload' }, 400, 0);
+  }
+
+  // Validate JSON before writing so malformed text never lands in R2
+  try {
+    JSON.parse(jsonText);
+  } catch {
+    return jsonResponse({ ok: false, error: 'jsonText is not valid JSON' }, 400, 0);
+  }
+
+  const key = `transcripts/episodes/${releaseTag}.json`;
+  const gzBuf = await gzipText(jsonText);
+  await env.TRANSCRIPTS_BUCKET.put(key, gzBuf, {
+    httpMetadata: {
+      contentType: 'application/json; charset=utf-8',
+      contentEncoding: 'gzip',
+      cacheControl: 'public, max-age=300',
+    },
+  });
+
+  return jsonResponse({ ok: true, key, gzipBytes: gzBuf.byteLength }, 200, 0);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
+
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (request.method === 'POST') {
+      if (path === '/api/fix-overlap') {
+        try {
+          return await handleFixOverlap(request, env);
+        } catch (err: any) {
+          return jsonResponse({ ok: false, error: err?.message || 'Overlap fix failed' }, 500, 0);
+        }
+      }
+      if (path === '/api/sync-episode-r2') {
+        try {
+          return await handleSyncEpisodeR2(request, env);
+        } catch (err: any) {
+          return jsonResponse({ ok: false, error: err?.message || 'R2 sync failed' }, 500, 0);
+        }
+      }
+      return jsonResponse({ ok: false, error: 'Not found' }, 404, 0);
+    }
+
     if (request.method !== 'GET') {
       return jsonResponse({ ok: false, error: 'Method not allowed' }, 405, 0);
     }
 
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, '') || '/';
     const shards = getShards(env);
 
     if (path === '/' || path === '/health') {

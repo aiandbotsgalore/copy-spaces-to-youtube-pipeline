@@ -758,6 +758,34 @@ export function findEpisodeInSummary(summaries: EpisodeSummary[], query?: string
   });
 }
 
+export function clearEpisodeTranscriptCache(releaseTag?: string): void {
+  if (releaseTag) {
+    EPISODE_RAW_TEXT_CACHE.delete(releaseTag);
+    EPISODE_FETCH_INFLIGHT.delete(releaseTag);
+    EPISODE_SEGMENTS_CACHE.delete(releaseTag);
+  } else {
+    EPISODE_RAW_TEXT_CACHE.clear();
+    EPISODE_FETCH_INFLIGHT.clear();
+    EPISODE_SEGMENTS_CACHE.clear();
+  }
+}
+
+export function seedEpisodeTranscriptCache(releaseTag: string, rawText: string): void {
+  if (!releaseTag || !rawText) return;
+  if (EPISODE_RAW_TEXT_CACHE.size >= MAX_CACHED_EPISODES && !EPISODE_RAW_TEXT_CACHE.has(releaseTag)) {
+    const oldest = EPISODE_RAW_TEXT_CACHE.keys().next().value;
+    if (oldest) EPISODE_RAW_TEXT_CACHE.delete(oldest);
+  }
+  EPISODE_RAW_TEXT_CACHE.set(releaseTag, rawText);
+  try {
+    const parsed = JSON.parse(rawText);
+    const segs: SearchIndexSegment[] = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.segments) ? parsed.segments : []);
+    if (segs.length > 0) cacheEpisodeSegments(releaseTag, segs);
+  } catch { /* keep raw cache even if segments parse fails */ }
+}
+
 export async function fetchSingleEpisodeTranscript(
   releaseTag: string,
   owner?: string,

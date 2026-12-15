@@ -10,6 +10,7 @@ interrupting speakers and transcribe every word verbatim with turn timestamps.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -21,8 +22,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import requests
-from google import genai
-from google.genai import types
 
 
 SUMMARY_INDEX_PATH = Path("public/transcripts/transcripts_summary_index.json")
@@ -75,7 +74,11 @@ def lookup_episode_meta(tag: str) -> Dict[str, Any]:
     eps = raw if isinstance(raw, list) else raw.get("episodes", [])
     for ep in eps:
         if isinstance(ep, dict) and ep.get("release_tag") == tag:
-            dur = parse_hms_duration(ep.get("duration_seconds")) or parse_hms_duration(ep.get("duration"))
+            dur = (
+                parse_hms_duration(ep.get("duration_sec"))
+                or parse_hms_duration(ep.get("duration_seconds"))
+                or parse_hms_duration(ep.get("duration"))
+            )
             return {
                 "audio_url": ep.get("audio_url"),
                 "duration_sec": dur,
@@ -218,28 +221,39 @@ def slice_audio_clip(
                 else None
             )
 
-            if cbr_bps and avg_bps and abs(cbr_bps - avg_bps) / avg_bps > 0.05:
-                bytes_per_sec = avg_bps
-            elif cbr_bps:
-                bytes_per_sec = cbr_bps
-            elif avg_bps:
-                bytes_per_sec = avg_bps
-            else:
-                bytes_per_sec = 16000.0
+            bytes_per_sec = cbr_bps or avg_bps or 16000.0
 
             lead_buf = 10.0
             trail_buf = 10.0
             actual_lead = min(lead_buf, clip_start)
-            b_start = max(0, id3_size + int((clip_start - actual_lead) * bytes_per_sec))
-            b_end = min(content_length - 1, id3_size + int((clip_start + clip_dur + trail_buf) * bytes_per_sec))
+            b_start = max(0, min(content_length - 2048, id3_size + int((clip_start - actual_lead) * bytes_per_sec)))
+            b_end = min(content_length - 1, max(b_start + 1024, id3_size + int((clip_start + clip_dur + trail_buf) * bytes_per_sec)))
 
-            slice_resp = requests.get(
-                resolved,
-                headers={"User-Agent": "SpacePipe/1.0", "Range": f"bytes={b_start}-{b_end}"},
-                timeout=60,
-            )
-            if slice_resp.status_code not in (200, 206):
-                raise RuntimeError(f"Range slice request failed: HTTP {slice_resp.status_code}")
+            slice_resp = None
+            last_status = 0
+            last_body = ""
+            target_url = resolved
+            for attempt in range(3):
+                slice_resp = requests.get(
+                    target_url,
+                    headers={"User-Agent": "SpacePipe/1.0", "Range": f"bytes={b_start}-{b_end}"},
+                    timeout=60,
+                )
+                last_status = slice_resp.status_code
+                if last_status in (200, 206):
+                    break
+                last_body = (slice_resp.text or "")[:160].strip()
+                if last_status in (429, 500, 501, 502, 503, 504) and attempt < 2:
+                    import time as _time
+                    _time.sleep(1.0 * (attempt + 1))
+                    target_url, _, _ = resolve_remote_head(audio_url)
+                    continue
+                break
+
+            if slice_resp is None or slice_resp.status_code not in (200, 206):
+                raise RuntimeError(
+                    f"Range slice request failed: HTTP {last_status} (bytes={b_start}-{b_end}): {last_body}"
+                )
 
             raw_slice_path = rtmp_dir / "raw_slice.mp3"
             raw_slice_path.write_bytes(slice_resp.content)
@@ -253,21 +267,37 @@ def analyze_overlap_with_gemini(
     mp3_bytes: bytes,
     clip_dur: float,
     preferred_model: Optional[str] = None,
+    context_before: Optional[List[Dict[str, str]]] = None,
+    context_after: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if not api_key:
         raise RuntimeError("Missing GEMINI_API_KEY or GOOGLE_API_KEY in environment/.env")
 
-    client = genai.Client(api_key=api_key)
     models = [preferred_model] if preferred_model else []
-    for m in ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.8-flash"]:
+    for m in ["gemini-3-flash-preview", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"]:
         if m not in models:
             models.append(m)
 
-    prompt = f"""You are an expert forensic audio transcriber and speaker diarizer analyzing a {clip_dur:.1f}-second clip from a live Twitter Space conversation where multiple people interrupt or talk over each other.
+    ctx_parts: List[str] = []
+    if context_before:
+        lines = "\n".join(
+            f"- {str(it.get('speaker') or 'Speaker')}: \"{str(it.get('text') or '')[:220]}\""
+            for it in context_before[-2:]
+        )
+        ctx_parts.append(f"Context immediately BEFORE this clip:\n{lines}")
+    if context_after:
+        lines = "\n".join(
+            f"- {str(it.get('speaker') or 'Speaker')}: \"{str(it.get('text') or '')[:220]}\""
+            for it in context_after[:2]
+        )
+        ctx_parts.append(f"Context immediately AFTER this clip:\n{lines}")
+    ctx_block = ("\n" + "\n\n".join(ctx_parts) + "\n") if ctx_parts else ""
 
+    prompt = f"""You are an expert forensic audio transcriber and speaker diarizer analyzing a {clip_dur:.1f}-second clip from a live Twitter Space conversation where multiple people interrupt or talk over each other.
+{ctx_block}
 Instructions:
-1. Listen carefully to vocal timbre, pitch, cadence, and conversational turn-taking. Distinguish EVERY distinct speaker consistently across the entire clip as "Voice A", "Voice B", "Voice C", etc.
+1. Listen carefully to vocal timbre, pitch, cadence, and conversational turn-taking. Distinguish EVERY distinct speaker consistently across the entire clip as "Voice A", "Voice B", "Voice C", etc. If a voice clearly matches a speaker named in the surrounding context above, note it in "voice_profile".
 2. When two or more people speak at the same time or interrupt mid-sentence, DO NOT merge them into one turn and DO NOT drop the interrupter's words. Emit a separate turn for each speaker with accurate start/end offsets (in seconds from 0.0 to {clip_dur:.1f}) and set "overlaps_previous": true when they jump in over the previous speaker.
 3. Transcribe every spoken word verbatim (including slang, profanity, false starts, and quick 1-3 word interjections). Never summarize or skip content.
 
@@ -287,32 +317,51 @@ Return strictly valid JSON matching this schema:
   ]
 }}"""
 
+    audio_b64 = base64.b64encode(mp3_bytes).decode("ascii")
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"inlineData": {"mimeType": "audio/mp3", "data": audio_b64}},
+                    {"text": prompt},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+
     last_err: Optional[Exception] = None
     for model_name in models:
         try:
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=[
-                    types.Part.from_bytes(data=mp3_bytes, mime_type="audio/mp3"),
-                    prompt,
-                ],
-                config=types.GenerateContentConfig(
-                    temperature=0.1,
-                    response_mime_type="application/json",
-                ),
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            resp = requests.post(
+                url,
+                params={"key": api_key},
+                json=payload,
+                timeout=35,
             )
-            txt = (resp.text or "").strip()
+            if resp.status_code in (400, 404, 429, 500, 502, 503, 504):
+                last_err = RuntimeError(f"{model_name}: HTTP {resp.status_code} {resp.text[:200]}")
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            txt = (
+                ((data.get("candidates") or [{}])[0].get("content") or {})
+                .get("parts", [{}])[0]
+                .get("text", "")
+                .strip()
+            )
             if not txt:
                 raise RuntimeError(f"Empty response from {model_name}")
             parsed = json.loads(txt)
             parsed["_model_used"] = model_name
             return parsed
-        except Exception as exc:
+        except (requests.RequestException, ValueError, RuntimeError) as exc:
             last_err = exc
-            msg = str(exc).lower()
-            if "404" in msg or "not found" in msg or "not supported" in msg or "invalid argument" in msg:
-                continue
-            raise
+            continue
 
     raise RuntimeError(f"All Gemini models failed: {last_err}")
 
@@ -325,15 +374,28 @@ def main() -> int:
     parser.add_argument("--start", type=float, required=True, help="Start timestamp in seconds")
     parser.add_argument("--end", type=float, required=True, help="End timestamp in seconds")
     parser.add_argument("--pad", type=float, default=1.5, help="Padding seconds on each side (default: 1.5)")
+    parser.add_argument("--duration", type=float, help="Optional episode total duration in seconds for VBR estimation")
+    parser.add_argument("--context-json", help="Optional path to JSON file with contextBefore / contextAfter arrays")
     parser.add_argument("--model", help="Preferred Gemini model name")
     parser.add_argument("--json-out", help="Optional path to save raw JSON result")
     args = parser.parse_args()
 
     meta = lookup_episode_meta(args.tag) if args.tag else {}
     audio_url = args.audio_url or meta.get("audio_url")
-    total_duration_sec = meta.get("duration_sec")
+    total_duration_sec = args.duration or meta.get("duration_sec")
     if not audio_url:
         raise SystemExit("Provide --audio-url or a valid --tag present in transcripts_summary_index.json")
+
+    context_before = None
+    context_after = None
+    if args.context_json and Path(args.context_json).exists():
+        try:
+            ctx = json.loads(Path(args.context_json).read_text(encoding="utf-8"))
+            if isinstance(ctx, dict):
+                context_before = ctx.get("contextBefore")
+                context_after = ctx.get("contextAfter")
+        except Exception:
+            pass
 
     clip_start = max(0.0, args.start - args.pad)
     clip_end = max(clip_start + 1.0, args.end + args.pad)
@@ -346,7 +408,13 @@ def main() -> int:
         mp3_bytes = mp3_path.read_bytes()
         print(f"[✓] Sliced {len(mp3_bytes) / 1024:.1f} KB MP3. Sending to Gemini Audio...")
 
-        result = analyze_overlap_with_gemini(mp3_bytes, clip_dur, preferred_model=args.model)
+        result = analyze_overlap_with_gemini(
+            mp3_bytes,
+            clip_dur,
+            preferred_model=args.model,
+            context_before=context_before,
+            context_after=context_after,
+        )
 
     turns = result.get("turns") or []
     for t in turns:
@@ -354,6 +422,10 @@ def main() -> int:
         t["abs_end_sec"] = round(clip_start + float(t.get("end_offset_sec") or 0.0), 2)
         t["abs_start_hms"] = format_hms(t["abs_start_sec"])
         t["abs_end_hms"] = format_hms(t["abs_end_sec"])
+    result["ok"] = True
+    result["model"] = result.get("_model_used")
+    result["clip_start_sec"] = round(clip_start, 2)
+    result["clip_end_sec"] = round(clip_end, 2)
 
     print(f"\n[✓] Model: {result.get('_model_used')} | Speakers detected: {result.get('speakers_detected')} | Turns: {len(turns)}")
     if result.get("overlap_summary"):
