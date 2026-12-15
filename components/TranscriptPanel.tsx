@@ -88,6 +88,7 @@ import {
   isNormalizedSpeakerMatch,
   renderTranscriptWithContextFocus,
 } from '../utils/searchWorker';
+import { CLOUD_SEARCH_API_URL, buildCloudSearchUrl, isLocalDevEnvironment } from '../utils/cloudSearch';
 
 interface Props {
   config: EnhancedConfig;
@@ -192,8 +193,11 @@ function highlightMatch(text: string, query: string): React.ReactNode {
 }
 
 interface ServerSearchHit {
+  releaseId?: number;
   releaseTag: string;
   episodeTitle?: string;
+  hostHandle?: string;
+  publishedAt?: string;
   audioUrl?: string;
   startSec: number;
   endSec: number | null;
@@ -2264,7 +2268,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     });
   }, [globalIndex, deferredSearch, selectedGlobalHostTags, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
 
-  // Server-side archive search (Hybrid, Deep Rerank, Lexical, Vector)
+  // Server-side archive search (Local Express or Cloudflare Worker + D1 FTS5)
   useEffect(() => {
     const rawQuery = deferredSearch.trim();
     const parsed = extractSpeakerPrefix(rawQuery);
@@ -2273,9 +2277,69 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       ? selectedGlobalSpeaker
       : (parsed.speaker || undefined);
 
-    // When filtering by Host, Category, or Mention Target (which server search doesn't filter natively),
-    // let the local SQLite FTS5 Web Worker handle exact filtered retrieval.
-    if ((!query && !effectiveSpeaker) || selectedGlobalHost !== 'ALL' || selectedCategory !== 'ALL' || selectedMentionTarget !== 'ALL') {
+    const hasHostFilter = selectedGlobalHost !== 'ALL';
+    const hasCategoryFilter = selectedCategory !== 'ALL';
+    const hasMentionFilter = selectedMentionTarget !== 'ALL';
+    const hasTagFilter = selectedGlobalTag !== 'ALL';
+    const hasAnyFilter = Boolean(query || effectiveSpeaker || hasHostFilter || hasCategoryFilter || hasMentionFilter || hasTagFilter);
+
+    if (!hasAnyFilter) {
+      setServerSearchResults(null);
+      setServerSearching(false);
+      setSearchFallbackNotice(null);
+      return;
+    }
+
+    const hasCloudOnlyFilters = hasHostFilter || hasCategoryFilter || hasMentionFilter;
+    const canUseLocalExpress = isLocalDevEnvironment() && !hasCloudOnlyFilters && Boolean(query || effectiveSpeaker);
+    const canUseCloudD1 = Boolean(CLOUD_SEARCH_API_URL);
+
+    // Build ordered endpoints: on production (GitHub Pages) use Cloudflare D1 Worker directly;
+    // on localhost use local Express unless Host/Category/Mention filters require D1 or local fails.
+    const candidateEndpoints: Array<{ url: string; source: 'local' | 'd1' }> = [];
+    if (canUseCloudD1 && (!canUseLocalExpress || hasCloudOnlyFilters)) {
+      candidateEndpoints.push({
+        url: buildCloudSearchUrl(CLOUD_SEARCH_API_URL, {
+          query,
+          host: selectedGlobalHost,
+          speaker: effectiveSpeaker,
+          tag: selectedGlobalTag,
+          category: selectedCategory,
+          mention: selectedMentionTarget,
+          limit: 200,
+        }),
+        source: 'd1',
+      });
+    }
+    if (canUseLocalExpress) {
+      const params = new URLSearchParams({
+        q: query,
+        mode: searchEngineMode,
+        limit: '100',
+      });
+      if (effectiveSpeaker) params.set('speaker', effectiveSpeaker);
+      if (hasTagFilter) params.set('tag', selectedGlobalTag);
+      candidateEndpoints.push({
+        url: `/api/montage/direct/transcripts/search?${params.toString()}`,
+        source: 'local',
+      });
+      if (canUseCloudD1 && !hasCloudOnlyFilters) {
+        candidateEndpoints.push({
+          url: buildCloudSearchUrl(CLOUD_SEARCH_API_URL, {
+            query,
+            host: selectedGlobalHost,
+            speaker: effectiveSpeaker,
+            tag: selectedGlobalTag,
+            category: selectedCategory,
+            mention: selectedMentionTarget,
+            limit: 200,
+          }),
+          source: 'd1',
+        });
+      }
+    }
+
+    if (candidateEndpoints.length === 0) {
       setServerSearchResults(null);
       setServerSearching(false);
       setSearchFallbackNotice(null);
@@ -2287,68 +2351,67 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setServerSearching(true);
     setSearchFallbackNotice(null);
 
-    const params = new URLSearchParams({
-      q: query,
-      mode: searchEngineMode,
-      limit: '100',
-    });
-    if (effectiveSpeaker) {
-      params.set('speaker', effectiveSpeaker);
-    }
-    if (selectedGlobalTag !== 'ALL') {
-      params.set('tag', selectedGlobalTag);
-    }
+    (async () => {
+      let matchedPayload: { ok?: boolean; results?: ServerSearchHit[]; source: 'local' | 'd1' } | null = null;
+      let lastErr: unknown = null;
 
-    fetch(`/api/montage/direct/transcripts/search?${params.toString()}`, { signal: controller.signal })
-      .then(async res => {
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (!res.ok || ct.includes('text/html')) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<{ ok?: boolean; results?: ServerSearchHit[] }>;
-      })
-      .then(data => {
-        if (isCancelled) return;
-        if (data && data.ok && Array.isArray(data.results)) {
-          const releaseByTag = new Map(effectiveReleases.map((relItem) => [relItem.tag_name, relItem]));
-          const mapped: GlobalSearchResult[] = data.results.map((r, idx) => {
-            const rel = releaseByTag.get(r.releaseTag);
-            return {
-              release_id: rel?.id ?? stableEpisodeNumericId(undefined, r.releaseTag),
-              release_tag: r.releaseTag,
-              title: r.episodeTitle || rel?.name || r.releaseTag,
-              published_at: rel?.published_at || '',
-              audio_url: r.audioUrl || pickFullEpisodeMp3Asset(rel?.assets)?.browser_download_url || '',
-              segmentIndex: idx,
-              segment: {
-                start: r.startSec,
-                end: r.endSec,
-                speaker: r.speaker,
-                text: r.text,
-                relevanceScore: r.relevanceScore,
-                matchType: r.matchType,
-                relevantSpans: r.relevantSpans,
-              },
-            };
-          });
-
-          if (searchEngineMode === 'rerank' && mapped.length > 0 && mapped[0].segment.matchType !== 'rerank') {
-            setSearchFallbackNotice('Cohere Rerank API unavailable; search safely fell back to hybrid mode.');
-          } else {
-            setSearchFallbackNotice(null);
+      for (const ep of candidateEndpoints) {
+        try {
+          const res = await fetch(ep.url, { signal: controller.signal });
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (!res.ok || ct.includes('text/html')) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json() as { ok?: boolean; results?: ServerSearchHit[] };
+          if (data && data.ok && Array.isArray(data.results)) {
+            matchedPayload = { ...data, source: ep.source };
+            break;
           }
-
-          setServerSearchResults(mapped);
-        } else {
-          setServerSearchResults([]);
+        } catch (err: unknown) {
+          if (isCancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
+          lastErr = err;
         }
+      }
+
+      if (isCancelled) return;
+
+      if (matchedPayload && Array.isArray(matchedPayload.results)) {
+        const releaseByTag = new Map(effectiveReleases.map((relItem) => [relItem.tag_name, relItem]));
+        const mapped: GlobalSearchResult[] = matchedPayload.results.map((r, idx) => {
+          const rel = releaseByTag.get(r.releaseTag);
+          return {
+            release_id: rel?.id ?? (r.releaseId && r.releaseId > 0 ? r.releaseId : stableEpisodeNumericId(undefined, r.releaseTag)),
+            release_tag: r.releaseTag,
+            title: r.episodeTitle || rel?.name || r.releaseTag,
+            published_at: r.publishedAt || rel?.published_at || '',
+            audio_url: r.audioUrl || pickFullEpisodeMp3Asset(rel?.assets)?.browser_download_url || '',
+            segmentIndex: idx,
+            segment: {
+              start: r.startSec,
+              end: r.endSec,
+              speaker: r.speaker,
+              text: r.text,
+              relevanceScore: r.relevanceScore,
+              matchType: r.matchType,
+              relevantSpans: r.relevantSpans,
+            },
+          };
+        });
+
+        if (matchedPayload.source === 'local' && searchEngineMode === 'rerank' && mapped.length > 0 && mapped[0].segment.matchType !== 'rerank') {
+          setSearchFallbackNotice('Cohere Rerank API unavailable; search safely fell back to hybrid mode.');
+        } else {
+          setSearchFallbackNotice(null);
+        }
+
+        setServerSearchResults(mapped);
         setServerSearching(false);
-      })
-      .catch((err: unknown) => {
-        if (isCancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
-        console.warn('[TranscriptPanel] Server search failed, falling back to local worker:', err);
-        setSearchFallbackNotice('Search service unavailable; using offline local index.');
-        setServerSearchResults(null);
-        setServerSearching(false);
-      });
+        return;
+      }
+
+      console.warn('[TranscriptPanel] Server search failed, falling back to local worker:', lastErr);
+      setSearchFallbackNotice('Search service unavailable; using offline local index.');
+      setServerSearchResults(null);
+      setServerSearching(false);
+    })();
 
     return () => {
       isCancelled = true;
