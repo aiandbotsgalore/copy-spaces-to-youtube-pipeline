@@ -46,6 +46,7 @@ from spacepipe_transcribe_core import (
     cluster_speaker_embeddings,
     match_biometrics_1to1,
     project_diarization_onto_segments,
+    split_segments_by_word_speakers,
     compute_transcript_text_hash,
     reconcile_chunk_speakers,
     normalize_pyannote_diarization,
@@ -531,9 +532,10 @@ def transcribe_endpoint(
                 raise RuntimeError("Diarization returned no speaker turns")
             all_turns, centroids = reconcile_chunk_speakers(all_turns, cluster_embs)
 
-            # Final speaker projection
+            # Final speaker projection + word-level speaker turn splitting
             if all_turns:
                 all_segments = project_diarization_onto_segments(all_segments, all_turns)
+                all_segments = split_segments_by_word_speakers(all_segments)
 
             return json.dumps({
                 "status": "success",

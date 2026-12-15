@@ -757,6 +757,7 @@ def _transcribe_audio_url_chunked(
         match_biometrics_1to1,
         project_diarization_onto_segments,
         reconcile_chunk_speakers,
+        split_segments_by_word_speakers,
     )
 
     with tempfile.TemporaryDirectory(prefix="sp_zg_chunks_") as tmp_dir:
@@ -905,6 +906,7 @@ def _transcribe_audio_url_chunked(
     if all_turns:
         all_turns, centroids = reconcile_chunk_speakers(all_turns, cluster_embs)
         all_segments = project_diarization_onto_segments(all_segments, all_turns)
+        all_segments = split_segments_by_word_speakers(all_segments)
     else:
         for seg in all_segments:
             seg.setdefault("speaker", "Speaker 1")

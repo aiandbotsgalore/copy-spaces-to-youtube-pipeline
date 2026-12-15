@@ -245,6 +245,74 @@ class TestSpacePipeTranscribeCore(unittest.TestCase):
         self.assertTrue(hasattr(shim_core, "cluster_speaker_embeddings"))
         self.assertTrue(hasattr(shim_core, "match_biometrics_1to1"))
         self.assertTrue(hasattr(shim_core, "project_diarization_onto_segments"))
+        self.assertTrue(hasattr(shim_core, "split_segments_by_word_speakers"))
+
+    def test_split_segments_by_word_speakers_splits_three_speakers(self):
+        """Merged Whisper block with 3 word-level speakers splits into 3 clean turns."""
+        segs = [
+            {
+                "start": 10.0,
+                "end": 19.0,
+                "speaker": "Multiple speakers",
+                "text": "first speaker talking now second speaker jumps in third voice finishes",
+                "words": [
+                    {"word": "first", "start": 10.0, "end": 10.5, "speaker": "Speaker 1"},
+                    {"word": "speaker", "start": 10.5, "end": 11.0, "speaker": "Speaker 1"},
+                    {"word": "talking", "start": 11.0, "end": 11.5, "speaker": "Speaker 1"},
+                    {"word": "now", "start": 11.5, "end": 12.0, "speaker": "Speaker 1"},
+                    {"word": "second", "start": 12.2, "end": 12.8, "speaker": "Speaker 2"},
+                    {"word": "speaker", "start": 12.8, "end": 13.4, "speaker": "Speaker 2"},
+                    {"word": "jumps", "start": 13.4, "end": 14.0, "speaker": "Speaker 2"},
+                    {"word": "in", "start": 14.0, "end": 14.4, "speaker": "Speaker 2"},
+                    {"word": "third", "start": 15.0, "end": 15.8, "speaker": "Speaker 3"},
+                    {"word": "voice", "start": 15.8, "end": 17.0, "speaker": "Speaker 3"},
+                    {"word": "finishes", "start": 17.0, "end": 19.0, "speaker": "Speaker 3"},
+                ],
+            }
+        ]
+        out = core.split_segments_by_word_speakers(segs, min_words_for_switch=2)
+        self.assertEqual(len(out), 3)
+        self.assertEqual([s["speaker"] for s in out], ["Speaker 1", "Speaker 2", "Speaker 3"])
+        self.assertEqual(out[0]["text"], "first speaker talking now")
+        self.assertEqual(out[1]["text"], "second speaker jumps in")
+        self.assertEqual(out[2]["text"], "third voice finishes")
+        self.assertAlmostEqual(out[1]["start"], 12.2)
+        self.assertAlmostEqual(out[1]["end"], 14.4)
+
+    def test_split_segments_smooths_single_word_glitch_and_preserves_verified(self):
+        """Isolated 1-word mid-sentence jitter is smoothed; verified turns stay intact."""
+        segs = [
+            {
+                "start": 0.0,
+                "end": 3.0,
+                "speaker": "Multiple speakers",
+                "text": "hello world how are you",
+                "words": [
+                    {"word": "hello", "start": 0.0, "end": 0.5, "speaker": "Speaker 1"},
+                    {"word": "world", "start": 0.5, "end": 1.0, "speaker": "Speaker 1"},
+                    {"word": "how", "start": 1.1, "end": 1.4, "speaker": "Speaker 2"},
+                    {"word": "are", "start": 1.5, "end": 2.0, "speaker": "Speaker 1"},
+                    {"word": "you", "start": 2.0, "end": 3.0, "speaker": "Speaker 1"},
+                ],
+            },
+            {
+                "start": 5.0,
+                "end": 8.0,
+                "speaker": "Logan",
+                "speaker_verified": True,
+                "text": "keep me intact",
+                "words": [
+                    {"word": "keep", "start": 5.0, "end": 6.0, "speaker": "Logan"},
+                    {"word": "me", "start": 6.0, "end": 7.0, "speaker": "Speaker 2"},
+                    {"word": "intact", "start": 7.0, "end": 8.0, "speaker": "Speaker 2"},
+                ],
+            },
+        ]
+        out = core.split_segments_by_word_speakers(segs, min_words_for_switch=2)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0]["speaker"], "Speaker 1")
+        self.assertEqual(out[1]["speaker"], "Logan")
+        self.assertEqual(out[1]["text"], "keep me intact")
 
 
 if __name__ == "__main__":

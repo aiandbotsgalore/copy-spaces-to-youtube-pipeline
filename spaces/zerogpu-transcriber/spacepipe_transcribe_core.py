@@ -407,6 +407,129 @@ def project_diarization_onto_segments(
     return updated_segments
 
 
+def split_segments_by_word_speakers(
+    segments: List[Dict[str, Any]],
+    min_words_for_switch: int = 2,
+) -> List[Dict[str, Any]]:
+    """
+    Splits merged Whisper segments into separate speaker turns whenever word-level
+    diarization switches speakers, while smoothing isolated 1-word mid-sentence glitches.
+
+    Intended for fresh transcription outputs (never used in immutable rediarize flows).
+    """
+    out: List[Dict[str, Any]] = []
+    min_words = max(1, int(min_words_for_switch))
+
+    for seg in segments:
+        if seg.get("speaker_verified") is True or seg.get("attribution", {}).get("method") == "human_verified":
+            out.append(seg)
+            continue
+
+        words = seg.get("words")
+        if not words or not isinstance(words, list) or len(words) < 2:
+            out.append(seg)
+            continue
+
+        s_start = float(seg.get("start", 0.0))
+        s_end = float(seg.get("end", s_start))
+
+        # Normalize per-word speakers (fill "Unknown" from nearest valid neighbor)
+        labels: List[str] = []
+        last_valid = str(seg.get("speaker") or "Unknown")
+        if last_valid in ("Unknown", "Multiple speakers", ""):
+            first_known = next(
+                (str(w.get("speaker")) for w in words if w.get("speaker") not in (None, "", "Unknown")),
+                "Unknown",
+            )
+            last_valid = first_known
+        for w in words:
+            sp = str(w.get("speaker") or "")
+            if sp and sp != "Unknown":
+                last_valid = sp
+                labels.append(sp)
+            else:
+                labels.append(last_valid)
+
+        distinct = {sp for sp in labels if sp and sp != "Unknown"}
+        if len(distinct) <= 1:
+            out.append(seg)
+            continue
+
+        # Smooth isolated 1-word mid-sentence glitches: A ... [B (<min_words, <0.5s gap)] ... A -> A
+        def _word_times(idx: int) -> Tuple[float, float]:
+            w = words[idx]
+            ws = float(w.get("start", s_start))
+            we = float(w.get("end", ws))
+            return ws, max(ws, we)
+
+        changed = True
+        while changed:
+            changed = False
+            runs: List[Tuple[str, int, int]] = []
+            r_start = 0
+            for i in range(1, len(labels)):
+                if labels[i] != labels[r_start]:
+                    runs.append((labels[r_start], r_start, i))
+                    r_start = i
+            runs.append((labels[r_start], r_start, len(labels)))
+
+            for r_idx, (spk, a, b) in enumerate(runs):
+                if (b - a) < min_words and 0 < r_idx < len(runs) - 1:
+                    prev_spk = runs[r_idx - 1][0]
+                    next_spk = runs[r_idx + 1][0]
+                    if prev_spk == next_spk:
+                        prev_end = _word_times(a - 1)[1]
+                        cur_start = _word_times(a)[0]
+                        cur_end = _word_times(b - 1)[1]
+                        next_start = _word_times(b)[0]
+                        if (cur_start - prev_end) < 0.5 and (next_start - cur_end) < 0.5:
+                            for k in range(a, b):
+                                labels[k] = prev_spk
+                            changed = True
+                            break
+
+        # Build final contiguous speaker runs
+        final_runs: List[Tuple[str, int, int]] = []
+        r_start = 0
+        for i in range(1, len(labels)):
+            if labels[i] != labels[r_start]:
+                final_runs.append((labels[r_start], r_start, i))
+                r_start = i
+        final_runs.append((labels[r_start], r_start, len(labels)))
+
+        if len(final_runs) <= 1:
+            single_spk = final_runs[0][0]
+            seg_copy = copy.deepcopy(seg)
+            if single_spk and single_spk != "Unknown":
+                seg_copy["speaker"] = single_spk
+                seg_copy["raw_speaker"] = single_spk
+            out.append(seg_copy)
+            continue
+
+        for spk, a, b in final_runs:
+            sub_words = copy.deepcopy(words[a:b])
+            for w in sub_words:
+                w["speaker"] = spk
+            text_parts = [str(w.get("word") or "").strip() for w in sub_words]
+            sub_text = " ".join(p for p in text_parts if p).strip()
+            if not sub_text:
+                continue
+            first_start = float(sub_words[0].get("start", s_start))
+            last_end = float(sub_words[-1].get("end", s_end))
+            child = {
+                "start": round(first_start, 3),
+                "end": round(max(first_start, last_end), 3),
+                "speaker": spk,
+                "raw_speaker": spk,
+                "text": sub_text,
+                "words": sub_words,
+                "attribution": copy.deepcopy(seg.get("attribution") or {"method": "diarization", "identity_verified": False}),
+            }
+            out.append(child)
+
+    return out
+
+
 def detect_silence_cut_points(
     wav_path: str,
     max_chunk_sec: float = 1800.0,
