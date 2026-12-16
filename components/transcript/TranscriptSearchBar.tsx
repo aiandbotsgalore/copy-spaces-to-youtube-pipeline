@@ -16,6 +16,7 @@ import {
   SearchIndexEpisode,
   EpisodeSummary,
 } from './useTranscriptSession';
+import { isPublicDemoMode } from '../../utils/demoMode';
 
 export { THEMATIC_CATEGORIES, MENTION_TARGETS };
 export type { ThematicCategory, MentionTarget };
@@ -128,6 +129,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
   onClearAllFilters,
 }) => {
   const [themesExpanded, setThemesExpanded] = useState(false);
+  const demoMode = isPublicDemoMode();
 
   const totalIndexedEpisodes = summaryIndex?.length || globalIndex?.length || 0;
   const activeFilterCount =
@@ -371,51 +373,55 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
           </div>
         )}
 
-        {/* Mentions Filter */}
-        <div
-          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 border transition-colors ${
-            selectedMentionTarget !== 'ALL'
-              ? 'bg-amber-950/50 border-amber-500/60 text-amber-200'
-              : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
-          }`}
-        >
-          <AtSign size={12} className="text-amber-400 flex-shrink-0" />
-          <select
-            aria-label="Filter by mentioned person or subject"
-            value={selectedMentionTarget}
-            onChange={e => {
-              setSelectedMentionTarget(e.target.value);
-              if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
-            }}
-            className="bg-transparent text-xs focus:outline-none cursor-pointer max-w-[165px] truncate"
-            title="Filter turns mentioning a specific person or topic"
+        {/* Mentions Filter (Local Studio Only) */}
+        {!demoMode && (
+          <div
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 border transition-colors ${
+              selectedMentionTarget !== 'ALL'
+                ? 'bg-amber-950/50 border-amber-500/60 text-amber-200'
+                : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
+            }`}
           >
-            {MENTION_TARGETS.map(m => (
-              <option key={m.id} value={m.id} className="bg-slate-900 text-white">
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </div>
+            <AtSign size={12} className="text-amber-400 flex-shrink-0" />
+            <select
+              aria-label="Filter by mentioned person or subject"
+              value={selectedMentionTarget}
+              onChange={e => {
+                setSelectedMentionTarget(e.target.value);
+                if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
+              }}
+              className="bg-transparent text-xs focus:outline-none cursor-pointer max-w-[165px] truncate"
+              title="Filter turns mentioning a specific person or topic"
+            >
+              {MENTION_TARGETS.map(m => (
+                <option key={m.id} value={m.id} className="bg-slate-900 text-white">
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
-        {/* Collapsible Dossier Themes Toggle */}
-        <button
-          type="button"
-          onClick={() => setThemesExpanded(prev => !prev)}
-          aria-expanded={themesExpanded}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-            selectedCategory !== 'ALL'
-              ? 'bg-indigo-600/25 border-indigo-500/70 text-indigo-200'
-              : themesExpanded
-              ? 'bg-slate-800 border-slate-700 text-white'
-              : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
-          }`}
-          title="Filter by investigative dossier themes"
-        >
-          <Tag size={12} className="text-indigo-400" />
-          <span>{activeCategoryObj ? activeCategoryObj.name : 'Themes'}</span>
-          <ChevronDown size={12} className={`text-slate-400 transition-transform duration-150 ${themesExpanded ? 'rotate-180' : ''}`} />
-        </button>
+        {/* Collapsible Dossier Themes Toggle (Local Studio Only) */}
+        {!demoMode && (
+          <button
+            type="button"
+            onClick={() => setThemesExpanded(prev => !prev)}
+            aria-expanded={themesExpanded}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              selectedCategory !== 'ALL'
+                ? 'bg-indigo-600/25 border-indigo-500/70 text-indigo-200'
+                : themesExpanded
+                ? 'bg-slate-800 border-slate-700 text-white'
+                : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
+            }`}
+            title="Filter by investigative dossier themes"
+          >
+            <Tag size={12} className="text-indigo-400" />
+            <span>{activeCategoryObj ? activeCategoryObj.name : 'Themes'}</span>
+            <ChevronDown size={12} className={`text-slate-400 transition-transform duration-150 ${themesExpanded ? 'rotate-180' : ''}`} />
+          </button>
+        )}
 
         {/* Contextual Speaker ZIP Actions (only shown when a speaker is actively filtered) */}
         {selectedGlobalSpeaker !== 'ALL' && (
@@ -430,7 +436,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
               <FileText size={12} className="text-emerald-400" />
               <span>{speakerZipLoading ? 'Zipping…' : `Transcripts (${selectedSpeakerEpisodeCount})`}</span>
             </button>
-            {selectedGlobalSpeaker.toLowerCase() === 'angela' && (
+            {!demoMode && selectedGlobalSpeaker.toLowerCase() === 'angela' && (
               <button
                 type="button"
                 onClick={() => handleDownloadSpeakerAudioZip('Angela')}
@@ -462,7 +468,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
       </div>
 
       {/* Expandable Dossier Themes Drawer (only shown when expanded or toggled) */}
-      {themesExpanded && (
+      {!demoMode && themesExpanded && (
         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/70">
           {THEMATIC_CATEGORIES.map(cat => {
             const isSelected = selectedCategory === cat.id;

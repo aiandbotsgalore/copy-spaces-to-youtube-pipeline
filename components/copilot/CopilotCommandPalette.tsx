@@ -33,9 +33,12 @@ import {
 import { useCopilot } from '../../contexts/CopilotContext';
 import { useMontage } from '../../contexts/MontageContext';
 import { usePlayerControls } from '../../contexts/PlayerContext';
+import { isPublicDemoMode, isPanelVisibleInCurrentMode } from '../../utils/demoMode';
 
 interface PaletteItem {
   id: string;
+  panelId?: string;
+  localOnly?: boolean;
   title: string;
   subtitle?: string;
   category: 'Navigation' | 'Transport' | 'Copilot' | 'Pipeline';
@@ -58,6 +61,7 @@ export const CopilotCommandPalette: React.FC = () => {
   const montage = useMontage();
   const player = usePlayerControls();
   const inputRef = useRef<HTMLInputElement>(null);
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
 
   // Global keydown listener for Ctrl+K / Cmd+K and custom sidebar Quick Jump event
   useEffect(() => {
@@ -94,8 +98,8 @@ export const CopilotCommandPalette: React.FC = () => {
     setIsOpen(false);
   };
 
-  const baseItems: PaletteItem[] = useMemo(
-    () => [
+  const baseItems: PaletteItem[] = useMemo(() => {
+    const items: PaletteItem[] = [
       {
         id: 'nav_welcome',
         title: 'Welcome & Setup Guide',
@@ -137,6 +141,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_ai_copilot',
+        panelId: 'ai-copilot',
         title: 'SpacePipe AI Copilot',
         subtitle: 'Executive Audio Producer & Pipeline Automation chat',
         category: 'Copilot',
@@ -146,6 +151,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_investigative_radar',
+        panelId: 'investigative-radar',
         title: 'Investigative Radar',
         subtitle: 'Cross-episode entity timeline, claims, and contradiction tracker',
         category: 'Navigation',
@@ -155,6 +161,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_logan',
+        panelId: 'logan',
         title: 'Logan Timeline',
         subtitle: 'Chronological archive of every mention of Logan across Spaces',
         category: 'Navigation',
@@ -164,6 +171,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_vox_studio',
+        panelId: 'vox-studio',
         title: 'Vox Studio',
         subtitle: 'Neural voice synthesis and pickup narration (VoxCPM-2)',
         category: 'Navigation',
@@ -173,6 +181,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_avatar_studio',
+        panelId: 'avatar-studio',
         title: 'Avatar Studio',
         subtitle: 'Talking-head video animation and neural lip-sync rendering',
         category: 'Navigation',
@@ -218,6 +227,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_montage',
+        panelId: 'montage',
         title: 'Montage Studio',
         subtitle: 'Multi-clip narrative sequencing, trimming, and broadcast loudness',
         category: 'Navigation',
@@ -245,6 +255,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_script_studio',
+        panelId: 'script-studio',
         title: 'Script Studio',
         subtitle: 'Multi-agent script writing, scene distillation, and polish',
         category: 'Navigation',
@@ -254,6 +265,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_voice_profiles',
+        panelId: 'voice-profiles',
         title: 'Voice Profiles Library',
         subtitle: 'Recurring speaker registry and vocal signature models',
         category: 'Navigation',
@@ -290,6 +302,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'transport_audition',
+        localOnly: true,
         title: montage.isAuditioning ? 'Stop Auditioning Montage' : 'Audition Active Montage Reel',
         subtitle: `${montage.clips.length} clips queued (${montage.clips.reduce((a, c) => a + (c.endSec - c.startSec), 0).toFixed(1)}s)`,
         category: 'Transport',
@@ -316,16 +329,20 @@ export const CopilotCommandPalette: React.FC = () => {
         },
         keywords: ['play', 'pause', 'audio', 'player', 'toggle'],
       },
-    ],
-    [montage, player, activePanelNavHandler]
-  );
+    ];
+    return items.filter(item => {
+      if (demoMode && item.localOnly) return false;
+      if (item.panelId && !isPanelVisibleInCurrentMode(item.panelId, demoMode)) return false;
+      return true;
+    });
+  }, [montage, player, activePanelNavHandler, demoMode]);
 
   const filteredItems: PaletteItem[] = useMemo(() => {
     const q = query.trim().toLowerCase();
     const results: PaletteItem[] = [];
 
-    // If query exists, add dynamic "Ask Copilot" action at the top
-    if (q) {
+    // If query exists, add dynamic "Ask Copilot" action at the top (local studio only)
+    if (q && !demoMode) {
       results.push({
         id: 'copilot_dynamic_prompt',
         title: `Ask Copilot: "${query}"`,
@@ -349,7 +366,7 @@ export const CopilotCommandPalette: React.FC = () => {
     });
 
     return [...results, ...matches];
-  }, [query, baseItems, sendMessage]);
+  }, [query, baseItems, sendMessage, demoMode]);
 
   // Adjust selectedIndex boundary
   useEffect(() => {
@@ -392,7 +409,7 @@ export const CopilotCommandPalette: React.FC = () => {
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
-            placeholder="Type a command or ask Copilot (e.g. 'Hunt soundbites', 'Montage', 'Diagnose')..."
+            placeholder={demoMode ? "Jump to any page or setting (e.g. 'Transcripts', 'Library', 'Deploy')..." : "Type a command or ask Copilot (e.g. 'Hunt soundbites', 'Montage', 'Diagnose')..."}
             className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
           />
           <button

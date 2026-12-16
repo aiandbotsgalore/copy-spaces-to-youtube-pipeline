@@ -11,6 +11,7 @@ import { useReleasesQuery } from '../hooks/useStudioQueries';
 import { usePlayerControls } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate } from '../utils/dates';
 import PipelineHealthWidget from './PipelineHealthWidget';
+import { isPublicDemoMode } from '../utils/demoMode';
 
 interface Props {
   config: EnhancedConfig;
@@ -37,6 +38,7 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
 
   const [copied, setCopied] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
 
   const { play } = usePlayerControls();
   const { operations, trackDispatch, dismissOperation } = useActiveOperations(config);
@@ -165,13 +167,15 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
         <p className="text-slate-400 text-sm">Ingest a new Space, keep an eye on what's running, and jump back into recent episodes.</p>
       </div>
 
-      {/* Automated Pipeline Health & Telemetry Monitor */}
-      <div className="mb-8">
-        <PipelineHealthWidget
-          config={config}
-          onNavigateToGitHub={() => onNavigate('github')}
-        />
-      </div>
+      {/* Automated Pipeline Health & Telemetry Monitor (Local Studio Only) */}
+      {!demoMode && (
+        <div className="mb-8">
+          <PipelineHealthWidget
+            config={config}
+            onNavigateToGitHub={() => onNavigate('github')}
+          />
+        </div>
+      )}
 
       {!hasCredentials && (
         <div className="flex items-start gap-3 p-4 mb-8 bg-amber-500/10 border border-amber-500/30 rounded-xl">
@@ -296,32 +300,36 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
           </div>
         )}
 
-        <div className="mt-4 pt-4 border-t border-slate-800 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-xs text-slate-400">
-              Auto-Detect active (scans @AngelaMaggard3, @txrrxstrxxl, @{config.authorName?.replace(/^@/, '').trim() || 'LoganBlack'})
-            </span>
-          </div>
+        {(!demoMode || hasCredentials) && (
+          <div className="mt-4 pt-4 border-t border-slate-800 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs text-slate-400">
+                {demoMode
+                  ? 'Auto-Detect monitors your configured X handles automatically'
+                  : `Auto-Detect active (scans @AngelaMaggard3, @txrrxstrxxl, @${config.authorName?.replace(/^@/, '').trim() || 'LoganBlack'})`}
+              </span>
+            </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => onNavigate('live-queue')}
-              className="text-xs text-slate-400 hover:text-slate-300 transition-colors flex items-center gap-0.5"
-            >
-              View queue <ChevronRight size={11} />
-            </button>
-            <button
-              onClick={handleScanXSpaces}
-              disabled={!hasCredentials || scanning}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors"
-              title="Scan X timeline for new Space broadcasts right now"
-            >
-              {scanning ? <Loader size={12} className="animate-spin text-indigo-400" /> : <Radio size={12} className="text-indigo-400" />}
-              {scanning ? 'Scanning…' : 'Scan X Now'}
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => onNavigate('live-queue')}
+                className="text-xs text-slate-400 hover:text-slate-300 transition-colors flex items-center gap-0.5"
+              >
+                View queue <ChevronRight size={11} />
+              </button>
+              <button
+                onClick={handleScanXSpaces}
+                disabled={!hasCredentials || scanning}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors"
+                title="Scan X timeline for new Space broadcasts right now"
+              >
+                {scanning ? <Loader size={12} className="animate-spin text-indigo-400" /> : <Radio size={12} className="text-indigo-400" />}
+                {scanning ? 'Scanning…' : 'Scan X Now'}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* Active Operations Tracker */}

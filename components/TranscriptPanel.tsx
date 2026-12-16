@@ -21,6 +21,7 @@ import { TranscriptSearchBar, type ArchiveHostSummary } from './transcript/Trans
 import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModals';
 import { FixOverlapModal, type FixOverlapTarget, type MappedOverlapTurn } from './transcript/FixOverlapModal';
 import { syncSavedEpisodeTranscript } from '../utils/overlapFixApi';
+import { isPublicDemoMode } from '../utils/demoMode';
 import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
 import {
   getCssHighlightsRegistry,
@@ -451,6 +452,7 @@ const GlobalSearchLiveText: React.FC<{
 // ─────────────────────────────────────────────────────────────────────────────
 
 const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialStartSec, initialJumpNonce }) => {
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
   const [releases, setReleases] = useState<Release[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -3301,46 +3303,48 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (selectedRelease) {
-                copilot.setContextPayload(prev => ({
-                  ...prev,
-                  activeTab: 'transcripts',
-                  currentEpisode: {
-                    releaseId: selectedRelease.id,
-                    releaseTag: selectedRelease.tag_name,
-                    title: selectedRelease.name || selectedRelease.tag_name,
-                    audioUrl: mp3Asset?.browser_download_url,
-                    speakers: Array.from(new Set(utterances.map(u => u.speaker))),
-                    segmentsSample: utterances.slice(0, 30).map(u => ({
-                      speaker: u.speaker,
-                      text: u.text,
-                      start: u.startSec,
-                      end: u.endSec || u.startSec + 5,
-                    })),
-                    allSegments: utterances.slice(0, 150).map(u => ({
-                      speaker: u.speaker,
-                      text: u.text,
-                      start: u.startSec,
-                      end: u.endSec || u.startSec + 5,
-                    })),
-                    totalTurns: utterances.length,
-                    durationSec: utterances[utterances.length - 1]?.endSec || utterances[utterances.length - 1]?.startSec || 0,
-                  },
-                }));
-              }
-              if (copilot.activePanelNavHandler) {
-                copilot.activePanelNavHandler('ai-copilot');
-              }
-            }}
-            className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-lg transition-all shadow-md shadow-indigo-600/20 cursor-pointer"
-            title="Ask AI Copilot about this transcript and extract soundbites"
-          >
-            <Bot size={14} />
-            <span>Ask Copilot</span>
-          </button>
+          {!demoMode && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedRelease) {
+                  copilot.setContextPayload(prev => ({
+                    ...prev,
+                    activeTab: 'transcripts',
+                    currentEpisode: {
+                      releaseId: selectedRelease.id,
+                      releaseTag: selectedRelease.tag_name,
+                      title: selectedRelease.name || selectedRelease.tag_name,
+                      audioUrl: mp3Asset?.browser_download_url,
+                      speakers: Array.from(new Set(utterances.map(u => u.speaker))),
+                      segmentsSample: utterances.slice(0, 30).map(u => ({
+                        speaker: u.speaker,
+                        text: u.text,
+                        start: u.startSec,
+                        end: u.endSec || u.startSec + 5,
+                      })),
+                      allSegments: utterances.slice(0, 150).map(u => ({
+                        speaker: u.speaker,
+                        text: u.text,
+                        start: u.startSec,
+                        end: u.endSec || u.startSec + 5,
+                      })),
+                      totalTurns: utterances.length,
+                      durationSec: utterances[utterances.length - 1]?.endSec || utterances[utterances.length - 1]?.startSec || 0,
+                    },
+                  }));
+                }
+                if (copilot.activePanelNavHandler) {
+                  copilot.activePanelNavHandler('ai-copilot');
+                }
+              }}
+              className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-lg transition-all shadow-md shadow-indigo-600/20 cursor-pointer"
+              title="Ask AI Copilot about this transcript and extract soundbites"
+            >
+              <Bot size={14} />
+              <span>Ask Copilot</span>
+            </button>
+          )}
 
           <button onClick={fetchReleases} disabled={loading || !canFetchReleases}
             className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg transition-colors border border-slate-700 cursor-pointer">
@@ -4018,69 +4022,71 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                          {/* Angela Highlight Card */}
-                          <div className="p-3.5 bg-slate-900 border border-emerald-500/40 rounded-xl space-y-2.5 hover:border-emerald-400 transition-colors">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-emerald-100 text-sm flex items-center gap-1.5">
-                                <Star size={13} className="text-amber-400 fill-amber-400/30" />
-                                <span>Angela</span>
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[11px] font-semibold px-2 py-0.5 bg-emerald-500/20 text-emerald-300 rounded-md">
-                                  {angelaEpisodeCount} {angelaEpisodeCount === 1 ? 'space' : 'spaces'}
+                          {/* Angela Highlight Card (Local Studio Only) */}
+                          {!demoMode && (
+                            <div className="p-3.5 bg-slate-900 border border-emerald-500/40 rounded-xl space-y-2.5 hover:border-emerald-400 transition-colors">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-emerald-100 text-sm flex items-center gap-1.5">
+                                  <Star size={13} className="text-amber-400 fill-amber-400/30" />
+                                  <span>Angela</span>
                                 </span>
-                                <span className="text-[11px] font-semibold px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-md flex items-center gap-1">
-                                  <Headphones size={10} /> 47 clips
-                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 bg-emerald-500/20 text-emerald-300 rounded-md">
+                                    {angelaEpisodeCount} {angelaEpisodeCount === 1 ? 'space' : 'spaces'}
+                                  </span>
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-md flex items-center gap-1">
+                                    <Headphones size={10} /> 47 clips
+                                  </span>
+                                </div>
+                              </div>
+                              <p className="text-[11px] text-slate-400">
+                                Browse all dialogue featuring Angela, export {angelaEpisodeCount} transcripts, or download all 47 audio clips.
+                              </p>
+                              <div className="flex items-center gap-2 pt-1 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedGlobalSpeaker('Angela');
+                                    if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
+                                  }}
+                                  className="flex-1 min-w-[70px] py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold text-center cursor-pointer transition-colors"
+                                >
+                                  View Turns
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadSpeakerZip('Angela')}
+                                  disabled={speakerZipLoading}
+                                  className="flex-1 min-w-[85px] py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                  title="Download all text transcripts in one ZIP"
+                                >
+                                  <FileText size={11} className="text-emerald-400" />
+                                  <span>Transcripts</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadSpeakerAudioZip('Angela')}
+                                  disabled={audioZipLoading}
+                                  className="flex-1 min-w-[95px] py-1.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                  title="Download all 47 master audio clips of Angela in one ZIP"
+                                >
+                                  <Headphones size={11} />
+                                  <span>Audio Clips</span>
+                                </button>
                               </div>
                             </div>
-                            <p className="text-[11px] text-slate-400">
-                              Browse all dialogue featuring Angela, export {angelaEpisodeCount} transcripts, or download all 47 audio clips.
-                            </p>
-                            <div className="flex items-center gap-2 pt-1 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedGlobalSpeaker('Angela');
-                                  if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
-                                }}
-                                className="flex-1 min-w-[70px] py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold text-center cursor-pointer transition-colors"
-                              >
-                                View Turns
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadSpeakerZip('Angela')}
-                                disabled={speakerZipLoading}
-                                className="flex-1 min-w-[85px] py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                                title="Download all text transcripts in one ZIP"
-                              >
-                                <FileText size={11} className="text-emerald-400" />
-                                <span>Transcripts</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadSpeakerAudioZip('Angela')}
-                                disabled={audioZipLoading}
-                                className="flex-1 min-w-[95px] py-1.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                                title="Download all 47 master audio clips of Angela in one ZIP"
-                              >
-                                <Headphones size={11} />
-                                <span>Audio Clips</span>
-                              </button>
-                            </div>
-                          </div>
+                          )}
 
                           {/* Top Other Speakers — sorted by episode count descending */}
                           {[...allArchiveSpeakers]
                             .filter(s =>
-                              s.name.toLowerCase() !== 'angela' &&
+                              (demoMode || s.name.toLowerCase() !== 'angela') &&
                               !/^Speaker\s*(\d+|[A-Z]+)$/i.test(s.name) &&
                               !/^(Multiple speakers|Unknown|Unidentified)$/i.test(s.name) &&
                               s.name.trim().length > 2
                             )
                             .sort((a, b) => b.episodeCount - a.episodeCount || b.count - a.count)
-                            .slice(0, 2)
+                            .slice(0, demoMode ? 3 : 2)
                             .map(spk => (
                             <div key={spk.name} className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2 hover:border-slate-700 transition-colors flex flex-col justify-between">
                               <div className="space-y-1.5">
@@ -4378,27 +4384,29 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                         <Download size={11} />
                                         <span>Download .{clip.format}</span>
                                       </button>
-                                      <button
-                                        onClick={() => {
-                                          addClip({
-                                            title: clip.title,
-                                            quote: clip.quote || clip.title,
-                                            speaker: 'Angela',
-                                            sourceTitle: clip.space_title || 'Angela Space Audio Clip',
-                                            sourceTag: clip.space_tag,
-                                            audioUrl: `./${clip.url}`,
-                                            startSec: 0,
-                                            endSec: 30,
-                                            category: 'threat',
-                                            severity: 9,
-                                          });
-                                        }}
-                                        className="flex items-center gap-1 px-3 py-1 bg-indigo-500/20 hover:bg-indigo-600 text-indigo-300 hover:text-white rounded-lg text-xs font-semibold transition-colors border border-indigo-500/40 cursor-pointer shadow-sm"
-                                        title="Add clip into Montage Reel"
-                                      >
-                                        <Film size={11} className="text-indigo-400" />
-                                        <span>+ Reel</span>
-                                      </button>
+                                      {!demoMode && (
+                                        <button
+                                          onClick={() => {
+                                            addClip({
+                                              title: clip.title,
+                                              quote: clip.quote || clip.title,
+                                              speaker: 'Angela',
+                                              sourceTitle: clip.space_title || 'Angela Space Audio Clip',
+                                              sourceTag: clip.space_tag,
+                                              audioUrl: `./${clip.url}`,
+                                              startSec: 0,
+                                              endSec: 30,
+                                              category: 'threat',
+                                              severity: 9,
+                                            });
+                                          }}
+                                          className="flex items-center gap-1 px-3 py-1 bg-indigo-500/20 hover:bg-indigo-600 text-indigo-300 hover:text-white rounded-lg text-xs font-semibold transition-colors border border-indigo-500/40 cursor-pointer shadow-sm"
+                                          title="Add clip into Montage Reel"
+                                        >
+                                          <Film size={11} className="text-indigo-400" />
+                                          <span>+ Reel</span>
+                                        </button>
+                                      )}
                                     </div>
                                   </div>
 
@@ -4572,22 +4580,24 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                       <span>Slice</span>
                                     </button>
 
-                                    <button
-                                      onClick={() => handleAddTurnToMontage(
-                                        res.segment.speaker,
-                                        res.segment.text,
-                                        res.segment.start,
-                                        res.segment.end,
-                                        res.audio_url,
-                                        res.title,
-                                        res.release_tag
-                                      )}
-                                      className="flex items-center gap-1 px-2.5 py-1 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white rounded-lg text-xs font-medium transition-colors border border-indigo-500/30 cursor-pointer"
-                                      title="Add turn directly to Montage Reel Builder"
-                                    >
-                                      <Film size={11} className="text-indigo-400" />
-                                      <span>+ Reel</span>
-                                    </button>
+                                    {!demoMode && (
+                                      <button
+                                        onClick={() => handleAddTurnToMontage(
+                                          res.segment.speaker,
+                                          res.segment.text,
+                                          res.segment.start,
+                                          res.segment.end,
+                                          res.audio_url,
+                                          res.title,
+                                          res.release_tag
+                                        )}
+                                        className="flex items-center gap-1 px-2.5 py-1 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white rounded-lg text-xs font-medium transition-colors border border-indigo-500/30 cursor-pointer"
+                                        title="Add turn directly to Montage Reel Builder"
+                                      >
+                                        <Film size={11} className="text-indigo-400" />
+                                        <span>+ Reel</span>
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
 
@@ -5445,27 +5455,29 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                       </button>
                                     )}
 
-                                    <button
-                                      type="button"
-                                      onClick={e => {
-                                        e.stopPropagation();
-                                        const slice = resolveTurnAudioSlice(utterance.startSec, utterance.endSec);
-                                        handleAddTurnToMontage(
-                                          utterance.speaker,
-                                          utterance.text,
-                                          slice.startSec,
-                                          slice.endSec,
-                                          slice.audioUrl,
-                                          selectedRelease?.name,
-                                          selectedRelease?.tag_name
-                                        );
-                                      }}
-                                      className="opacity-70 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white border border-indigo-500/30 cursor-pointer"
-                                      title="Add turn to Montage Reel Builder"
-                                    >
-                                      <Film size={10} className="text-indigo-400" />
-                                      <span>+ Reel</span>
-                                    </button>
+                                    {!demoMode && (
+                                      <button
+                                        type="button"
+                                        onClick={e => {
+                                          e.stopPropagation();
+                                          const slice = resolveTurnAudioSlice(utterance.startSec, utterance.endSec);
+                                          handleAddTurnToMontage(
+                                            utterance.speaker,
+                                            utterance.text,
+                                            slice.startSec,
+                                            slice.endSec,
+                                            slice.audioUrl,
+                                            selectedRelease?.name,
+                                            selectedRelease?.tag_name
+                                          );
+                                        }}
+                                        className="opacity-70 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white border border-indigo-500/30 cursor-pointer"
+                                        title="Add turn to Montage Reel Builder"
+                                      >
+                                        <Film size={10} className="text-indigo-400" />
+                                        <span>+ Reel</span>
+                                      </button>
+                                    )}
 
                                     {typeof utterance.confidence === 'number' && (
                                       <span className={`text-[11px] font-mono ${utterance.confidence >= 0.9 ? 'text-emerald-500' : utterance.confidence >= 0.75 ? 'text-amber-500' : 'text-rose-400'}`}
@@ -5538,15 +5550,17 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           <a className="sp-module-action" href={selectedRelease.html_url} target="_blank" rel="noopener noreferrer"><ExternalLink size={13}/> View source <ArrowRight size={13}/></a>
                         </div>}
                       </section>
-                      <section className="sp-module">
-                        <button className="sp-module-h" onClick={() => toggleSection('actions')} aria-expanded={layout.sections.actions}>Quick Actions <ChevronDown size={15}/></button>
-                        {layout.sections.actions && <div className="sp-module-content">
-                          <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Summarize this recording, distinguishing fact from speaker claims.')}><Sparkles size={14}/> Generate Summary <ArrowRight size={13}/></button>
-                          <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Identify the key topics and their timestamps in this recording.')}><Tag size={14}/> Detect Topics <ArrowRight size={13}/></button>
-                          <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Find notable and revealing moments in this recording and give exact timestamps and quotes.')}><Bookmark size={14}/> Find Key Moments <ArrowRight size={13}/></button>
-                          <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Generate a chronological outline of suggested chapters with timestamps, using only supported transcript content.')}><BookOpen size={14}/> Generate Chapters <ArrowRight size={13}/></button>
-                        </div>}
-                      </section>
+                      {!demoMode && (
+                        <section className="sp-module">
+                          <button className="sp-module-h" onClick={() => toggleSection('actions')} aria-expanded={layout.sections.actions}>Quick Actions <ChevronDown size={15}/></button>
+                          {layout.sections.actions && <div className="sp-module-content">
+                            <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Summarize this recording, distinguishing fact from speaker claims.')}><Sparkles size={14}/> Generate Summary <ArrowRight size={13}/></button>
+                            <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Identify the key topics and their timestamps in this recording.')}><Tag size={14}/> Detect Topics <ArrowRight size={13}/></button>
+                            <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Find notable and revealing moments in this recording and give exact timestamps and quotes.')}><Bookmark size={14}/> Find Key Moments <ArrowRight size={13}/></button>
+                            <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Generate a chronological outline of suggested chapters with timestamps, using only supported transcript content.')}><BookOpen size={14}/> Generate Chapters <ArrowRight size={13}/></button>
+                          </div>}
+                        </section>
+                      )}
                       <section className="sp-module">
                         <button className="sp-module-h" onClick={() => toggleSection('tags')} aria-expanded={layout.sections.tags}>Tags <ChevronDown size={15}/></button>
                         {layout.sections.tags && <div className="sp-module-content">
@@ -5566,12 +5580,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div></div>
                   )}
                   {layout.inspectorTab==='chapters' && <div className="sp-module"><div className="sp-module-content">
-                    <p className="sp-inspector-note">Use AI Copilot to generate a source-linked chapter outline, or jump to a location in the transcript timeline.</p>
-                    <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Build a chronological chapter outline with accurate timestamps for this transcript.')}><BookOpen size={13}/> Generate chapters <ArrowRight size={13}/></button>
+                    <p className="sp-inspector-note">{demoMode ? 'Jump straight to high-activity moments in the transcript timeline.' : 'Use AI Copilot to generate a source-linked chapter outline, or jump to a location in the transcript timeline.'}</p>
+                    {!demoMode && (
+                      <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Build a chronological chapter outline with accurate timestamps for this transcript.')}><BookOpen size={13}/> Generate chapters <ArrowRight size={13}/></button>
+                    )}
                     {conversationHeatmap.filter(bucket=>bucket.isHot).slice(0,12).map(bucket=><button key={bucket.index} className="sp-module-action" onClick={()=>handlePlayUtterance(bucket.startSec)}><Clock size={13}/>{bucket.label}<span className="text-slate-400 ml-auto">{bucket.count} turns</span></button>)}
                   </div></div>}
                   {layout.inspectorTab==='clips' && <div className="sp-module"><div className="sp-module-content">
-                    <p className="sp-inspector-note mb-2">Select a transcript turn and use Slice or + Reel to create a clip. The original timeline is preserved.</p>
+                    <p className="sp-inspector-note mb-2">{demoMode ? 'Select any transcript turn and click Slice to clip and download its audio.' : 'Select a transcript turn and use Slice or + Reel to create a clip. The original timeline is preserved.'}</p>
                     {utterances.slice(0,8).map(u=><button key={u.id} className="sp-module-action" onClick={()=>handlePlayUtterance(u.startSec)}><Play size={12}/><span className="truncate">{u.text}</span><span className="text-slate-400">{u.startLabel}</span></button>)}
                   </div></div>}
                 </div>

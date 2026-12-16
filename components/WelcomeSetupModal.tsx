@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Library,
   Mic2,
+  PlusCircle,
   Rocket,
   Scale,
   Search,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { EnhancedConfig, GitHubUser } from '../types';
 import { useTooltipSettings } from './GlobalTooltipLayer';
+import { isPublicDemoMode } from '../utils/demoMode';
 
 export const WELCOME_DISMISSED_KEY = 'spacepipe:welcome:dismissed:v1';
 
@@ -43,6 +45,7 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
   const [tab, setTab] = useState<'overview' | 'setup'>('overview');
   const [dontShowAgain, setDontShowAgain] = useState(true);
   const { hintsEnabled, toggleHints } = useTooltipSettings();
+  const demoMode = isPublicDemoMode();
 
   if (!isOpen) return null;
 
@@ -169,16 +172,29 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                         <Flame size={14} className="text-amber-400 shrink-0" />
                         <span className="truncate">Best Clips</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => jumpAndClose('investigative-radar')}
-                        data-tip-title="Open Investigative Radar"
-                        data-tip="Trace people, themes, and statements chronologically across multiple Spaces."
-                        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
-                      >
-                        <Scale size={14} className="text-emerald-400 shrink-0" />
-                        <span className="truncate">Radar</span>
-                      </button>
+                      {demoMode ? (
+                        <button
+                          type="button"
+                          onClick={() => jumpAndClose('submit-space')}
+                          data-tip-title="Open Ingest"
+                          data-tip="Submit a Twitter/X Space link or batch list to archive and transcribe."
+                          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
+                        >
+                          <PlusCircle size={14} className="text-emerald-400 shrink-0" />
+                          <span className="truncate">Ingest</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => jumpAndClose('investigative-radar')}
+                          data-tip-title="Open Investigative Radar"
+                          data-tip="Trace people, themes, and statements chronologically across multiple Spaces."
+                          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
+                        >
+                          <Scale size={14} className="text-emerald-400 shrink-0" />
+                          <span className="truncate">Radar</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

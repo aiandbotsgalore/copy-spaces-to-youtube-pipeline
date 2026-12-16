@@ -1,4 +1,4 @@
-import React, { Activity, useState, useEffect, useCallback, useRef, Suspense, Component } from 'react';
+import React, { Activity, useState, useEffect, useCallback, useMemo, useRef, Suspense, Component } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Terminal, Settings, FolderGit2, FileText, Zap,
@@ -20,6 +20,7 @@ import { FloatingCopilotWidget } from './components/FloatingCopilotWidget';
 import { GlobalTooltipProvider, useTooltipSettings } from './components/GlobalTooltipLayer';
 import { WelcomeSetupModal, WELCOME_DISMISSED_KEY } from './components/WelcomeSetupModal';
 import { PAGE_TOOLTIPS, RichTooltipInfo } from './utils/tooltipCatalog';
+import { isPublicDemoMode, isPanelVisibleInCurrentMode } from './utils/demoMode';
 import { EnhancedConfig, GitHubUser, PipelineFile } from './types';
 import { loadStoredToken, saveToken } from './utils/storage';
 import { validateToken } from './utils/github';
@@ -267,13 +268,18 @@ function AppContent() {
     updateConfig,
   } = useConfig();
   const dialog = useDialog();
-  const [activePanel, setActivePanelState] = useState<Panel>(() => (getActivePanelFromHash() as Panel));
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
+  const [activePanel, setActivePanelState] = useState<Panel>(() => {
+    const initial = getActivePanelFromHash() as Panel;
+    return isPanelVisibleInCurrentMode(initial, isPublicDemoMode()) ? initial : 'dashboard';
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const activePanelRef = useRef(activePanel);
   activePanelRef.current = activePanel;
   // A panel with unsaved edits (Script Studio) is unmounted on switch, so ask before leaving it.
   const setActivePanel = useCallback((panel: Panel) => {
-    if (panel === activePanelRef.current) {
+    const nextPanel: Panel = isPanelVisibleInCurrentMode(panel, demoMode) ? panel : 'dashboard';
+    if (nextPanel === activePanelRef.current) {
       setMobileNavOpen(false);
       return;
     }
@@ -282,20 +288,24 @@ function AppContent() {
         dialog.confirm({ title: 'Unsaved Changes', message: msg, confirmLabel: 'Leave & Discard', destructive: true })
       ).then((ok) => {
         if (!ok) return;
-        setActivePanelState(panel);
-        syncHashWithPanel(panel);
+        setActivePanelState(nextPanel);
+        syncHashWithPanel(nextPanel);
         setMobileNavOpen(false);
       });
       return;
     }
-    setActivePanelState(panel);
-    syncHashWithPanel(panel);
+    setActivePanelState(nextPanel);
+    syncHashWithPanel(nextPanel);
     setMobileNavOpen(false);
-  }, [dialog]);
+  }, [dialog, demoMode]);
 
   useEffect(() => {
     const handleHashChange = () => {
-      const p = getActivePanelFromHash() as Panel;
+      const raw = getActivePanelFromHash() as Panel;
+      const p: Panel = isPanelVisibleInCurrentMode(raw, demoMode) ? raw : 'dashboard';
+      if (p !== raw) {
+        syncHashWithPanel(p);
+      }
       if (p === activePanelRef.current) return;
       if (hasUnsavedChanges()) {
         syncHashWithPanel(activePanelRef.current);
@@ -312,7 +322,7 @@ function AppContent() {
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [dialog]);
+  }, [dialog, demoMode]);
   const [transcriptSelection, setTranscriptSelection] = useState<{ id: number | string | null; seconds?: number; nonce: number }>({ id: null, nonce: 0 });
   const setSelectedTranscriptId = useCallback(
     (id: number | string | null, seconds?: number) =>
@@ -602,57 +612,61 @@ function AppContent() {
             </div>
           </div>
 
-          {/* GROUP 2 — INVESTIGATE */}
-          <div>
-            {!isSidebarRail ? (
-              <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Investigate</p>
-            ) : (
-              <div className="border-b border-slate-800/60 mb-2 mx-1" />
-            )}
-            <div className="space-y-0.5">
-              <NavItem
-                icon={<Scale size={15} />}
-                label="Investigative Radar"
-                active={activePanel === 'investigative-radar'}
-                onClick={() => setActivePanel('investigative-radar')}
-                badge="GraphRAG"
-                badgeColor="bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS['investigative-radar']}
-              />
-              <NavItem
-                icon={<UserSearch size={15} />}
-                label="Logan Timeline"
-                active={activePanel === 'logan'}
-                onClick={() => setActivePanel('logan')}
-                badge="Timeline"
-                badgeColor="bg-sky-500/20 text-sky-300 border border-sky-500/30"
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS.logan}
-              />
-              <NavItem
-                icon={<AudioWaveform size={15} />}
-                label="Voice Profiles"
-                active={activePanel === 'voice-profiles'}
-                onClick={() => setActivePanel('voice-profiles')}
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS['voice-profiles']}
-              />
-              <NavItem
-                icon={<Bot size={15} />}
-                label="AI Copilot"
-                active={activePanel === 'ai-copilot'}
-                onClick={() => setActivePanel('ai-copilot')}
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS['ai-copilot']}
-              />
+          {/* GROUP 2 — INVESTIGATE (Local Studio Only) */}
+          {!demoMode && (
+            <div>
+              {!isSidebarRail ? (
+                <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Investigate</p>
+              ) : (
+                <div className="border-b border-slate-800/60 mb-2 mx-1" />
+              )}
+              <div className="space-y-0.5">
+                <NavItem
+                  icon={<Scale size={15} />}
+                  label="Investigative Radar"
+                  active={activePanel === 'investigative-radar'}
+                  onClick={() => setActivePanel('investigative-radar')}
+                  badge="GraphRAG"
+                  badgeColor="bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                  collapsed={isSidebarRail}
+                  tooltip={PAGE_TOOLTIPS['investigative-radar']}
+                />
+                <NavItem
+                  icon={<UserSearch size={15} />}
+                  label="Logan Timeline"
+                  active={activePanel === 'logan'}
+                  onClick={() => setActivePanel('logan')}
+                  badge="Timeline"
+                  badgeColor="bg-sky-500/20 text-sky-300 border border-sky-500/30"
+                  collapsed={isSidebarRail}
+                  tooltip={PAGE_TOOLTIPS.logan}
+                />
+                <NavItem
+                  icon={<AudioWaveform size={15} />}
+                  label="Voice Profiles"
+                  active={activePanel === 'voice-profiles'}
+                  onClick={() => setActivePanel('voice-profiles')}
+                  collapsed={isSidebarRail}
+                  tooltip={PAGE_TOOLTIPS['voice-profiles']}
+                />
+                <NavItem
+                  icon={<Bot size={15} />}
+                  label="AI Copilot"
+                  active={activePanel === 'ai-copilot'}
+                  onClick={() => setActivePanel('ai-copilot')}
+                  collapsed={isSidebarRail}
+                  tooltip={PAGE_TOOLTIPS['ai-copilot']}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* GROUP 3 — CREATE & PUBLISH */}
+          {/* GROUP 3 — CREATE & PUBLISH (Archive & Publish in public demo) */}
           <div>
             {!isSidebarRail ? (
-              <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Create &amp; Publish</p>
+              <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                {demoMode ? 'Archive & Publish' : 'Create & Publish'}
+              </p>
             ) : (
               <div className="border-b border-slate-800/60 mb-2 mx-1" />
             )}
@@ -665,42 +679,46 @@ function AppContent() {
                 collapsed={isSidebarRail}
                 tooltip={PAGE_TOOLTIPS['submit-space']}
               />
-              <NavItem
-                icon={<Film size={15} />}
-                label="Montage Studio"
-                active={activePanel === 'montage'}
-                onClick={() => setActivePanel('montage')}
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS.montage}
-              />
-              <NavItem
-                icon={<FileText size={15} />}
-                label="Script Studio"
-                active={activePanel === 'script-studio'}
-                onClick={() => setActivePanel('script-studio')}
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS['script-studio']}
-              />
-              <NavItem
-                icon={<Mic2 size={15} />}
-                label="Vox Studio"
-                active={activePanel === 'vox-studio'}
-                onClick={() => setActivePanel('vox-studio')}
-                badge="VoxCPM-2"
-                badgeColor="bg-violet-500/20 text-violet-300 border border-violet-500/30"
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS['vox-studio']}
-              />
-              <NavItem
-                icon={<Video size={15} />}
-                label="Avatar Studio"
-                active={activePanel === 'avatar-studio'}
-                onClick={() => setActivePanel('avatar-studio')}
-                badge="LivePortrait"
-                badgeColor="bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
-                collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS['avatar-studio']}
-              />
+              {!demoMode && (
+                <>
+                  <NavItem
+                    icon={<Film size={15} />}
+                    label="Montage Studio"
+                    active={activePanel === 'montage'}
+                    onClick={() => setActivePanel('montage')}
+                    collapsed={isSidebarRail}
+                    tooltip={PAGE_TOOLTIPS.montage}
+                  />
+                  <NavItem
+                    icon={<FileText size={15} />}
+                    label="Script Studio"
+                    active={activePanel === 'script-studio'}
+                    onClick={() => setActivePanel('script-studio')}
+                    collapsed={isSidebarRail}
+                    tooltip={PAGE_TOOLTIPS['script-studio']}
+                  />
+                  <NavItem
+                    icon={<Mic2 size={15} />}
+                    label="Vox Studio"
+                    active={activePanel === 'vox-studio'}
+                    onClick={() => setActivePanel('vox-studio')}
+                    badge="VoxCPM-2"
+                    badgeColor="bg-violet-500/20 text-violet-300 border border-violet-500/30"
+                    collapsed={isSidebarRail}
+                    tooltip={PAGE_TOOLTIPS['vox-studio']}
+                  />
+                  <NavItem
+                    icon={<Video size={15} />}
+                    label="Avatar Studio"
+                    active={activePanel === 'avatar-studio'}
+                    onClick={() => setActivePanel('avatar-studio')}
+                    badge="LivePortrait"
+                    badgeColor="bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                    collapsed={isSidebarRail}
+                    tooltip={PAGE_TOOLTIPS['avatar-studio']}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -727,7 +745,9 @@ function AppContent() {
                   type="button"
                   onClick={() => setSettingsExpanded(e => !e)}
                   data-tip-title="Setup & Settings"
-                  data-tip="Show or hide GitHub Connection, Deploy Wizard, Configuration, Feature Toggles, Run History, and generated code files."
+                  data-tip={demoMode
+                    ? 'Show or hide GitHub Connection, Deploy Wizard, Configuration, Feature Toggles, Run History, and RSS Feed Preview.'
+                    : 'Show or hide GitHub Connection, Deploy Wizard, Configuration, Feature Toggles, Run History, and generated code files.'}
                   className="w-full flex items-center justify-between px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
                 >
                   <span>Setup &amp; Settings</span>
@@ -784,34 +804,38 @@ function AppContent() {
                       tooltip={PAGE_TOOLTIPS['rss-preview']}
                     />
 
-                    <div className="flex items-center justify-between px-3 pt-3 pb-1">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Generated Code Files</p>
-                      <button
-                        type="button"
-                        onClick={handleExportZip}
-                        disabled={isExportingZip}
-                        className="flex items-center gap-1 text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 disabled:opacity-50 transition-colors cursor-pointer"
-                        data-tip-title="Download Pipeline ZIP"
-                        data-tip="Downloads every generated GitHub Actions workflow and ingest script in one ZIP archive."
-                      >
-                        <Archive size={12} />
-                        {isExportingZip ? 'Zipping...' : '.ZIP'}
-                      </button>
-                    </div>
-                    {allFiles.map(file => (
-                      <NavItem
-                        key={file.path}
-                        icon={fileIcon(file.name)}
-                        label={file.name}
-                        active={activePanel === `file:${file.path}`}
-                        onClick={() => setActivePanel(`file:${file.path}`)}
-                        tooltip={{
-                          title: file.name,
-                          description: file.description,
-                          how: `Click to inspect or copy ${file.path} before deploying to GitHub.`,
-                        }}
-                      />
-                    ))}
+                    {!demoMode && (
+                      <>
+                        <div className="flex items-center justify-between px-3 pt-3 pb-1">
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Generated Code Files</p>
+                          <button
+                            type="button"
+                            onClick={handleExportZip}
+                            disabled={isExportingZip}
+                            className="flex items-center gap-1 text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 disabled:opacity-50 transition-colors cursor-pointer"
+                            data-tip-title="Download Pipeline ZIP"
+                            data-tip="Downloads every generated GitHub Actions workflow and ingest script in one ZIP archive."
+                          >
+                            <Archive size={12} />
+                            {isExportingZip ? 'Zipping...' : '.ZIP'}
+                          </button>
+                        </div>
+                        {allFiles.map(file => (
+                          <NavItem
+                            key={file.path}
+                            icon={fileIcon(file.name)}
+                            label={file.name}
+                            active={activePanel === `file:${file.path}`}
+                            onClick={() => setActivePanel(`file:${file.path}`)}
+                            tooltip={{
+                              title: file.name,
+                              description: file.description,
+                              how: `Click to inspect or copy ${file.path} before deploying to GitHub.`,
+                            }}
+                          />
+                        ))}
+                      </>
+                    )}
                   </div>
                 )}
               </>
@@ -991,7 +1015,7 @@ function AppContent() {
                   onViewRunHistory={() => setActivePanel('run-history')}
                   onDispatched={recordActiveOperationDispatch}
                   onNavigateBatch={() => setActivePanel('batch')}
-                  onNavigateVoiceProfiles={() => setActivePanel('voice-profiles')}
+                  onNavigateVoiceProfiles={demoMode ? undefined : () => setActivePanel('voice-profiles')}
                   onUpdateWatchedHosts={hosts => updateConfig({ watchedHosts: hosts })}
                 />
               ) : activePanel === 'batch' ? (
@@ -1094,15 +1118,19 @@ function AppContent() {
       <OverlayErrorBoundary name="PlayerBar">
         <PlayerBar />
       </OverlayErrorBoundary>
-      <OverlayErrorBoundary name="MontageReelDrawer">
-        <MontageReelDrawer isHidden={activePanel === 'montage'} />
-      </OverlayErrorBoundary>
+      {!demoMode && (
+        <OverlayErrorBoundary name="MontageReelDrawer">
+          <MontageReelDrawer isHidden={activePanel === 'montage'} />
+        </OverlayErrorBoundary>
+      )}
       <OverlayErrorBoundary name="CopilotCommandPalette">
         <CopilotCommandPalette />
       </OverlayErrorBoundary>
-      <OverlayErrorBoundary name="FloatingCopilotWidget">
-        <FloatingCopilotWidget activeTab={activePanel} />
-      </OverlayErrorBoundary>
+      {!demoMode && (
+        <OverlayErrorBoundary name="FloatingCopilotWidget">
+          <FloatingCopilotWidget activeTab={activePanel} />
+        </OverlayErrorBoundary>
+      )}
       <WelcomeSetupModal
         isOpen={showWelcome}
         config={config}
