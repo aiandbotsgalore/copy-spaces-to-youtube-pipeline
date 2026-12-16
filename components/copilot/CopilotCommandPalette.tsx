@@ -18,6 +18,17 @@ import {
   ChevronRight,
   Radio,
   FileSearch,
+  LayoutDashboard,
+  Library,
+  PlusCircle,
+  Scale,
+  UserSearch,
+  Video,
+  Github,
+  Rocket,
+  Zap,
+  Eye,
+  Compass,
 } from 'lucide-react';
 import { useCopilot } from '../../contexts/CopilotContext';
 import { useMontage } from '../../contexts/MontageContext';
@@ -48,7 +59,7 @@ export const CopilotCommandPalette: React.FC = () => {
   const player = usePlayerControls();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Global keydown listener for Ctrl+K / Cmd+K
+  // Global keydown listener for Ctrl+K / Cmd+K and custom sidebar Quick Jump event
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
@@ -59,9 +70,14 @@ export const CopilotCommandPalette: React.FC = () => {
         setIsOpen(false);
       }
     };
+    const handleOpenEvent = () => setIsOpen(true);
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('spacepipe:open-command-palette', handleOpenEvent);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('spacepipe:open-command-palette', handleOpenEvent);
+    };
   }, [isOpen]);
 
   // Focus input when opened
@@ -81,6 +97,45 @@ export const CopilotCommandPalette: React.FC = () => {
   const baseItems: PaletteItem[] = useMemo(
     () => [
       {
+        id: 'nav_welcome',
+        title: 'Welcome & Setup Guide',
+        subtitle: 'First-time tour, demo shortcuts, and 3-step GitHub setup checklist',
+        category: 'Pipeline',
+        icon: <Compass size={15} className="text-indigo-400" />,
+        onSelect: () => {
+          setIsOpen(false);
+          window.dispatchEvent(new CustomEvent('spacepipe:open-welcome'));
+        },
+        keywords: ['welcome', 'setup', 'guide', 'start', 'help', 'onboarding', 'tour'],
+      },
+      {
+        id: 'nav_dashboard',
+        title: 'Command Center',
+        subtitle: 'Home dashboard, recent episodes, and quick Space submission',
+        category: 'Navigation',
+        icon: <LayoutDashboard size={15} className="text-indigo-300" />,
+        onSelect: () => navigateTo('dashboard'),
+        keywords: ['home', 'dashboard', 'command', 'center', 'overview'],
+      },
+      {
+        id: 'nav_library',
+        title: 'Episode Library',
+        subtitle: 'Browse, play, and download all archived Twitter/X Spaces',
+        category: 'Navigation',
+        icon: <Library size={15} className="text-sky-400" />,
+        onSelect: () => navigateTo('library'),
+        keywords: ['library', 'episodes', 'audio', 'download', 'mp3', 'spaces'],
+      },
+      {
+        id: 'nav_submit_space',
+        title: 'Ingest / Submit a Space',
+        subtitle: 'Download a new Twitter/X Space or submit a batch of URLs',
+        category: 'Pipeline',
+        icon: <PlusCircle size={15} className="text-emerald-400" />,
+        onSelect: () => navigateTo('submit-space'),
+        keywords: ['ingest', 'submit', 'upload', 'download', 'new', 'space', 'url'],
+      },
+      {
         id: 'nav_ai_copilot',
         title: 'SpacePipe AI Copilot',
         subtitle: 'Executive Audio Producer & Pipeline Automation chat',
@@ -88,6 +143,78 @@ export const CopilotCommandPalette: React.FC = () => {
         icon: <Bot size={15} className="text-indigo-400" />,
         onSelect: () => navigateTo('ai-copilot'),
         keywords: ['copilot', 'ai', 'chat', 'assistant', 'prompt'],
+      },
+      {
+        id: 'nav_investigative_radar',
+        title: 'Investigative Radar',
+        subtitle: 'Cross-episode entity timeline, claims, and contradiction tracker',
+        category: 'Navigation',
+        icon: <Scale size={15} className="text-amber-400" />,
+        onSelect: () => navigateTo('investigative-radar'),
+        keywords: ['radar', 'investigative', 'graphrag', 'timeline', 'contradictions'],
+      },
+      {
+        id: 'nav_logan',
+        title: 'Logan Timeline',
+        subtitle: 'Chronological archive of every mention of Logan across Spaces',
+        category: 'Navigation',
+        icon: <UserSearch size={15} className="text-sky-300" />,
+        onSelect: () => navigateTo('logan'),
+        keywords: ['logan', 'mentions', 'timeline', 'chronological'],
+      },
+      {
+        id: 'nav_vox_studio',
+        title: 'Vox Studio',
+        subtitle: 'Neural voice synthesis and pickup narration (VoxCPM-2)',
+        category: 'Navigation',
+        icon: <Mic2 size={15} className="text-violet-400" />,
+        onSelect: () => navigateTo('vox-studio'),
+        keywords: ['vox', 'tts', 'voice', 'clone', 'narration', 'speech'],
+      },
+      {
+        id: 'nav_avatar_studio',
+        title: 'Avatar Studio',
+        subtitle: 'Talking-head video animation and neural lip-sync rendering',
+        category: 'Navigation',
+        icon: <Video size={15} className="text-cyan-400" />,
+        onSelect: () => navigateTo('avatar-studio'),
+        keywords: ['avatar', 'video', 'liveportrait', 'lipsync', 'talking'],
+      },
+      {
+        id: 'nav_github',
+        title: 'GitHub Connection',
+        subtitle: 'Connect your GitHub Personal Access Token for saving & deploying',
+        category: 'Pipeline',
+        icon: <Github size={15} className="text-slate-200" />,
+        onSelect: () => navigateTo('github'),
+        keywords: ['github', 'token', 'connect', 'auth', 'login', 'account'],
+      },
+      {
+        id: 'nav_deploy',
+        title: 'Deploy to GitHub',
+        subtitle: 'Push all generated SpacePipe workflows to your GitHub repository',
+        category: 'Pipeline',
+        icon: <Rocket size={15} className="text-emerald-400" />,
+        onSelect: () => navigateTo('deploy'),
+        keywords: ['deploy', 'wizard', 'push', 'install', 'setup', 'publish'],
+      },
+      {
+        id: 'nav_features',
+        title: 'Feature Toggles',
+        subtitle: 'Enable or disable auto-transcription, alerts, and scheduled checks',
+        category: 'Pipeline',
+        icon: <Zap size={15} className="text-indigo-400" />,
+        onSelect: () => navigateTo('features'),
+        keywords: ['features', 'toggles', 'transcription', 'webhooks', 'monitoring'],
+      },
+      {
+        id: 'nav_rss_preview',
+        title: 'RSS Feed Preview',
+        subtitle: 'Preview YouTube Podcasts-compatible RSS XML feeds',
+        category: 'Pipeline',
+        icon: <Eye size={15} className="text-sky-300" />,
+        onSelect: () => navigateTo('rss-preview'),
+        keywords: ['rss', 'podcast', 'youtube', 'xml', 'feed'],
       },
       {
         id: 'nav_montage',

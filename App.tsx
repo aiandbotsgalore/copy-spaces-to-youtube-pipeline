@@ -5,7 +5,7 @@ import {
   Github, Eye, History, Rocket, ChevronRight, ChevronDown,
   Mic2, BookOpen, FlaskConical, Clock, Library, FileSearch, PlusCircle, LayoutDashboard, Flame, AudioWaveform,
   Film, Loader2, Archive, Bookmark, AlertCircle, CheckCircle2, Bot, Scale, Video, UserSearch,
-  PanelLeftClose, PanelLeftOpen
+  PanelLeftClose, PanelLeftOpen, Search, HelpCircle, Compass
 } from 'lucide-react';
 import PlayerBar from './components/PlayerBar';
 import { PlayerProvider } from './contexts/PlayerContext';
@@ -17,6 +17,9 @@ import { OverlayErrorBoundary } from './components/OverlayErrorBoundary';
 import { MontageReelDrawer } from './components/MontageReelDrawer';
 import { CopilotCommandPalette } from './components/copilot/CopilotCommandPalette';
 import { FloatingCopilotWidget } from './components/FloatingCopilotWidget';
+import { GlobalTooltipProvider, useTooltipSettings } from './components/GlobalTooltipLayer';
+import { WelcomeSetupModal, WELCOME_DISMISSED_KEY } from './components/WelcomeSetupModal';
+import { PAGE_TOOLTIPS, RichTooltipInfo } from './utils/tooltipCatalog';
 import { EnhancedConfig, GitHubUser, PipelineFile } from './types';
 import { loadStoredToken, saveToken } from './utils/storage';
 import { validateToken } from './utils/github';
@@ -195,13 +198,20 @@ interface NavItemProps {
   badge?: string;
   badgeColor?: string;
   collapsed?: boolean;
+  tooltip?: RichTooltipInfo;
 }
 
-const NavItem: React.FC<NavItemProps> = ({ icon, label, active, onClick, badge, badgeColor, collapsed }) => (
+const NavItem: React.FC<NavItemProps> = ({ icon, label, active, onClick, badge, badgeColor, collapsed, tooltip }) => (
   <button
+    type="button"
     onClick={onClick}
-    title={label}
-    className={`w-full flex items-center ${collapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'} group text-sm font-medium rounded-lg transition-all ${
+    title={tooltip ? undefined : label}
+    aria-label={label}
+    data-tip-title={tooltip?.title || label}
+    data-tip={tooltip?.description}
+    data-tip-how={tooltip?.how}
+    data-tip-shortcut={tooltip?.shortcut}
+    className={`w-full flex items-center ${collapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'} group text-sm font-medium rounded-lg transition-all cursor-pointer ${
       active
         ? 'bg-indigo-500/15 text-indigo-300'
         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
@@ -324,6 +334,39 @@ function AppContent() {
   }, []);
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const { hintsEnabled, toggleHints } = useTooltipSettings();
+  const [showWelcome, setShowWelcome] = useState<boolean>(() => {
+    try {
+      const dismissed = localStorage.getItem(WELCOME_DISMISSED_KEY) === 'true';
+      const hasToken = Boolean(loadStoredToken());
+      return !dismissed && !hasToken;
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const openWelcome = () => setShowWelcome(true);
+    window.addEventListener('spacepipe:open-welcome', openWelcome);
+    return () => window.removeEventListener('spacepipe:open-welcome', openWelcome);
+  }, []);
+  const handleCloseWelcome = useCallback((dontShowAgain: boolean) => {
+    if (dontShowAgain) {
+      try { localStorage.setItem(WELCOME_DISMISSED_KEY, 'true'); } catch {}
+    }
+    setShowWelcome(false);
+  }, []);
+  const openQuickJump = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('spacepipe:open-command-palette'));
+  }, []);
+  const activePageLabel = (() => {
+    if (activePanel.startsWith('file:')) {
+      const p = activePanel.slice(5);
+      return p.split('/').pop() || 'Code File';
+    }
+    if (activePanel === 'batch') return 'Batch Submit';
+    if (activePanel === 'live-queue') return 'Ingest Queue';
+    return PAGE_TOOLTIPS[activePanel]?.title || 'Command Center';
+  })();
   const [studioSidebarCollapsed, setStudioSidebarCollapsed] = useState(true);
   const [navSidebarCollapsed, setNavSidebarCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('spacepipe:nav:collapsed:v1') === 'true'; } catch { return false; }
@@ -469,38 +512,68 @@ function AppContent() {
                 : activePanel === 'script-studio'
                   ? setStudioSidebarCollapsed(c => !c)
                   : setNavSidebarCollapsed(c => !c)}
-              className="hidden md:inline-flex p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
-              title={isSidebarRail ? "Expand Sidebar" : "Collapse Sidebar to Rail"}
+              className="hidden md:inline-flex p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
+              aria-label={isSidebarRail ? 'Expand Sidebar' : 'Collapse Sidebar to Rail'}
+              data-tip-title={isSidebarRail ? 'Expand Sidebar' : 'Collapse Sidebar'}
+              data-tip={isSidebarRail ? 'Show full page names and section labels in the sidebar.' : 'Shrink the sidebar to an icon rail to give your workspace more room.'}
             >
               {isSidebarRail ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
             </button>
           </div>
+
+          {/* Quick Jump trigger */}
+          {isSidebarRail ? (
+            <button
+              type="button"
+              onClick={openQuickJump}
+              aria-label="Quick Jump"
+              data-tip-title="Quick Jump"
+              data-tip="Search and jump straight to any page, setting, or audio action."
+              data-tip-how="Click here or press Ctrl+K anywhere in the app."
+              data-tip-shortcut="Ctrl+K"
+              className="w-9 h-9 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <Search size={15} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={openQuickJump}
+              data-tip-title="Quick Jump"
+              data-tip="Search and jump straight to any page, setting, or audio action."
+              data-tip-how="Click here or press Ctrl+K anywhere, type a page name, and hit Enter."
+              data-tip-shortcut="Ctrl+K"
+              className="mt-3 w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Search size={13} className="text-slate-500 shrink-0" />
+                <span className="truncate">Jump to page…</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-slate-950 border border-slate-800 text-slate-400 shrink-0">
+                Ctrl+K
+              </kbd>
+            </button>
+          )}
         </div>
 
         {/* Nav */}
-        <nav className={`flex-1 overflow-y-auto ${isSidebarRail ? 'py-3 px-1.5 space-y-3' : 'py-4 px-3 space-y-5'}`}>
+        <nav className={`flex-1 overflow-y-auto ${isSidebarRail ? 'py-3 px-1.5 space-y-2.5' : 'py-3.5 px-3 space-y-4'}`}>
 
-          {/* TIER 1 — STUDIO / DAILY OPERATIONS */}
+          {/* GROUP 1 — LISTEN & BROWSE */}
           <div>
             {!isSidebarRail ? (
-              <p className="px-3 mb-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-500">🎙️ Studio</p>
+              <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Listen &amp; Browse</p>
             ) : (
               <div className="border-b border-slate-800/60 mb-2 mx-1" />
             )}
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               <NavItem
                 icon={<LayoutDashboard size={15} />}
                 label="Command Center"
                 active={activePanel === 'dashboard'}
                 onClick={() => setActivePanel('dashboard')}
                 collapsed={isSidebarRail}
-              />
-              <NavItem
-                icon={<PlusCircle size={15} />}
-                label="Ingest"
-                active={activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue'}
-                onClick={() => setActivePanel('submit-space')}
-                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS.dashboard}
               />
               <NavItem
                 icon={<Library size={15} />}
@@ -508,6 +581,7 @@ function AppContent() {
                 active={activePanel === 'library'}
                 onClick={() => setActivePanel('library')}
                 collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS.library}
               />
               <NavItem
                 icon={<FileSearch size={15} />}
@@ -515,24 +589,7 @@ function AppContent() {
                 active={activePanel === 'transcripts'}
                 onClick={() => setActivePanel('transcripts')}
                 collapsed={isSidebarRail}
-              />
-              <NavItem
-                icon={<UserSearch size={15} />}
-                label="Logan"
-                active={activePanel === 'logan'}
-                onClick={() => setActivePanel('logan')}
-                badge="Timeline"
-                badgeColor="bg-sky-500/20 text-sky-300 border border-sky-500/30"
-                collapsed={isSidebarRail}
-              />
-              <NavItem
-                icon={<Scale size={16} />}
-                label="Investigative Radar"
-                active={activePanel === 'investigative-radar'}
-                onClick={() => setActivePanel('investigative-radar')}
-                badge="GraphRAG"
-                badgeColor="bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS.transcripts}
               />
               <NavItem
                 icon={<Flame size={15} />}
@@ -540,20 +597,38 @@ function AppContent() {
                 active={activePanel === 'clips'}
                 onClick={() => setActivePanel('clips')}
                 collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS.clips}
+              />
+            </div>
+          </div>
+
+          {/* GROUP 2 — INVESTIGATE */}
+          <div>
+            {!isSidebarRail ? (
+              <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Investigate</p>
+            ) : (
+              <div className="border-b border-slate-800/60 mb-2 mx-1" />
+            )}
+            <div className="space-y-0.5">
+              <NavItem
+                icon={<Scale size={15} />}
+                label="Investigative Radar"
+                active={activePanel === 'investigative-radar'}
+                onClick={() => setActivePanel('investigative-radar')}
+                badge="GraphRAG"
+                badgeColor="bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS['investigative-radar']}
               />
               <NavItem
-                icon={<Film size={15} />}
-                label="Montage Studio"
-                active={activePanel === 'montage'}
-                onClick={() => setActivePanel('montage')}
+                icon={<UserSearch size={15} />}
+                label="Logan Timeline"
+                active={activePanel === 'logan'}
+                onClick={() => setActivePanel('logan')}
+                badge="Timeline"
+                badgeColor="bg-sky-500/20 text-sky-300 border border-sky-500/30"
                 collapsed={isSidebarRail}
-              />
-              <NavItem
-                icon={<FileText size={15} />}
-                label="Script Studio"
-                active={activePanel === 'script-studio'}
-                onClick={() => setActivePanel('script-studio')}
-                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS.logan}
               />
               <NavItem
                 icon={<AudioWaveform size={15} />}
@@ -561,6 +636,50 @@ function AppContent() {
                 active={activePanel === 'voice-profiles'}
                 onClick={() => setActivePanel('voice-profiles')}
                 collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS['voice-profiles']}
+              />
+              <NavItem
+                icon={<Bot size={15} />}
+                label="AI Copilot"
+                active={activePanel === 'ai-copilot'}
+                onClick={() => setActivePanel('ai-copilot')}
+                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS['ai-copilot']}
+              />
+            </div>
+          </div>
+
+          {/* GROUP 3 — CREATE & PUBLISH */}
+          <div>
+            {!isSidebarRail ? (
+              <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Create &amp; Publish</p>
+            ) : (
+              <div className="border-b border-slate-800/60 mb-2 mx-1" />
+            )}
+            <div className="space-y-0.5">
+              <NavItem
+                icon={<PlusCircle size={15} />}
+                label="Ingest"
+                active={activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue'}
+                onClick={() => setActivePanel('submit-space')}
+                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS['submit-space']}
+              />
+              <NavItem
+                icon={<Film size={15} />}
+                label="Montage Studio"
+                active={activePanel === 'montage'}
+                onClick={() => setActivePanel('montage')}
+                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS.montage}
+              />
+              <NavItem
+                icon={<FileText size={15} />}
+                label="Script Studio"
+                active={activePanel === 'script-studio'}
+                onClick={() => setActivePanel('script-studio')}
+                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS['script-studio']}
               />
               <NavItem
                 icon={<Mic2 size={15} />}
@@ -570,6 +689,7 @@ function AppContent() {
                 badge="VoxCPM-2"
                 badgeColor="bg-violet-500/20 text-violet-300 border border-violet-500/30"
                 collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS['vox-studio']}
               />
               <NavItem
                 icon={<Video size={15} />}
@@ -579,65 +699,50 @@ function AppContent() {
                 badge="LivePortrait"
                 badgeColor="bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
                 collapsed={isSidebarRail}
-              />
-              <NavItem
-                icon={<Bot size={15} />}
-                label="AI Copilot"
-                active={activePanel === 'ai-copilot'}
-                onClick={() => setActivePanel('ai-copilot')}
-                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS['avatar-studio']}
               />
             </div>
           </div>
 
-          {/* TIER 2 — SETTINGS & PIPELINE */}
+          {/* GROUP 4 — SETUP & SETTINGS */}
           <div>
             {isSidebarRail ? (
               <div className="pt-2 border-t border-slate-800/60">
                 <NavItem
                   icon={<Settings size={15} />}
-                  label="Settings & Configuration"
+                  label="Setup & Settings"
                   active={settingsExpanded}
-                  onClick={() => { setStudioSidebarCollapsed(false); setSettingsExpanded(true); }}
+                  onClick={() => { setStudioSidebarCollapsed(false); setTranscriptNavCollapsed(false); setNavSidebarCollapsed(false); setSettingsExpanded(true); }}
                   collapsed={true}
+                  tooltip={{
+                    title: 'Setup & Settings',
+                    description: 'Connect GitHub, configure your podcast, deploy workflows, and view run logs.',
+                    how: 'Click to expand the sidebar and open the Setup & Settings section.',
+                  }}
                 />
               </div>
             ) : (
               <>
                 <button
+                  type="button"
                   onClick={() => setSettingsExpanded(e => !e)}
-                  className="w-full flex items-center justify-between px-3 mb-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-400 transition-colors"
+                  data-tip-title="Setup & Settings"
+                  data-tip="Show or hide GitHub Connection, Deploy Wizard, Configuration, Feature Toggles, Run History, and generated code files."
+                  className="w-full flex items-center justify-between px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
                 >
-                  <span>⚙️ Settings &amp; Pipeline</span>
+                  <span>Setup &amp; Settings</span>
                   <ChevronDown size={12} className={`transition-transform ${settingsExpanded ? 'rotate-180' : ''}`} />
                 </button>
                 {settingsExpanded && (
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     <NavItem
-                      icon={<History size={15} />}
-                      label="Run History"
-                      active={activePanel === 'run-history'}
-                      onClick={() => setActivePanel('run-history')}
-                    />
-                    <NavItem
-                      icon={<Eye size={15} />}
-                      label="RSS Feed Preview"
-                      active={activePanel === 'rss-preview'}
-                      onClick={() => setActivePanel('rss-preview')}
-                    />
-                    <NavItem
-                      icon={<Settings size={15} />}
-                      label="Configuration"
-                      active={activePanel === 'config'}
-                      onClick={() => setActivePanel('config')}
-                    />
-                    <NavItem
-                      icon={<Zap size={15} />}
-                      label="Feature Toggles"
-                      active={activePanel === 'features'}
-                      onClick={() => setActivePanel('features')}
-                      badge={featuresOn > 0 ? `${featuresOn} on` : undefined}
-                      badgeColor="bg-indigo-500/20 text-indigo-400"
+                      icon={<Github size={15} />}
+                      label="GitHub Connection"
+                      active={activePanel === 'github'}
+                      onClick={() => setActivePanel('github')}
+                      badge={githubUser ? githubUser.login.slice(0, 10) : 'Connect'}
+                      badgeColor={githubUser ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}
+                      tooltip={PAGE_TOOLTIPS.github}
                     />
                     <NavItem
                       icon={<Rocket size={15} />}
@@ -646,23 +751,48 @@ function AppContent() {
                       onClick={() => setActivePanel('deploy')}
                       badge={githubUser ? 'Ready' : undefined}
                       badgeColor="bg-emerald-500/20 text-emerald-400"
+                      tooltip={PAGE_TOOLTIPS.deploy}
                     />
                     <NavItem
-                      icon={<Github size={15} />}
-                      label="GitHub Connection"
-                      active={activePanel === 'github'}
-                      onClick={() => setActivePanel('github')}
-                      badge={githubUser ? githubUser.login.slice(0, 10) : 'Connect'}
-                      badgeColor={githubUser ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}
+                      icon={<Settings size={15} />}
+                      label="Configuration"
+                      active={activePanel === 'config'}
+                      onClick={() => setActivePanel('config')}
+                      tooltip={PAGE_TOOLTIPS.config}
+                    />
+                    <NavItem
+                      icon={<Zap size={15} />}
+                      label="Feature Toggles"
+                      active={activePanel === 'features'}
+                      onClick={() => setActivePanel('features')}
+                      badge={featuresOn > 0 ? `${featuresOn} on` : undefined}
+                      badgeColor="bg-indigo-500/20 text-indigo-400"
+                      tooltip={PAGE_TOOLTIPS.features}
+                    />
+                    <NavItem
+                      icon={<History size={15} />}
+                      label="Run History"
+                      active={activePanel === 'run-history'}
+                      onClick={() => setActivePanel('run-history')}
+                      tooltip={PAGE_TOOLTIPS['run-history']}
+                    />
+                    <NavItem
+                      icon={<Eye size={15} />}
+                      label="RSS Feed Preview"
+                      active={activePanel === 'rss-preview'}
+                      onClick={() => setActivePanel('rss-preview')}
+                      tooltip={PAGE_TOOLTIPS['rss-preview']}
                     />
 
                     <div className="flex items-center justify-between px-3 pt-3 pb-1">
-                      <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">Generated Code Files</p>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Generated Code Files</p>
                       <button
+                        type="button"
                         onClick={handleExportZip}
                         disabled={isExportingZip}
-                        className="flex items-center gap-1 text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 disabled:opacity-50 transition-colors"
-                        title="Download all pipeline files as a ZIP archive"
+                        className="flex items-center gap-1 text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 disabled:opacity-50 transition-colors cursor-pointer"
+                        data-tip-title="Download Pipeline ZIP"
+                        data-tip="Downloads every generated GitHub Actions workflow and ingest script in one ZIP archive."
                       >
                         <Archive size={12} />
                         {isExportingZip ? 'Zipping...' : '.ZIP'}
@@ -675,6 +805,11 @@ function AppContent() {
                         label={file.name}
                         active={activePanel === `file:${file.path}`}
                         onClick={() => setActivePanel(`file:${file.path}`)}
+                        tooltip={{
+                          title: file.name,
+                          description: file.description,
+                          how: `Click to inspect or copy ${file.path} before deploying to GitHub.`,
+                        }}
                       />
                     ))}
                   </div>
@@ -684,20 +819,80 @@ function AppContent() {
           </div>
         </nav>
 
+        {/* Sidebar Footer: Welcome Guide + Hover Hints Toggle */}
+        <div className={`border-t border-slate-800/80 bg-slate-950/90 ${isSidebarRail ? 'p-1.5 flex flex-col items-center gap-1.5' : 'p-2.5 space-y-1.5'}`}>
+          <button
+            type="button"
+            onClick={() => { setShowWelcome(true); setMobileNavOpen(false); }}
+            aria-label="Welcome & Setup Guide"
+            data-tip-title="Welcome & Setup Guide"
+            data-tip="Reopen the quick-start tour and 3-step GitHub setup checklist anytime."
+            className={`w-full flex items-center ${isSidebarRail ? 'justify-center p-2' : 'gap-2 px-2.5 py-1.5'} rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-900/70 hover:bg-indigo-500/15 border border-slate-800 hover:border-indigo-500/30 transition-colors cursor-pointer`}
+          >
+            <Compass size={14} className="text-indigo-400 shrink-0" />
+            {!isSidebarRail && <span className="truncate">Welcome &amp; Setup</span>}
+          </button>
+          <button
+            type="button"
+            onClick={toggleHints}
+            aria-label={`Hover Hints: ${hintsEnabled ? 'ON' : 'OFF'}`}
+            data-tip-title={`Hover Hints (${hintsEnabled ? 'ON' : 'OFF'})`}
+            data-tip="Shows plain-English explanations when hovering over buttons, tabs, or icons."
+            data-tip-how="Click to toggle hover popups on or off across the whole app."
+            className={`w-full flex items-center ${isSidebarRail ? 'justify-center p-2' : 'justify-between gap-2 px-2.5 py-1.5'} rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              hintsEnabled
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <HelpCircle size={14} className={hintsEnabled ? 'text-emerald-400 shrink-0' : 'text-slate-500 shrink-0'} />
+              {!isSidebarRail && <span className="truncate">Hover Hints</span>}
+            </span>
+            {!isSidebarRail && (
+              <span className={`text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded ${hintsEnabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                {hintsEnabled ? 'ON' : 'OFF'}
+              </span>
+            )}
+          </button>
+        </div>
+
       </aside>
 
       {/* ── Main Content ── */}
       <main className="flex-1 min-w-0 flex flex-col h-screen overflow-hidden">
-        <div className="md:hidden flex items-center gap-3 h-12 shrink-0 px-3 border-b border-slate-800/80 bg-slate-950">
-          <button
-            type="button"
-            aria-label="Open navigation"
-            onClick={() => setMobileNavOpen(true)}
-            className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800"
-          >
-            <PanelLeftOpen size={18} />
-          </button>
-          <span className="text-sm font-semibold text-white truncate">SpacePipe Gen</span>
+        <div className="md:hidden flex items-center justify-between gap-2 h-12 shrink-0 px-3 border-b border-slate-800/80 bg-slate-950">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              aria-label="Open navigation"
+              onClick={() => setMobileNavOpen(true)}
+              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <PanelLeftOpen size={18} />
+            </button>
+            <span className="text-sm font-semibold text-white truncate">SpacePipe</span>
+            <span className="text-slate-600">/</span>
+            <span className="text-xs font-medium text-indigo-300 truncate">{activePageLabel}</span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={openQuickJump}
+              aria-label="Quick Jump"
+              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <Search size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowWelcome(true)}
+              aria-label="Welcome & Setup Guide"
+              className="p-2 rounded-lg text-indigo-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <HelpCircle size={16} />
+            </button>
+          </div>
         </div>
         <PanelErrorBoundary activePanel={activePanel}>
           <Suspense fallback={
@@ -908,6 +1103,15 @@ function AppContent() {
       <OverlayErrorBoundary name="FloatingCopilotWidget">
         <FloatingCopilotWidget activeTab={activePanel} />
       </OverlayErrorBoundary>
+      <WelcomeSetupModal
+        isOpen={showWelcome}
+        config={config}
+        githubUser={githubUser}
+        onUpdateConfig={updateConfig}
+        onNavigate={panel => setActivePanel(panel as Panel)}
+        onOpenQuickJump={openQuickJump}
+        onClose={handleCloseWelcome}
+      />
     </div>
     </CopilotProvider>
     </MontageProvider>
@@ -931,7 +1135,9 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <DialogProvider>
         <ConfigProvider>
-          <AppContent />
+          <GlobalTooltipProvider>
+            <AppContent />
+          </GlobalTooltipProvider>
         </ConfigProvider>
       </DialogProvider>
     </QueryClientProvider>
