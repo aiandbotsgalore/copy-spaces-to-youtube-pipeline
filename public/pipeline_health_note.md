@@ -1,5 +1,5 @@
 # SpacePipe Pipeline Health — DEGRADED
-_Updated: 2026-12-16 16:45:01 UTC_
+_Updated: 2026-12-16 23:47:10 UTC_
 
 ## What Broke and Why
 - **Transcribing (NEEDS ATTENTION):** 2 recent episode(s) are still waiting for a transcript. — _Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)._
