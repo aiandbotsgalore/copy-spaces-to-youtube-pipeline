@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-16T01:56:51.283931+00:00",
+  "timestamp": "2026-12-16T16:45:01.529920+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
@@ -7,9 +7,9 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 960,
-    "indexed_transcripts": 960,
-    "expected_releases_live": 1031,
+    "on_disk_transcripts": 963,
+    "indexed_transcripts": 963,
+    "expected_releases_live": 1034,
     "gap_estimate": 71
   },
   "transcript_quality": {
@@ -28,13 +28,9 @@
   },
   "speaker_labels_audit": {
     "checked_recent_episodes": 14,
-    "zero_named_episodes": [
-      "20261210_1YRpNdqXnpkdEM"
-    ],
+    "zero_named_episodes": [],
     "zero_named_enrolled_or_failed_episodes": [],
-    "zero_named_unenrolled_episodes": [
-      "20261210_1YRpNdqXnpkdEM"
-    ],
+    "zero_named_unenrolled_episodes": [],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
       {
@@ -72,15 +68,15 @@
     "speaker_labels": {
       "status": "warning",
       "what_broke": "3 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 18,
+  "recent_failures_count": 15,
   "triaged_failures": [
     {
-      "run_id": 49688930113,
+      "run_id": 49838877483,
       "name": "Kaggle GPU T4 x2 Batch (20261213_1XynAvyOKgWEnk)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/49688930113",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/49838877483",
       "root_cause": "Transient ZeroGPU Quota Exhausted",
       "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
       "is_transient": true,
@@ -89,5 +85,5 @@
   ],
   "auto_retried_count": 1,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-16 01:56:51 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 2 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (20261213_1XynAvyOKgWEnk)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-16 16:45:01 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 2 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (20261213_1XynAvyOKgWEnk)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }
