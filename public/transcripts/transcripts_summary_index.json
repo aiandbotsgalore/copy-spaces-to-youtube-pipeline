@@ -1,5 +1,33 @@
 [
   {
+    "release_id": 484451065,
+    "release_tag": "20260523_1vKpPPrEDnZKE",
+    "title": "Dedication makes the world work",
+    "published_at": "2026-12-16T08:08:39Z",
+    "episode_date": "2026-05-23",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260523_1vKpPPrEDnZKE/20260523_1vKpPPrEDnZKE_Dedication_makes_the_world_work.m4a",
+    "segment_count": 2691,
+    "body": "- **Space Title:** Dedication makes the world work\n- **Duration:** 03:11:43\n- **Processed:** 20260523_1vKpPPrEDnZKE\n- **Source ID:** 1vKpPPrEDnZKE\n\n---\nMETADATA::DURATION::03:11:43\nMETADATA::SOURCE_ID::1vKpPPrEDnZKE\nMETADATA::EPISODE_DATE::20260523\nMETADATA::HOST::Twitch_307\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 11503,
+    "host_handle": "Twitch_307",
+    "speakers": [
+      "God Sauce",
+      "Shane",
+      "Speaker 1",
+      "Speaker 11",
+      "Speaker 13",
+      "Speaker 14",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 5",
+      "Speaker 6",
+      "Speaker 7",
+      "Speaker 8",
+      "Speaker 9"
+    ]
+  },
+  {
     "release_id": 484447685,
     "release_tag": "20261215_1ReqMEYQgNAvoo",
     "title": "Lunch Looshers - UFO edition",
