@@ -1,17 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { Github, CheckCircle, AlertCircle, Loader, ExternalLink, X, KeyRound } from 'lucide-react';
+import { Github, CheckCircle, AlertCircle, Loader, ExternalLink, LogOut, KeyRound, Settings, Rocket } from 'lucide-react';
 import { GitHubUser } from '../types';
 import { validateToken } from '../utils/github';
-import { saveToken, loadStoredToken, hasStoredToken } from '../utils/storage';
+import { saveToken, clearStoredToken, hasStoredToken } from '../utils/storage';
 
 interface Props {
   token: string;
   user: GitHubUser | null;
   onTokenChange: (token: string) => void;
   onUserChange: (user: GitHubUser | null) => void;
+  onNavigate?: (panel: string) => void;
 }
 
-const GitHubConnect: React.FC<Props> = ({ token, user, onTokenChange, onUserChange }) => {
+const GitHubConnect: React.FC<Props> = ({ token, user, onTokenChange, onUserChange, onNavigate }) => {
   const [input, setInput] = useState(token);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -38,9 +39,11 @@ const GitHubConnect: React.FC<Props> = ({ token, user, onTokenChange, onUserChan
   };
 
   const handleDisconnect = () => {
+    clearStoredToken();
+    onTokenChange('');
     onUserChange(null);
     setError('');
-    setInput(loadStoredToken());
+    setInput('');
   };
 
   const storedTokenExists = hasStoredToken();
@@ -67,11 +70,13 @@ const GitHubConnect: React.FC<Props> = ({ token, user, onTokenChange, onUserChan
               <p className="text-slate-400 text-xs">@{user.login}</p>
             </div>
             <button
+              type="button"
               onClick={handleDisconnect}
-              className="p-2 text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
-              title="Disconnect"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 bg-slate-800/80 hover:bg-rose-500/15 border border-slate-700 hover:border-rose-500/40 rounded-lg transition-colors cursor-pointer"
+              title="Disconnect and remove saved token from this browser"
             >
-              <X size={18} />
+              <LogOut size={13} />
+              Disconnect
             </button>
           </div>
 
@@ -79,20 +84,39 @@ const GitHubConnect: React.FC<Props> = ({ token, user, onTokenChange, onUserChan
             <div className="flex items-center gap-2 p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
               <KeyRound size={13} className="text-emerald-400 flex-shrink-0" />
               <p className="text-xs text-emerald-300">
-                Your token is permanently saved in this browser.
+                Your token is saved locally in this browser. Click Disconnect above to clear it anytime.
               </p>
             </div>
           )}
 
           <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl text-sm text-slate-400 space-y-2">
             <p className="font-medium text-slate-300">What you can do now:</p>
-            <ul className="space-y-1 list-none">
+            <ul className="space-y-1 list-none text-xs">
               <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Deploy all pipeline files directly to GitHub</li>
-              <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Create a new repository automatically</li>
-              <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Browse your episode library</li>
-              <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> View workflow run history with live monitoring</li>
-              <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Upload artwork to your repo</li>
+              <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Submit Twitter/X Spaces or batch URLs to archive</li>
+              <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Rename speakers and save transcript edits</li>
+              <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Upload podcast artwork and monitor workflow runs</li>
             </ul>
+            {onNavigate && (
+              <div className="flex flex-wrap gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('config')}
+                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                >
+                  <Settings size={13} />
+                  Open Configuration
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('deploy')}
+                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors cursor-pointer"
+                >
+                  <Rocket size={13} />
+                  Deploy to GitHub
+                </button>
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -144,13 +168,13 @@ const GitHubConnect: React.FC<Props> = ({ token, user, onTokenChange, onUserChan
               <li className="flex gap-3"><span className="text-indigo-400 font-bold">4.</span> Copy and paste the token above</li>
             </ol>
             <a
-              href="https://github.com/settings/tokens/new"
+              href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=SpacePipe%20Studio"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 transition-colors mt-2"
             >
               <ExternalLink size={12} />
-              Open GitHub token page
+              Create token on GitHub (pre-selected scopes)
             </a>
           </div>
 

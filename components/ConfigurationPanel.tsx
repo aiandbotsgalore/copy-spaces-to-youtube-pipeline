@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
-  Archive, AlertCircle, CheckCircle2, Bookmark, Github, Mic2, BookOpen, Clock, Zap, FolderGit2
+  Archive, AlertCircle, CheckCircle2, Bookmark, Github, Mic2, BookOpen, Zap, FolderGit2, Rocket, RotateCcw
 } from 'lucide-react';
 import { useConfig } from '../contexts/ConfigContext';
+import { isPublicDemoMode } from '../utils/demoMode';
 import ArtworkUpload from './ArtworkUpload';
 
 interface ConfigurationPanelProps {
@@ -19,6 +20,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
   const {
     config,
     updateConfig,
+    resetConfig,
     validationErrors,
     profiles,
     activeProfileId,
@@ -28,6 +30,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
   } = useConfig();
 
   const [newProfileName, setNewProfileName] = useState('');
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
 
   const handleInput = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -47,8 +50,21 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
         {/* Profiles & Zip Actions */}
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            onClick={resetConfig}
+            data-tip-title="Reset Defaults"
+            data-tip="Restores default repository and podcast settings (including Author: Logan Black)."
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-lg border border-slate-700 transition-colors cursor-pointer"
+          >
+            <RotateCcw size={13} />
+            Reset Defaults
+          </button>
+          <button
+            type="button"
             onClick={onExportZip}
             disabled={isExportingZip}
+            data-tip-title="Export Pipeline ZIP"
+            data-tip="Download all generated GitHub Actions workflows and ingest scripts as a ZIP file."
             className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg shadow-md transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <Archive size={14} />
@@ -143,7 +159,8 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
               <input
                 type="text"
                 name="ownerName"
-                placeholder="e.g. octocat"
+                autoComplete="off"
+                placeholder="e.g. aiandbotsgalore"
                 value={config.ownerName}
                 onChange={handleInput}
                 className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors"
@@ -155,6 +172,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
               <input
                 type="text"
                 name="repoName"
+                autoComplete="off"
                 placeholder="e.g. spaces-archive"
                 value={config.repoName}
                 onChange={handleInput}
@@ -200,7 +218,8 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 <input
                   type="text"
                   name="authorName"
-                  placeholder="e.g. Jane Smith"
+                  autoComplete="off"
+                  placeholder="e.g. Logan Black"
                   value={config.authorName}
                   onChange={handleInput}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors"
@@ -211,12 +230,13 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 <input
                   type="email"
                   name="email"
+                  autoComplete="off"
                   placeholder="e.g. hello@example.com"
                   value={config.email}
                   onChange={handleInput}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors"
                 />
-                <p className="text-[11px] text-slate-500">Used for iTunes owner verification</p>
+                <p className="text-[11px] text-slate-500">Used for iTunes / Apple Podcasts owner verification</p>
               </div>
             </div>
           </div>
@@ -231,46 +251,34 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
           <ArtworkUpload config={config} onChange={updateConfig} />
         </section>
 
-        {/* Platform support note */}
-        <section className="space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-800">
-            <Clock size={16} className="text-slate-400" />
-            <h3 className="text-xs font-bold text-slate-300 uppercase tracking-widest">Supported Platforms</h3>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {[
-              { name: 'Twitter / X Spaces', color: 'text-slate-300' },
-              { name: 'YouTube', color: 'text-rose-400' },
-              { name: 'Clubhouse', color: 'text-green-400' },
-              { name: 'LinkedIn Audio', color: 'text-slate-300' },
-              { name: 'SoundCloud', color: 'text-amber-400' },
-              { name: 'Twitch VODs', color: 'text-indigo-400' },
-              { name: 'Any yt-dlp URL', color: 'text-slate-400' },
-              { name: '1000+ more...', color: 'text-slate-500' },
-            ].map(p => (
-              <div key={p.name} className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg">
-                <span className={`text-[11px] font-medium ${p.color}`}>{p.name}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-
         {/* Actions */}
         <div className="flex flex-wrap gap-3 pt-2">
           <button
+            type="button"
             onClick={() => onNavigate('features')}
-            className="flex items-center gap-2 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-medium rounded-lg transition-all cursor-pointer"
+            className="flex items-center gap-2 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium rounded-lg transition-all cursor-pointer"
           >
             <Zap size={15} />
             Configure Features
           </button>
           <button
-            onClick={() => onNavigate('file:.github/workflows/ingest.yml')}
+            type="button"
+            onClick={() => onNavigate('deploy')}
             className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg shadow-lg transition-all active:scale-95 cursor-pointer"
           >
-            <FolderGit2 size={15} />
-            View Generated Files
+            <Rocket size={15} />
+            Deploy to GitHub
           </button>
+          {!demoMode && (
+            <button
+              type="button"
+              onClick={() => onNavigate('file:.github/workflows/ingest.yml')}
+              className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-sm font-medium rounded-lg transition-all cursor-pointer"
+            >
+              <FolderGit2 size={15} />
+              View Generated Files
+            </button>
+          )}
         </div>
       </div>
     </div>

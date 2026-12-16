@@ -65,6 +65,9 @@ export function loadConfig(): Partial<StorableConfig> {
     if (!rest.ownerName) {
       rest.ownerName = 'aiandbotsgalore';
     }
+    if (rest.authorName && /^(maya\s+chen|jane\s+smith)$/i.test(rest.authorName.trim())) {
+      rest.authorName = 'Logan Black';
+    }
     return rest;
   } catch {
     return {};

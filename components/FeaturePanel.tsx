@@ -1,11 +1,13 @@
-import React from 'react';
-import { Mic, Bell, BellOff, Clock, Zap, Info } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Mic, Bell, BellOff, Clock, Zap, Info, Rocket, FolderGit2 } from 'lucide-react';
 import { EnhancedConfig } from '../types';
 import { KillSwitchCard } from './KillSwitchCard';
+import { isPublicDemoMode } from '../utils/demoMode';
 
 interface Props {
   config: EnhancedConfig;
   onChange: (updates: Partial<EnhancedConfig>) => void;
+  onNavigate?: (panel: string) => void;
 }
 
 interface ToggleRowProps {
@@ -46,7 +48,9 @@ const ToggleRow: React.FC<ToggleRowProps> = ({ enabled, onToggle, icon, title, d
   </div>
 );
 
-const FeaturePanel: React.FC<Props> = ({ config, onChange }) => {
+const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
+
   return (
     <div className="h-full overflow-y-auto p-6 md:p-12 pb-24 max-w-3xl mx-auto w-full">
       <div className="mb-8">
@@ -57,31 +61,33 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange }) => {
       </div>
 
       <div className="space-y-4">
-        {/* Ascension Copilot Safeguard Kill Switch */}
-        <KillSwitchCard />
+        {/* Ascension Copilot Safeguard Kill Switch (Local Studio Only) */}
+        {!demoMode && <KillSwitchCard />}
 
         <ToggleRow
           enabled={config.enableTranscription}
           onToggle={() => onChange({ enableTranscription: !config.enableTranscription })}
           icon={<Mic size={16} />}
           title="Automated Neural Transcription"
-          badge="Active"
-          description="Transcribe each episode with speaker identification. Combines Faster-Whisper ASR, SpeechBrain ECAPA-TDNN biometric voiceprints, and AI contextual name discovery."
+          badge={config.enableTranscription ? 'Active' : undefined}
+          description="Transcribe each archived Space with speaker diarization and word-level timestamps so every turn is searchable and synced to audio."
         >
           <div className="space-y-3">
             <div className="flex items-start gap-2 p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-lg">
               <Info size={13} className="text-indigo-400 mt-0.5 flex-shrink-0" />
               <div className="space-y-1.5">
                 <p className="text-xs text-indigo-300 font-medium">Automated Pipeline Active</p>
-                <p className="text-[11px] text-slate-400">Audio is transcribed with Faster-Whisper (large-v3-turbo) with diarization and speaker identification.</p>
+                <p className="text-[11px] text-slate-400">Audio is transcribed using WhisperX + PyAnnote diarization with word-level speaker turn splitting.</p>
               </div>
             </div>
             <div className="flex items-start gap-2 p-3 bg-slate-800/60 border border-slate-700 rounded-lg">
               <Info size={13} className="text-slate-400 mt-0.5 flex-shrink-0" />
               <div className="text-[11px] text-slate-400 space-y-0.5">
-                <p>Transcript format: <code className="text-slate-400">[00:00:01 - 00:00:06] Speaker: text here</code></p>
-                <p>Biometric matching: <code className="text-slate-400">ECAPA-TDNN (Logan, Oor enrolled)</code></p>
-                <p>Output assets: <code className="text-slate-400">.txt</code>, <code className="text-slate-400">.srt</code>, and <code className="text-slate-400">.json</code> attached to each GitHub Release.</p>
+                <p>Transcript format: <code className="text-slate-300">[00:00:01 - 00:00:06] Speaker: text here</code></p>
+                {!demoMode && (
+                  <p>Biometric matching: <code className="text-slate-300">ECAPA-TDNN voiceprints enabled</code></p>
+                )}
+                <p>Output assets: <code className="text-slate-300">.txt</code>, <code className="text-slate-300">.srt</code>, and <code className="text-slate-300">.json</code> attached to each GitHub Release.</p>
               </div>
             </div>
           </div>
@@ -170,11 +176,35 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange }) => {
           </div>
         </ToggleRow>
 
-        <div className="p-4 bg-slate-900/50 border border-slate-800 rounded-xl flex items-start gap-3">
-          <Zap size={16} className="text-slate-400 mt-0.5 flex-shrink-0" />
-          <p className="text-xs text-slate-400">
-            All enabled features are automatically reflected in the generated workflow YAML. Click <strong className="text-slate-400">Pipeline Files → Workflow</strong> to preview the output.
-          </p>
+        <div className="p-4 bg-slate-900/50 border border-slate-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Zap size={16} className="text-indigo-400 mt-0.5 flex-shrink-0" />
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Changes apply automatically when you push to GitHub or export a pipeline ZIP.
+            </p>
+          </div>
+          {onNavigate && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('deploy')}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                <Rocket size={13} />
+                Deploy to GitHub
+              </button>
+              {!demoMode && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('file:.github/workflows/ingest.yml')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                >
+                  <FolderGit2 size={13} />
+                  Preview YAML
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

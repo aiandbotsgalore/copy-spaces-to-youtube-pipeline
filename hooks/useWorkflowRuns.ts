@@ -76,16 +76,16 @@ export function useWorkflowRuns(config: EnhancedConfig, autoLoad = true): UseWor
     )
   );
 
-  const hasCredentials = !!(config.githubToken && config.ownerName && config.repoName);
+  const hasRepo = !!(config.ownerName?.trim() && config.repoName?.trim());
 
   const fetchRuns = useCallback(async (silent = false) => {
-    if (!hasCredentials) return undefined;
+    if (!hasRepo) return undefined;
     if (!silent) {
       machineRef.current.send('START_FETCH');
     }
     setError('');
     try {
-      const data = await getWorkflowRuns(config.githubToken, config.ownerName, config.repoName);
+      const data = await getWorkflowRuns(config.githubToken || '', config.ownerName.trim(), config.repoName.trim());
       setRuns(data);
       setLoaded(true);
       const hasActive = data.some(isActiveRun);
@@ -103,13 +103,13 @@ export function useWorkflowRuns(config: EnhancedConfig, autoLoad = true): UseWor
       }
       return undefined;
     }
-  }, [config.githubToken, config.ownerName, config.repoName, hasCredentials]);
+  }, [config.githubToken, config.ownerName, config.repoName, hasRepo]);
 
   useEffect(() => {
-    if (autoLoad && hasCredentials && !loaded && status === 'idle') {
+    if (autoLoad && hasRepo && !loaded && status === 'idle') {
       fetchRuns();
     }
-  }, [autoLoad, hasCredentials, loaded, status, fetchRuns]);
+  }, [autoLoad, hasRepo, loaded, status, fetchRuns]);
 
   // Auto-poll while any run is active; stop as soon as everything settles.
   useEffect(() => {

@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
-import { RefreshCw, ExternalLink, CheckCircle, XCircle, Clock, Loader, AlertCircle, Play, Radio, Bot } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { RefreshCw, ExternalLink, CheckCircle, XCircle, Clock, Loader, AlertCircle, Play, Radio, Bot, Github } from 'lucide-react';
 import { WorkflowRun, EnhancedConfig } from '../types';
 import { useWorkflowRuns, isActiveRun, RUN_POLL_INTERVAL_MS } from '../hooks/useWorkflowRuns';
 import { useCopilot } from '../contexts/CopilotContext';
+import { isPublicDemoMode } from '../utils/demoMode';
 
 interface Props {
   config: EnhancedConfig;
+  onNavigate?: (panel: string) => void;
 }
 
 const WORKFLOW_COLORS: Record<string, string> = {
@@ -100,12 +102,14 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
-const RunHistory: React.FC<Props> = ({ config }) => {
+const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
   const { sendMessage, activePanelNavHandler } = useCopilot();
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
   const [filter, setFilter] = useState<string>('all');
-  const { runs, status, loading, error, loaded, isLive, refresh: fetchRuns } = useWorkflowRuns(config, false);
+  const { runs, status, loading, error, loaded, isLive, refresh: fetchRuns } = useWorkflowRuns(config, true);
 
-  const hasCredentials = config.githubToken && config.ownerName && config.repoName;
+  const hasRepo = !!(config.ownerName?.trim() && config.repoName?.trim());
+  const hasToken = !!config.githubToken?.trim();
 
   const repoUrl = `https://github.com/${config.ownerName}/${config.repoName}`;
   const workflowNames = Array.from(new Set(runs.map(r => workflowShortName(r.name))));
@@ -152,9 +156,10 @@ const RunHistory: React.FC<Props> = ({ config }) => {
             </a>
           )}
           <button
+            type="button"
             onClick={() => fetchRuns()}
-            disabled={loading || !hasCredentials}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
+            disabled={loading || !hasRepo}
+            className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             {loading ? 'Loading…' : loaded ? 'Refresh' : 'Load Runs'}
@@ -162,25 +167,46 @@ const RunHistory: React.FC<Props> = ({ config }) => {
         </div>
       </div>
 
-      {!hasCredentials && (
+      {!hasRepo && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="p-4 bg-slate-800 rounded-xl mb-4"><AlertCircle size={28} className="text-slate-400" /></div>
-          <p className="text-slate-400 text-sm font-medium">GitHub connection required</p>
-          <p className="text-slate-500 text-xs mt-1">Connect your account and configure your repo to view run history.</p>
+          <p className="text-slate-300 text-sm font-medium">Repository not configured</p>
+          <p className="text-slate-500 text-xs mt-1">Enter your GitHub username and repository name in Configuration to view workflow runs.</p>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('config')}
+              className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            >
+              Open Configuration
+            </button>
+          )}
         </div>
       )}
 
-      {hasCredentials && !loaded && !loading && (
+      {hasRepo && loading && !loaded && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
-          <div className="p-4 bg-slate-800 rounded-xl mb-4"><Play size={28} className="text-slate-400" /></div>
-          <p className="text-slate-400 text-sm font-medium">Click "Load Runs" to fetch workflow history</p>
+          <Loader size={26} className="text-indigo-400 animate-spin mb-3" />
+          <p className="text-slate-400 text-sm font-medium">Loading recent GitHub Actions runs…</p>
         </div>
       )}
 
       {error && (
-        <div className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
-          <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
-          <p className="text-sm text-rose-400">{error}</p>
+        <div className="flex items-center justify-between gap-3 flex-wrap p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
+            <p className="text-sm text-rose-300">{error}</p>
+          </div>
+          {!hasToken && onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('github')}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-lg border border-slate-700 transition-colors cursor-pointer shrink-0"
+            >
+              <Github size={13} />
+              Connect GitHub
+            </button>
+          )}
         </div>
       )}
 
@@ -241,7 +267,7 @@ const RunHistory: React.FC<Props> = ({ config }) => {
                       {run.display_title || run.head_commit?.message?.split('\n')[0] || run.name}
                     </span>
                     <StatusBadge status={run.status} conclusion={run.conclusion} />
-                    {run.conclusion === 'failure' && (
+                    {!demoMode && run.conclusion === 'failure' && (
                       <button
                         onClick={(e) => {
                           e.preventDefault();

@@ -1,11 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Rss, Copy, Check, Play, ExternalLink, Music, RefreshCw, CheckCircle, AlertCircle, Loader } from 'lucide-react';
 import { EnhancedConfig } from '../types';
 import { fetchRssXml } from '../utils/github';
+import { usePlayerControls } from '../contexts/PlayerContext';
 
 interface Props {
   config: EnhancedConfig;
 }
+
+type FeedKey = 'podcast.xml' | 'clips.xml' | 'podcast_archive.xml';
+
+const FEED_OPTIONS: Array<{ file: FeedKey; label: string; hint: string }> = [
+  { file: 'podcast.xml', label: 'Main Podcast', hint: 'YouTube-safe episodes (auto-split under 12 hours)' },
+  { file: 'clips.xml', label: 'Highlight Clips', hint: 'Curated soundbites and best clips' },
+  { file: 'podcast_archive.xml', label: 'Full Archive', hint: 'Uncut marathon recordings' },
+];
 
 interface LiveEpisode {
   title: string;
@@ -16,36 +25,53 @@ interface LiveEpisode {
   guid: string;
 }
 
-function parseRssEpisodes(xml: string): LiveEpisode[] {
+interface ParsedFeedMeta {
+  title: string;
+  author: string;
+  description: string;
+  imageUrl: string;
+}
+
+function parseRssFeed(xml: string): { episodes: LiveEpisode[]; meta: ParsedFeedMeta } {
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(xml, 'text/xml');
+    const channel = doc.querySelector('channel');
+
+    const title = channel?.querySelector(':scope > title')?.textContent?.trim() || '';
+    const description = channel?.querySelector(':scope > description')?.textContent?.trim() || '';
+    const author =
+      channel?.getElementsByTagName('itunes:author')[0]?.textContent?.trim() ||
+      channel?.getElementsByTagName('itunes:name')[0]?.textContent?.trim() ||
+      '';
+    const itunesImg = channel?.getElementsByTagName('itunes:image')[0]?.getAttribute('href') || '';
+    const stdImg = channel?.querySelector(':scope > image > url')?.textContent?.trim() || '';
+    const imageUrl = itunesImg || stdImg;
+
     const items = Array.from(doc.querySelectorAll('item'));
     const parsed = items.map(item => {
       const enc = item.querySelector('enclosure');
-      const dur = item.querySelector('duration');
+      const dur = item.getElementsByTagName('itunes:duration')[0] || item.querySelector('duration');
       return {
-        title: item.querySelector('title')?.textContent || 'Untitled',
-        duration: dur?.textContent || '',
-        pubDate: item.querySelector('pubDate')?.textContent || '',
+        title: item.querySelector('title')?.textContent?.trim() || 'Untitled',
+        duration: dur?.textContent?.trim() || '',
+        pubDate: item.querySelector('pubDate')?.textContent?.trim() || '',
         url: enc?.getAttribute('url') || '',
         size: enc ? formatBytes(Number(enc.getAttribute('length') || 0)) : '',
-        guid: item.querySelector('guid')?.textContent || '',
+        guid: item.querySelector('guid')?.textContent?.trim() || '',
       };
     });
-    return parsed.sort((a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime());
-  } catch {
-    return [];
-  }
-}
+    parsed.sort((a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime());
 
-function parseRssTitle(xml: string): string {
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(xml, 'text/xml');
-    return doc.querySelector('channel > title')?.textContent || '';
+    return {
+      episodes: parsed,
+      meta: { title, author, description, imageUrl },
+    };
   } catch {
-    return '';
+    return {
+      episodes: [],
+      meta: { title: '', author: '', description: '', imageUrl: '' },
+    };
   }
 }
 
@@ -64,84 +90,132 @@ function formatPubDate(d: string): string {
   }
 }
 
-const MOCK_EPISODES = [
-  { title: 'Building in Public with the Community', duration: '1:12:34', pubDate: 'May 1, 2026', url: '', size: '98.2 MB', guid: '1' },
-  { title: 'The Future of AI-Generated Podcasts', duration: '0:48:22', pubDate: 'Apr 28, 2026', url: '', size: '66.1 MB', guid: '2' },
-  { title: 'Web3 and Creator Economies Deep Dive', duration: '1:05:09', pubDate: 'Apr 24, 2026', url: '', size: '89.4 MB', guid: '3' },
+const SAMPLE_EPISODES: LiveEpisode[] = [
+  { title: 'Your archived Spaces appear here automatically', duration: '1:12:34', pubDate: 'Dec 15, 2026', url: '', size: '98.2 MB', guid: 'sample-1' },
+  { title: 'Long Spaces over 10 hours auto-split into Part 1 / Part 2', duration: '9:58:10', pubDate: 'Dec 14, 2026', url: '', size: '412.0 MB', guid: 'sample-2' },
 ];
 
+const PAGE_SIZE = 20;
+
 const RSSPreview: React.FC<Props> = ({ config }) => {
+  const { play } = usePlayerControls();
+  const [selectedFeed, setSelectedFeed] = useState<FeedKey>('podcast.xml');
   const [copied, setCopied] = useState(false);
-  const [liveXml, setLiveXml] = useState('');
   const [liveEpisodes, setLiveEpisodes] = useState<LiveEpisode[]>([]);
-  const [liveTitle, setLiveTitle] = useState('');
+  const [liveMeta, setLiveMeta] = useState<ParsedFeedMeta | null>(null);
   const [fetchState, setFetchState] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [fetchError, setFetchError] = useState('');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
-  const rssUrl = owner && repo ? `https://${owner}.github.io/${repo}/podcast.xml` : '';
-  const artwork = config.artworkDataUrl || config.imageUrl || null;
+  const rssUrl = owner && repo ? `https://${owner}.github.io/${repo}/${selectedFeed}` : '';
+  const activeFeedOption = FEED_OPTIONS.find(f => f.file === selectedFeed) || FEED_OPTIONS[0];
 
   const copyRss = () => {
+    if (!rssUrl) return;
     navigator.clipboard.writeText(rssUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const validateLiveFeed = async () => {
-    if (!config.ownerName || !config.repoName) {
+  const validateLiveFeed = useCallback(async () => {
+    if (!owner || !repo) {
       setFetchError('Enter your GitHub username and repository name in Configuration first.');
       setFetchState('error');
       return;
     }
     setFetchState('loading');
     setFetchError('');
+    setVisibleCount(PAGE_SIZE);
+
     try {
-      const xml = await fetchRssXml(rssUrl);
-      const episodes = parseRssEpisodes(xml);
-      const title = parseRssTitle(xml);
-      if (!xml.includes('<rss')) throw new Error('Response does not appear to be a valid RSS feed.');
-      setLiveXml(xml);
+      const xml = await fetchRssXml(`https://${owner}.github.io/${repo}/${selectedFeed}`);
+      if (!xml.includes('<rss')) {
+        throw new Error('Response does not appear to be a valid RSS feed.');
+      }
+      const { episodes, meta } = parseRssFeed(xml);
       setLiveEpisodes(episodes);
-      setLiveTitle(title);
+      setLiveMeta(meta);
       setFetchState('ok');
     } catch (e) {
       const msg = (e as Error).message;
       const friendly = msg === 'Failed to fetch'
-        ? `Could not reach ${rssUrl} — the GitHub Pages site may not be deployed yet, or the repository name / username is incorrect.`
+        ? `Could not reach ${selectedFeed} on GitHub Pages yet — it activates automatically after your first deployed run.`
         : msg;
       setFetchError(friendly);
+      setLiveEpisodes([]);
+      setLiveMeta(null);
       setFetchState('error');
     }
-  };
+  }, [owner, repo, selectedFeed]);
+
+  // Auto-load the live RSS feed whenever the repo or selected feed changes
+  useEffect(() => {
+    if (owner && repo) {
+      void validateLiveFeed();
+    }
+  }, [owner, repo, selectedFeed, validateLiveFeed]);
 
   const isLiveMode = fetchState === 'ok';
-  const displayEpisodes = isLiveMode ? liveEpisodes : MOCK_EPISODES;
+  const allEpisodes = isLiveMode ? liveEpisodes : SAMPLE_EPISODES;
+  const visibleEpisodes = allEpisodes.slice(0, visibleCount);
+  const artwork = config.artworkDataUrl || liveMeta?.imageUrl || config.imageUrl || null;
+  const displayTitle = liveMeta?.title || config.podcastTitle || 'Your Podcast Title';
+  const displayAuthor = liveMeta?.author || config.authorName || 'Logan Black';
+  const displayDescription = liveMeta?.description || config.podcastDescription || 'Your podcast description will appear here.';
 
   return (
     <div className="h-full overflow-y-auto p-6 md:p-12 pb-24 max-w-3xl mx-auto w-full">
-      <div className="mb-8">
+      <div className="mb-6">
         <h2 className="text-2xl font-bold text-white mb-2">RSS Feed Preview</h2>
         <p className="text-slate-400 text-sm">
-          Preview your podcast feed. Use "Validate Live Feed" to fetch and verify the actual deployed feed.
+          Copy, validate, and listen to your live podcast feeds for YouTube Podcasts, Apple Podcasts, and Spotify.
         </p>
       </div>
 
       <div className="space-y-6">
+        {/* Feed Selector */}
+        <div className="flex flex-wrap items-center gap-2">
+          {FEED_OPTIONS.map(opt => {
+            const active = selectedFeed === opt.file;
+            return (
+              <button
+                key={opt.file}
+                type="button"
+                onClick={() => setSelectedFeed(opt.file)}
+                data-tip-title={opt.label}
+                data-tip={opt.hint}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200'
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* RSS URL Card */}
         <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
-          <div className="flex items-center gap-2 mb-2">
-            <Rss size={14} className="text-amber-400" />
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wide">Feed URL</span>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2">
+              <Rss size={14} className="text-amber-400" />
+              <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">{activeFeedOption.label} URL</span>
+            </div>
+            <span className="text-[11px] text-slate-500">{activeFeedOption.hint}</span>
           </div>
           <div className="flex items-center gap-2 mb-3">
             <code className="flex-1 min-w-0 text-xs font-mono text-slate-300 bg-slate-950 px-3 py-2 rounded-lg border border-slate-800 truncate">
-              {rssUrl}
+              {rssUrl || 'Configure your GitHub repo first'}
             </code>
             <button
+              type="button"
               onClick={copyRss}
-              className="flex-shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors"
+              disabled={!rssUrl}
+              className="flex-shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 rounded-lg transition-colors cursor-pointer"
             >
               {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
               {copied ? 'Copied' : 'Copy'}
@@ -151,35 +225,29 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
           {/* Live validation */}
           <div className="flex items-center gap-3 flex-wrap">
             <button
+              type="button"
               onClick={validateLiveFeed}
-              disabled={fetchState === 'loading' || !config.ownerName || !config.repoName}
-              className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
+              disabled={fetchState === 'loading' || !owner || !repo}
+              className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer"
             >
               {fetchState === 'loading' ? <Loader size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-              {fetchState === 'loading' ? 'Fetching…' : 'Validate Live Feed'}
+              {fetchState === 'loading' ? 'Checking…' : 'Refresh Live Feed'}
             </button>
 
             {fetchState === 'ok' && (
               <span className="flex items-center gap-1.5 text-xs text-emerald-400">
                 <CheckCircle size={12} />
-                Live feed valid · {liveEpisodes.length} episode{liveEpisodes.length !== 1 ? 's' : ''}
-                {liveTitle && liveTitle !== config.podcastTitle && (
-                  <span className="text-slate-400 ml-1">— "{liveTitle}"</span>
-                )}
+                Live feed valid · {liveEpisodes.length.toLocaleString()} item{liveEpisodes.length !== 1 ? 's' : ''}
               </span>
             )}
 
             {fetchState === 'error' && (
-              <span className="flex items-center gap-1.5 text-xs text-rose-400">
-                <AlertCircle size={12} />
+              <span className="flex items-center gap-1.5 text-xs text-amber-300">
+                <AlertCircle size={12} className="shrink-0" />
                 {fetchError}
               </span>
             )}
           </div>
-
-          <p className="text-[11px] text-slate-500 mt-2">
-            Submit this URL to Apple Podcasts, YouTube Podcasts, Spotify, or any podcast directory.
-          </p>
         </div>
 
         {/* Podcast Player Card */}
@@ -187,7 +255,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
           <div className="flex items-start gap-4 p-5">
             <div className="flex-shrink-0 w-20 h-20 rounded-xl overflow-hidden bg-slate-800 ring-1 ring-slate-700">
               {artwork ? (
-                <img src={artwork} alt="Artwork" className="w-full h-full object-cover" />
+                <img src={artwork} alt="Podcast artwork" className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center">
                   <Music size={28} className="text-slate-500" />
@@ -196,27 +264,21 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 mb-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">Podcast</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">{activeFeedOption.label}</p>
                 {isLiveMode && (
                   <span className="text-[11px] px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 rounded font-bold">LIVE</span>
                 )}
               </div>
               <h3 className="text-lg font-bold text-white leading-tight truncate">
-                {config.podcastTitle || 'Your Podcast Title'}
+                {displayTitle}
               </h3>
               <p className="text-sm text-slate-400 mt-0.5 truncate">
-                {config.authorName || 'Author Name'}
+                {displayAuthor}
               </p>
               <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                {config.podcastDescription || 'Your podcast description will appear here.'}
+                {displayDescription}
               </p>
             </div>
-          </div>
-
-          <div className="px-5 pb-4 flex gap-2 flex-wrap">
-            {['Apple Podcasts', 'Spotify', 'YouTube Podcasts'].map(s => (
-              <div key={s} className="px-2.5 py-1 bg-slate-800 rounded-full text-[11px] text-slate-400 font-medium">{s}</div>
-            ))}
           </div>
 
           {/* Episode list */}
@@ -224,24 +286,36 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
             <div className="px-5 py-3 flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-400 uppercase tracking-wide">Episodes</span>
               <span className="text-[11px] text-slate-500">
-                {isLiveMode ? `${liveEpisodes.length} live episodes` : 'Sample preview'}
+                {isLiveMode
+                  ? `Showing ${visibleEpisodes.length} of ${liveEpisodes.length.toLocaleString()} live items`
+                  : fetchState === 'loading'
+                    ? 'Loading live feed…'
+                    : 'Preview'}
               </span>
             </div>
             <div className="divide-y divide-slate-800/50">
-              {displayEpisodes.length === 0 && isLiveMode && (
-                <p className="px-5 py-4 text-xs text-slate-500 text-center italic">No episodes in the live feed yet.</p>
+              {visibleEpisodes.length === 0 && isLiveMode && (
+                <p className="px-5 py-6 text-xs text-slate-500 text-center italic">No episodes in this feed yet.</p>
               )}
-              {displayEpisodes.map((ep, i) => (
+              {visibleEpisodes.map((ep, i) => (
                 <div key={ep.guid || i} className="flex items-center gap-4 px-5 py-3.5 hover:bg-slate-800/30 transition-colors group">
-                  <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center bg-indigo-500/10 group-hover:bg-indigo-500/20 rounded-full transition-colors">
-                    {ep.url ? (
-                      <a href={ep.url} className="flex items-center justify-center w-full h-full">
-                        <Play size={12} className="text-indigo-400 translate-x-0.5" />
-                      </a>
-                    ) : (
-                      <Play size={12} className="text-indigo-400 translate-x-0.5" />
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    disabled={!ep.url}
+                    onClick={() => {
+                      if (!ep.url) return;
+                      play({
+                        id: ep.guid || `rss-${i}`,
+                        title: ep.title,
+                        audioUrl: ep.url,
+                        durationLabel: ep.duration || undefined,
+                      });
+                    }}
+                    title={ep.url ? `Play ${ep.title}` : 'Sample item'}
+                    className="flex-shrink-0 w-8 h-8 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/25 disabled:opacity-40 rounded-full transition-colors cursor-pointer"
+                  >
+                    <Play size={12} className="text-indigo-400 translate-x-0.5" />
+                  </button>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-white truncate">{ep.title}</p>
                     <p className="text-xs text-slate-400 mt-0.5">
@@ -251,18 +325,29 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                     </p>
                   </div>
                   {ep.url && (
-                    <a href={ep.url} className="p-1 text-slate-500 hover:text-slate-300 transition-colors" title="Download">
+                    <a
+                      href={ep.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-1.5 text-slate-500 hover:text-slate-300 transition-colors"
+                      title="Open direct audio file"
+                    >
                       <ExternalLink size={12} />
                     </a>
                   )}
                 </div>
               ))}
             </div>
-            {!isLiveMode && (
-              <div className="px-5 py-3 border-t border-slate-800/50">
-                <p className="text-[11px] text-slate-500 italic text-center">
-                  Live episodes appear after your first ingest run · Use "Validate Live Feed" to fetch actual data
-                </p>
+
+            {isLiveMode && visibleCount < liveEpisodes.length && (
+              <div className="px-5 py-3 border-t border-slate-800/50 text-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
+                  className="px-4 py-1.5 text-xs font-semibold text-indigo-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                >
+                  Show more ({(liveEpisodes.length - visibleCount).toLocaleString()} remaining)
+                </button>
               </div>
             )}
           </div>
@@ -273,9 +358,9 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
           <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-3">Submit your feed</p>
           <div className="grid sm:grid-cols-2 gap-2">
             {[
+              { name: 'YouTube Podcasts', url: 'https://studio.youtube.com/' },
               { name: 'Apple Podcasts', url: 'https://podcastsconnect.apple.com/' },
-              { name: 'YouTube Podcasts', url: 'https://www.youtube.com/podcasts' },
-              { name: 'Spotify for Podcasters', url: 'https://podcasters.spotify.com/' },
+              { name: 'Spotify for Creators', url: 'https://creators.spotify.com/' },
               { name: 'Amazon Music / Audible', url: 'https://podcasters.amazon.com/' },
             ].map(p => (
               <a

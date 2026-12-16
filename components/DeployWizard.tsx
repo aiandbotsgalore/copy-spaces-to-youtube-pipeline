@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import {
   Rocket, CheckCircle, XCircle, Loader, Github, ExternalLink,
-  AlertCircle, RefreshCw, SkipForward
+  AlertCircle, RefreshCw, SkipForward, Settings
 } from 'lucide-react';
 import { EnhancedConfig, DeployStep } from '../types';
 import { repoExists, createRepo, pushFile, enablePages, dataUrlToBase64 } from '../utils/github';
@@ -14,6 +14,7 @@ import { createMachine } from '../utils/stateMachine';
 
 interface Props {
   config: EnhancedConfig;
+  onNavigate?: (panel: string) => void;
 }
 
 type DeployState = 'idle' | 'running' | 'done' | 'error';
@@ -64,7 +65,7 @@ const StepRow: React.FC<{ step: DeployStep }> = ({ step }) => (
   </div>
 );
 
-const DeployWizard: React.FC<Props> = ({ config }) => {
+const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
   const [steps, setSteps] = useState<DeployStep[]>([]);
   const [deployState, setDeployState] = useState<DeployState>('idle');
   const [repoUrl, setRepoUrl] = useState('');
@@ -116,10 +117,12 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
     const { githubToken: token, ownerName: owner, repoName: repo } = config;
     const fullRepoUrl = `https://github.com/${owner}/${repo}`;
+    let currentStepId = 'validate';
 
     try {
       // ── Step 1: Validate ─────────────────────────────────────────────
       if (!skip('validate')) {
+        currentStepId = 'validate';
         upd('validate', { status: 'running' });
         if (!token || !owner || !repo)
           throw Object.assign(new Error('Missing token, owner, or repo name.'), { stepId: 'validate' });
@@ -130,6 +133,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 2: Repo ─────────────────────────────────────────────────
       if (!skip('repo')) {
+        currentStepId = 'repo';
         upd('repo', { status: 'running' });
         const exists = await repoExists(token, owner, repo);
         if (!exists) {
@@ -144,6 +148,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 3: Workflow files ────────────────────────────────────────
       if (!skip('workflow')) {
+        currentStepId = 'workflow';
         upd('workflow', { status: 'running' });
         await pushFile(token, owner, repo, '.github/workflows/ingest.yml', generateIngestYaml(config), 'ci: update SpacePipe ingest workflow');
         await pushFile(token, owner, repo, '.github/workflows/test_audio.yml', generateTestAudioYaml(config), 'ci: update audio test workflow');
@@ -152,6 +157,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 4: Script + requirements ────────────────────────────────
       if (!skip('script')) {
+        currentStepId = 'script';
         upd('script', { status: 'running' });
         await pushFile(token, owner, repo, 'scripts/ingest.sh', generateIngestScript(config), 'chore: update ingest script');
         const requirements = 'yt-dlp\n';
@@ -161,6 +167,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 5: Queue files ───────────────────────────────────────────
       if (!skip('queue')) {
+        currentStepId = 'queue';
         upd('queue', { status: 'running' });
         await pushFile(
           token, owner, repo, 'space_queue.txt',
@@ -176,6 +183,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 6: README ────────────────────────────────────────────────
       if (!skip('readme')) {
+        currentStepId = 'readme';
         upd('readme', { status: 'running' });
         await pushFile(token, owner, repo, 'README.md', generateReadme(config), 'docs: update SpacePipe README');
         upd('readme', { status: 'done' });
@@ -183,6 +191,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 7: Artwork (conditional) ────────────────────────────────
       if (!skip('artwork') && freshSteps.find(s => s.id === 'artwork')) {
+        currentStepId = 'artwork';
         upd('artwork', { status: 'running' });
         try {
           const base64 = await dataUrlToBase64(config.artworkDataUrl);
@@ -196,6 +205,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 8: Monitor workflow (conditional) ────────────────────────
       if (!skip('monitor') && freshSteps.find(s => s.id === 'monitor')) {
+        currentStepId = 'monitor';
         upd('monitor', { status: 'running' });
         await pushFile(token, owner, repo, '.github/workflows/monitor.yml', generateMonitorYaml(config), 'ci: update batch queue monitor workflow');
         upd('monitor', { status: 'done' });
@@ -203,6 +213,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
 
       // ── Step 9: GitHub Pages ──────────────────────────────────────────
       if (!skip('pages')) {
+        currentStepId = 'pages';
         upd('pages', { status: 'running' });
         try {
           await enablePages(token, owner, repo);
@@ -216,8 +227,7 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
       machineRef.current.send('FINISH');
     } catch (e) {
       const err = e as Error & { stepId?: string };
-      const runningStep = initialised.find(s => s.status === 'running')?.id;
-      const failId = err.stepId || runningStep || 'validate';
+      const failId = err.stepId || currentStepId;
       setSteps(prev => prev.map(s =>
         s.id === failId ? { ...s, status: 'error', message: err.message } :
         s.status === 'running' ? { ...s, status: 'error' } : s
@@ -247,14 +257,75 @@ const DeployWizard: React.FC<Props> = ({ config }) => {
       </div>
 
       {!isReady ? (
-        <div className="flex flex-col items-center justify-center py-20 text-center">
-          <div className="p-4 bg-slate-800 rounded-xl mb-4">
-            <AlertCircle size={28} className="text-slate-400" />
+        <div className="space-y-5">
+          <div className="p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl shrink-0">
+                <AlertCircle size={18} className="text-amber-400" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-white">Finish setup to unlock 1-click deploy</p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Connect a GitHub token and confirm your target repository name so SpacePipe can create or update your pipeline automatically.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs pt-1">
+              <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
+                <span className="flex items-center gap-2 text-slate-300">
+                  <CheckCircle size={14} className={config.githubToken ? 'text-emerald-400' : 'text-slate-600'} />
+                  1. GitHub Personal Access Token
+                </span>
+                <span className={config.githubToken ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+                  {config.githubToken ? 'Connected' : 'Missing'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
+                <span className="flex items-center gap-2 text-slate-300">
+                  <CheckCircle size={14} className={config.ownerName && config.repoName ? 'text-emerald-400' : 'text-slate-600'} />
+                  2. Repository Target
+                </span>
+                <span className="text-slate-300 font-mono">
+                  {config.ownerName && config.repoName ? `${config.ownerName}/${config.repoName}` : 'Not set'}
+                </span>
+              </div>
+            </div>
+
+            {onNavigate && (
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                {!config.githubToken && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('github')}
+                    className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Github size={14} />
+                    Connect GitHub
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('config')}
+                  className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                >
+                  <Settings size={14} />
+                  Open Configuration
+                </button>
+              </div>
+            )}
           </div>
-          <p className="text-slate-400 text-sm font-medium">Setup required</p>
-          <p className="text-slate-500 text-xs mt-2 max-w-xs">
-            Connect your GitHub account and fill in Repository Details in the Configuration panel before deploying.
-          </p>
+
+          {/* Preview of what gets deployed */}
+          <div className="p-5 bg-slate-900/60 border border-slate-800/80 rounded-xl space-y-2.5">
+            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide">What 1-click deploy installs</p>
+            <ul className="space-y-1.5 text-xs text-slate-400">
+              <li>• <code className="text-slate-300">.github/workflows/ingest.yml</code> — downloads, transcribes, and publishes Spaces</li>
+              <li>• <code className="text-slate-300">scripts/ingest.sh</code> — audio downloader &amp; 12-hour YouTube splitter</li>
+              <li>• <code className="text-slate-300">space_queue.txt</code> &amp; <code className="text-slate-300">batch_queue.txt</code> — queue files for automated runs</li>
+              <li>• <code className="text-slate-300">README.md</code> &amp; GitHub Pages setup for your live RSS podcast feed</li>
+            </ul>
+          </div>
         </div>
       ) : (
         <div className="space-y-6">

@@ -765,15 +765,6 @@ function AppContent() {
                       tooltip={PAGE_TOOLTIPS.github}
                     />
                     <NavItem
-                      icon={<Rocket size={15} />}
-                      label="Deploy to GitHub"
-                      active={activePanel === 'deploy'}
-                      onClick={() => setActivePanel('deploy')}
-                      badge={githubUser ? 'Ready' : undefined}
-                      badgeColor="bg-emerald-500/20 text-emerald-400"
-                      tooltip={PAGE_TOOLTIPS.deploy}
-                    />
-                    <NavItem
                       icon={<Settings size={15} />}
                       label="Configuration"
                       active={activePanel === 'config'}
@@ -788,6 +779,15 @@ function AppContent() {
                       badge={featuresOn > 0 ? `${featuresOn} on` : undefined}
                       badgeColor="bg-indigo-500/20 text-indigo-400"
                       tooltip={PAGE_TOOLTIPS.features}
+                    />
+                    <NavItem
+                      icon={<Rocket size={15} />}
+                      label="Deploy to GitHub"
+                      active={activePanel === 'deploy'}
+                      onClick={() => setActivePanel('deploy')}
+                      badge={githubUser ? 'Ready' : undefined}
+                      badgeColor="bg-emerald-500/20 text-emerald-400"
+                      tooltip={PAGE_TOOLTIPS.deploy}
                     />
                     <NavItem
                       icon={<History size={15} />}
@@ -949,6 +949,7 @@ function AppContent() {
               setGithubUser(user);
               if (user) updateConfig({ ownerName: user.login });
             }}
+            onNavigate={panel => setActivePanel(panel as Panel)}
           />
         )}
 
@@ -960,7 +961,11 @@ function AppContent() {
           />
         )}
         {activePanel === 'features' && (
-          <FeaturePanel config={config} onChange={updateConfig} />
+          <FeaturePanel
+            config={config}
+            onChange={updateConfig}
+            onNavigate={panel => setActivePanel(panel as Panel)}
+          />
         )}
 
         {activePanel.startsWith('file:') && activeFile && (
@@ -982,7 +987,7 @@ function AppContent() {
         )}
 
         {activePanel === 'run-history' && (
-          <RunHistory config={config} />
+          <RunHistory config={config} onNavigate={panel => setActivePanel(panel as Panel)} />
         )}
 
         {(activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue') && (
@@ -1035,7 +1040,7 @@ function AppContent() {
         )}
 
         {activePanel === 'deploy' && (
-          <DeployWizard config={config} />
+          <DeployWizard config={config} onNavigate={panel => setActivePanel(panel as Panel)} />
         )}
 
         {activePanel === 'library' && (
