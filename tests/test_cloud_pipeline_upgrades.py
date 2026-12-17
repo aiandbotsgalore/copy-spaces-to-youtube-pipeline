@@ -924,6 +924,13 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertIn("--no-kaggle-fallback", transcribe_text)
         self.assertIn("--modal-fallback", transcribe_text)
         self.assertIn("delegated_to_modal", transcribe_text)
+        # Fallback re-dispatches must never cancel an in-flight (paid) run, must skip if already done,
+        # and cancelled runs must release their own orphaned lock.
+        self.assertEqual(transcribe_yaml["concurrency"]["cancel-in-progress"], False)
+        self.assertIn("Release Orphaned Episode Lock on Cancel or Failure", transcribe_text)
+        self.assertIn("skipped=true", transcribe_text)
+        self.assertIn("-f force=false", kaggle_text)
+        self.assertNotIn("transcription_status.json\", encoding", kaggle_text.split("Dispatch Smart Fallback")[1])
 
     def test_split_windows_across_gpus_and_parallel_merge_order(self):
         import tempfile

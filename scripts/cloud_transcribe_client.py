@@ -1425,6 +1425,7 @@ def main():
                                 "--repo", args.repo,
                                 "-f", f"release_tag={tag}",
                                 "-f", "engine=modal",
+                                "-f", "force=false",
                             ],
                             env=gh_env,
                             capture_output=True,

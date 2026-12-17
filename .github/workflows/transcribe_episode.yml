@@ -44,7 +44,9 @@ on:
 
 concurrency:
   group: transcribe-${{ inputs.release_tag }}
-  cancel-in-progress: true
+  # Never kill an in-flight (possibly paid Modal) run when a fallback re-dispatches the same episode;
+  # the newer run waits, then skips itself if a transcript already landed (force=false).
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -57,6 +59,7 @@ jobs:
     outputs:
       delegated_to_kaggle: ${{ steps.transcribe_step.outputs.delegated_to_kaggle }}
       delegated_to_modal: ${{ steps.transcribe_step.outputs.delegated_to_modal }}
+      skipped: ${{ steps.transcribe_step.outputs.skipped }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -128,6 +131,14 @@ jobs:
           MODE="$INPUT_MODE"
           ENGINE="$INPUT_ENGINE"
           echo "[*] Mode='$MODE', Engine='$ENGINE' for $INPUT_RELEASE_TAG..."
+          if [ "$INPUT_FORCE" != "true" ] && [ "$MODE" != "rediarize" ]; then
+            HAS_TX=$(gh release view "$INPUT_RELEASE_TAG" --json assets --jq '[.assets[] | select((.name | test("\\.(json|txt)$")) and ((.name | test("(_clips|\\.embeddings|_voiceprints|\\.checkpoint)\\.json$")) | not) and .name != "clips_catalog.json" and .size > 100)] | length' 2>/dev/null || echo 0)
+            if [ "${HAS_TX:-0}" -gt 0 ]; then
+              echo "[✓] $INPUT_RELEASE_TAG already has a transcript on its release; skipping duplicate fallback run (force=false)."
+              echo "skipped=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           if [ "$MODE" = "rediarize" ]; then
             echo "[*] Routing re-diarization for $INPUT_RELEASE_TAG to Kaggle GPU (batch_transcribe_kaggle.yml)..."
             gh workflow run batch_transcribe_kaggle.yml -f tags="$INPUT_RELEASE_TAG" -f rediarize_only=true
@@ -151,9 +162,28 @@ jobs:
             python scripts/transcribe_and_diarize.py --release-tag "$INPUT_RELEASE_TAG" $FORCE_ARG --engine "$ENGINE"
           fi
 
+      - name: Release Orphaned Episode Lock on Cancel or Failure
+        if: cancelled() || failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          # Cancelled jobs never reach Python's finally-block, leaving a 4-hour lock that blocks retries.
+          # Only delete the lock if THIS run created it (worker_id embeds GITHUB_RUN_ID).
+          TMP=$(mktemp -d)
+          if gh release download "$INPUT_RELEASE_TAG" -p 'spacepipe.transcribing.lock' -D "$TMP" 2>/dev/null; then
+            if grep -q "$GITHUB_RUN_ID" "$TMP/spacepipe.transcribing.lock"; then
+              gh release delete-asset "$INPUT_RELEASE_TAG" spacepipe.transcribing.lock -y && echo "[✓] Released orphaned lock owned by run $GITHUB_RUN_ID."
+            else
+              echo "[*] Lock belongs to another worker; leaving it in place."
+            fi
+          else
+            echo "[*] No lock present."
+          fi
+
   finalize_index:
     needs: [transcribe]
-    if: success() && inputs.skip_index != true && needs.transcribe.outputs.delegated_to_kaggle != 'true' && needs.transcribe.outputs.delegated_to_modal != 'true'
+    if: success() && inputs.skip_index != true && needs.transcribe.outputs.delegated_to_kaggle != 'true' && needs.transcribe.outputs.delegated_to_modal != 'true' && needs.transcribe.outputs.skipped != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
