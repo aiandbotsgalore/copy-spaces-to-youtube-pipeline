@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-17T03:06:31.880256+00:00",
-  "total_episodes_with_audio": 990,
-  "transcribed_count": 988,
+  "last_updated": "2026-12-17T20:13:14.803254+00:00",
+  "total_episodes_with_audio": 991,
+  "transcribed_count": 989,
   "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
   "recent_untranscribed_count": 2,
@@ -17,13 +17,17 @@
       "tag": "20261213_1XynAvyOKgWEnk",
       "name": "balm barding\u2026",
       "date": "Dec 13, 2026",
-      "is_recent": true
+      "is_recent": true,
+      "mp3_count": 2,
+      "total_audio_bytes": 605636380
     },
     {
       "tag": "20261211_1YReEoKWvZvABp",
       "name": "UFOintros Intv. 117: Gabe @Gabe_Trust",
       "date": "Dec 11, 2026",
-      "is_recent": true
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 290702892
     }
   ]
 }
