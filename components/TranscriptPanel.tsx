@@ -1408,25 +1408,39 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     });
   };
 
-  const fetchReleases = useCallback(async () => {
+  const releasesAttemptedKeyRef = useRef<string | null>(null);
+
+  const fetchReleases = useCallback(async (manual = false) => {
     if (!canFetchReleases) return;
     setLoading(true);
-    setError('');
+    if (!manual) setError('');
     currentLoadedIdRef.current = null;
     try {
       const data = await getReleases(config.githubToken, owner, repo);
       setReleases(sortReleasesByRecordedDate(data));
       setLoaded(true);
+      setError('');
     } catch (e) {
-      setError((e as Error).message);
+      // On public anonymous browsing, fall back quietly to the indexed archive on auto-load
+      // instead of flashing an error banner when GitHub's anonymous API rate limit is hit.
+      if (manual || config.githubToken) {
+        setError((e as Error).message);
+      }
     } finally {
       setLoading(false);
     }
   }, [config.githubToken, owner, repo, canFetchReleases]);
 
   useEffect(() => {
-    if (canFetchReleases && !loaded && !loading) fetchReleases();
-  }, [canFetchReleases, loaded, loading, fetchReleases]);
+    if (!canFetchReleases) {
+      releasesAttemptedKeyRef.current = null;
+      return;
+    }
+    const fetchKey = `${owner}/${repo}:${config.githubToken ? 'auth' : 'anon'}`;
+    if (releasesAttemptedKeyRef.current === fetchKey) return;
+    releasesAttemptedKeyRef.current = fetchKey;
+    void fetchReleases(false);
+  }, [canFetchReleases, owner, repo, config.githubToken, fetchReleases]);
 
   const loadTranscript = useCallback(async (release: Release, targetAsset?: ReleaseAsset | null, partNum?: number) => {
     const request = ++transcriptRequest.current;
@@ -3346,7 +3360,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
             </button>
           )}
 
-          <button onClick={fetchReleases} disabled={loading || !canFetchReleases}
+          <button onClick={() => fetchReleases(true)} disabled={loading || !canFetchReleases}
             className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg transition-colors border border-slate-700 cursor-pointer">
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             {loading ? 'Refreshing…' : 'Refresh'}
@@ -3358,7 +3372,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         <div className="mx-4 md:mx-10 my-2 px-3.5 py-2 bg-indigo-950/40 border border-indigo-500/30 rounded-lg flex items-center justify-between gap-3 text-xs text-indigo-300 flex-shrink-0">
           <div className="flex items-center gap-2">
             <Globe size={14} className="text-indigo-400 flex-shrink-0" />
-            <span>Showing {effectiveReleases.length} episodes{loaded ? ' (synced with GitHub Releases)' : ' from local transcript archive'}. Add a GitHub Token in settings to rename speakers or dispatch jobs.</span>
+            <span>Showing {effectiveReleases.length} episodes{loaded ? ' (synced with GitHub Releases)' : ' from transcript archive'}. Add a GitHub Token in settings to rename speakers or dispatch jobs.</span>
           </div>
         </div>
       )}
@@ -3367,7 +3381,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         <div className="mx-4 md:mx-10 my-2 flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs flex-shrink-0">
           <AlertCircle size={14} className="text-rose-400 flex-shrink-0" />
           <span className="flex-1">{error}</span>
-          <button onClick={fetchReleases} className="text-xs text-rose-200 underline hover:text-white cursor-pointer">Retry</button>
+          <button type="button" onClick={() => fetchReleases(true)} disabled={loading} className="text-xs text-rose-200 underline hover:text-white disabled:opacity-50 cursor-pointer">
+            {loading ? 'Retrying…' : 'Retry'}
+          </button>
+          <button type="button" onClick={() => setError('')} aria-label="Dismiss error" className="p-0.5 text-rose-300/70 hover:text-white cursor-pointer">
+            <X size={13} />
+          </button>
         </div>
       )}
 

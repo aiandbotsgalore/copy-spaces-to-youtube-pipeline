@@ -372,14 +372,16 @@ export function useTranscriptSession({
 
   const selectedRelease = releases.find(r => r.id === selectedId) || null;
 
+  const releasesAttemptedKeyRef = useRef<string | null>(null);
+
   const fetchReleases = useCallback(async () => {
     if (!hasCredentials) return;
     setLoading(true);
-    setError('');
     try {
       const data = await getReleases(config.githubToken, owner, repo);
       setReleases(sortReleasesByRecordedDate(data));
       setLoaded(true);
+      setError('');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -388,8 +390,15 @@ export function useTranscriptSession({
   }, [config.githubToken, owner, repo, hasCredentials]);
 
   useEffect(() => {
-    if (hasCredentials && !loaded && !loading) fetchReleases();
-  }, [hasCredentials, loaded, loading, fetchReleases]);
+    if (!hasCredentials) {
+      releasesAttemptedKeyRef.current = null;
+      return;
+    }
+    const fetchKey = `${owner}/${repo}:${config.githubToken ? 'auth' : 'anon'}`;
+    if (releasesAttemptedKeyRef.current === fetchKey) return;
+    releasesAttemptedKeyRef.current = fetchKey;
+    void fetchReleases();
+  }, [hasCredentials, owner, repo, config.githubToken, fetchReleases]);
 
   const loadGlobalIndex = useCallback(async () => {
     if (globalIndex || globalIndexLoading) return;
