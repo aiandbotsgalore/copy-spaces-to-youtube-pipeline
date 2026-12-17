@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-17T20:13:14.803254+00:00",
+  "last_updated": "2026-12-17T23:51:30.245426+00:00",
   "total_episodes_with_audio": 991,
-  "transcribed_count": 989,
-  "untranscribed_count": 2,
+  "transcribed_count": 990,
+  "untranscribed_count": 1,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 2,
+  "recent_untranscribed_count": 1,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.8,
+  "percent_complete": 99.9,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -20,14 +20,6 @@
       "is_recent": true,
       "mp3_count": 2,
       "total_audio_bytes": 605636380
-    },
-    {
-      "tag": "20261211_1YReEoKWvZvABp",
-      "name": "UFOintros Intv. 117: Gabe @Gabe_Trust",
-      "date": "Dec 11, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 290702892
     }
   ]
 }
