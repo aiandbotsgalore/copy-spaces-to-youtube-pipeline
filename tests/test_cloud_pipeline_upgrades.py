@@ -800,6 +800,127 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertEqual(cmd[:5], ["gh", "workflow", "run", "batch_transcribe_kaggle.yml", "--repo"])
         self.assertIn("tags=20261128_testmulti", cmd)
 
+    def test_zerogpu_quota_multipart_respects_no_kaggle_fallback(self):
+        mock_details = {
+            "title": "Multi Test",
+            "published_at": "2026-12-13T00:00:00Z",
+            "body": "",
+            "audio_url": "https://example.com/p1.mp3",
+            "audio_urls": ["https://example.com/p1.mp3", "https://example.com/p2.mp3"],
+            "assets": [
+                {"name": "20261213_testmulti_Part1.mp3", "browser_download_url": "https://example.com/p1.mp3"},
+                {"name": "20261213_testmulti_Part2.mp3", "browser_download_url": "https://example.com/p2.mp3"},
+            ],
+        }
+        calls = []
+
+        with patch.object(sys, "argv", [
+                "cloud_transcribe_client.py",
+                "--release-tag", "20261213_testmulti",
+                "--fallback-engine", "whisper",
+                "--no-kaggle-fallback",
+             ]), \
+             patch.object(client_mod, "fetch_release_details", return_value=mock_details), \
+             patch.object(client_mod, "load_verified_voice_profiles", return_value={}), \
+             patch.object(client_mod, "call_zerogpu_space", return_value={"error": "You have exceeded your ZeroGPU runs limit"}), \
+             patch("shutil.which", return_value="/usr/bin/gh"), \
+             patch("subprocess.run", side_effect=lambda *a, **kw: calls.append((a, kw))):
+            with self.assertRaises(SystemExit) as cm:
+                client_mod.main()
+
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(calls, [])
+
+    def test_batch_queue_skip_completed_tags_emits_only_untranscribed(self):
+        import os, tempfile
+        import batch_transcribe_queue as btq
+
+        fake_releases = [
+            {
+                "tag_name": "20261213_done_ep",
+                "name": "Done Episode",
+                "published_at": "2026-12-13T00:00:00Z",
+                "assets": [
+                    {"name": "20261213_done_ep.mp3", "size": 10_000_000},
+                    {"name": "20261213_done_ep.json", "size": 50_000},
+                ],
+            },
+            {
+                "tag_name": "20261213_todo_ep",
+                "name": "Todo Episode",
+                "published_at": "2026-12-13T00:00:00Z",
+                "assets": [
+                    {"name": "20261213_todo_ep_Part1.mp3", "size": 10_000_000},
+                    {"name": "20261213_todo_ep_Part2.mp3", "size": 5_000_000},
+                ],
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            gh_out = Path(td) / "out_mixed.txt"
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}), \
+                 patch.object(sys, "argv", [
+                     "batch_transcribe_queue.py",
+                     "--tags", "20261213_done_ep,20261213_todo_ep",
+                     "--limit", "0",
+                     "--skip-completed-tags",
+                     "--emit-matrix",
+                 ]), \
+                 patch.object(btq, "fetch_all_releases", return_value=fake_releases), \
+                 patch.object(btq, "save_status_manifest", return_value=None):
+                with self.assertRaises(SystemExit) as cm:
+                    btq.main()
+            self.assertEqual(cm.exception.code, 0)
+            lines = dict(
+                line.split("=", 1)
+                for line in gh_out.read_text(encoding="utf-8").splitlines()
+                if "=" in line
+            )
+            self.assertEqual(lines["has_items"], "true")
+            self.assertEqual(lines["count"], "1")
+            self.assertEqual(lines["remaining_tags"], "20261213_todo_ep")
+
+            gh_out_done = Path(td) / "out_done.txt"
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out_done)}), \
+                 patch.object(sys, "argv", [
+                     "batch_transcribe_queue.py",
+                     "--tags", "20261213_done_ep",
+                     "--limit", "0",
+                     "--skip-completed-tags",
+                     "--emit-matrix",
+                 ]), \
+                 patch.object(btq, "fetch_all_releases", return_value=fake_releases), \
+                 patch.object(btq, "save_status_manifest", return_value=None):
+                with self.assertRaises(SystemExit) as cm:
+                    btq.main()
+            self.assertEqual(cm.exception.code, 0)
+            lines_done = dict(
+                line.split("=", 1)
+                for line in gh_out_done.read_text(encoding="utf-8").splitlines()
+                if "=" in line
+            )
+            self.assertEqual(lines_done["has_items"], "false")
+            self.assertEqual(lines_done["count"], "0")
+            self.assertEqual(lines_done["remaining_tags"], "")
+
+    def test_kaggle_and_transcribe_workflows_prevent_ping_pong_and_silent_push_errors(self):
+        import yaml
+
+        kaggle_wf_path = Path(BASE_DIR) / ".github" / "workflows" / "batch_transcribe_kaggle.yml"
+        transcribe_wf_path = Path(BASE_DIR) / ".github" / "workflows" / "transcribe_episode.yml"
+        kaggle_text = kaggle_wf_path.read_text(encoding="utf-8")
+        transcribe_text = transcribe_wf_path.read_text(encoding="utf-8")
+
+        kaggle_yaml = yaml.safe_load(kaggle_text)
+        transcribe_yaml = yaml.safe_load(transcribe_text)
+        self.assertIn("kaggle_gpu_batch", kaggle_yaml["jobs"])
+        self.assertIn("transcribe", transcribe_yaml["jobs"])
+        self.assertIn("allow_kaggle_fallback", transcribe_yaml[True]["workflow_dispatch"]["inputs"])
+        self.assertIn("Kernel push error", kaggle_text)
+        self.assertIn("--skip-completed-tags", kaggle_text)
+        self.assertIn('-f allow_kaggle_fallback="false"', kaggle_text)
+        self.assertIn("--no-kaggle-fallback", transcribe_text)
+
     def test_write_split_episode_strips_words_and_preserves_provenance(self):
         import hashlib, tempfile
         import build_transcripts_index as idx_mod

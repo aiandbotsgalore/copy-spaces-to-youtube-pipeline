@@ -36,6 +36,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_kaggle_fallback:
+        description: 'Allow multi-part ZeroGPU quota fallback to dispatch Kaggle GPU (set false when already falling back from Kaggle)'
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: transcribe-${{ inputs.release_tag }}
@@ -105,6 +110,7 @@ jobs:
           INPUT_MODE: ${{ inputs.mode || 'transcribe' }}
           INPUT_ENGINE: ${{ inputs.engine || 'kaggle' }}
           INPUT_FORCE: ${{ inputs.force }}
+          INPUT_ALLOW_KAGGLE_FALLBACK: ${{ inputs.allow_kaggle_fallback }}
         run: |
           FORCE_ARG=""
           if [ "$INPUT_FORCE" = "true" ]; then
@@ -122,7 +128,11 @@ jobs:
             gh workflow run batch_transcribe_kaggle.yml -f tags="$INPUT_RELEASE_TAG"
             echo "delegated_to_kaggle=true" >> "$GITHUB_OUTPUT"
           elif [ "$ENGINE" = "zerogpu" ]; then
-            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --fallback-engine whisper
+            KAGGLE_FALLBACK_ARG=""
+            if [ "$INPUT_ALLOW_KAGGLE_FALLBACK" = "false" ]; then
+              KAGGLE_FALLBACK_ARG="--no-kaggle-fallback"
+            fi
+            python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --fallback-engine whisper $KAGGLE_FALLBACK_ARG
           elif [ "$ENGINE" = "modal" ]; then
             pip install --quiet modal
             python scripts/modal_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG"

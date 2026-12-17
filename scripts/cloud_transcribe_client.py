@@ -1184,6 +1184,11 @@ def main():
     parser.add_argument("--rediarize-only", action="store_true", help="Re-diarize and re-label existing transcript speakers without re-transcribing")
     parser.add_argument("--skip-index", action="store_true", help="Skip updating local summary/search index files")
     parser.add_argument("--fallback-engine", type=str, default="none", choices=["none", "whisper"], help="Optional fallback engine when ZeroGPU hits quota")
+    parser.add_argument(
+        "--no-kaggle-fallback",
+        action="store_true",
+        help="Disable bouncing multi-part ZeroGPU quota failures back to batch_transcribe_kaggle.yml (prevents ping-pong loops)",
+    )
     parser.add_argument("--gh-token", type=str, help="GitHub token")
 
     args = parser.parse_args()
@@ -1388,6 +1393,16 @@ def main():
 
         if fallback_needed:
             if len(audio_urls) > 1:
+                disable_kaggle = bool(
+                    args.no_kaggle_fallback
+                    or os.environ.get("NO_KAGGLE_FALLBACK", "").strip().lower() in ("1", "true", "yes")
+                )
+                if disable_kaggle:
+                    print(
+                        f"[Error] Multi-part episode ({len(audio_urls)} parts) hit ZeroGPU quota/error "
+                        "and Kaggle fallback is disabled (--no-kaggle-fallback) to prevent a Kaggle<->ZeroGPU ping-pong loop."
+                    )
+                    sys.exit(1)
                 if not tag or args.no_upload or not shutil.which("gh"):
                     print(
                         f"[Error] Multi-part episode ({len(audio_urls)} parts) hit ZeroGPU fallback; "

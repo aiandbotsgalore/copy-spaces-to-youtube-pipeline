@@ -511,6 +511,11 @@ def main():
     parser.add_argument("--emit-matrix", action="store_true", help="Outputs next batch as JSON array to GITHUB_OUTPUT for GitHub Actions matrix jobs")
     parser.add_argument("--include-music-loops", action="store_true", help="Include demoted 24/7 music loop streams")
     parser.add_argument("--tags", type=str, default="", help="Comma-separated list of specific release tags to target")
+    parser.add_argument(
+        "--skip-completed-tags",
+        action="store_true",
+        help="With --tags, skip any tag that already has a transcript asset on its GitHub release",
+    )
     parser.add_argument("--shard-index", type=int, default=0, help="0-based shard index for parallel workers")
     parser.add_argument("--num-shards", type=int, default=1, help="Total number of parallel shards")
     parser.add_argument("--skip-index-rebuild", action="store_true", help="Skip full build_transcripts_index.py rebuild after batch")
@@ -572,9 +577,21 @@ def main():
             print("\n[🎉] All transcribed episodes already have highlight clips generated!")
             sys.exit(0)
     elif explicit_tags:
-        by_tag = {item["tag"]: item for item in (analysis["untranscribed"] + analysis["transcribed"])}
-        queue = [by_tag[t] for t in explicit_tags if t in by_tag]
-        print(f"\n[🎯] EXPLICIT TAGS MODE: Targeting {len(queue)} requested episode(s).")
+        if args.skip_completed_tags:
+            transcribed_tags = {item["tag"] for item in analysis["transcribed"]}
+            by_untranscribed = {item["tag"]: item for item in analysis["untranscribed"]}
+            skipped_done = [t for t in explicit_tags if t in transcribed_tags]
+            if skipped_done:
+                print(f"\n[✓] Skipping already-transcribed tag(s): {', '.join(skipped_done)}")
+            queue = [by_untranscribed[t] for t in explicit_tags if t in by_untranscribed]
+            skipped_missing = [t for t in explicit_tags if t not in transcribed_tags and t not in by_untranscribed]
+            if skipped_missing:
+                print(f"[!] Skipping tag(s) not found in untranscribed audio releases: {', '.join(skipped_missing)}")
+            print(f"[🎯] EXPLICIT TAGS MODE (untranscribed only): Targeting {len(queue)} remaining episode(s).")
+        else:
+            by_tag = {item["tag"]: item for item in (analysis["untranscribed"] + analysis["transcribed"])}
+            queue = [by_tag[t] for t in explicit_tags if t in by_tag]
+            print(f"\n[🎯] EXPLICIT TAGS MODE: Targeting {len(queue)} requested episode(s).")
     else:
         if recent_pending:
             print(f"\n[🎯] FOCUS MODE: Prioritizing {len(recent_pending)} real episode(s) since {args.since} (demoted {music_count} 24/7 loop(s)).\n")
@@ -588,6 +605,17 @@ def main():
 
     if not queue:
         print("\n[🎉] No matching untranscribed episodes in queue!")
+        if args.emit_matrix:
+            github_output = os.environ.get("GITHUB_OUTPUT")
+            if github_output:
+                try:
+                    with open(github_output, "a", encoding="utf-8") as f:
+                        f.write("matrix=[]\n")
+                        f.write("has_items=false\n")
+                        f.write("count=0\n")
+                        f.write("remaining_tags=\n")
+                except Exception as e:
+                    print(f"[!] Notice: Failed to write GITHUB_OUTPUT: {e}")
         sys.exit(0)
 
     if args.num_shards > 1:
@@ -614,6 +642,7 @@ def main():
                     f.write(f"matrix={matrix_json}\n")
                     f.write(f"has_items={'true' if matrix_tags else 'false'}\n")
                     f.write(f"count={len(matrix_tags)}\n")
+                    f.write(f"remaining_tags={','.join(matrix_tags)}\n")
                 print(f"[✓] Wrote matrix output to GITHUB_OUTPUT: count={len(matrix_tags)}")
             except Exception as e:
                 print(f"[!] Notice: Failed to write GITHUB_OUTPUT: {e}")

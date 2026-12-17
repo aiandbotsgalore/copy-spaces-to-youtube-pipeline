@@ -93,11 +93,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAGS: ${{ inputs.tags }}
+          INPUT_REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
           INPUT_INCLUDE_MUSIC_LOOPS: ${{ inputs.include_music_loops }}
           INPUT_LIMIT: ${{ inputs.limit || '22' }}
         run: |
           if [ -n "$INPUT_TAGS" ]; then
-            echo "has_items=true" >> "$GITHUB_OUTPUT"
+            if [ "$INPUT_REDIARIZE_ONLY" = "true" ]; then
+              echo "has_items=true" >> "$GITHUB_OUTPUT"
+              echo "remaining_tags=$INPUT_TAGS" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            python scripts/batch_transcribe_queue.py --tags "$INPUT_TAGS" --limit 0 --skip-completed-tags --emit-matrix
             exit 0
           fi
           EXTRA=""
@@ -127,10 +133,14 @@ jobs:
           TARGET_REPO: ${{ github.repository }}
           BATCH_LIMIT: ${{ inputs.limit || '22' }}
           MAX_HOURS: ${{ inputs.max_hours || '5.0' }}
-          TARGET_TAGS: ${{ inputs.tags || '' }}
+          TARGET_TAGS: ${{ inputs.tags != '' && steps.check_queue.outputs.remaining_tags || '' }}
           INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}
           REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
         run: |
+          KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
+          PRE_STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
+          echo "[*] Pre-push Kaggle kernel status: $PRE_STATUS"
+
           python3 - << 'PYEOF'
           import os
           from pathlib import Path
@@ -151,7 +161,19 @@ jobs:
           entry.write_text("\n".join(boot_lines) + entry.read_text(encoding="utf-8"), encoding="utf-8")
           PYEOF
 
-          kaggle kernels push -p scripts/kaggle_worker/transcribe_pkg --accelerator NvidiaTeslaT4
+          # Kaggle CLI can print "Kernel push error: ..." and still exit 0; inspect output explicitly.
+          set +e
+          PUSH_OUTPUT=$(kaggle kernels push -p scripts/kaggle_worker/transcribe_pkg --accelerator NvidiaTeslaT4 2>&1)
+          PUSH_RC=$?
+          set -e
+          echo "$PUSH_OUTPUT"
+
+          if [ "$PUSH_RC" -ne 0 ] || echo "$PUSH_OUTPUT" | grep -qiE "Kernel push error|Maximum batch GPU session|Client Error|Server Error|Too Many Requests|Unauthorized|Forbidden"; then
+            echo "push_rejected=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Kaggle kernel push was rejected (rc=$PUSH_RC): $(echo "$PUSH_OUTPUT" | tr '\n' ' '). Failing fast instead of polling a stale session."
+            exit 1
+          fi
+          echo "push_rejected=false" >> "$GITHUB_OUTPUT"
           echo "[✓] Kaggle GPU T4 x2 kernel dispatched!"
 
       - name: Monitor Kaggle GPU Execution
@@ -159,18 +181,16 @@ jobs:
         if: inputs.fetch_last_logs_only != true && steps.check_queue.outputs.has_items == 'true'
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_TAGS: ${{ inputs.tags || '' }}
-          REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
         run: |
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           HAS_STARTED=false
           QUEUED_POLLS=0
           MAX_QUEUED_POLLS=40  # 20 minutes max waiting in QUEUED before releasing lock
           echo "kaggle_ran=false" >> "$GITHUB_OUTPUT"
+          echo "queued_timeout=false" >> "$GITHUB_OUTPUT"
 
           for i in $(seq 1 1200); do
-            STATUS=$(kaggle kernels status "$KERNEL_ID" | tr -d '\r')
+            STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
             echo "[$i] $STATUS"
             if [[ "$STATUS" == *"RUNNING"* ]]; then
               HAS_STARTED=true
@@ -197,23 +217,30 @@ jobs:
             elif [ "$HAS_STARTED" = "false" ] && [[ "$STATUS" == *"QUEUED"* ]]; then
               QUEUED_POLLS=$((QUEUED_POLLS + 1))
               if [ "$QUEUED_POLLS" -ge "$MAX_QUEUED_POLLS" ]; then
-                echo "::error::Kaggle GPU kernel stayed QUEUED for 20+ minutes (cluster busy or weekly free GPU quota exhausted). Dispatching free ZeroGPU fallback and failing loudly so Health Sentinel reports the stall."
-                if [ "$REDIARIZE_ONLY" != "true" ]; then
-                  if [ -n "$TARGET_TAGS" ] && [[ "$TARGET_TAGS" != *","* ]]; then
-                    echo "[*] Falling back single-tag dispatch ($TARGET_TAGS) to free ZeroGPU (transcribe_episode.yml)..."
-                    gh workflow run transcribe_episode.yml -f release_tag="$TARGET_TAGS" -f engine="zerogpu" || true
-                  elif [ -f public/transcripts/transcription_status.json ]; then
-                    FALLBACK_TAGS=$(python3 -c 'import json; d = json.load(open("public/transcripts/transcription_status.json", encoding="utf-8")); tags = [x.get("tag") or x.get("release_tag") if isinstance(x, dict) else x for x in (d.get("next_in_queue") or [])[:2]]; print("\n".join(str(t) for t in tags if isinstance(t, str) and t))' 2>/dev/null || true)
-                    for ftag in $FALLBACK_TAGS; do
-                      echo "[*] Auto-fallback: dispatching untranscribed episode $ftag to free ZeroGPU..."
-                      gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" || true
-                    done
-                  fi
-                fi
+                echo "queued_timeout=true" >> "$GITHUB_OUTPUT"
+                echo "::error::Kaggle GPU kernel stayed QUEUED for 20+ minutes (cluster busy or weekly free GPU quota exhausted). Dispatching one-way free ZeroGPU fallback and failing loudly so Health Sentinel reports the stall."
                 exit 1
               fi
             fi
             sleep 30
+          done
+
+      - name: Dispatch One-Way ZeroGPU Fallback on Kaggle Rejection or Queue Stall
+        if: failure() && inputs.fetch_last_logs_only != true && inputs.rediarize_only != true && steps.check_queue.outputs.has_items == 'true' && (steps.push_kernel.outputs.push_rejected == 'true' || steps.monitor_kernel.outputs.queued_timeout == 'true')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAGS: ${{ inputs.tags != '' && steps.check_queue.outputs.remaining_tags || '' }}
+        run: |
+          if [ -n "$TARGET_TAGS" ]; then
+            FALLBACK_TAGS=$(echo "$TARGET_TAGS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | head -n 2)
+          elif [ -f public/transcripts/transcription_status.json ]; then
+            FALLBACK_TAGS=$(python3 -c 'import json; d = json.load(open("public/transcripts/transcription_status.json", encoding="utf-8")); tags = [x.get("tag") or x.get("release_tag") if isinstance(x, dict) else x for x in (d.get("next_in_queue") or [])[:2]]; print("\n".join(str(t) for t in tags if isinstance(t, str) and t))' 2>/dev/null || true)
+          else
+            FALLBACK_TAGS=""
+          fi
+          for ftag in $FALLBACK_TAGS; do
+            echo "[*] Auto-fallback (one-way, no Kaggle bounce): dispatching untranscribed episode $ftag to free ZeroGPU..."
+            gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" -f allow_kaggle_fallback="false" || true
           done
 
   finalize_index:
