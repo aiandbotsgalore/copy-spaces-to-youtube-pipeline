@@ -430,11 +430,24 @@ async function handleFixOverlap(request: Request, env: Env): Promise<Response> {
 
   const ctxBefore: ContextTurnInput[] = Array.isArray(body?.contextBefore) ? body.contextBefore.slice(-2) : [];
   const ctxAfter: ContextTurnInput[] = Array.isArray(body?.contextAfter) ? body.contextAfter.slice(0, 2) : [];
+  const speakerHints: string[] = Array.isArray(body?.speakerHints)
+    ? body.speakerHints
+        .filter((h: unknown): h is string => typeof h === 'string' && h.trim().length > 0)
+        .map((h: string) => h.trim().slice(0, 240))
+        .slice(0, 12)
+    : [];
   const formatCtx = (label: string, items: ContextTurnInput[]) =>
     items.length
       ? `${label}:\n` + items.map(it => `- ${String(it?.speaker || 'Speaker')}: "${String(it?.text || '').slice(0, 220)}"`).join('\n')
       : '';
-  const contextBlock = [formatCtx('Context immediately BEFORE this clip', ctxBefore), formatCtx('Context immediately AFTER this clip', ctxAfter)]
+  const hintsBlock = speakerHints.length
+    ? `Known speakers & spelling reference:\n` + speakerHints.map(h => `- ${h}`).join('\n')
+    : '';
+  const contextBlock = [
+    formatCtx('Context immediately BEFORE this clip', ctxBefore),
+    formatCtx('Context immediately AFTER this clip', ctxAfter),
+    hintsBlock,
+  ]
     .filter(Boolean)
     .join('\n\n');
 

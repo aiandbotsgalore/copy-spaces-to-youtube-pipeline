@@ -44,6 +44,7 @@ export async function requestOverlapFix(params: {
   episodeDurationSec?: number;
   contextBefore?: OverlapContextTurn[];
   contextAfter?: OverlapContextTurn[];
+  speakerHints?: string[];
   githubToken?: string;
   signal?: AbortSignal;
 }): Promise<FixOverlapResponse> {
@@ -71,6 +72,7 @@ export async function requestOverlapFix(params: {
       episodeDurationSec: params.episodeDurationSec,
       contextBefore: params.contextBefore,
       contextAfter: params.contextAfter,
+      speakerHints: params.speakerHints,
     }),
   });
 

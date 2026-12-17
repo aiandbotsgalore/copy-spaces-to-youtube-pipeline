@@ -269,6 +269,7 @@ def analyze_overlap_with_gemini(
     preferred_model: Optional[str] = None,
     context_before: Optional[List[Dict[str, str]]] = None,
     context_after: Optional[List[Dict[str, str]]] = None,
+    speaker_hints: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if not api_key:
@@ -292,6 +293,12 @@ def analyze_overlap_with_gemini(
             for it in context_after[:2]
         )
         ctx_parts.append(f"Context immediately AFTER this clip:\n{lines}")
+    if speaker_hints:
+        clean_hints = [str(h).strip()[:240] for h in speaker_hints[:12] if str(h).strip()]
+        if clean_hints:
+            ctx_parts.append(
+                "Known speakers & spelling reference:\n" + "\n".join(f"- {h}" for h in clean_hints)
+            )
     ctx_block = ("\n" + "\n\n".join(ctx_parts) + "\n") if ctx_parts else ""
 
     prompt = f"""You are an expert forensic audio transcriber and speaker diarizer analyzing a {clip_dur:.1f}-second clip from a live Twitter Space conversation where multiple people interrupt or talk over each other.
@@ -388,12 +395,14 @@ def main() -> int:
 
     context_before = None
     context_after = None
+    speaker_hints = None
     if args.context_json and Path(args.context_json).exists():
         try:
             ctx = json.loads(Path(args.context_json).read_text(encoding="utf-8"))
             if isinstance(ctx, dict):
                 context_before = ctx.get("contextBefore")
                 context_after = ctx.get("contextAfter")
+                speaker_hints = ctx.get("speakerHints")
         except Exception:
             pass
 
@@ -414,6 +423,7 @@ def main() -> int:
             preferred_model=args.model,
             context_before=context_before,
             context_after=context_after,
+            speaker_hints=speaker_hints,
         )
 
     turns = result.get("turns") or []

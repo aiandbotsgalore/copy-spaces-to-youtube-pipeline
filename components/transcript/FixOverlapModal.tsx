@@ -17,6 +17,11 @@ import {
   OverlapTurnResult,
   requestOverlapFix,
 } from '../../utils/overlapFixApi';
+import {
+  applySafeTranscriptNameFixes,
+  buildSpeakerHintsForOverlap,
+  resolveHostDisplayName,
+} from '../../utils/speakerDirectory';
 
 export interface FixOverlapTarget {
   utterance: ParsedUtterance;
@@ -24,6 +29,7 @@ export interface FixOverlapTarget {
   startSec: number;
   endSec: number;
   episodeDurationSec?: number;
+  hostHandle?: string;
   contextBefore: OverlapContextTurn[];
   contextAfter: OverlapContextTurn[];
 }
@@ -76,6 +82,8 @@ export const FixOverlapModal: React.FC<FixOverlapModalProps> = ({
       out.push(clean);
     };
     if (target?.utterance.speaker) add(target.utterance.speaker);
+    const resolvedHost = resolveHostDisplayName(target?.hostHandle);
+    if (resolvedHost) add(resolvedHost);
     episodeSpeakers.forEach(add);
     savedSpeakers.forEach(s => add(s.name));
     return out;
@@ -89,6 +97,7 @@ export const FixOverlapModal: React.FC<FixOverlapModalProps> = ({
     setLoading(true);
     setError('');
     try {
+      const speakerHints = buildSpeakerHintsForOverlap(target.hostHandle, episodeSpeakers);
       const data = await requestOverlapFix({
         audioUrl: target.audioUrl,
         startSec: target.startSec,
@@ -97,6 +106,7 @@ export const FixOverlapModal: React.FC<FixOverlapModalProps> = ({
         episodeDurationSec: target.episodeDurationSec,
         contextBefore: target.contextBefore,
         contextAfter: target.contextAfter,
+        speakerHints,
         githubToken,
         signal: ctrl.signal,
       });
@@ -169,7 +179,7 @@ export const FixOverlapModal: React.FC<FixOverlapModalProps> = ({
         speaker: mappedName,
         startSec,
         endSec,
-        text: t.text,
+        text: applySafeTranscriptNameFixes(t.text),
         overlapsPrevious: t.overlaps_previous,
         voiceProfile: t.voice_profile || '',
       };

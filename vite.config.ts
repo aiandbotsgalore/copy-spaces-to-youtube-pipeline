@@ -320,6 +320,9 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
       fs.writeFileSync(ctxJsonPath, JSON.stringify({
         contextBefore: Array.isArray(body?.contextBefore) ? body.contextBefore : [],
         contextAfter: Array.isArray(body?.contextAfter) ? body.contextAfter : [],
+        speakerHints: Array.isArray(body?.speakerHints)
+          ? body.speakerHints.filter((h: unknown) => typeof h === 'string').slice(0, 12)
+          : [],
       }), 'utf-8');
 
       const args = [

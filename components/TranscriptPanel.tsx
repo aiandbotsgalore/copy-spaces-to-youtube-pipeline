@@ -22,6 +22,7 @@ import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModa
 import { FixOverlapModal, type FixOverlapTarget, type MappedOverlapTurn } from './transcript/FixOverlapModal';
 import { syncSavedEpisodeTranscript } from '../utils/overlapFixApi';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { formatHostLabel, matchesHostQuery, resolveHostDisplayName } from '../utils/speakerDirectory';
 import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
 import {
   getCssHighlightsRegistry,
@@ -1058,7 +1059,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const q = episodeQuery.toLowerCase().trim();
     if (!q) return true;
     const host = getEpisodeHost(r) || '';
-    return [r.name || '', r.tag_name, host, `@${host}`].some(v => v.toLowerCase().includes(q));
+    return [r.name || '', r.tag_name, host, `@${host}`].some(v => v.toLowerCase().includes(q)) || matchesHostQuery(host, q);
   }), [effectiveReleases, episodeFilter, selectedSidebarHost, selectedSidebarSpeaker, episodeQuery, getEpisodeHost, transcriptAvailable, releaseHasSpeaker]);
   const selectedRelease = useMemo(() => effectiveReleases.find(r => r.id === selectedId), [effectiveReleases, selectedId]);
   // Open an episode requested by tag or id (e.g. from Logan Timeline or Investigative Radar) and sync deep-link timestamp
@@ -3121,6 +3122,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       startSec: slice.startSec,
       endSec: slice.endSec,
       episodeDurationSec: accurateDurationSec,
+      hostHandle: selectedHost || undefined,
       contextBefore,
       contextAfter,
     });
@@ -3465,7 +3467,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     title="Filter episodes by Space host"
                   >
                     <User size={11} className="flex-shrink-0" />
-                    <span className="truncate">{selectedSidebarHost !== 'ALL' ? `@${selectedSidebarHost}` : 'Hosts'}</span>
+                    <span className="truncate">{selectedSidebarHost !== 'ALL' ? formatHostLabel(selectedSidebarHost) : 'Hosts'}</span>
                   </button>
                   <button
                     type="button"
@@ -3484,7 +3486,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-950/60 border border-indigo-500/40 text-xs">
                     <span className="flex items-center gap-1.5 min-w-0 text-indigo-200 font-medium truncate">
                       <User size={12} className="text-indigo-400 flex-shrink-0" />
-                      <span className="truncate">@{selectedSidebarHost}</span>
+                      <span className="truncate">{formatHostLabel(selectedSidebarHost)}</span>
                     </span>
                     <div className="flex items-center gap-1 flex-shrink-0">
                       <button
@@ -3583,9 +3585,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         <span className="text-[11px] text-slate-400">{effectiveReleases.length}</span>
                       </button>
                       {sidebarHosts
-                        .filter(h => !sidebarHostQuery.trim() || h.handle.toLowerCase().includes(sidebarHostQuery.trim().replace(/^@/, '').toLowerCase()))
+                        .filter(h => matchesHostQuery(h.handle, sidebarHostQuery))
                         .map(h => {
                           const isPicked = selectedSidebarHost.toLowerCase() === h.handle.toLowerCase();
+                          const knownName = resolveHostDisplayName(h.handle);
                           return (
                             <button
                               type="button"
@@ -3601,7 +3604,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                   : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
                               }`}
                             >
-                              <span className="truncate">@{h.handle}</span>
+                              <span className="truncate min-w-0 flex items-center gap-1.5">
+                                <span className="truncate">@{h.handle}</span>
+                                {knownName && knownName.toLowerCase() !== h.handle.toLowerCase() && (
+                                  <span className={`text-[10px] px-1.5 py-0.2 rounded flex-shrink-0 ${isPicked ? 'bg-indigo-500/50 text-white' : 'bg-slate-800 text-slate-400'}`}>
+                                    {knownName}
+                                  </span>
+                                )}
+                              </span>
                               <span className={`text-[11px] flex-shrink-0 ${isPicked ? 'text-indigo-100' : 'text-slate-400'}`}>
                                 {h.totalCount}
                               </span>
@@ -3990,20 +4000,26 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-2">
-                            {allArchiveHosts.slice(0, 12).map(h => (
-                              <button
-                                type="button"
-                                key={h.handle}
-                                onClick={() => {
-                                  setSelectedGlobalHost(h.handle);
-                                  if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-indigo-600/20 border border-slate-800 hover:border-indigo-500/50 rounded-lg text-xs text-slate-200 hover:text-white transition-colors cursor-pointer"
-                              >
-                                <span className="text-indigo-300 font-semibold">@{h.handle}</span>
-                                <span className="text-[11px] text-slate-400">{h.indexedCount}</span>
-                              </button>
-                            ))}
+                            {allArchiveHosts.slice(0, 12).map(h => {
+                              const knownName = resolveHostDisplayName(h.handle);
+                              return (
+                                <button
+                                  type="button"
+                                  key={h.handle}
+                                  onClick={() => {
+                                    setSelectedGlobalHost(h.handle);
+                                    if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-indigo-600/20 border border-slate-800 hover:border-indigo-500/50 rounded-lg text-xs text-slate-200 hover:text-white transition-colors cursor-pointer"
+                                >
+                                  <span className="text-indigo-300 font-semibold">@{h.handle}</span>
+                                  {knownName && knownName.toLowerCase() !== h.handle.toLowerCase() && (
+                                    <span className="text-[11px] text-slate-400">· {knownName}</span>
+                                  )}
+                                  <span className="text-[11px] text-slate-500">{h.indexedCount}</span>
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                       )}

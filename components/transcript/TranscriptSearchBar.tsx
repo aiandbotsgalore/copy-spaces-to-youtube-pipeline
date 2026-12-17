@@ -17,6 +17,7 @@ import {
   EpisodeSummary,
 } from './useTranscriptSession';
 import { isPublicDemoMode } from '../../utils/demoMode';
+import { formatHostLabel } from '../../utils/speakerDirectory';
 
 export { THEMATIC_CATEGORIES, MENTION_TARGETS };
 export type { ThematicCategory, MentionTarget };
@@ -306,7 +307,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
             </option>
             {allArchiveHosts.map(h => (
               <option key={h.handle} value={h.handle} className="bg-slate-900 text-white">
-                @{h.handle} ({h.indexedCount} {h.indexedCount === 1 ? 'space' : 'spaces'})
+                {formatHostLabel(h.handle)} ({h.indexedCount} {h.indexedCount === 1 ? 'space' : 'spaces'})
               </option>
             ))}
           </select>
