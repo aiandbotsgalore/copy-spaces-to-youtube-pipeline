@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-17T12:26:49.008585+00:00",
+  "timestamp": "2026-12-17T21:49:04.074024+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
@@ -7,9 +7,9 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 966,
-    "indexed_transcripts": 966,
-    "expected_releases_live": 1037,
+    "on_disk_transcripts": 967,
+    "indexed_transcripts": 967,
+    "expected_releases_live": 1038,
     "gap_estimate": 71
   },
   "transcript_quality": {
@@ -66,8 +66,8 @@
     },
     "transcribing": {
       "status": "warning",
-      "what_broke": "The latest single-episode transcription job failed.",
-      "why": "Cloud GPU worker timed out or hit a transient error."
+      "what_broke": "2 recent episode(s) are still waiting for a transcript.",
+      "why": "Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)."
     },
     "speaker_labels": {
       "status": "warning",
@@ -75,28 +75,19 @@
       "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 5,
+  "recent_failures_count": 6,
   "triaged_failures": [
     {
-      "run_id": 50037643449,
-      "name": "Transcribe 20261213_1XynAvyOKgWEnk via modal",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/50037643449",
-      "root_cause": "Transient ZeroGPU Quota Exhausted",
-      "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
-      "is_transient": true,
-      "action": "auto_retried"
-    },
-    {
-      "run_id": 50033188608,
+      "run_id": 50121611432,
       "name": "Kaggle GPU T4 x2 Batch (22 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/50033188608",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/50121611432",
       "root_cause": "Transient ZeroGPU Quota Exhausted",
       "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
       "is_transient": true,
       "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 2,
+  "auto_retried_count": 1,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-17 12:26:49 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** The latest single-episode transcription job failed. \u2014 _Cloud GPU worker timed out or hit a transient error._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Transcribe 20261213_1XynAvyOKgWEnk via modal):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (22 episodes)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-17 21:49:04 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 2 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (22 episodes)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }
