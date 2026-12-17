@@ -1,15 +1,15 @@
 {
-  "timestamp": "2026-12-16T23:47:10.748105+00:00",
-  "overall_status": "DEGRADED",
+  "timestamp": "2026-12-17T04:45:56.942134+00:00",
+  "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 15,
     "enrolled": 15,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 964,
-    "indexed_transcripts": 964,
-    "expected_releases_live": 1035,
+    "on_disk_transcripts": 966,
+    "indexed_transcripts": 966,
+    "expected_releases_live": 1037,
     "gap_estimate": 71
   },
   "transcript_quality": {
@@ -28,9 +28,13 @@
   },
   "speaker_labels_audit": {
     "checked_recent_episodes": 14,
-    "zero_named_episodes": [],
+    "zero_named_episodes": [
+      "20261216_1QnqqyWRLbXQOX"
+    ],
     "zero_named_enrolled_or_failed_episodes": [],
-    "zero_named_unenrolled_episodes": [],
+    "zero_named_unenrolled_episodes": [
+      "20261216_1QnqqyWRLbXQOX"
+    ],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
       {
@@ -56,34 +60,34 @@
       "why": "Tracking ran cleanly recently."
     },
     "downloading": {
-      "status": "ok",
-      "what_broke": "",
-      "why": "Recent Space downloads succeeded."
+      "status": "broken",
+      "what_broke": "The latest Space download (Ingest) failed.",
+      "why": "yt-dlp hit an error from X/Twitter or a dead Space; check if the Space expired or X cookies need refresh."
     },
     "transcribing": {
       "status": "warning",
       "what_broke": "2 recent episode(s) are still waiting for a transcript.",
-      "why": "Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)."
+      "why": "Episodes downloaded cleanly and are waiting for the next free GPU batch slot."
     },
     "speaker_labels": {
       "status": "warning",
       "what_broke": "3 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Your manual corrections remain locked and protected."
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
-  "recent_failures_count": 14,
+  "recent_failures_count": 9,
   "triaged_failures": [
     {
-      "run_id": 49926885982,
-      "name": "Kaggle GPU T4 x2 Batch (20261213_1XynAvyOKgWEnk)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/49926885982",
-      "root_cause": "Transient ZeroGPU Quota Exhausted",
-      "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
+      "run_id": 49959687682,
+      "name": "Ingest https://x.com/i/spaces/1OdNyrYYJNkRWq?s=20",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/49959687682",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
       "is_transient": true,
       "action": "auto_retried"
     }
   ],
   "auto_retried_count": 1,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-16 23:47:10 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 2 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for transcription (Kaggle weekly GPU queue is busy, so free ZeroGPU / Cloud CPU fallback is handling them)._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (20261213_1XynAvyOKgWEnk)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-17 04:45:56 UTC_\n\n## What Broke and Why\n- **Downloading (BROKEN):** The latest Space download (Ingest) failed. \u2014 _yt-dlp hit an error from X/Twitter or a dead Space; check if the Space expired or X cookies need refresh._\n- **Transcribing (NEEDS ATTENTION):** 2 recent episode(s) are still waiting for a transcript. \u2014 _Episodes downloaded cleanly and are waiting for the next free GPU batch slot._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Ingest https://x.com/i/spaces/1OdNyrYYJNkRWq?s=20):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }
