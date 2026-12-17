@@ -225,12 +225,20 @@ jobs:
             sleep 30
           done
 
-      - name: Dispatch One-Way ZeroGPU Fallback on Kaggle Rejection or Queue Stall
+      - name: Dispatch Smart Fallback (Modal for Marathons / ZeroGPU for Short) on Kaggle Rejection or Queue Stall
         if: failure() && inputs.fetch_last_logs_only != true && inputs.rediarize_only != true && steps.check_queue.outputs.has_items == 'true' && (steps.push_kernel.outputs.push_rejected == 'true' || steps.monitor_kernel.outputs.queued_timeout == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           TARGET_TAGS: ${{ inputs.tags != '' && steps.check_queue.outputs.remaining_tags || '' }}
+          MODAL_PREFERRED_TAGS: ${{ steps.check_queue.outputs.modal_preferred_tags || '' }}
         run: |
+          HAS_MODAL=false
+          if [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ]; then
+            HAS_MODAL=true
+          fi
+
           if [ -n "$TARGET_TAGS" ]; then
             FALLBACK_TAGS=$(echo "$TARGET_TAGS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | head -n 2)
           elif [ -f public/transcripts/transcription_status.json ]; then
@@ -238,9 +246,15 @@ jobs:
           else
             FALLBACK_TAGS=""
           fi
+
           for ftag in $FALLBACK_TAGS; do
-            echo "[*] Auto-fallback (one-way, no Kaggle bounce): dispatching untranscribed episode $ftag to free ZeroGPU..."
-            gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" -f allow_kaggle_fallback="false" || true
+            if [ "$HAS_MODAL" = "true" ] && [[ ",$MODAL_PREFERRED_TAGS," == *",$ftag,"* ]]; then
+              echo "[*] Auto-fallback (Modal L4 GPU): Kaggle stalled/rejected on marathon episode $ftag — escalating to fast Modal GPU..."
+              gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="modal" || true
+            else
+              echo "[*] Auto-fallback (one-way, no Kaggle bounce): dispatching untranscribed episode $ftag to free ZeroGPU..."
+              gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" -f allow_kaggle_fallback="false" || true
+            fi
           done
 
   finalize_index:

@@ -1189,6 +1189,11 @@ def main():
         action="store_true",
         help="Disable bouncing multi-part ZeroGPU quota failures back to batch_transcribe_kaggle.yml (prevents ping-pong loops)",
     )
+    parser.add_argument(
+        "--modal-fallback",
+        action="store_true",
+        help="When Kaggle fallback is disabled and Modal credentials are configured, escalate multi-part ZeroGPU quota failures to Modal GPU",
+    )
     parser.add_argument("--gh-token", type=str, help="GitHub token")
 
     args = parser.parse_args()
@@ -1398,6 +1403,45 @@ def main():
                     or os.environ.get("NO_KAGGLE_FALLBACK", "").strip().lower() in ("1", "true", "yes")
                 )
                 if disable_kaggle:
+                    allow_modal = bool(
+                        args.modal_fallback
+                        or os.environ.get("ALLOW_MODAL_FALLBACK", "").strip().lower() in ("1", "true", "yes")
+                    )
+                    has_modal_creds = bool(
+                        (os.environ.get("MODAL_TOKEN_ID") or "").strip()
+                        and (os.environ.get("MODAL_TOKEN_SECRET") or "").strip()
+                    )
+                    if allow_modal and has_modal_creds and tag and not args.no_upload and shutil.which("gh"):
+                        gh_env = dict(os.environ)
+                        if getattr(args, "gh_token", None):
+                            gh_env["GH_TOKEN"] = args.gh_token
+                        print(
+                            f"[*] Multi-part episode ({len(audio_urls)} parts) hit ZeroGPU quota while Kaggle is unavailable; "
+                            f"escalating {tag} to Modal L4 GPU (transcribe_episode.yml engine=modal)..."
+                        )
+                        dispatch_m = subprocess.run(
+                            [
+                                "gh", "workflow", "run", "transcribe_episode.yml",
+                                "--repo", args.repo,
+                                "-f", f"release_tag={tag}",
+                                "-f", "engine=modal",
+                            ],
+                            env=gh_env,
+                            capture_output=True,
+                            text=True,
+                        )
+                        if dispatch_m.returncode != 0:
+                            print(
+                                f"[Error] Failed dispatching Modal GPU fallback for {tag}: "
+                                f"{(dispatch_m.stderr or dispatch_m.stdout).strip()}"
+                            )
+                            sys.exit(1)
+                        gh_out = os.environ.get("GITHUB_OUTPUT")
+                        if gh_out:
+                            with open(gh_out, "a", encoding="utf-8") as gf:
+                                gf.write("delegated_to_modal=true\n")
+                        print(f"[✓] Escalated {tag} to Modal GPU workflow.")
+                        return
                     print(
                         f"[Error] Multi-part episode ({len(audio_urls)} parts) hit ZeroGPU quota/error "
                         "and Kaggle fallback is disabled (--no-kaggle-fallback) to prevent a Kaggle<->ZeroGPU ping-pong loop."

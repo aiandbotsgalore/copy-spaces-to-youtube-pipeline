@@ -56,6 +56,7 @@ jobs:
     timeout-minutes: 120
     outputs:
       delegated_to_kaggle: ${{ steps.transcribe_step.outputs.delegated_to_kaggle }}
+      delegated_to_modal: ${{ steps.transcribe_step.outputs.delegated_to_modal }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -131,6 +132,9 @@ jobs:
             KAGGLE_FALLBACK_ARG=""
             if [ "$INPUT_ALLOW_KAGGLE_FALLBACK" = "false" ]; then
               KAGGLE_FALLBACK_ARG="--no-kaggle-fallback"
+              if [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ]; then
+                KAGGLE_FALLBACK_ARG="$KAGGLE_FALLBACK_ARG --modal-fallback"
+              fi
             fi
             python scripts/cloud_transcribe_client.py --release-tag "$INPUT_RELEASE_TAG" --fallback-engine whisper $KAGGLE_FALLBACK_ARG
           elif [ "$ENGINE" = "modal" ]; then
@@ -142,7 +146,7 @@ jobs:
 
   finalize_index:
     needs: [transcribe]
-    if: success() && inputs.skip_index != true && needs.transcribe.outputs.delegated_to_kaggle != 'true'
+    if: success() && inputs.skip_index != true && needs.transcribe.outputs.delegated_to_kaggle != 'true' && needs.transcribe.outputs.delegated_to_modal != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:

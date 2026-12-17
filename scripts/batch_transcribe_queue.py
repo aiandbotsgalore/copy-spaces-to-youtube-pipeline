@@ -38,6 +38,15 @@ except Exception:
     pass
 
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+MODAL_PREFERRED_MIN_BYTES = 150 * 1024 * 1024  # ~2.5+ hours of MP3/M4A audio
+
+
+def is_modal_preferred_episode(item: Dict[str, Any]) -> bool:
+    """Returns True when an episode is multi-part or large enough (>=150 MiB) that Modal GPU is preferred over ZeroGPU if Kaggle stalls."""
+    return (
+        int(item.get("mp3_count") or 1) > 1
+        or int(item.get("total_audio_bytes") or 0) >= MODAL_PREFERRED_MIN_BYTES
+    )
 
 
 def get_episode_recorded_timestamp(rel: Dict[str, Any]) -> tuple[int, str]:
@@ -400,7 +409,9 @@ def save_status_manifest(
                 "tag": item["tag"],
                 "name": item["name"],
                 "date": item["date_display"],
-                "is_recent": item.get("is_recent", False)
+                "is_recent": item.get("is_recent", False),
+                "mp3_count": int(item.get("mp3_count") or 1),
+                "total_audio_bytes": int(item.get("total_audio_bytes") or 0),
             }
             for item in active_untranscribed[:20]
         ]
@@ -614,6 +625,7 @@ def main():
                         f.write("has_items=false\n")
                         f.write("count=0\n")
                         f.write("remaining_tags=\n")
+                        f.write("modal_preferred_tags=\n")
                 except Exception as e:
                     print(f"[!] Notice: Failed to write GITHUB_OUTPUT: {e}")
         sys.exit(0)
@@ -633,6 +645,7 @@ def main():
 
     if args.emit_matrix:
         matrix_tags = [item["tag"] for item in to_process]
+        modal_pref_tags = [item["tag"] for item in to_process if is_modal_preferred_episode(item)]
         matrix_json = json.dumps(matrix_tags)
         print(f"\n[Matrix Batch Output]: {matrix_json}")
         github_output = os.environ.get("GITHUB_OUTPUT")
@@ -643,6 +656,7 @@ def main():
                     f.write(f"has_items={'true' if matrix_tags else 'false'}\n")
                     f.write(f"count={len(matrix_tags)}\n")
                     f.write(f"remaining_tags={','.join(matrix_tags)}\n")
+                    f.write(f"modal_preferred_tags={','.join(modal_pref_tags)}\n")
                 print(f"[✓] Wrote matrix output to GITHUB_OUTPUT: count={len(matrix_tags)}")
             except Exception as e:
                 print(f"[!] Notice: Failed to write GITHUB_OUTPUT: {e}")

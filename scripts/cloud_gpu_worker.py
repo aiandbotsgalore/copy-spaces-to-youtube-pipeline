@@ -238,6 +238,244 @@ def balanced_dual_gpu_assignments(
     return shards
 
 
+def split_windows_across_gpus(
+    window_bounds: List[Tuple[float, float]],
+    num_gpus: int = 2,
+) -> List[List[Tuple[int, float, float]]]:
+    """
+    Round-robin distributes intra-part audio windows across GPUs so a single long
+    episode (e.g. a 10h marathon) utilizes both Kaggle T4 GPUs in parallel with
+    balanced speech density instead of leaving GPU 1 idle.
+    """
+    gpu_count = max(1, int(num_gpus))
+    buckets: List[List[Tuple[int, float, float]]] = [[] for _ in range(gpu_count)]
+    for idx, (w_start, w_end) in enumerate(window_bounds):
+        buckets[idx % gpu_count].append((idx, float(w_start), float(w_end)))
+    return buckets
+
+
+def _run_window_worker_spec(spec_path: Path) -> None:
+    """Child process entrypoint: transcribes a subset of windows from a shared mmap PCM file on one GPU."""
+    import numpy as np
+    import torch
+
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    pcm_path = Path(spec["pcm_path"])
+    out_path = Path(spec["out_path"])
+    tag = str(spec["tag"])
+    p_idx = int(spec["part_idx"])
+    total_parts = int(spec["total_parts"])
+    cumulative_offset = float(spec["cumulative_offset"])
+    windows = list(spec.get("windows") or [])
+    asr_engine = str(spec.get("asr_engine") or "whisper").strip().lower()
+    parakeet_onnx_model = str(spec.get("parakeet_onnx_model") or "nemo-parakeet-tdt-0.6b-v2")
+    vad_chunk_max_sec = float(spec.get("vad_chunk_max_sec") or 180.0)
+    max_seconds = spec.get("max_seconds")
+    allow_cpu = bool(spec.get("allow_cpu", False))
+    total_windows = int(spec.get("total_windows") or len(windows))
+    gpu_label = os.environ.get("CUDA_VISIBLE_DEVICES", "0")
+
+    started = time.monotonic()
+    deadline = (started + float(max_seconds)) if (max_seconds is not None and float(max_seconds) > 0) else None
+
+    device = "cuda" if (torch.cuda.is_available() and not allow_cpu) else "cpu"
+    whisper_model = None
+    transcribe_pcm_parakeet_vad = None
+    if asr_engine == "parakeet":
+        try:
+            from spacepipe_transcribe_core import transcribe_pcm_parakeet_vad as _parakeet_fn
+            transcribe_pcm_parakeet_vad = _parakeet_fn
+        except Exception:
+            transcribe_pcm_parakeet_vad = None
+    if asr_engine != "parakeet" or transcribe_pcm_parakeet_vad is None:
+        whisper_model = load_batched_whisper_model(device=device)
+
+    pcm_mmap = np.load(pcm_path, mmap_mode="r")
+    completed_windows: List[Dict[str, Any]] = []
+    stopped_by_cutoff = False
+
+    def _flush_out() -> None:
+        tmp_out = out_path.with_suffix(".tmp")
+        tmp_out.write_text(
+            json.dumps(
+                {
+                    "completed_windows": completed_windows,
+                    "stopped_by_cutoff": stopped_by_cutoff,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp_out, out_path)
+
+    try:
+        for w in windows:
+            if deadline is not None and time.monotonic() >= deadline:
+                print(
+                    f"  [⏳] [GPU {gpu_label}][{tag}] Reached wall-clock cutoff before window "
+                    f"{int(w['idx']) + 1}/{total_windows}; saving completed windows.",
+                    flush=True,
+                )
+                stopped_by_cutoff = True
+                break
+
+            w_idx = int(w["idx"])
+            w_start = float(w["start"])
+            w_end = float(w["end"])
+            s_idx0 = int(round(w_start * 16000))
+            s_idx1 = int(round(w_end * 16000))
+            win_pcm = np.array(pcm_mmap[s_idx0:s_idx1], dtype=np.float32, copy=True)
+            win_abs_offset = cumulative_offset + w_start
+            print(
+                f"  [*] [GPU {gpu_label}][{tag}] GPU transcribing Part {p_idx}/{total_parts} "
+                f"window {w_idx + 1}/{total_windows} [{w_start:.0f}s-{w_end:.0f}s] via {asr_engine}...",
+                flush=True,
+            )
+            if asr_engine == "parakeet" and transcribe_pcm_parakeet_vad is not None:
+                raw_win_segs = transcribe_pcm_parakeet_vad(
+                    win_pcm,
+                    model_name=parakeet_onnx_model,
+                    time_offset=win_abs_offset,
+                    vad_chunk_max_sec=vad_chunk_max_sec,
+                )
+                win_segs = diar_mod._diarize_segments_speechbrain(
+                    Path(f"{tag}_part{p_idx}_w{w_idx + 1}"),
+                    raw_win_segs,
+                    time_offset=win_abs_offset,
+                    predecoded_audio=win_pcm,
+                    clear_encoder_cache=False,
+                )
+            else:
+                win_segs, _ = diar_mod.transcribe_pcm_array_whisper(
+                    decoded_audio=win_pcm,
+                    audio_label=f"{tag}_part{p_idx}_w{w_idx + 1}",
+                    time_offset=win_abs_offset,
+                    cached_model=whisper_model,
+                    clear_encoder_cache=False,
+                )
+            del win_pcm
+            completed_windows.append(
+                {
+                    "idx": w_idx,
+                    "start": w_start,
+                    "end": w_end,
+                    "segments": win_segs,
+                }
+            )
+            _flush_out()
+        _flush_out()
+    finally:
+        del pcm_mmap
+        if whisper_model is not None:
+            del whisper_model
+        diar_mod._clear_speechbrain_encoders()
+        diar_mod._release_torch_cuda_cache()
+        gc.collect()
+
+
+def _transcribe_windows_parallel_gpus(
+    pcm_array: Any,
+    tmp_part_dir: Path,
+    window_bounds: List[Tuple[float, float]],
+    parallel_gpu_ids: List[int],
+    tag: str,
+    p_idx: int,
+    total_parts: int,
+    cumulative_offset: float,
+    asr_engine: str,
+    parakeet_onnx_model: str,
+    vad_chunk_max_sec: float,
+    deadline_monotonic: Optional[float] = None,
+    allow_cpu: bool = False,
+) -> Tuple[List[Dict[str, Any]], bool, float]:
+    """
+    Runs intra-part windows across multiple GPUs in parallel using isolated child
+    processes sharing a read-only memory-mapped PCM file.
+    Returns (ordered_segments, stopped_by_cutoff, contiguous_completed_until_sec).
+    """
+    import numpy as np
+
+    active_gpus = [int(g) for g in parallel_gpu_ids[: max(1, len(window_bounds))]]
+    buckets = split_windows_across_gpus(window_bounds, num_gpus=len(active_gpus))
+    pcm_path = tmp_part_dir / f"part{p_idx}_pcm.npy"
+    np.save(pcm_path, pcm_array)
+
+    remaining_secs = (
+        max(1.0, deadline_monotonic - time.monotonic())
+        if deadline_monotonic is not None
+        else None
+    )
+    procs: List[Tuple[int, subprocess.Popen, Path]] = []
+    try:
+        print(
+            f"  [⚡] [{tag}] Splitting Part {p_idx}/{total_parts} ({len(window_bounds)} window(s)) "
+            f"across {len(active_gpus)} GPU(s): {active_gpus}",
+            flush=True,
+        )
+        for slot_idx, gpu_id in enumerate(active_gpus):
+            assigned = buckets[slot_idx]
+            if not assigned:
+                continue
+            spec_path = tmp_part_dir / f"part{p_idx}_gpu{gpu_id}_spec.json"
+            out_path = tmp_part_dir / f"part{p_idx}_gpu{gpu_id}_out.json"
+            spec_payload = {
+                "pcm_path": str(pcm_path),
+                "out_path": str(out_path),
+                "tag": tag,
+                "part_idx": p_idx,
+                "total_parts": total_parts,
+                "cumulative_offset": cumulative_offset,
+                "total_windows": len(window_bounds),
+                "windows": [
+                    {"idx": w_idx, "start": w_start, "end": w_end}
+                    for w_idx, w_start, w_end in assigned
+                ],
+                "asr_engine": asr_engine,
+                "parakeet_onnx_model": parakeet_onnx_model,
+                "vad_chunk_max_sec": vad_chunk_max_sec,
+                "max_seconds": remaining_secs,
+                "allow_cpu": allow_cpu,
+            }
+            spec_path.write_text(json.dumps(spec_payload), encoding="utf-8")
+            child_env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu_id)}
+            cmd = [sys.executable, __file__, "--window-worker-spec", str(spec_path)]
+            procs.append((gpu_id, subprocess.Popen(cmd, env=child_env), out_path))
+
+        failed_gpus = []
+        for gpu_id, proc, _ in procs:
+            rc = proc.wait()
+            if rc != 0:
+                failed_gpus.append((gpu_id, rc))
+        if failed_gpus:
+            raise RuntimeError(f"Parallel GPU window worker(s) failed: {failed_gpus}")
+
+        by_idx: Dict[int, Dict[str, Any]] = {}
+        any_cutoff = False
+        for _, _, out_path in procs:
+            if not out_path.exists():
+                continue
+            data = json.loads(out_path.read_text(encoding="utf-8"))
+            if data.get("stopped_by_cutoff"):
+                any_cutoff = True
+            for w_res in data.get("completed_windows") or []:
+                by_idx[int(w_res["idx"])] = w_res
+
+        merged_segs: List[Dict[str, Any]] = []
+        contiguous_end = window_bounds[0][0] if window_bounds else 0.0
+        all_done = True
+        for orig_idx in range(len(window_bounds)):
+            w_res = by_idx.get(orig_idx)
+            if w_res is None:
+                all_done = False
+                break
+            merged_segs.extend(w_res.get("segments") or [])
+            contiguous_end = float(w_res.get("end") or window_bounds[orig_idx][1])
+
+        return merged_segs, (any_cutoff or not all_done), contiguous_end
+    finally:
+        pcm_path.unlink(missing_ok=True)
+
+
 def process_episode_gpu(
     tag: str,
     repo: str,
@@ -248,6 +486,8 @@ def process_episode_gpu(
     deadline_monotonic: Optional[float] = None,
     model_name: Optional[str] = None,
     rediarize_only: bool = False,
+    parallel_gpu_ids: Optional[List[int]] = None,
+    allow_cpu: bool = False,
 ) -> bool:
     """Claims lock, transcribes/diarizes all parts with 1-ahead prefetch & checkpoints, uploads final assets."""
     process_episode_gpu.stopped_by_cutoff = False
@@ -423,61 +663,92 @@ def process_episode_gpu(
                             cur_w = nxt_w
 
                     part_interrupted = False
-                    for w_idx, (w_start, w_end) in enumerate(window_bounds, start=1):
-                        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
-                            print(
-                                f"  [⏳] [{tag}] Reached wall-clock cutoff mid-Part {p_idx} before window {w_idx}/{len(window_bounds)} "
-                                f"({w_start:.0f}s); partial checkpoint already saved.",
-                                flush=True,
-                            )
+                    if parallel_gpu_ids and len(window_bounds) >= 1:
+                        par_segs, par_cutoff, par_end = _transcribe_windows_parallel_gpus(
+                            pcm_array=pcm_array,
+                            tmp_part_dir=tmp_part_dir,
+                            window_bounds=window_bounds,
+                            parallel_gpu_ids=parallel_gpu_ids,
+                            tag=tag,
+                            p_idx=p_idx,
+                            total_parts=total_parts,
+                            cumulative_offset=cumulative_offset,
+                            asr_engine=asr_engine,
+                            parakeet_onnx_model=parakeet_onnx_model,
+                            vad_chunk_max_sec=float((asr_cfg.get("parakeet") or {}).get("vad_chunk_max_sec") or 180.0),
+                            deadline_monotonic=deadline_monotonic,
+                            allow_cpu=allow_cpu,
+                        )
+                        part_segs.extend(par_segs)
+                        if par_cutoff:
+                            if par_segs and par_end > resume_local_sec:
+                                client_mod.upload_part_checkpoint(
+                                    repo, tag, p_idx, part_segs, exact_sec,
+                                    token=token,
+                                    partial=True,
+                                    completed_until_sec=par_end,
+                                    absolute_start_sec=cumulative_offset,
+                                    completed_stages=["asr", "diarization"],
+                                    model_versions=active_model_versions,
+                                )
                             part_interrupted = True
                             hit_cutoff = True
-                            break
+                    else:
+                        for w_idx, (w_start, w_end) in enumerate(window_bounds, start=1):
+                            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                                print(
+                                    f"  [⏳] [{tag}] Reached wall-clock cutoff mid-Part {p_idx} before window {w_idx}/{len(window_bounds)} "
+                                    f"({w_start:.0f}s); partial checkpoint already saved.",
+                                    flush=True,
+                                )
+                                part_interrupted = True
+                                hit_cutoff = True
+                                break
 
-                        s_idx0 = int(round(w_start * 16000))
-                        s_idx1 = int(round(w_end * 16000))
-                        win_pcm = pcm_array[s_idx0:s_idx1]
-                        win_abs_offset = cumulative_offset + w_start
-                        print(
-                            f"  [*] [{tag}] GPU transcribing Part {p_idx}/{total_parts} window {w_idx}/{len(window_bounds)} "
-                            f"[{w_start:.0f}s-{w_end:.0f}s] via {asr_engine}...",
-                            flush=True,
-                        )
-                        if asr_engine == "parakeet" and transcribe_pcm_parakeet_vad is not None:
-                            raw_win_segs = transcribe_pcm_parakeet_vad(
-                                win_pcm,
-                                model_name=parakeet_onnx_model,
-                                time_offset=win_abs_offset,
-                                vad_chunk_max_sec=float((asr_cfg.get("parakeet") or {}).get("vad_chunk_max_sec") or 180.0),
+                            s_idx0 = int(round(w_start * 16000))
+                            s_idx1 = int(round(w_end * 16000))
+                            win_pcm = pcm_array[s_idx0:s_idx1]
+                            win_abs_offset = cumulative_offset + w_start
+                            print(
+                                f"  [*] [{tag}] GPU transcribing Part {p_idx}/{total_parts} window {w_idx}/{len(window_bounds)} "
+                                f"[{w_start:.0f}s-{w_end:.0f}s] via {asr_engine}...",
+                                flush=True,
                             )
-                            win_segs = diar_mod._diarize_segments_speechbrain(
-                                Path(f"{tag}_part{p_idx}_w{w_idx}"),
-                                raw_win_segs,
-                                time_offset=win_abs_offset,
-                                predecoded_audio=win_pcm,
-                                clear_encoder_cache=False,
-                            )
-                        else:
-                            win_segs, _ = diar_mod.transcribe_pcm_array_whisper(
-                                decoded_audio=win_pcm,
-                                audio_label=f"{tag}_part{p_idx}_w{w_idx}",
-                                time_offset=win_abs_offset,
-                                cached_model=whisper_model,
-                                clear_encoder_cache=False,
-                            )
-                        part_segs.extend(win_segs)
+                            if asr_engine == "parakeet" and transcribe_pcm_parakeet_vad is not None:
+                                raw_win_segs = transcribe_pcm_parakeet_vad(
+                                    win_pcm,
+                                    model_name=parakeet_onnx_model,
+                                    time_offset=win_abs_offset,
+                                    vad_chunk_max_sec=float((asr_cfg.get("parakeet") or {}).get("vad_chunk_max_sec") or 180.0),
+                                )
+                                win_segs = diar_mod._diarize_segments_speechbrain(
+                                    Path(f"{tag}_part{p_idx}_w{w_idx}"),
+                                    raw_win_segs,
+                                    time_offset=win_abs_offset,
+                                    predecoded_audio=win_pcm,
+                                    clear_encoder_cache=False,
+                                )
+                            else:
+                                win_segs, _ = diar_mod.transcribe_pcm_array_whisper(
+                                    decoded_audio=win_pcm,
+                                    audio_label=f"{tag}_part{p_idx}_w{w_idx}",
+                                    time_offset=win_abs_offset,
+                                    cached_model=whisper_model,
+                                    clear_encoder_cache=False,
+                                )
+                            part_segs.extend(win_segs)
 
-                        # Sync incremental intra-part checkpoint to GitHub Release when more windows remain
-                        if len(window_bounds) > 1 and w_idx < len(window_bounds):
-                            client_mod.upload_part_checkpoint(
-                                repo, tag, p_idx, part_segs, exact_sec,
-                                token=token,
-                                partial=True,
-                                completed_until_sec=w_end,
-                                absolute_start_sec=cumulative_offset,
-                                completed_stages=["asr", "diarization"],
-                                model_versions=active_model_versions,
-                            )
+                            # Sync incremental intra-part checkpoint to GitHub Release when more windows remain
+                            if len(window_bounds) > 1 and w_idx < len(window_bounds):
+                                client_mod.upload_part_checkpoint(
+                                    repo, tag, p_idx, part_segs, exact_sec,
+                                    token=token,
+                                    partial=True,
+                                    completed_until_sec=w_end,
+                                    absolute_start_sec=cumulative_offset,
+                                    completed_stages=["asr", "diarization"],
+                                    model_versions=active_model_versions,
+                                )
 
                     if part_interrupted:
                         break
@@ -606,7 +877,12 @@ def main():
     parser.add_argument("--dual-gpu", action="store_true", help="Spawn 2 parallel shard workers across CUDA_VISIBLE_DEVICES=0,1")
     parser.add_argument("--rediarize-only", action="store_true", help="Re-diarize and re-label existing transcripts on GPU without running Whisper")
     parser.add_argument("--allow-cpu", action="store_true", help="Allow CPU mode for unit smoke tests")
+    parser.add_argument("--window-worker-spec", type=str, default="", help="Internal: run single-GPU window worker from JSON spec")
     args = parser.parse_args()
+
+    if args.window_worker_spec:
+        _run_window_worker_spec(Path(args.window_worker_spec))
+        return
 
     token = os.environ.get("RELEASE_UPLOAD_PAT") or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 
@@ -630,6 +906,32 @@ def main():
         if n_gpus >= 2:
             full_queue = _build_queue()
             shards = balanced_dual_gpu_assignments(full_queue, args.limit, num_gpus=2)
+            if len(shards[0]) == 1 and len(shards[1]) == 0 and not args.rediarize_only:
+                single_item = shards[0][0]
+                print(
+                    f"[⚡] Dual-GPU intra-episode mode active ({n_gpus} GPUs detected, 1 episode queued): "
+                    f"splitting {single_item['tag']} windows across GPUs [0, 1] in parallel (~2x faster).",
+                    flush=True,
+                )
+                run_worker_smoke_test(require_cuda=True)
+                resolved_model_name = os.environ.get("WHISPER_MODEL") or "large-v3-turbo"
+                worker_id = f"{socket.gethostname()}-dual-gpu-pid{os.getpid()}"
+                max_seconds = max(0.0, float(args.max_hours or 0.0) * 3600.0)
+                deadline_monotonic = (run_started + max_seconds) if max_seconds > 0 else None
+                ok = process_episode_gpu(
+                    single_item["tag"],
+                    args.repo,
+                    token,
+                    whisper_model=None,
+                    worker_id=worker_id,
+                    deadline_monotonic=deadline_monotonic,
+                    model_name=resolved_model_name,
+                    rediarize_only=False,
+                    parallel_gpu_ids=[0, 1],
+                )
+                if not ok and not getattr(process_episode_gpu, "stopped_by_cutoff", False):
+                    sys.exit(1)
+                return
             print(
                 f"[⚡] Dual-GPU mode active ({n_gpus} GPUs detected). Balanced queue: "
                 f"GPU0={len(shards[0])} eps, GPU1={len(shards[1])} eps.",

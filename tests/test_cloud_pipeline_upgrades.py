@@ -919,7 +919,173 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertIn("Kernel push error", kaggle_text)
         self.assertIn("--skip-completed-tags", kaggle_text)
         self.assertIn('-f allow_kaggle_fallback="false"', kaggle_text)
+        self.assertIn('-f engine="modal"', kaggle_text)
+        self.assertIn("MODAL_PREFERRED_TAGS", kaggle_text)
         self.assertIn("--no-kaggle-fallback", transcribe_text)
+        self.assertIn("--modal-fallback", transcribe_text)
+        self.assertIn("delegated_to_modal", transcribe_text)
+
+    def test_split_windows_across_gpus_and_parallel_merge_order(self):
+        import tempfile
+        import numpy as np
+        import cloud_gpu_worker as worker_mod
+
+        bounds = [(0.0, 10.0), (10.0, 20.0), (20.0, 30.0), (30.0, 40.0), (40.0, 50.0)]
+        buckets = worker_mod.split_windows_across_gpus(bounds, num_gpus=2)
+        self.assertEqual([w[0] for w in buckets[0]], [0, 2, 4])
+        self.assertEqual([w[0] for w in buckets[1]], [1, 3])
+
+        seen_envs = []
+
+        class _FakeProc:
+            def __init__(self, spec_path: Path):
+                spec = json.loads(spec_path.read_text(encoding="utf-8"))
+                out_path = Path(spec["out_path"])
+                completed = []
+                for w in spec["windows"]:
+                    idx = int(w["idx"])
+                    completed.append({
+                        "idx": idx,
+                        "start": w["start"],
+                        "end": w["end"],
+                        "segments": [{"start": w["start"] + 1.0, "end": w["start"] + 2.0, "text": f"win-{idx}", "speaker": "Speaker 1"}],
+                    })
+                out_path.write_text(json.dumps({"completed_windows": completed, "stopped_by_cutoff": False}), encoding="utf-8")
+
+            def wait(self):
+                return 0
+
+        def fake_popen(cmd, env=None, **kwargs):
+            seen_envs.append((env or {}).get("CUDA_VISIBLE_DEVICES"))
+            spec_idx = cmd.index("--window-worker-spec") + 1
+            return _FakeProc(Path(cmd[spec_idx]))
+
+        with tempfile.TemporaryDirectory() as td:
+            pcm = np.zeros(16000 * 50, dtype=np.float32)
+            with patch.object(worker_mod.subprocess, "Popen", side_effect=fake_popen):
+                segs, cutoff, done_end = worker_mod._transcribe_windows_parallel_gpus(
+                    pcm_array=pcm,
+                    tmp_part_dir=Path(td),
+                    window_bounds=bounds,
+                    parallel_gpu_ids=[0, 1],
+                    tag="20261213_testpar",
+                    p_idx=1,
+                    total_parts=1,
+                    cumulative_offset=0.0,
+                    asr_engine="whisper",
+                    parakeet_onnx_model="nemo-parakeet-tdt-0.6b-v2",
+                    vad_chunk_max_sec=180.0,
+                    allow_cpu=True,
+                )
+            self.assertFalse(cutoff)
+            self.assertEqual(done_end, 50.0)
+            self.assertEqual(seen_envs, ["0", "1"])
+            self.assertEqual([s["text"] for s in segs], ["win-0", "win-1", "win-2", "win-3", "win-4"])
+            self.assertFalse((Path(td) / "part1_pcm.npy").exists())
+
+    def test_zerogpu_quota_multipart_escalates_to_modal_when_enabled(self):
+        import os, tempfile
+
+        mock_details = {
+            "title": "Multi Marathon",
+            "published_at": "2026-12-13T00:00:00Z",
+            "body": "",
+            "audio_url": "https://example.com/p1.mp3",
+            "audio_urls": ["https://example.com/p1.mp3", "https://example.com/p2.mp3"],
+            "assets": [
+                {"name": "20261213_marathon_Part1.mp3", "browser_download_url": "https://example.com/p1.mp3"},
+                {"name": "20261213_marathon_Part2.mp3", "browser_download_url": "https://example.com/p2.mp3"},
+            ],
+        }
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            class _R:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return _R()
+
+        with tempfile.TemporaryDirectory() as td:
+            gh_out = Path(td) / "github_output.txt"
+            with patch.dict(os.environ, {
+                    "GITHUB_OUTPUT": str(gh_out),
+                    "MODAL_TOKEN_ID": "ak-test",
+                    "MODAL_TOKEN_SECRET": "as-test",
+                 }), \
+                 patch.object(sys, "argv", [
+                     "cloud_transcribe_client.py",
+                     "--release-tag", "20261213_marathon",
+                     "--fallback-engine", "whisper",
+                     "--no-kaggle-fallback",
+                     "--modal-fallback",
+                 ]), \
+                 patch.object(client_mod, "fetch_release_details", return_value=mock_details), \
+                 patch.object(client_mod, "load_verified_voice_profiles", return_value={}), \
+                 patch.object(client_mod, "call_zerogpu_space", return_value={"error": "You have exceeded your ZeroGPU runs limit"}), \
+                 patch("shutil.which", return_value="/usr/bin/gh"), \
+                 patch("subprocess.run", side_effect=fake_run):
+                client_mod.main()
+
+            self.assertEqual(gh_out.read_text(encoding="utf-8").strip(), "delegated_to_modal=true")
+
+        self.assertEqual(len(calls), 1)
+        cmd = calls[0][0]
+        self.assertEqual(cmd[:5], ["gh", "workflow", "run", "transcribe_episode.yml", "--repo"])
+        self.assertIn("release_tag=20261213_marathon", cmd)
+        self.assertIn("engine=modal", cmd)
+
+    def test_batch_queue_marks_multipart_and_large_episodes_as_modal_preferred(self):
+        import os, tempfile
+        import batch_transcribe_queue as btq
+
+        fake_releases = [
+            {
+                "tag_name": "20261213_short_ep",
+                "name": "Short Episode",
+                "published_at": "2026-12-13T01:00:00Z",
+                "assets": [{"name": "20261213_short_ep.mp3", "size": 20_000_000}],
+            },
+            {
+                "tag_name": "20261213_big_single",
+                "name": "Big Single Episode",
+                "published_at": "2026-12-13T00:30:00Z",
+                "assets": [{"name": "20261213_big_single.mp3", "size": 200_000_000}],
+            },
+            {
+                "tag_name": "20261213_multipart",
+                "name": "Multipart Marathon",
+                "published_at": "2026-12-13T00:00:00Z",
+                "assets": [
+                    {"name": "20261213_multipart_Part1.mp3", "size": 50_000_000},
+                    {"name": "20261213_multipart_Part2.mp3", "size": 10_000_000},
+                ],
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            gh_out = Path(td) / "out.txt"
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}), \
+                 patch.object(sys, "argv", [
+                     "batch_transcribe_queue.py",
+                     "--limit", "10",
+                     "--emit-matrix",
+                 ]), \
+                 patch.object(btq, "fetch_all_releases", return_value=fake_releases), \
+                 patch.object(btq, "save_status_manifest", return_value=None):
+                with self.assertRaises(SystemExit) as cm:
+                    btq.main()
+            self.assertEqual(cm.exception.code, 0)
+            lines = dict(
+                line.split("=", 1)
+                for line in gh_out.read_text(encoding="utf-8").splitlines()
+                if "=" in line
+            )
+            modal_tags = [t for t in lines["modal_preferred_tags"].split(",") if t]
+            self.assertNotIn("20261213_short_ep", modal_tags)
+            self.assertIn("20261213_big_single", modal_tags)
+            self.assertIn("20261213_multipart", modal_tags)
 
     def test_write_split_episode_strips_words_and_preserves_provenance(self):
         import hashlib, tempfile
