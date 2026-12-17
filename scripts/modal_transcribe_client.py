@@ -20,11 +20,12 @@ import shutil
 import base64
 import argparse
 import subprocess
+import tempfile
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 try:
     sys.stdout.reconfigure(line_buffering=True)
@@ -54,6 +55,134 @@ def load_env_files():
 load_env_files()
 
 DEFAULT_MODAL_ENDPOINT = (os.environ.get("MODAL_TRANSCRIBE_URL") or "").strip()
+
+# The deployed Modal function has a hard 3600s server timeout, and a single ~10h part needs longer than that.
+# Long audio is therefore split client-side into short, sample-accurate chunks that run in parallel,
+# each bounded by a client-side time limit with one automatic retry.
+MODAL_SPLIT_ENABLED = (os.environ.get("MODAL_CLIENT_SPLIT") or "1").strip().lower() not in ("0", "false", "no")
+MODAL_SPLIT_THRESHOLD_SEC = float(os.environ.get("MODAL_SPLIT_THRESHOLD_SEC") or 2700)  # split parts longer than 45 min
+MODAL_CHUNK_SEC = float(os.environ.get("MODAL_CHUNK_SEC") or 1800)  # 30-min chunks (~27 MB FLAC each)
+MODAL_CALL_TIMEOUT_SEC = float(os.environ.get("MODAL_CALL_TIMEOUT_SEC") or 1500)  # 25 min per call
+MODAL_UNIT_RETRIES = int(os.environ.get("MODAL_UNIT_RETRIES") or 1)
+MODAL_MAX_WORKERS = int(os.environ.get("MODAL_MAX_WORKERS") or 8)
+
+
+class ModalCallTimeout(RuntimeError):
+    """Raised when a single Modal call exceeds the client-side time limit (or Modal's own server timeout)."""
+
+
+def _is_timeout_error(err: BaseException) -> bool:
+    msg = str(err).lower()
+    return (
+        isinstance(err, TimeoutError)
+        or "timeout" in type(err).__name__.lower()
+        or "hit its timeout" in msg
+        or "timed out" in msg
+    )
+
+
+def _probe_duration(src: str) -> Optional[float]:
+    """Returns audio duration in seconds for a local path or URL via ffprobe, or None if unavailable."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        res = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", src],
+            capture_output=True, text=True, timeout=60,
+        )
+        val = float((res.stdout or "").strip().splitlines()[0])
+        return val if val > 0 else None
+    except Exception:
+        return None
+
+
+def _download_file(url: str, dest: Path, token: Optional[str] = None) -> Path:
+    headers = {"User-Agent": "SpacePipe-ModalClient"}
+    if token and "api.github.com" in url:
+        headers["Authorization"] = f"token {token}"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=600) as resp, open(dest, "wb") as out:
+        shutil.copyfileobj(resp, out, length=1024 * 1024)
+    return dest
+
+
+def _split_audio_to_flac_chunks(src: Path, out_dir: Path, chunk_sec: float) -> List[Tuple[Path, float]]:
+    """
+    Decodes once to 16 kHz mono WAV, then cuts sample-exact FLAC slices (lossless, no encoder padding drift).
+    WAV input seeking is exact, so each chunk's duration is known precisely and timestamps line up across chunks.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is required to split long audio for Modal.")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wav = out_dir / "decoded_16k_mono.wav"
+    subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+         "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
+        check=True,
+    )
+    total = _probe_duration(str(wav)) or (max(0, wav.stat().st_size - 44) / (16000 * 2))
+    chunks: List[Tuple[Path, float]] = []
+    start = 0.0
+    idx = 0
+    try:
+        while start < total - 0.05:
+            dur = min(chunk_sec, total - start)
+            out = out_dir / f"chunk_{idx:03d}.flac"
+            subprocess.run(
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                 "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(wav), "-c:a", "flac", str(out)],
+                check=True,
+            )
+            chunks.append((out, dur))
+            start += dur
+            idx += 1
+    finally:
+        wav.unlink(missing_ok=True)
+    if not chunks:
+        raise RuntimeError(f"ffmpeg produced no chunks for {src.name}")
+    return chunks
+
+
+def build_modal_work_units(
+    audio_assets: List[Dict[str, Any]],
+    work_dir: Path,
+    token: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Turns release audio assets into ordered Modal work units. Parts longer than MODAL_SPLIT_THRESHOLD_SEC are
+    downloaded and split into MODAL_CHUNK_SEC FLAC chunks (sent as bytes); shorter parts are sent by URL.
+    """
+    units: List[Dict[str, Any]] = []
+    can_split = MODAL_SPLIT_ENABLED and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+    for p_idx, asset in enumerate(audio_assets, 1):
+        url = asset["browser_download_url"]
+        dur = _probe_duration(url) if can_split else None
+        if can_split and dur and dur > MODAL_SPLIT_THRESHOLD_SEC:
+            part_dir = work_dir / f"part{p_idx}"
+            part_dir.mkdir(parents=True, exist_ok=True)
+            src = part_dir / f"source{Path(asset['name']).suffix or '.mp3'}"
+            print(f"[*] Part {p_idx} is {dur / 3600:.1f}h (> {MODAL_SPLIT_THRESHOLD_SEC / 60:.0f} min); downloading to split into {MODAL_CHUNK_SEC / 60:.0f}-min chunks...")
+            _download_file(url, src, token)
+            chunks = _split_audio_to_flac_chunks(src, part_dir / "chunks", MODAL_CHUNK_SEC)
+            src.unlink(missing_ok=True)
+            print(f"[✓] Part {p_idx} split into {len(chunks)} chunk(s).")
+            for c_idx, (c_path, c_dur) in enumerate(chunks, 1):
+                units.append({
+                    "label": f"Part {p_idx} chunk {c_idx}/{len(chunks)}",
+                    "audio_path": str(c_path),
+                    "audio_url": "",
+                    "duration": c_dur,
+                })
+        else:
+            units.append({
+                "label": f"Part {p_idx}",
+                "audio_path": "",
+                "audio_url": url,
+                "duration": dur,
+            })
+    return units
 
 
 def fetch_release_info(repo: str, tag: str, token: Optional[str] = None) -> Dict[str, Any]:
@@ -225,7 +354,8 @@ def _execute_modal_call(
     audio_url: str = "",
     release_tag: str = "",
     host_handle: str = "",
-    language: str = "en"
+    language: str = "en",
+    call_timeout_sec: Optional[float] = None,
 ) -> Dict[str, Any]:
     # Clean environment variables in case of unstripped secrets injected at runtime
     for k in ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "GH_TOKEN", "GITHUB_TOKEN"]:
@@ -249,16 +379,39 @@ def _execute_modal_call(
             print(f"    Episode:  {active_title}")
             print(f"=================================================================")
             fn = modal.Function.from_name("spacepipe-transcribe", "transcribe_job")
-            result = fn.remote(
+            call_kwargs = dict(
                 audio_bytes=raw_local_bytes,
                 audio_url=audio_url if not raw_local_bytes else "",
                 title=active_title,
                 release_tag=release_tag or "ad-hoc",
                 host_handle=host_handle,
                 language=language,
-                enrolled_profiles=post_data.get("enrolled_profiles")
+                enrolled_profiles=post_data.get("enrolled_profiles"),
             )
+            if call_timeout_sec:
+                fc = fn.spawn(**call_kwargs)
+                try:
+                    result = fc.get(timeout=call_timeout_sec)
+                except Exception as wait_err:
+                    if _is_timeout_error(wait_err):
+                        try:
+                            fc.cancel()
+                        except Exception:
+                            pass
+                        raise ModalCallTimeout(
+                            f"Modal call for '{active_title}' exceeded {call_timeout_sec / 60:.0f} min; cancelled it."
+                        ) from wait_err
+                    raise
+            else:
+                result = fn.remote(**call_kwargs)
+        except ModalCallTimeout:
+            raise
         except Exception as rpc_err:
+            # A server-side timeout would just repeat via the webhook, and byte payloads have no URL to fall back to.
+            if _is_timeout_error(rpc_err):
+                raise ModalCallTimeout(f"Modal server timeout for '{active_title}': {rpc_err}") from rpc_err
+            if raw_local_bytes:
+                raise RuntimeError(f"Modal Native RPC failed for byte payload '{active_title}': {rpc_err}") from rpc_err
             print(f"[!] Modal Native RPC failed: {rpc_err}")
             print(f"[*] Falling back to HTTP Webhook...")
             result = None
@@ -422,49 +575,67 @@ def _transcribe_single(
     call_start = time.time()
     result = None
 
-    is_multipart = len(target_audio_assets) > 1 and any("part" in a["name"].lower() for a in target_audio_assets)
-    if is_multipart:
-        max_workers = min(4, len(target_audio_assets))
-        print(
-            f"\n[*] Multi-part marathon episode detected ({len(target_audio_assets)} parts). "
-            f"Transcribing in parallel on Modal ({max_workers} concurrent GPU container(s); same GPU-second cost, faster wall-clock)..."
-        )
-        part_results_by_idx: Dict[int, Dict[str, Any]] = {}
-
-        def _run_part(idx: int, part_asset: Dict[str, Any]) -> tuple[int, Dict[str, Any]]:
-            part_url = part_asset["browser_download_url"]
-            print(f"[*] Dispatching Marathon Part {idx}/{len(target_audio_assets)} to Modal GPU: {part_asset['name']}...")
-            res = _execute_modal_call(
-                post_data=dict(post_data),
-                modal_endpoint=modal_endpoint,
-                active_title=f"{active_title} (Part {idx})",
-                audio_url=part_url,
-                release_tag=release_tag or "ad-hoc",
-                host_handle=host_handle,
-                language=language,
-            )
-            return idx, res
-
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = [
-                pool.submit(_run_part, idx, part_asset)
-                for idx, part_asset in enumerate(target_audio_assets, 1)
-            ]
-            for fut in as_completed(futures):
-                p_idx, p_res = fut.result()
-                part_results_by_idx[p_idx] = p_res
-                print(
-                    f"[✓] Completed Modal Part {p_idx}/{len(target_audio_assets)} "
-                    f"({len(p_res.get('segments') or [])} segments, {float(p_res.get('duration_sec', 0.0)):.1f}s)."
+    def _call_unit(unit: Dict[str, Any]) -> Dict[str, Any]:
+        """One bounded Modal call per unit, with automatic retry on timeout or transient failure."""
+        attempts = 1 + max(0, MODAL_UNIT_RETRIES)
+        last_err: Optional[BaseException] = None
+        for attempt in range(1, attempts + 1):
+            try:
+                payload_bytes = Path(unit["audio_path"]).read_bytes() if unit.get("audio_path") else b""
+                return _execute_modal_call(
+                    post_data=dict(post_data),
+                    modal_endpoint=modal_endpoint,
+                    active_title=f"{active_title} ({unit['label']})",
+                    raw_local_bytes=payload_bytes,
+                    audio_url=unit.get("audio_url") or "",
+                    release_tag=release_tag or "ad-hoc",
+                    host_handle=host_handle,
+                    language=language,
+                    call_timeout_sec=MODAL_CALL_TIMEOUT_SEC,
                 )
+            except Exception as unit_err:
+                last_err = unit_err
+                if attempt < attempts:
+                    print(f"[!] {unit['label']} attempt {attempt}/{attempts} failed ({unit_err}); retrying...")
+        raise RuntimeError(f"{unit['label']} failed after {attempts} attempt(s): {last_err}")
+
+    work_dir_ctx = tempfile.TemporaryDirectory(prefix="sp_modal_units_")
+    work_units: List[Dict[str, Any]] = []
+    if target_audio_assets and not raw_bytes:
+        work_units = build_modal_work_units(target_audio_assets, Path(work_dir_ctx.name), active_token or None)
+
+    if len(work_units) > 1:
+        max_workers = max(1, min(MODAL_MAX_WORKERS, len(work_units)))
+        print(
+            f"\n[*] Transcribing {len(work_units)} unit(s) in parallel on Modal ({max_workers} concurrent GPU container(s); "
+            f"same GPU-second cost, each capped at {MODAL_CALL_TIMEOUT_SEC / 60:.0f} min with {MODAL_UNIT_RETRIES} retry)..."
+        )
+        unit_results_by_idx: Dict[int, Dict[str, Any]] = {}
+
+        def _run_unit(idx: int, unit: Dict[str, Any]) -> tuple[int, Dict[str, Any]]:
+            print(f"[*] Dispatching {unit['label']} ({idx}/{len(work_units)}) to Modal GPU...")
+            return idx, _call_unit(unit)
+
+        try:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [pool.submit(_run_unit, idx, unit) for idx, unit in enumerate(work_units, 1)]
+                for fut in as_completed(futures):
+                    u_idx, u_res = fut.result()
+                    unit_results_by_idx[u_idx] = u_res
+                    print(
+                        f"[✓] Completed {work_units[u_idx - 1]['label']} "
+                        f"({len(u_res.get('segments') or [])} segments, {float(u_res.get('duration_sec', 0.0)):.1f}s)."
+                    )
+        finally:
+            work_dir_ctx.cleanup()
 
         cumulative_offset = 0.0
         part_bundles = []
         total_dur = 0.0
 
-        for idx in range(1, len(target_audio_assets) + 1):
-            part_res = part_results_by_idx[idx]
-            part_dur = float(part_res.get("duration_sec", 0.0))
+        for idx in range(1, len(work_units) + 1):
+            part_res = unit_results_by_idx[idx]
+            part_dur = float(part_res.get("duration_sec") or work_units[idx - 1].get("duration") or 0.0)
             part_segs = []
             for seg in part_res.get("segments", []):
                 seg_copy = dict(seg)
@@ -511,7 +682,13 @@ def _transcribe_single(
             "txt_content": "".join(txt_lines),
             "elapsed_sec": round(time.time() - call_start, 2)
         }
+    elif len(work_units) == 1:
+        try:
+            result = _call_unit(work_units[0])
+        finally:
+            work_dir_ctx.cleanup()
     else:
+        work_dir_ctx.cleanup()
         result = _execute_modal_call(
             post_data=post_data,
             modal_endpoint=modal_endpoint,

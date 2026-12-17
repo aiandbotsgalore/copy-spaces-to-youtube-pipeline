@@ -95,7 +95,8 @@ jobs:
             transcripts-cache-v1-
 
       - name: Install System Audio Utilities (FFmpeg)
-        if: inputs.mode != 'rediarize' && (inputs.engine == 'zerogpu' || inputs.engine == 'whisper')
+        # Modal needs ffmpeg/ffprobe to split long parts into short parallel chunks (Modal's server cap is 1 hour).
+        if: inputs.mode != 'rediarize' && (inputs.engine == 'zerogpu' || inputs.engine == 'whisper' || inputs.engine == 'modal')
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg

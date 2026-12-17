@@ -154,3 +154,43 @@ def test_speaker_audit_separates_unenrolled_hosts_from_enrolled_failures(tmp_pat
         transcription_status_path=tmp_path / "missing_status.json",
     )
     assert areas2["speaker_labels"]["status"] == "warning"
+
+
+def test_stuck_lock_detection_ignores_active_jobs_and_flags_abandoned_claims(tmp_path: Path):
+    from scripts.health_sentinel import classify_stuck_locks
+
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=timezone.utc)
+
+    def _rel(tag, hours_ago):
+        ts = (now - timedelta(hours=hours_ago)).isoformat().replace("+00:00", "Z")
+        return {"tag_name": tag, "html_url": f"https://x/{tag}",
+                "assets": [{"name": "audio.mp3", "updated_at": ts}, {"name": "spacepipe.transcribing.lock", "updated_at": ts}]}
+
+    releases = [
+        _rel("20261213_abandoned", 2.0),   # old, nothing running -> stuck
+        _rel("20261213_running", 2.0),     # old, but its transcribe job is active -> fine
+        _rel("20261213_fresh", 0.25),      # just claimed -> fine
+        {"tag_name": "20261213_nolock", "assets": [{"name": "audio.mp3", "updated_at": now.isoformat()}]},
+    ]
+    active = [{"name": "Transcribe or Re-Diarize Episode", "path": ".github/workflows/transcribe_episode.yml",
+               "display_title": "Transcribe 20261213_running via modal"}]
+    stuck = classify_stuck_locks(releases, active, now_utc=now)
+    assert [s["tag"] for s in stuck] == ["20261213_abandoned"]
+
+    # An active Kaggle batch can hold locks legitimately, but not past the hard 6h ceiling.
+    kaggle_active = [{"name": "Batch Transcribe Queue (Kaggle GPU T4 x2)", "path": ".github/workflows/batch_transcribe_kaggle.yml",
+                      "display_title": "Kaggle GPU T4 x2 Batch (22 episodes)"}]
+    assert classify_stuck_locks(releases, kaggle_active, now_utc=now) == []
+    assert [s["tag"] for s in classify_stuck_locks([_rel("20261210_ancient", 7.0)], kaggle_active, now_utc=now)] == ["20261210_ancient"]
+
+
+def test_stuck_locks_raise_transcribing_warning(tmp_path: Path):
+    areas = build_four_area_summary(
+        latest_by_workflow={},
+        transcript_audit={"on_disk_transcripts": 10},
+        speaker_audit={},
+        transcription_status_path=tmp_path / "missing.json",
+        stuck_locks=[{"tag": "20261213_abandoned", "age_hours": 2.0, "html_url": "https://x"}],
+    )
+    assert areas["transcribing"]["status"] == "warning"
+    assert "20261213_abandoned" in areas["transcribing"]["what_broke"]

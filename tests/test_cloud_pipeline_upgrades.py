@@ -1129,6 +1129,7 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             os.chdir(td)
             try:
                 with patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
+                     patch.object(modal_mod, "_probe_duration", return_value=100.0), \
                      patch.object(modal_mod, "_execute_modal_call", side_effect=fake_modal_call), \
                      patch.object(modal_mod, "sync_to_local_transcripts", return_value=None), \
                      patch.object(client_mod, "fetch_release_details", return_value={"assets": []}), \
@@ -1146,6 +1147,124 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertEqual([s["text"] for s in res["segments"]], ["Part one", "Part two"])
         self.assertAlmostEqual(res["segments"][0]["start"], 1.0)
         self.assertAlmostEqual(res["segments"][1]["start"], 102.0)
+
+    def test_modal_splits_long_parts_into_chunks_and_offsets_timestamps(self):
+        import os, tempfile
+        import modal_transcribe_client as modal_mod
+
+        fake_release = {
+            "name": "Ten Hour Marathon",
+            "body": "",
+            "assets": [
+                {"name": "20261213_long_Part1.mp3", "browser_download_url": "https://example.com/p1.mp3"},
+                {"name": "20261213_long_Part2.mp3", "browser_download_url": "https://example.com/p2.mp3"},
+            ],
+        }
+        calls = []
+
+        def fake_probe(src):
+            return 5400.0 if src.endswith("p1.mp3") else 600.0
+
+        def fake_download(url, dest, token=None):
+            Path(dest).write_bytes(b"src")
+            return dest
+
+        def fake_split(src, out_dir, chunk_sec):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out = []
+            for i in range(3):
+                p = out_dir / f"chunk_{i:03d}.flac"
+                p.write_bytes(f"chunk{i}".encode())
+                out.append((p, 1800.0))
+            return out
+
+        def fake_modal_call(**kwargs):
+            payload = kwargs.get("raw_local_bytes") or b""
+            calls.append((payload, kwargs.get("audio_url"), kwargs.get("call_timeout_sec")))
+            dur = 1800.0 if payload else 600.0
+            label = payload.decode() if payload else "part2"
+            return {"duration_sec": dur, "segments": [{"start": 1.0, "end": 2.0, "speaker": "Logan", "text": label}], "speaker_centroids": {}}
+
+        with tempfile.TemporaryDirectory() as td:
+            orig_cwd = os.getcwd()
+            os.chdir(td)
+            try:
+                with patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
+                     patch.object(modal_mod.shutil, "which", return_value="/usr/bin/ffmpeg"), \
+                     patch.object(modal_mod, "_probe_duration", side_effect=fake_probe), \
+                     patch.object(modal_mod, "_download_file", side_effect=fake_download), \
+                     patch.object(modal_mod, "_split_audio_to_flac_chunks", side_effect=fake_split), \
+                     patch.object(modal_mod, "_execute_modal_call", side_effect=fake_modal_call), \
+                     patch.object(modal_mod, "sync_to_local_transcripts", return_value=None), \
+                     patch.object(client_mod, "fetch_release_details", return_value={"assets": []}), \
+                     patch.object(client_mod, "_download_existing_release_segments", return_value=[]):
+                    res = modal_mod._transcribe_single(release_tag="20261213_long", upload_assets=False, cut_clips=False)
+            finally:
+                os.chdir(orig_cwd)
+
+        self.assertEqual(len(calls), 4)  # 3 chunks of Part 1 (sent as bytes) + Part 2 (sent by URL)
+        self.assertTrue(all(c[2] == modal_mod.MODAL_CALL_TIMEOUT_SEC for c in calls))
+        self.assertEqual([s["text"] for s in res["segments"]], ["chunk0", "chunk1", "chunk2", "part2"])
+        self.assertEqual([s["start"] for s in res["segments"]], [1.0, 1801.0, 3601.0, 5401.0])
+        self.assertAlmostEqual(res["duration_sec"], 6000.0)
+
+    def test_modal_call_timeout_cancels_and_never_falls_back_to_webhook(self):
+        import types
+        import modal_transcribe_client as modal_mod
+
+        cancelled = []
+
+        class _FC:
+            def get(self, timeout=None):
+                raise TimeoutError("deadline exceeded")
+
+            def cancel(self):
+                cancelled.append(True)
+
+        class _Fn:
+            def spawn(self, **kwargs):
+                return _FC()
+
+        fake_modal = types.SimpleNamespace(Function=types.SimpleNamespace(from_name=lambda app, name: _Fn()))
+        with patch.dict(sys.modules, {"modal": fake_modal}), \
+             patch("requests.Session") as http_session:
+            with self.assertRaises(modal_mod.ModalCallTimeout):
+                modal_mod._execute_modal_call(
+                    post_data={}, modal_endpoint="https://example.com/hook", active_title="t",
+                    audio_url="https://example.com/a.mp3", call_timeout_sec=5,
+                )
+        self.assertEqual(cancelled, [True])
+        http_session.assert_not_called()
+
+    def test_modal_unit_retries_once_after_timeout(self):
+        import os, tempfile
+        import modal_transcribe_client as modal_mod
+
+        fake_release = {"name": "Short", "body": "", "assets": [{"name": "20261213_s.mp3", "browser_download_url": "https://example.com/s.mp3"}]}
+        attempts = []
+
+        def flaky(**kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise modal_mod.ModalCallTimeout("first try stalled")
+            return {"duration_sec": 60.0, "segments": [{"start": 0.0, "end": 1.0, "speaker": "Logan", "text": "ok"}]}
+
+        with tempfile.TemporaryDirectory() as td:
+            orig_cwd = os.getcwd()
+            os.chdir(td)
+            try:
+                with patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
+                     patch.object(modal_mod, "_probe_duration", return_value=60.0), \
+                     patch.object(modal_mod, "_execute_modal_call", side_effect=flaky), \
+                     patch.object(modal_mod, "sync_to_local_transcripts", return_value=None), \
+                     patch.object(client_mod, "fetch_release_details", return_value={"assets": []}), \
+                     patch.object(client_mod, "_download_existing_release_segments", return_value=[]):
+                    res = modal_mod._transcribe_single(release_tag="20261213_s", upload_assets=False, cut_clips=False)
+            finally:
+                os.chdir(orig_cwd)
+
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(res["segments"][0]["text"], "ok")
 
     def test_workflows_fast_startup_10min_kaggle_cutoff_and_wheel_cache(self):
         import yaml

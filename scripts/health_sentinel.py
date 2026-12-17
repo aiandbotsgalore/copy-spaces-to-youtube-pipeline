@@ -531,6 +531,7 @@ def build_four_area_summary(
     speaker_audit: Dict[str, Any],
     transcription_status_path: Path = TRANSCRIPTION_STATUS_PATH,
     now_utc: Optional[datetime] = None,
+    stuck_locks: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Builds plain-language health status for Tracking, Downloading, Transcribing, and Speaker Labels."""
     now = now_utc or datetime.now(timezone.utc)
@@ -644,6 +645,22 @@ def build_four_area_summary(
             ),
         }
 
+    if stuck_locks:
+        lock_list = ", ".join(f"{lk['tag']} ({float(lk['age_hours']):.1f}h)" for lk in stuck_locks[:5])
+        lock_msg = f"{len(stuck_locks)} episode(s) have a stuck 'in progress' claim: {lock_list}"
+        lock_why = (
+            "A transcription job stopped without cleaning up its claim, so retries skip these episodes "
+            "until the claim is removed or reaches 4 hours old."
+        )
+        if transcribing.get("status") == "ok":
+            transcribing = {"status": "warning", "what_broke": f"{lock_msg}.", "why": lock_why}
+        else:
+            transcribing = {
+                **transcribing,
+                "what_broke": f"{transcribing.get('what_broke', '')} Also: {lock_msg}.".strip(),
+                "why": f"{transcribing.get('why', '')} {lock_why}".strip(),
+            }
+
     zero_eps = speaker_audit.get("zero_named_episodes") or []
     has_breakdown = "zero_named_enrolled_or_failed_episodes" in speaker_audit or "zero_named_unenrolled_episodes" in speaker_audit
     zero_failed_eps = (
@@ -738,6 +755,72 @@ def render_plain_language_note(report: Dict[str, Any]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+LOCK_ASSET_NAMES = (".transcribing.lock", "default.transcribing.lock", "spacepipe.transcribing.lock")
+_TRANSCRIBE_WF_NEEDLES = ("transcribe", "kaggle")
+
+
+def classify_stuck_locks(
+    releases: List[Dict[str, Any]],
+    active_runs: List[Dict[str, Any]],
+    now_utc: Optional[datetime] = None,
+    min_age_hours: float = 1.0,
+    hard_age_hours: float = 6.0,
+) -> List[Dict[str, Any]]:
+    """
+    Flags release locks that look abandoned: older than min_age_hours with no active transcription run naming
+    that episode (and no active Kaggle batch, which can legitimately hold locks for hours), or older than
+    hard_age_hours regardless of activity.
+    """
+    now = now_utc or datetime.now(timezone.utc)
+    active_titles = []
+    kaggle_batch_active = False
+    for run in active_runs or []:
+        hay = f"{run.get('name', '')} {run.get('path', '')}".lower()
+        if not any(n in hay for n in _TRANSCRIBE_WF_NEEDLES):
+            continue
+        title = str(run.get("display_title") or run.get("displayTitle") or "")
+        active_titles.append(title)
+        if "kaggle" in hay:
+            kaggle_batch_active = True
+
+    stuck: List[Dict[str, Any]] = []
+    for rel in releases or []:
+        tag = str(rel.get("tag_name") or "")
+        for asset in rel.get("assets") or []:
+            if asset.get("name") not in LOCK_ASSET_NAMES:
+                continue
+            ts = str(asset.get("updated_at") or asset.get("created_at") or "")
+            try:
+                age_h = max(0.0, (now - datetime.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds() / 3600.0)
+            except Exception:
+                continue
+            tag_active = any(tag and tag in t for t in active_titles)
+            if age_h >= hard_age_hours or (age_h >= min_age_hours and not tag_active and not kaggle_batch_active):
+                stuck.append({"tag": tag, "age_hours": round(age_h, 2), "html_url": rel.get("html_url", "")})
+            break
+    stuck.sort(key=lambda x: -x["age_hours"])
+    return stuck
+
+
+def fetch_all_releases_for_locks(repo: str, headers: Dict[str, str], max_pages: int = 15) -> List[Dict[str, Any]]:
+    releases: List[Dict[str, Any]] = []
+    for page in range(1, max_pages + 1):
+        url = f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=20.0) as resp:
+                batch = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            print(f"[!] Warning: release scan for stuck locks stopped on page {page}: {e}")
+            break
+        if not batch:
+            break
+        releases.extend(batch)
+        if len(batch) < 100:
+            break
+    return releases
+
+
 def run_sentinel(
     repo: str = "aiandbotsgalore/copy-spaces-to-youtube-pipeline",
     github_token: Optional[str] = None,
@@ -760,6 +843,7 @@ def run_sentinel(
     # Query recent runs and group by workflow to judge latest status per workflow
     runs_failed: List[Dict[str, Any]] = []
     latest_by_workflow: Dict[str, Dict[str, Any]] = {}
+    active_runs: List[Dict[str, Any]] = []
 
     url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=40"
     try:
@@ -769,6 +853,7 @@ def run_sentinel(
             all_runs = data.get("workflow_runs", [])
             for r in all_runs:
                 if r.get("status") != "completed":
+                    active_runs.append(r)
                     continue
                 wf_key = str(r.get("workflow_id") or r.get("name") or "unknown")
                 if wf_key not in latest_by_workflow:
@@ -848,10 +933,12 @@ def run_sentinel(
 
     flagged_transcripts = quality_audit.get("flagged_for_retranscription") or []
     speaker_audit = audit_recent_speaker_labels(EPISODES_DIR)
+    stuck_locks = classify_stuck_locks(fetch_all_releases_for_locks(repo, headers), active_runs)
     four_areas = build_four_area_summary(
         latest_by_workflow=latest_by_workflow,
         transcript_audit=transcript_audit,
         speaker_audit=speaker_audit,
+        stuck_locks=stuck_locks,
     )
     any_area_broken = any(v.get("status") == "broken" for v in four_areas.values())
     any_area_warning = any(v.get("status") == "warning" for v in four_areas.values())
@@ -872,6 +959,7 @@ def run_sentinel(
         "transcript_quality": quality_audit,
         "speaker_labels_audit": speaker_audit,
         "four_areas": four_areas,
+        "stuck_release_locks": stuck_locks,
         "recent_failures_count": len(runs_failed),
         "triaged_failures": triaged_failures,
         "auto_retried_count": retried_count,
@@ -886,7 +974,7 @@ def run_sentinel(
     HEALTH_NOTE_OUT.write_text(plain_note, encoding="utf-8")
 
     # Post Discord webhook if configured and failures OR >=0.75 transcript quality alerts exist
-    if discord_url and (triaged_failures or flagged_transcripts):
+    if discord_url and (triaged_failures or flagged_transcripts or stuck_locks):
         fields = [
             {"name": "Overall Status", "value": f"**{overall_status}**", "inline": True},
             {"name": "Voice Profiles", "value": f"{voice_audit.get('enrolled', 0)} / {voice_audit.get('total', 0)} Enrolled", "inline": True},
@@ -908,6 +996,12 @@ def run_sentinel(
                 ),
                 "inline": False,
             })
+        for lk in stuck_locks[:3]:
+            fields.append({
+                "name": f"🔒 Stuck episode claim: {lk['tag']}",
+                "value": f"Claimed {lk['age_hours']:.1f}h ago with no active job. [Open release]({lk['html_url']})",
+                "inline": False,
+            })
 
         color = 0x10b981 if is_healthy else (0xf59e0b if overall_status == "DEGRADED" else 0xef4444)
         alert_parts = []
@@ -915,6 +1009,8 @@ def run_sentinel(
             alert_parts.append(f"{len(triaged_failures)} Workflow Failure(s)")
         if flagged_transcripts:
             alert_parts.append(f"{len(flagged_transcripts)} Transcript Retranscription Alert(s)")
+        if stuck_locks:
+            alert_parts.append(f"{len(stuck_locks)} Stuck Episode Claim(s)")
         send_discord_alert(
             discord_url,
             f"Health Audit: {overall_status} ({', '.join(alert_parts)})",
