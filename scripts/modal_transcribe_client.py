@@ -22,6 +22,7 @@ import argparse
 import subprocess
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -423,23 +424,46 @@ def _transcribe_single(
 
     is_multipart = len(target_audio_assets) > 1 and any("part" in a["name"].lower() for a in target_audio_assets)
     if is_multipart:
-        print(f"\n[*] Multi-part marathon episode detected ({len(target_audio_assets)} parts). Transcribing sequentially...")
-        cumulative_offset = 0.0
-        part_bundles = []
-        total_dur = 0.0
+        max_workers = min(4, len(target_audio_assets))
+        print(
+            f"\n[*] Multi-part marathon episode detected ({len(target_audio_assets)} parts). "
+            f"Transcribing in parallel on Modal ({max_workers} concurrent GPU container(s); same GPU-second cost, faster wall-clock)..."
+        )
+        part_results_by_idx: Dict[int, Dict[str, Any]] = {}
 
-        for idx, part_asset in enumerate(target_audio_assets, 1):
+        def _run_part(idx: int, part_asset: Dict[str, Any]) -> tuple[int, Dict[str, Any]]:
             part_url = part_asset["browser_download_url"]
-            print(f"\n[*] Transcribing Marathon Part {idx}/{len(target_audio_assets)}: {part_asset['name']} (Offset: {cumulative_offset:.1f}s)...")
-            part_res = _execute_modal_call(
-                post_data=post_data,
+            print(f"[*] Dispatching Marathon Part {idx}/{len(target_audio_assets)} to Modal GPU: {part_asset['name']}...")
+            res = _execute_modal_call(
+                post_data=dict(post_data),
                 modal_endpoint=modal_endpoint,
                 active_title=f"{active_title} (Part {idx})",
                 audio_url=part_url,
                 release_tag=release_tag or "ad-hoc",
                 host_handle=host_handle,
-                language=language
+                language=language,
             )
+            return idx, res
+
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [
+                pool.submit(_run_part, idx, part_asset)
+                for idx, part_asset in enumerate(target_audio_assets, 1)
+            ]
+            for fut in as_completed(futures):
+                p_idx, p_res = fut.result()
+                part_results_by_idx[p_idx] = p_res
+                print(
+                    f"[✓] Completed Modal Part {p_idx}/{len(target_audio_assets)} "
+                    f"({len(p_res.get('segments') or [])} segments, {float(p_res.get('duration_sec', 0.0)):.1f}s)."
+                )
+
+        cumulative_offset = 0.0
+        part_bundles = []
+        total_dur = 0.0
+
+        for idx in range(1, len(target_audio_assets) + 1):
+            part_res = part_results_by_idx[idx]
             part_dur = float(part_res.get("duration_sec", 0.0))
             part_segs = []
             for seg in part_res.get("segments", []):

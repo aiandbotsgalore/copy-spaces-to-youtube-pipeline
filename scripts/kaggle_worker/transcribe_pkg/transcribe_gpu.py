@@ -22,13 +22,60 @@ def run(cmd, check=True):
     return subprocess.run(cmd, check=check)
 
 
+def find_wheel_cache_dir():
+    """Returns mounted private Kaggle wheel-cache directory if present and populated."""
+    candidates = [
+        Path("/kaggle/input/spacepipe-gpu-wheels"),
+        Path("/kaggle/input/datasets/loganblackjbjb/spacepipe-gpu-wheels"),
+    ]
+    kaggle_in = Path("/kaggle/input")
+    if kaggle_in.is_dir():
+        for child in sorted(kaggle_in.glob("*wheel*")):
+            if child not in candidates:
+                candidates.append(child)
+    for cand in candidates:
+        if cand.is_dir() and any(cand.glob("*.whl")):
+            return cand
+    return None
+
+
+def pip_install_fast(pkgs, wheel_dir=None, no_deps=False, force_reinstall=False):
+    """Installs packages from mounted Kaggle wheel cache when available, falling back cleanly to PyPI."""
+    base_flags = ["--quiet"]
+    if no_deps:
+        base_flags.append("--no-deps")
+    if force_reinstall:
+        base_flags.append("--force-reinstall")
+
+    if wheel_dir is not None:
+        offline_cmd = [
+            sys.executable, "-m", "pip", "install",
+            *base_flags, "--no-index", "--find-links", str(wheel_dir), *pkgs,
+        ]
+        res = run(offline_cmd, check=False)
+        if res.returncode == 0:
+            return
+        print("[!] Wheel cache missed one or more packages for this Python/CUDA ABI; falling back to hybrid cache + PyPI...", flush=True)
+        run([
+            sys.executable, "-m", "pip", "install",
+            *base_flags, "--find-links", str(wheel_dir), *pkgs,
+        ])
+        return
+
+    run([sys.executable, "-m", "pip", "install", *base_flags, *pkgs])
+
+
 def main():
     import torch
     assert torch.cuda.is_available(), "Expected Kaggle CUDA GPU, but torch.cuda.is_available() is False!"
     print(f"[*] Kaggle CUDA ready: torch={torch.__version__}, gpus={torch.cuda.device_count()}", flush=True)
 
+    wheel_dir = find_wheel_cache_dir()
+    if wheel_dir is not None:
+        print(f"[⚡] Found mounted Kaggle wheel cache at {wheel_dir}; using fast offline install!", flush=True)
+
     # Install inference packages WITHOUT overwriting Kaggle's CUDA torch/torchaudio
-    run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "faster-whisper==1.2.1", "speechbrain==1.1.2"])
+    pip_install_fast(["faster-whisper==1.2.1", "speechbrain==1.1.2"], wheel_dir=wheel_dir, no_deps=True)
     extra_pkgs = [
         "ctranslate2>=4.5.0", "tokenizers>=0.20", "av>=11",
         "huggingface_hub==2.4.0", "hyperpyyaml", "sentencepiece", "soundfile", "scipy",
@@ -36,10 +83,10 @@ def main():
     ]
     if os.environ.get("ASR_ENGINE", "").strip().lower() == "parakeet":
         extra_pkgs.append("onnx-asr[hub]")
-    run([sys.executable, "-m", "pip", "install", "--quiet", *extra_pkgs])
+    pip_install_fast(extra_pkgs, wheel_dir=wheel_dir)
     # Ensure CPU onnxruntime does not shadow onnxruntime-gpu CUDAExecutionProvider
     run([sys.executable, "-m", "pip", "uninstall", "-y", "onnxruntime"], check=False)
-    run([sys.executable, "-m", "pip", "install", "--quiet", "--force-reinstall", "onnxruntime-gpu>=1.19.0"])
+    pip_install_fast(["onnxruntime-gpu>=1.19.0"], wheel_dir=wheel_dir, force_reinstall=True)
 
     # Export nvidia/*/lib directories on LD_LIBRARY_PATH so ctranslate2 finds libcublas.so.12 + libcudnn on CUDA 13 images
     import site

@@ -1087,6 +1087,103 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             self.assertIn("20261213_big_single", modal_tags)
             self.assertIn("20261213_multipart", modal_tags)
 
+    def test_modal_multipart_runs_parts_in_parallel_and_preserves_order(self):
+        import os, tempfile, time
+        import modal_transcribe_client as modal_mod
+
+        fake_release = {
+            "name": "Marathon Show",
+            "body": "Host: @LoganBlack",
+            "assets": [
+                {"name": "20261213_ep_Part2.mp3", "browser_download_url": "https://example.com/p2.mp3"},
+                {"name": "20261213_ep_Part1.mp3", "browser_download_url": "https://example.com/p1.mp3"},
+            ],
+        }
+        seen_urls = []
+
+        def fake_modal_call(**kwargs):
+            url = kwargs["audio_url"]
+            seen_urls.append(url)
+            if url.endswith("p1.mp3"):
+                time.sleep(0.05)  # Part 1 finishes AFTER Part 2 to prove ordering is restored
+                return {
+                    "duration_sec": 100.0,
+                    "segments": [{"start": 1.0, "end": 5.0, "speaker": "Logan", "text": "Part one"}],
+                    "speaker_centroids": {},
+                }
+            return {
+                "duration_sec": 30.0,
+                "segments": [{"start": 2.0, "end": 6.0, "speaker": "Logan", "text": "Part two"}],
+                "speaker_centroids": {},
+            }
+
+        with tempfile.TemporaryDirectory() as td:
+            orig_cwd = os.getcwd()
+            os.chdir(td)
+            try:
+                with patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
+                     patch.object(modal_mod, "_execute_modal_call", side_effect=fake_modal_call), \
+                     patch.object(modal_mod, "sync_to_local_transcripts", return_value=None), \
+                     patch.object(client_mod, "fetch_release_details", return_value={"assets": []}), \
+                     patch.object(client_mod, "_download_existing_release_segments", return_value=[]):
+                    res = modal_mod._transcribe_single(
+                        release_tag="20261213_ep",
+                        upload_assets=False,
+                        cut_clips=False,
+                    )
+            finally:
+                os.chdir(orig_cwd)
+
+        self.assertEqual(set(seen_urls), {"https://example.com/p1.mp3", "https://example.com/p2.mp3"})
+        self.assertAlmostEqual(res["duration_sec"], 130.0)
+        self.assertEqual([s["text"] for s in res["segments"]], ["Part one", "Part two"])
+        self.assertAlmostEqual(res["segments"][0]["start"], 1.0)
+        self.assertAlmostEqual(res["segments"][1]["start"], 102.0)
+
+    def test_workflows_fast_startup_10min_kaggle_cutoff_and_wheel_cache(self):
+        import yaml
+        import importlib.util
+
+        kaggle_text = (Path(BASE_DIR) / ".github" / "workflows" / "batch_transcribe_kaggle.yml").read_text(encoding="utf-8")
+        transcribe_text = (Path(BASE_DIR) / ".github" / "workflows" / "transcribe_episode.yml").read_text(encoding="utf-8")
+        wheel_wf_text = (Path(BASE_DIR) / ".github" / "workflows" / "sync_kaggle_wheel_cache.yml").read_text(encoding="utf-8")
+
+        yaml.safe_load(kaggle_text)
+        yaml.safe_load(transcribe_text)
+        wheel_yaml = yaml.safe_load(wheel_wf_text)
+        self.assertIn("sync_wheels", wheel_yaml["jobs"])
+
+        # Queue check runs BEFORE pip install kaggle, and MAX_QUEUED_POLLS is 20 (10 min)
+        self.assertLess(
+            kaggle_text.index("name: Check Remaining Queue"),
+            kaggle_text.index("name: Install Light Coordinator Dependencies"),
+        )
+        self.assertIn("MAX_QUEUED_POLLS=20", kaggle_text)
+        self.assertIn("spacepipe-gpu-wheels", kaggle_text)
+        # transcribe_episode.yml uses lightweight Modal deps and --no-clips
+        self.assertIn("pip install --quiet modal requests numpy scipy", transcribe_text)
+        self.assertIn("--no-clips", transcribe_text)
+
+        # Verify transcribe_gpu.pip_install_fast tries offline wheel cache first
+        tgpu_path = Path(BASE_DIR) / "scripts" / "kaggle_worker" / "transcribe_pkg" / "transcribe_gpu.py"
+        spec = importlib.util.spec_from_file_location("transcribe_gpu_testmod", str(tgpu_path))
+        tgpu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tgpu)
+
+        cmds = []
+
+        def fake_run(cmd, check=True):
+            cmds.append(cmd)
+            class _R:
+                returncode = 0
+            return _R()
+
+        with patch.object(tgpu, "run", side_effect=fake_run):
+            tgpu.pip_install_fast(["faster-whisper==1.2.1"], wheel_dir=Path("/kaggle/input/spacepipe-gpu-wheels"), no_deps=True)
+        self.assertEqual(len(cmds), 1)
+        self.assertIn("--no-index", cmds[0])
+        self.assertIn("--find-links", cmds[0])
+
     def test_write_split_episode_strips_words_and_preserves_provenance(self):
         import hashlib, tempfile
         import build_transcripts_index as idx_mod

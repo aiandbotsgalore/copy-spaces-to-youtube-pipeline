@@ -1,0 +1,107 @@
+name: Sync Kaggle GPU Wheel Cache Dataset
+
+on:
+  workflow_dispatch:
+    inputs:
+      python_versions:
+        description: 'Comma-separated target Kaggle Python minor versions to cache wheels for'
+        required: false
+        default: '3.11,3.12'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync_wheels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Kaggle Secret
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          if [ -z "$KAGGLE_API_TOKEN" ]; then
+            echo "::error::Missing repository secret KAGGLE_API_TOKEN."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Kaggle CLI
+        run: pip install --quiet "kaggle>=1.6.0" six
+
+      - name: Download Linux x86_64 GPU Worker Wheels
+        env:
+          PY_VERSIONS: ${{ inputs.python_versions || '3.11,3.12' }}
+        run: |
+          mkdir -p wheel_cache
+          NO_DEPS_PKGS=(
+            "faster-whisper==1.2.1"
+            "speechbrain==1.1.2"
+          )
+          EXTRA_PKGS=(
+            "ctranslate2>=4.5.0"
+            "tokenizers>=0.20"
+            "av>=11"
+            "huggingface_hub==2.4.0"
+            "hyperpyyaml"
+            "sentencepiece"
+            "soundfile"
+            "scipy"
+            "joblib"
+            "packaging"
+            "tqdm"
+            "nvidia-cublas-cu12"
+            "nvidia-cudnn-cu12"
+            "onnxruntime-gpu>=1.19.0"
+          )
+
+          IFS=',' read -ra VERS <<< "$PY_VERSIONS"
+          for pyver in "${VERS[@]}"; do
+            pyver=$(echo "$pyver" | xargs)
+            [ -z "$pyver" ] && continue
+            echo "[*] Downloading Linux x86_64 wheels for Python $pyver..."
+            pip download --dest wheel_cache --only-binary=:all: \
+              --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux_2_28_x86_64 \
+              --python-version "$pyver" --no-deps "${NO_DEPS_PKGS[@]}" || true
+            pip download --dest wheel_cache --only-binary=:all: \
+              --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux_2_28_x86_64 \
+              --python-version "$pyver" "${EXTRA_PKGS[@]}" || true
+          done
+
+          # Pure-Python packages that ship as universal wheels
+          pip download --dest wheel_cache --no-deps "${NO_DEPS_PKGS[@]}" || true
+          echo "[✓] Cached $(ls -1 wheel_cache/*.whl 2>/dev/null | wc -l) wheel file(s) ($(du -sh wheel_cache | cut -f1))."
+
+      - name: Upload Private Wheel Cache Dataset to Kaggle
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          DATASET_ID="loganblackjbjb/spacepipe-gpu-wheels"
+          cat > wheel_cache/dataset-metadata.json << 'EOF'
+          {
+            "title": "SpacePipe GPU Wheels Cache",
+            "id": "loganblackjbjb/spacepipe-gpu-wheels",
+            "licenses": [
+              {
+                "name": "CC0-1.0"
+              }
+            ]
+          }
+          EOF
+
+          STATUS=$(kaggle datasets status "$DATASET_ID" 2>&1 | tr -d '\r' || true)
+          echo "[*] Current dataset status: $STATUS"
+          if echo "$STATUS" | grep -qiE "ready|pending"; then
+            kaggle datasets version -p wheel_cache -m "Refresh SpacePipe Kaggle GPU wheel cache" --dir-mode zip
+          else
+            kaggle datasets create -p wheel_cache --dir-mode zip
+          fi
+          echo "[✓] Private Kaggle wheel cache dataset synced: $DATASET_ID"

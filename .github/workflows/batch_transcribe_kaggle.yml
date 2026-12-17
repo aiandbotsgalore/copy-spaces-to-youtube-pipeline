@@ -82,11 +82,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Light Coordinator Dependencies
-        run: |
-          pip install --quiet requests "kaggle>=1.6.0" six
-          kaggle --version
-
       - name: Check Remaining Queue
         id: check_queue
         if: inputs.fetch_last_logs_only != true
@@ -111,6 +106,12 @@ jobs:
             EXTRA="--include-music-loops"
           fi
           python scripts/batch_transcribe_queue.py --limit "$INPUT_LIMIT" $EXTRA --emit-matrix
+
+      - name: Install Light Coordinator Dependencies
+        if: inputs.fetch_last_logs_only == true || steps.check_queue.outputs.has_items == 'true'
+        run: |
+          pip install --quiet requests "kaggle>=1.6.0" six
+          kaggle --version
 
       - name: Fetch Latest Kaggle Kernel Logs Only
         if: inputs.fetch_last_logs_only == true
@@ -140,6 +141,25 @@ jobs:
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           PRE_STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
           echo "[*] Pre-push Kaggle kernel status: $PRE_STATUS"
+
+          WHEEL_DATASET="loganblackjbjb/spacepipe-gpu-wheels"
+          WHEEL_STATUS=$(kaggle datasets status "$WHEEL_DATASET" 2>&1 | tr -d '\r' || true)
+          if echo "$WHEEL_STATUS" | grep -qi "ready"; then
+            echo "[✓] Attaching private Kaggle wheel cache dataset ($WHEEL_DATASET) for fast offline pip install!"
+            python3 - << 'WEOF'
+          import json
+          from pathlib import Path
+          meta_p = Path("scripts/kaggle_worker/transcribe_pkg/kernel-metadata.json")
+          meta = json.loads(meta_p.read_text(encoding="utf-8"))
+          ds = list(meta.get("dataset_sources") or [])
+          if "loganblackjbjb/spacepipe-gpu-wheels" not in ds:
+              ds.append("loganblackjbjb/spacepipe-gpu-wheels")
+          meta["dataset_sources"] = ds
+          meta_p.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          WEOF
+          else
+            echo "[*] Optional Kaggle wheel cache dataset not ready ($WHEEL_STATUS); worker will install from PyPI."
+          fi
 
           python3 - << 'PYEOF'
           import os
@@ -185,7 +205,7 @@ jobs:
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           HAS_STARTED=false
           QUEUED_POLLS=0
-          MAX_QUEUED_POLLS=40  # 20 minutes max waiting in QUEUED before releasing lock
+          MAX_QUEUED_POLLS=20  # 10 minutes max waiting in QUEUED before escalating to Modal / ZeroGPU
           echo "kaggle_ran=false" >> "$GITHUB_OUTPUT"
           echo "queued_timeout=false" >> "$GITHUB_OUTPUT"
 
@@ -218,7 +238,7 @@ jobs:
               QUEUED_POLLS=$((QUEUED_POLLS + 1))
               if [ "$QUEUED_POLLS" -ge "$MAX_QUEUED_POLLS" ]; then
                 echo "queued_timeout=true" >> "$GITHUB_OUTPUT"
-                echo "::error::Kaggle GPU kernel stayed QUEUED for 20+ minutes (cluster busy or weekly free GPU quota exhausted). Dispatching one-way free ZeroGPU fallback and failing loudly so Health Sentinel reports the stall."
+                echo "::error::Kaggle GPU kernel stayed QUEUED for 10+ minutes (cluster busy or weekly free GPU quota exhausted). Dispatching smart Modal/ZeroGPU fallback and failing loudly so Health Sentinel reports the stall."
                 exit 1
               fi
             fi
