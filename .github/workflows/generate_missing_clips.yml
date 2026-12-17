@@ -53,7 +53,57 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Check Clip Queue Before Installing FFmpeg
+        id: check_clip_queue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_MODE: ${{ inputs.mode || 'missing' }}
+          INPUT_TAGS: ${{ inputs.tags || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ -n "$INPUT_TAGS" ] || [ "$INPUT_MODE" = "tags" ]; then
+            echo "has_work=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 - << 'PYEOF'
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          import batch_transcribe_queue as btq
+
+          mode = os.environ.get("INPUT_MODE", "missing")
+          if os.environ.get("EVENT_NAME") == "schedule":
+              mode = "both"
+
+          has_work = False
+          if mode in ("repair", "both"):
+              bad = btq.find_bad_clip_release_tags()
+              if bad:
+                  print(f"[*] Found {len(bad)} episode(s) needing clip repair.")
+                  has_work = True
+
+          if not has_work and mode in ("missing", "both"):
+              repo = os.environ.get("GITHUB_REPOSITORY", "aiandbotsgalore/copy-spaces-to-youtube-pipeline")
+              token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+              releases = btq.fetch_all_releases(repo, token)
+              analysis = btq.analyze_releases(releases)
+              missing = analysis.get("missing_clips") or []
+              if missing:
+                  print(f"[*] Found {len(missing)} episode(s) missing highlight clips.")
+                  has_work = True
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as f:
+                  f.write(f"has_work={'true' if has_work else 'false'}\n")
+          if not has_work:
+              print("[✓] Clip queue is clean (0 missing/repair episodes); skipping FFmpeg install and deploy.")
+          PYEOF
+
       - name: Install Dependencies & FFmpeg
+        if: steps.check_clip_queue.outputs.has_work == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
@@ -61,6 +111,7 @@ jobs:
 
       - name: Generate Verified Clips (Free-Tier Providers Only, Zero Heuristic Fallback)
         id: clip_batch
+        if: steps.check_clip_queue.outputs.has_work == 'true'
         env:
           PYTHONUNBUFFERED: "1"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -123,6 +174,7 @@ jobs:
           fi
 
       - name: Rebuild Canonical Clips Catalog
+        if: steps.check_clip_queue.outputs.has_work == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -130,6 +182,7 @@ jobs:
           python3 scripts/sync_clips_catalog.py
 
       - name: Upload New Clips to Cloudflare R2 & Promote Verified URLs
+        if: steps.check_clip_queue.outputs.has_work == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -142,6 +195,8 @@ jobs:
           python3 scripts/sync_clips_to_r2.py
 
       - name: Commit Updated Clips Catalog (if changed)
+        id: clip_commit
+        if: steps.check_clip_queue.outputs.has_work == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -149,10 +204,13 @@ jobs:
           if ! git diff --staged --quiet; then
             git commit -m "chore(clips): generate and sync verified highlight clips [skip ci]"
             bash scripts/git_push_retry.sh
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Trigger Web App & RSS Deployment
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.clip_commit.outputs.changed == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

@@ -1184,6 +1184,49 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         self.assertIn("--no-index", cmds[0])
         self.assertIn("--find-links", cmds[0])
 
+    def test_batch_queue_skip_active_workflow_tags_prevents_kaggle_modal_race(self):
+        import os, tempfile
+        import batch_transcribe_queue as btq
+
+        fake_releases = [
+            {
+                "tag_name": "20261213_active_modal",
+                "name": "Active On Modal",
+                "published_at": "2026-12-13T01:00:00Z",
+                "assets": [{"name": "20261213_active_modal.mp3", "size": 50_000_000}],
+            },
+            {
+                "tag_name": "20261213_idle_ep",
+                "name": "Idle Episode",
+                "published_at": "2026-12-13T00:00:00Z",
+                "assets": [{"name": "20261213_idle_ep.mp3", "size": 50_000_000}],
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            gh_out = Path(td) / "out.txt"
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}), \
+                 patch.object(sys, "argv", [
+                     "batch_transcribe_queue.py",
+                     "--limit", "10",
+                     "--skip-active-workflow-tags",
+                     "--emit-matrix",
+                 ]), \
+                 patch.object(btq, "fetch_all_releases", return_value=fake_releases), \
+                 patch.object(btq, "fetch_active_transcribe_tags", return_value={"20261213_active_modal"}), \
+                 patch.object(btq, "save_status_manifest", return_value=None):
+                with self.assertRaises(SystemExit) as cm:
+                    btq.main()
+            self.assertEqual(cm.exception.code, 0)
+            lines = dict(
+                line.split("=", 1)
+                for line in gh_out.read_text(encoding="utf-8").splitlines()
+                if "=" in line
+            )
+            self.assertEqual(lines["has_items"], "true")
+            self.assertEqual(lines["count"], "1")
+            self.assertEqual(lines["remaining_tags"], "20261213_idle_ep")
+
     def test_write_split_episode_strips_words_and_preserves_provenance(self):
         import hashlib, tempfile
         import build_transcripts_index as idx_mod

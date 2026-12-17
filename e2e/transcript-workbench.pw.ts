@@ -7,28 +7,39 @@ async function getInlineWidthPx(locator: import('playwright/test').Locator): Pro
   return match ? Number(match[1]) : 0;
 }
 
+async function openTranscriptsWorkspace(page: import('playwright/test').Page): Promise<void> {
+  const sidebarBtn = page.getByLabel('Transcripts', { exact: true });
+  await expect(sidebarBtn).toBeVisible({ timeout: 15_000 });
+  const welcomeDialogBtn = page.getByRole('dialog').getByRole('button', { name: 'Transcripts', exact: true });
+  if (await welcomeDialogBtn.isVisible().catch(() => false)) {
+    await welcomeDialogBtn.click();
+    return;
+  }
+  await sidebarBtn.click();
+}
+
 test('approved workspace panels, presets, and persistence survive reload', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Transcripts', exact: true }).click();
+  await openTranscriptsWorkspace(page);
   await expect(page.getByRole('heading', { name: 'Transcripts', exact: true })).toBeVisible();
 
-  const toolbar = page.locator('.sp-workspace-toolbar');
-  const episodes = toolbar.getByRole('button', { name: 'Episodes', exact: true });
-  const inspector = toolbar.getByRole('button', { name: 'Inspector', exact: true });
-  const presets = page.getByLabel('Layout preset');
+  const layoutBtn = page.getByRole('button', { name: 'Layout', exact: true });
   const rail = page.locator('.sp-rail');
   const firstEpisodeCard = page.locator('.sp-rail-card').first();
 
   await expect(firstEpisodeCard).toBeVisible({ timeout: 30_000 });
   await firstEpisodeCard.click();
-  await expect(episodes).toHaveAttribute('aria-pressed', 'true');
-  await expect(inspector).toHaveAttribute('aria-pressed', 'true');
+  await expect(layoutBtn).toBeVisible();
+  await expect(rail).toBeVisible();
   await expect(page.locator('.sp-inspector')).toBeVisible();
 
-  await inspector.click();
-  await expect(inspector).toHaveAttribute('aria-pressed', 'false');
+  // Toggle Inspector off via Layout menu
+  await layoutBtn.click();
+  await page.getByRole('button', { name: /^Inspector Panel/ }).click();
   await expect(page.locator('.sp-inspector')).toHaveCount(0);
+  await layoutBtn.click(); // close menu
 
+  // Resize episode rail with keyboard
   const initialRailWidth = await getInlineWidthPx(rail);
   const resize = page.getByRole('separator', { name: 'Resize episode browser' });
   await resize.focus();
@@ -36,8 +47,9 @@ test('approved workspace panels, presets, and persistence survive reload', async
   await expect.poll(() => getInlineWidthPx(rail)).toBeGreaterThan(initialRailWidth);
   const resizedRailWidth = await getInlineWidthPx(rail);
 
-  await presets.selectOption('no-episodes');
-  await expect(episodes).toHaveAttribute('aria-pressed', 'false');
+  // Apply "Hide episode list" (no-episodes) preset
+  await layoutBtn.click();
+  await page.getByRole('button', { name: 'Hide episode list', exact: true }).click();
   await expect(rail).toHaveCount(0);
 
   const persisted = await page.evaluate(
@@ -50,37 +62,38 @@ test('approved workspace panels, presets, and persistence survive reload', async
     episodeWidth: resizedRailWidth,
   });
 
+  // Reload and verify layout persisted
   await page.reload();
-  await page.getByRole('button', { name: 'Transcripts', exact: true }).click();
+  await openTranscriptsWorkspace(page);
   await expect(page.getByRole('button', { name: 'Show episode browser' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Show episode browser' }).click();
   await expect(rail).toHaveAttribute('style', new RegExp(`width: ${resizedRailWidth}px`));
   await expect(page.locator('.sp-rail-card').first()).toBeVisible({ timeout: 30_000 });
   await page.locator('.sp-rail-card').first().click();
-  await expect(episodes).toHaveAttribute('aria-pressed', 'true');
-  await expect(inspector).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.sp-inspector')).toBeVisible();
 
-  await toolbar.getByRole('button', { name: 'Reset', exact: true }).click();
-  await expect(episodes).toHaveAttribute('aria-pressed', 'true');
-  await expect(inspector).toHaveAttribute('aria-pressed', 'true');
+  // Reset layout via Layout menu
+  await layoutBtn.click();
+  await page.getByRole('button', { name: 'Reset Layout', exact: true }).click();
   await expect(rail).toHaveAttribute('style', new RegExp(`width: ${DEFAULT_TRANSCRIPT_LAYOUT.episodeWidth}px`));
   await expect(page.locator('.sp-inspector')).toHaveAttribute(
     'style',
     new RegExp(`width: ${DEFAULT_TRANSCRIPT_LAYOUT.inspectorWidth}px`)
   );
 
-  await presets.selectOption('minimal');
-  await expect(episodes).toHaveAttribute('aria-pressed', 'false');
-  await expect(inspector).toHaveAttribute('aria-pressed', 'false');
+  // Apply "Minimal / focus" preset
+  await layoutBtn.click();
+  await page.getByRole('button', { name: 'Minimal / focus', exact: true }).click();
+  await expect(rail).toHaveCount(0);
+  await expect(page.locator('.sp-inspector')).toHaveCount(0);
 });
 
 test('approved inspector modules and panels work against real indexed recordings', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Transcripts', exact: true }).click();
+  await openTranscriptsWorkspace(page);
 
-  const readyFilter = page.getByRole('button', { name: /^Ready\s*\(/ });
+  const readyFilter = page.getByRole('button', { name: /^Ready\b/ });
   await expect(readyFilter).toBeVisible({ timeout: 30_000 });
   await readyFilter.click();
 

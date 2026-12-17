@@ -5,12 +5,25 @@ on:
     branches:
       - master
       - design/approved-modular-transcripts-20261028
+    paths:
+      - 'App.tsx'
+      - 'components/TranscriptPanel.tsx'
+      - 'components/transcript/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - '.github/workflows/transcript-ui-check.yml'
   pull_request:
     paths:
       - 'App.tsx'
       - 'components/TranscriptPanel.tsx'
       - 'components/transcript/**'
       - '.github/workflows/transcript-ui-check.yml'
+
+concurrency:
+  group: transcript-ui-check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate-ui:

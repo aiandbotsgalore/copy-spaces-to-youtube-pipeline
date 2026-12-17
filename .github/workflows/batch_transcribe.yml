@@ -52,10 +52,21 @@ jobs:
           cache: 'pip'
           cache-dependency-path: 'requirements-worker.txt'
 
-      - name: Install Queue Dependencies
+      - name: Install Heavy Worker Dependencies (ZeroGPU / CPU Whisper only)
+        if: inputs.dry_run != true && inputs.missing_clips != true && (inputs.engine == 'zerogpu' || inputs.engine == 'whisper' || inputs.engine == '')
         run: pip install -r requirements-worker.txt
 
+      - name: Install Lightweight Dependencies (Modal / Clips)
+        if: inputs.dry_run != true && (inputs.missing_clips == true || inputs.engine == 'modal')
+        run: |
+          if [ "${{ inputs.missing_clips }}" = "true" ]; then
+            pip install --quiet requests boto3
+          else
+            pip install --quiet modal requests numpy scipy
+          fi
+
       - name: SpeechBrain & Worker Import Smoke Test
+        if: inputs.dry_run != true && inputs.missing_clips != true && (inputs.engine == 'zerogpu' || inputs.engine == 'whisper' || inputs.engine == '')
         run: |
           python -c "from speechbrain.inference.speaker import EncoderClassifier; print('SpeechBrain EncoderClassifier OK')"
 
@@ -69,6 +80,7 @@ jobs:
             transcripts-cache-v1-
 
       - name: Install System Audio Utilities (FFmpeg)
+        if: inputs.dry_run != true && (inputs.missing_clips == true || inputs.engine == 'zerogpu' || inputs.engine == 'whisper' || inputs.engine == '')
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
@@ -117,7 +129,7 @@ jobs:
           LIMIT="$INPUT_LIMIT"
           ENGINE="$INPUT_ENGINE"
           if [ "$ENGINE" = "modal" ]; then
-            pip install --quiet modal
+            echo "[*] Modal dependencies already installed in lightweight setup."
           fi
           echo "[*] Executing batch transcription on Cloud Runner via $ENGINE (limit: $LIMIT)..."
           python scripts/batch_transcribe_queue.py --engine "$ENGINE" --limit "$LIMIT"
@@ -139,11 +151,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
-          cache-dependency-path: 'requirements-worker.txt'
 
-      - name: Install Index Dependencies
-        run: pip install -r requirements-worker.txt
+      - name: Install Lightweight Index Dependencies
+        run: pip install --quiet requests
 
       - name: Rebuild Index & Status
         env:

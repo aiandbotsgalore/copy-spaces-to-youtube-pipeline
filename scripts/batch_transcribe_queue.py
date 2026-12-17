@@ -49,6 +49,40 @@ def is_modal_preferred_episode(item: Dict[str, Any]) -> bool:
     )
 
 
+def fetch_active_transcribe_tags(repo: str, github_token: Optional[str] = None) -> set[str]:
+    """Returns release tags that currently have an active/queued transcribe_episode.yml workflow run."""
+    cmd = [
+        "gh", "run", "list",
+        "--repo", repo,
+        "--workflow", "transcribe_episode.yml",
+        "--limit", "20",
+        "--json", "status,displayTitle",
+    ]
+    env = os.environ.copy()
+    if github_token:
+        env["GH_TOKEN"] = github_token
+        env["GITHUB_TOKEN"] = github_token
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=20, env=env)
+        if res.returncode != 0 or not res.stdout.strip():
+            return set()
+        runs = json.loads(res.stdout)
+    except Exception:
+        return set()
+
+    active_statuses = {"in_progress", "queued", "pending", "waiting", "requested"}
+    active_tags: set[str] = set()
+    for run in runs if isinstance(runs, list) else []:
+        if not isinstance(run, dict):
+            continue
+        if str(run.get("status") or "").lower() not in active_statuses:
+            continue
+        title = str(run.get("displayTitle") or "")
+        for tag_match in re.findall(r"\b(\d{8}_[A-Za-z0-9_]+)\b", title):
+            active_tags.add(tag_match)
+    return active_tags
+
+
 def get_episode_recorded_timestamp(rel: Dict[str, Any]) -> tuple[int, str]:
     """
     Extracts the true live recorded timestamp (ms) and display string for a release.
@@ -527,6 +561,11 @@ def main():
         action="store_true",
         help="With --tags, skip any tag that already has a transcript asset on its GitHub release",
     )
+    parser.add_argument(
+        "--skip-active-workflow-tags",
+        action="store_true",
+        help="Skip episodes that already have an in_progress or queued transcribe_episode.yml run (prevents Kaggle/Modal races)",
+    )
     parser.add_argument("--shard-index", type=int, default=0, help="0-based shard index for parallel workers")
     parser.add_argument("--num-shards", type=int, default=1, help="Total number of parallel shards")
     parser.add_argument("--skip-index-rebuild", action="store_true", help="Skip full build_transcripts_index.py rebuild after batch")
@@ -613,6 +652,17 @@ def main():
         if args.include_music_loops and recent_pending:
             queue = queue + list(analysis.get("music_loop_untranscribed", []))
         queue = [item for item in queue if not item.get("is_locked")]
+
+    if args.skip_active_workflow_tags and queue and not is_clip_job:
+        active_wf_tags = fetch_active_transcribe_tags(args.repo, args.token)
+        if active_wf_tags:
+            skipped_active = [item["tag"] for item in queue if item["tag"] in active_wf_tags]
+            if skipped_active:
+                print(
+                    f"[Skip] Skipping {len(skipped_active)} episode(s) already active in transcribe_episode.yml: "
+                    f"{', '.join(skipped_active)}"
+                )
+                queue = [item for item in queue if item["tag"] not in active_wf_tags]
 
     if not queue:
         print("\n[🎉] No matching untranscribed episodes in queue!")

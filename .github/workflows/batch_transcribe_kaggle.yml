@@ -98,14 +98,14 @@ jobs:
               echo "remaining_tags=$INPUT_TAGS" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            python scripts/batch_transcribe_queue.py --tags "$INPUT_TAGS" --limit 0 --skip-completed-tags --emit-matrix
+            python scripts/batch_transcribe_queue.py --tags "$INPUT_TAGS" --limit 0 --skip-completed-tags --skip-active-workflow-tags --emit-matrix
             exit 0
           fi
           EXTRA=""
           if [ "$INPUT_INCLUDE_MUSIC_LOOPS" = "true" ]; then
             EXTRA="--include-music-loops"
           fi
-          python scripts/batch_transcribe_queue.py --limit "$INPUT_LIMIT" $EXTRA --emit-matrix
+          python scripts/batch_transcribe_queue.py --limit "$INPUT_LIMIT" $EXTRA --skip-active-workflow-tags --emit-matrix
 
       - name: Install Light Coordinator Dependencies
         if: inputs.fetch_last_logs_only == true || steps.check_queue.outputs.has_items == 'true'
