@@ -31,6 +31,8 @@ export const DEFAULT_CONFIG: EnhancedConfig = {
   discordWebhookUrl: '',
   enableScheduledMonitoring: false,
   scheduledCron: '0 */2 * * *',
+  enableAutoWatch: true,
+  autoWatchCron: '13 * * * *',
   clipMinScore: 7,
   clipMaxLengthSec: 180,
   autoSuggestClips: true,
@@ -76,6 +78,8 @@ function buildInitialConfig(): EnhancedConfig {
     enableDiscordWebhook: stored.enableDiscordWebhook ?? DEFAULT_CONFIG.enableDiscordWebhook,
     enableScheduledMonitoring: stored.enableScheduledMonitoring ?? DEFAULT_CONFIG.enableScheduledMonitoring,
     scheduledCron: stored.scheduledCron || DEFAULT_CONFIG.scheduledCron,
+    enableAutoWatch: stored.enableAutoWatch ?? DEFAULT_CONFIG.enableAutoWatch,
+    autoWatchCron: stored.autoWatchCron || DEFAULT_CONFIG.autoWatchCron,
     batchUrls: stored.batchUrls || DEFAULT_CONFIG.batchUrls,
     platforms: stored.platforms || DEFAULT_CONFIG.platforms,
   };

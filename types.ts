@@ -1,7 +1,7 @@
 export interface PipelineFile {
   path: string;
   name: string;
-  language: 'yaml' | 'bash' | 'text' | 'markdown';
+  language: 'yaml' | 'bash' | 'text' | 'markdown' | 'json' | 'javascript';
   content: (config: EnhancedConfig) => string;
   description: string;
 }
@@ -25,6 +25,8 @@ export interface PipelineConfig {
   discordWebhookUrl: string;
   enableScheduledMonitoring: boolean;
   scheduledCron: string;
+  enableAutoWatch?: boolean;
+  autoWatchCron?: string;
   branchName?: string;
   // Pipeline Settings (all optional; defaults live in DEFAULT_CONFIG)
   clipMinScore?: number;

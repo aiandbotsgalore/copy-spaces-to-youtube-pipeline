@@ -385,6 +385,27 @@ async function getFileSha(token: string, owner: string, repo: string, path: stri
   return data.sha || null;
 }
 
+export async function readDefaultBranchTextFile(
+  token: string,
+  owner: string,
+  repo: string,
+  path: string
+): Promise<string | null> {
+  const encodedPath = encodeRepositoryPath(path);
+  const res = await ghFetch(
+    token,
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`
+  );
+  assertNotRateLimited(res);
+  if (res.status === 404) return null;
+  if (!res.ok) throw await githubError(res, `Could not read ${path}.`);
+  const data = (await res.json()) as { content?: string; encoding?: string; type?: string };
+  if (data.type !== 'file' || data.encoding !== 'base64' || data.content === undefined) {
+    return null;
+  }
+  return decodeText(data.content);
+}
+
 export async function pushFile(
   token: string,
   owner: string,

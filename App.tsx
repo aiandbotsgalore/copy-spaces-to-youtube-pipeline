@@ -59,6 +59,9 @@ import {
   generateQueueFile,
   generateTestAudioYaml,
   generateMonitorYaml,
+  generateAutoDetectYaml,
+  generateAutoDetectScript,
+  generateWatchedHostsJson,
 } from './utils/templates';
 
 interface ErrorBoundaryProps {
@@ -447,9 +450,37 @@ function AppContent() {
     description: 'Scheduled batch queue processor',
   };
 
-  const allFiles = config.enableScheduledMonitoring
-    ? [...STATIC_FILES, monitorFile]
-    : STATIC_FILES;
+  const autoWatchFiles: PipelineFile[] = config.enableAutoWatch !== false
+    ? [
+        {
+          path: '.github/workflows/auto_detect_spaces.yml',
+          name: 'Auto-Watch Workflow',
+          language: 'yaml',
+          content: generateAutoDetectYaml,
+          description: 'Hourly scanner that finds new Spaces from watched X accounts',
+        },
+        {
+          path: 'scripts/auto_detect_spaces.mjs',
+          name: 'Auto-Watch Script',
+          language: 'javascript',
+          content: generateAutoDetectScript,
+          description: 'Node.js scanner that checks watched handles and triggers ingest.yml',
+        },
+        {
+          path: 'config/watched_hosts.json',
+          name: 'Watched Accounts JSON',
+          language: 'json',
+          content: generateWatchedHostsJson,
+          description: 'List of X accounts monitored automatically for new Spaces',
+        },
+      ]
+    : [];
+
+  const allFiles = [
+    ...STATIC_FILES,
+    ...autoWatchFiles,
+    ...(config.enableScheduledMonitoring ? [monitorFile] : []),
+  ];
 
   const handleExportZip = async () => {
     try {
@@ -475,6 +506,7 @@ function AppContent() {
 
   const featuresOn = [
     config.enableTranscription,
+    config.enableAutoWatch !== false,
     config.enableSlackWebhook,
     config.enableDiscordWebhook,
     config.enableScheduledMonitoring,

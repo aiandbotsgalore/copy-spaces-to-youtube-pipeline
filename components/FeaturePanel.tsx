@@ -1,8 +1,10 @@
-import React, { useMemo } from 'react';
-import { Mic, Bell, BellOff, Clock, Zap, Info, Rocket, FolderGit2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Mic, Bell, BellOff, Clock, Zap, Info, Rocket, FolderGit2, Radio, Plus, X, KeyRound, ExternalLink, ChevronDown } from 'lucide-react';
 import { EnhancedConfig } from '../types';
 import { KillSwitchCard } from './KillSwitchCard';
 import { isPublicDemoMode } from '../utils/demoMode';
+
+const VALID_X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 
 interface Props {
   config: EnhancedConfig;
@@ -50,6 +52,34 @@ const ToggleRow: React.FC<ToggleRowProps> = ({ enabled, onToggle, icon, title, d
 
 const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
   const demoMode = useMemo(() => isPublicDemoMode(), []);
+  const [handleInput, setHandleInput] = useState('');
+  const [handleError, setHandleError] = useState('');
+  const [showCookieGuide, setShowCookieGuide] = useState(false);
+
+  const autoWatchEnabled = config.enableAutoWatch !== false;
+  const watchedList = config.watchedHosts || [];
+  const owner = (config.ownerName || '').trim();
+  const repo = (config.repoName || '').trim();
+
+  const addWatchedHandle = () => {
+    const clean = handleInput.trim().replace(/^@/, '');
+    if (!clean) return;
+    if (!VALID_X_HANDLE_RE.test(clean)) {
+      setHandleError('Handles must be 1–15 letters, numbers, or underscores.');
+      return;
+    }
+    setHandleError('');
+    if (!watchedList.some(h => h.toLowerCase() === clean.toLowerCase())) {
+      onChange({ watchedHosts: [...watchedList, clean] });
+    }
+    setHandleInput('');
+  };
+
+  const removeWatchedHandle = (target: string) => {
+    onChange({
+      watchedHosts: watchedList.filter(h => h.toLowerCase() !== target.toLowerCase()),
+    });
+  };
 
   return (
     <div className="h-full overflow-y-auto p-6 md:p-12 pb-24 max-w-3xl mx-auto w-full">
@@ -89,6 +119,126 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                 )}
                 <p>Output assets: <code className="text-slate-300">.txt</code>, <code className="text-slate-300">.srt</code>, and <code className="text-slate-300">.json</code> attached to each GitHub Release.</p>
               </div>
+            </div>
+          </div>
+        </ToggleRow>
+
+        <ToggleRow
+          enabled={autoWatchEnabled}
+          onToggle={() => onChange({ enableAutoWatch: !autoWatchEnabled })}
+          icon={<Radio size={16} />}
+          title="Auto-Watch X Accounts"
+          badge={autoWatchEnabled ? `${watchedList.length} watched` : undefined}
+          description="Automatically scan chosen X (Twitter) accounts on a schedule and download any newly finished Spaces without lifting a finger."
+        >
+          <div className="space-y-3">
+            {/* Check Schedule */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-400">How often to check for new Spaces (UTC cron)</label>
+              <div className="flex gap-2 flex-wrap">
+                {[
+                  { label: 'Every hour', value: '13 * * * *' },
+                  { label: 'Every 2h', value: '13 */2 * * *' },
+                  { label: 'Every 4h', value: '13 */4 * * *' },
+                  { label: 'Every 6h', value: '13 */6 * * *' },
+                ].map(p => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => onChange({ autoWatchCron: p.value })}
+                    className={`px-2.5 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                      (config.autoWatchCron || '13 * * * *') === p.value
+                        ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-300 font-semibold'
+                        : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Watched Handles Manager */}
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-slate-400">Watched X Handles</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={handleInput}
+                  onChange={e => { setHandleInput(e.target.value); if (handleError) setHandleError(''); }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addWatchedHandle(); } }}
+                  placeholder="Enter @handle (e.g. elonmusk)"
+                  className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={addWatchedHandle}
+                  className="inline-flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                >
+                  <Plus size={13} />
+                  Add
+                </button>
+              </div>
+              {handleError && <p className="text-[11px] text-rose-400">{handleError}</p>}
+
+              {watchedList.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {watchedList.map(handle => (
+                    <span
+                      key={handle}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-950 border border-slate-700 text-xs font-mono text-indigo-200"
+                    >
+                      @{handle.replace(/^@/, '')}
+                      <button
+                        type="button"
+                        onClick={() => removeWatchedHandle(handle)}
+                        aria-label={`Remove @${handle}`}
+                        className="text-slate-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">No accounts added yet. Add any X handle above, then deploy to GitHub.</p>
+              )}
+            </div>
+
+            {/* X Login Cookies Guide */}
+            <div className="rounded-lg bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowCookieGuide(v => !v)}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-indigo-300 hover:bg-slate-900/60 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <KeyRound size={13} className="text-indigo-400" />
+                  <span>Required for GitHub Actions: Add X_AUTH_TOKEN &amp; X_CT0 Secrets</span>
+                </span>
+                <ChevronDown size={13} className={`transition-transform ${showCookieGuide ? 'rotate-180' : ''}`} />
+              </button>
+              {showCookieGuide && (
+                <div className="px-3 pb-3 pt-1 text-[11px] text-slate-400 space-y-1.5 border-t border-slate-800/80">
+                  <p>X blocks logged-out timeline scraping. To let your GitHub repo check accounts automatically:</p>
+                  <ol className="list-decimal pl-4 space-y-1">
+                    <li>Open <strong>x.com</strong> in your browser, press <strong>F12 → Application → Cookies → https://x.com</strong>.</li>
+                    <li>Copy the values for <code className="text-indigo-300">auth_token</code> and <code className="text-indigo-300">ct0</code>.</li>
+                    <li>In your GitHub repo, go to <strong>Settings → Secrets and variables → Actions</strong> and save them as <code className="text-indigo-300">X_AUTH_TOKEN</code> and <code className="text-indigo-300">X_CT0</code>.</li>
+                  </ol>
+                  {owner && repo && (
+                    <a
+                      href={`https://github.com/${owner}/${repo}/settings/secrets/actions`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 font-semibold hover:underline pt-1"
+                    >
+                      Open {owner}/{repo} Actions Secrets
+                      <ExternalLink size={11} />
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </ToggleRow>

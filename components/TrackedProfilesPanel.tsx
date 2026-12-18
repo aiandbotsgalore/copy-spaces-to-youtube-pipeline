@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Radio,
   AlertTriangle,
@@ -10,13 +10,17 @@ import {
   Plus,
   Eye,
   X,
+  KeyRound,
+  ChevronDown,
+  CheckCircle2,
 } from 'lucide-react';
 import { EnhancedConfig } from '../types';
-import { dispatchWorkflow } from '../utils/github';
+import { dispatchWorkflow, pushFile, readDefaultBranchTextFile } from '../utils/github';
 import { friendlyGitHubError } from '../utils/submitSpace';
 import { useWorkflowRuns, isActiveRun } from '../hooks/useWorkflowRuns';
 import { useVoiceProfilesQuery } from '../hooks/useStudioQueries';
 import { useConfig } from '../contexts/ConfigContext';
+import { isPublicDemoMode } from '../utils/demoMode';
 import watchedHostsJson from '../config/watched_hosts.json';
 
 const VALID_X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
@@ -87,7 +91,11 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
   // New handle quick addition
   const [newHandle, setNewHandle] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showSecretsGuide, setShowSecretsGuide] = useState(false);
+  const [syncingGithub, setSyncingGithub] = useState(false);
+  const [repoProfiles, setRepoProfiles] = useState<TrackedProfileItem[] | null>(null);
 
+  const demoMode = useMemo(() => isPublicDemoMode(), []);
   const { updateConfig } = useConfig();
 
   // Workflow runs for checking real-time status and last run timestamps
@@ -96,14 +104,59 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
   const hasCredentials = !!(config.githubToken && owner && repo);
+  const isOriginDemoRepo =
+    owner.toLowerCase() === 'aiandbotsgalore' &&
+    repo.toLowerCase() === 'copy-spaces-to-youtube-pipeline';
+
+  // Load live config/watched_hosts.json from the connected GitHub repo
+  useEffect(() => {
+    let cancelled = false;
+    if (!hasCredentials) {
+      setRepoProfiles(null);
+      return;
+    }
+    readDefaultBranchTextFile(config.githubToken, owner, repo, 'config/watched_hosts.json')
+      .then(raw => {
+        if (cancelled) return;
+        if (!raw) {
+          setRepoProfiles([]);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          const list = Array.isArray(parsed?.profiles) ? (parsed.profiles as TrackedProfileItem[]) : [];
+          setRepoProfiles(list);
+        } catch {
+          setRepoProfiles([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRepoProfiles(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasCredentials, config.githubToken, owner, repo]);
 
   // Load voice_profiles.json via shared React Query cache
   const { data: voiceCatalogData } = useVoiceProfilesQuery(owner, repo);
   const voiceCatalog: Record<string, VoiceProfileData> = voiceCatalogData?.profiles || {};
 
-  // Merge base profiles with any custom watchedHosts in config
+  // Build active watchlist:
+  // - On a user's own repo (!isOriginDemoRepo), use their GitHub watched_hosts.json + local watchedHosts (never Logan's defaults).
+  // - On the origin demo repo, use live GitHub watched_hosts.json if fetched, falling back to bundled watched_hosts.json.
   const profilesList = useMemo(() => {
-    const list = [...BASE_TRACKED_PROFILES];
+    const baseSource: TrackedProfileItem[] =
+      repoProfiles !== null
+        ? repoProfiles
+        : isOriginDemoRepo
+          ? BASE_TRACKED_PROFILES
+          : [];
+
+    const list: TrackedProfileItem[] = baseSource.map(p => ({
+      ...p,
+      custom: !isOriginDemoRepo ? true : Boolean(p.custom),
+    }));
     const existingHandles = new Set(list.map(p => p.handle.toLowerCase()));
 
     if (config.watchedHosts && Array.isArray(config.watchedHosts)) {
@@ -115,11 +168,11 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
             id: `custom-${clean.toLowerCase()}`,
             handle: clean,
             displayName: `@${clean}`,
-            role: 'Custom Tracked Account (Manual Scan)',
+            role: hasCredentials ? 'Watched Account (Syncing)' : 'Watched Account (Browser Only)',
             avatarEmoji: '🛰️',
             color: 'indigo',
             watchSources: ['x-timeline'],
-            pollSchedule: 'Manual Scan Only',
+            pollSchedule: hasCredentials ? `Scheduled (${config.autoWatchCron || '13 * * * *'})` : 'Manual Scan Only',
             custom: true,
           });
         }
@@ -127,7 +180,41 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     }
 
     return list;
-  }, [config.watchedHosts]);
+  }, [repoProfiles, isOriginDemoRepo, config.watchedHosts, hasCredentials, config.autoWatchCron]);
+
+  const persistWatchlistToGithub = useCallback(
+    async (nextProfiles: TrackedProfileItem[], commitMessage: string): Promise<boolean> => {
+      if (!hasCredentials) return false;
+      setSyncingGithub(true);
+      try {
+        const cleaned: TrackedProfileItem[] = nextProfiles.map(({ custom: _c, ...rest }) => ({
+          ...rest,
+          pollSchedule: rest.pollSchedule || `Scheduled (${config.autoWatchCron || '13 * * * *'})`,
+          watchSources: rest.watchSources?.length ? rest.watchSources : (['x-timeline'] as Array<'x-timeline'>),
+        }));
+        const jsonContent = JSON.stringify({ profiles: cleaned }, null, 2) + '\n';
+        await pushFile(
+          config.githubToken,
+          owner,
+          repo,
+          'config/watched_hosts.json',
+          jsonContent,
+          commitMessage
+        );
+        setRepoProfiles(cleaned);
+        return true;
+      } catch (err) {
+        setNotice({
+          kind: 'error',
+          message: friendlyGitHubError(err, 'saving watched accounts to GitHub'),
+        });
+        return false;
+      } finally {
+        setSyncingGithub(false);
+      }
+    },
+    [hasCredentials, config.githubToken, owner, repo, config.autoWatchCron]
+  );
 
   // Extract latest auto-detect workflow runs
   const autoDetectRun = useMemo(() => {
@@ -243,8 +330,8 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     }
   };
 
-  // Add custom handle (browser-local, included on manual Scan All Now runs)
-  const handleAddHandle = () => {
+  // Add watched handle (commits directly to config/watched_hosts.json when GitHub is connected)
+  const handleAddHandle = async () => {
     const clean = newHandle.trim().replace(/^@/, '');
     if (!clean) return;
     if (!VALID_X_HANDLE_RE.test(clean)) {
@@ -266,13 +353,43 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     }
     setNewHandle('');
     setShowAddForm(false);
-    setNotice({
-      kind: 'success',
-      message: `Added @${clean} to browser watchlist. It will be included when you click "Scan Now".`,
-    });
+
+    if (hasCredentials) {
+      const alreadyInList = profilesList.some(p => p.handle.toLowerCase() === clean.toLowerCase());
+      const nextProfiles: TrackedProfileItem[] = alreadyInList
+        ? profilesList
+        : [
+            ...profilesList,
+            {
+              id: clean.toLowerCase(),
+              handle: clean,
+              displayName: `@${clean}`,
+              role: 'Watched Space Host',
+              avatarEmoji: '🎙️',
+              color: 'indigo',
+              isCoreHost: true,
+              priority: false,
+              watchSources: ['x-timeline'],
+              pollSchedule: `Scheduled (${config.autoWatchCron || '13 * * * *'})`,
+              custom: true,
+            },
+          ];
+      const saved = await persistWatchlistToGithub(nextProfiles, `chore: watch @${clean} for automatic Space downloads`);
+      if (saved) {
+        setNotice({
+          kind: 'success',
+          message: `Saved @${clean} to ${owner}/${repo} (config/watched_hosts.json). New Spaces will auto-download on schedule.`,
+        });
+      }
+    } else {
+      setNotice({
+        kind: 'success',
+        message: `Added @${clean} locally. Connect GitHub in Settings to save it to your repo for automatic hourly downloads.`,
+      });
+    }
   };
 
-  const handleRemoveCustomHandle = (handle: string) => {
+  const handleRemoveCustomHandle = async (handle: string) => {
     const updated = (config.watchedHosts || []).filter(
       h => h.trim().replace(/^@/, '').toLowerCase() !== handle.toLowerCase()
     );
@@ -281,10 +398,22 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     } else {
       updateConfig({ watchedHosts: updated });
     }
-    setNotice({
-      kind: 'success',
-      message: `Removed custom handle @${handle} from browser watchlist.`,
-    });
+
+    if (hasCredentials) {
+      const nextProfiles = profilesList.filter(p => p.handle.toLowerCase() !== handle.toLowerCase());
+      const saved = await persistWatchlistToGithub(nextProfiles, `chore: remove @${handle} from watched X accounts`);
+      if (saved) {
+        setNotice({
+          kind: 'success',
+          message: `Removed @${handle} from ${owner}/${repo} (config/watched_hosts.json).`,
+        });
+      }
+    } else {
+      setNotice({
+        kind: 'success',
+        message: `Removed @${handle} from browser watchlist.`,
+      });
+    }
   };
 
   // Stats summary counts
@@ -357,6 +486,41 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Collapsible Auto-Watch Setup Guide (X Cookies) */}
+        <div className="mt-2.5">
+          <button
+            type="button"
+            onClick={() => setShowSecretsGuide(s => !s)}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-950/30 hover:bg-indigo-950/50 border border-indigo-500/20 text-[11px] text-indigo-300 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <KeyRound size={11} className="text-indigo-400 shrink-0" />
+              <span>How automatic hourly downloads work (X cookie setup)</span>
+            </span>
+            <ChevronDown size={12} className={`transition-transform ${showSecretsGuide ? 'rotate-180' : ''}`} />
+          </button>
+          {showSecretsGuide && (
+            <div className="mt-2 p-3 rounded-lg bg-slate-950/90 border border-slate-800 text-[11px] text-slate-300 space-y-2 leading-relaxed">
+              <ol className="space-y-1.5 list-decimal pl-4 text-slate-400">
+                <li>Deploy SpacePipe to your GitHub repo (<strong>Setup &amp; Settings → Deploy to GitHub</strong>) with <strong>Auto-Watch X Accounts</strong> turned on.</li>
+                <li>Add any X <code className="text-indigo-300">@handles</code> below—they save straight to <code className="text-slate-300">config/watched_hosts.json</code> in your repo.</li>
+                <li>In your GitHub repo’s <strong>Settings → Secrets and variables → Actions</strong>, add <code className="text-indigo-300">X_AUTH_TOKEN</code> and <code className="text-indigo-300">X_CT0</code> (copy from your browser’s x.com cookies so X lets the scanner read timelines).</li>
+              </ol>
+              {owner && repo && (
+                <a
+                  href={`https://github.com/${owner}/${repo}/settings/secrets/actions`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 hover:underline"
+                >
+                  Open {owner}/{repo} Actions Secrets
+                  <ExternalLink size={10} />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+
         {notice && (
           <div
             className={`mt-2.5 p-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 ${
@@ -397,56 +561,58 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[11px] no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setFilter('all')}
-            className={`px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-              filter === 'all'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-950 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            All ({profileDetails.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter('verified')}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-              filter === 'verified'
-                ? 'bg-emerald-600 text-white'
-                : 'bg-slate-950 text-emerald-400 hover:text-emerald-300 border border-slate-800'
-            }`}
-          >
-            <ShieldCheck size={11} />
-            Enrolled ({verifiedCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter('needs_audio')}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-              filter === 'needs_audio'
-                ? 'bg-amber-600 text-white'
-                : 'bg-slate-950 text-amber-400 hover:text-amber-300 border border-slate-800'
-            }`}
-          >
-            <AlertTriangle size={11} />
-            Needs Sample ({needsAudioCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter('watched_only')}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-              filter === 'watched_only'
-                ? 'bg-slate-700 text-white'
-                : 'bg-slate-950 text-slate-400 hover:text-slate-300 border border-slate-800'
-            }`}
-          >
-            <Eye size={11} />
-            Watchlist ({watchedOnlyCount})
-          </button>
-        </div>
+        {/* Filter Pills (Voice Profile statuses are Local Studio Only) */}
+        {!demoMode && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[11px] no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setFilter('all')}
+              className={`px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                filter === 'all'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-950 text-slate-400 hover:text-slate-200 border border-slate-800'
+              }`}
+            >
+              All ({profileDetails.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('verified')}
+              className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                filter === 'verified'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-950 text-emerald-400 hover:text-emerald-300 border border-slate-800'
+              }`}
+            >
+              <ShieldCheck size={11} />
+              Enrolled ({verifiedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('needs_audio')}
+              className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                filter === 'needs_audio'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-slate-950 text-amber-400 hover:text-amber-300 border border-slate-800'
+              }`}
+            >
+              <AlertTriangle size={11} />
+              Needs Sample ({needsAudioCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('watched_only')}
+              className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                filter === 'watched_only'
+                  ? 'bg-slate-700 text-white'
+                  : 'bg-slate-950 text-slate-400 hover:text-slate-300 border border-slate-800'
+              }`}
+            >
+              <Eye size={11} />
+              Watchlist ({watchedOnlyCount})
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Profiles List */}
@@ -494,20 +660,20 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
 
                   {/* App & Voice Status Badge */}
                   <div className="flex-shrink-0 text-right">
-                    {p.inAppStatus === 'verified' ? (
+                    {!demoMode && p.inAppStatus === 'verified' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                         <ShieldCheck size={11} className="text-emerald-400" />
                         Enrolled (192-d)
                       </span>
-                    ) : p.inAppStatus === 'needs_audio' ? (
+                    ) : !demoMode && p.inAppStatus === 'needs_audio' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
                         <AlertTriangle size={11} className="text-amber-400" />
                         Sample Needed
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-950 text-slate-400 border border-slate-800">
-                        <Radio size={10} className="text-slate-400" />
-                        Monitored
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
+                        <CheckCircle2 size={10} className="text-emerald-400" />
+                        Auto-Watched
                       </span>
                     )}
                   </div>
@@ -555,11 +721,12 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
                         Ingest Space →
                       </button>
                     )}
-                    {p.custom && (
+                    {(p.custom || (!isOriginDemoRepo && hasCredentials)) && (
                       <button
                         type="button"
+                        disabled={syncingGithub}
                         onClick={() => handleRemoveCustomHandle(p.handle)}
-                        className="text-rose-400 hover:text-rose-300 cursor-pointer text-[10px] inline-flex items-center gap-0.5"
+                        className="text-rose-400 hover:text-rose-300 disabled:opacity-50 cursor-pointer text-[10px] inline-flex items-center gap-0.5"
                         title={`Remove @${p.handle}`}
                         aria-label={`Remove @${p.handle}`}
                       >
@@ -603,10 +770,11 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
               />
               <button
                 type="button"
+                disabled={syncingGithub}
                 onClick={handleAddHandle}
-                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
-                Add
+                {syncingGithub ? 'Saving…' : 'Add'}
               </button>
               <button
                 type="button"
@@ -617,7 +785,9 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
               </button>
             </div>
             <p className="text-[10px] text-slate-400">
-              Saved to this browser config and included on manual "Scan Now" runs (for permanent hourly cron, add to config/watched_hosts.json).
+              {hasCredentials
+                ? `Saves directly to ${owner}/${repo} (config/watched_hosts.json) so new Spaces download automatically on schedule.`
+                : 'Connect GitHub in Settings to save added handles directly to your repository for automatic hourly downloads.'}
             </p>
           </div>
         )}

@@ -745,3 +745,306 @@ jobs:
         run: |
           yt-dlp --list-extractors | grep -E "twitter|youtube|clubhouse|linkedin" | head -10
 `);
+
+const VALID_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
+
+export const generateWatchedHostsJson = (config: EnhancedConfig): string => {
+  const seen = new Set<string>();
+  const profiles: Array<{
+    id: string;
+    handle: string;
+    displayName: string;
+    role: string;
+    avatarEmoji: string;
+    color: string;
+    isCoreHost: boolean;
+    priority: boolean;
+    watchSources: string[];
+    pollSchedule: string;
+  }> = [];
+
+  for (const raw of config.watchedHosts || []) {
+    const clean = String(raw || '').trim().replace(/^@/, '');
+    if (!clean || !VALID_HANDLE_RE.test(clean)) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    profiles.push({
+      id: key,
+      handle: clean,
+      displayName: `@${clean}`,
+      role: 'Watched Space Host',
+      avatarEmoji: '🎙️',
+      color: 'indigo',
+      isCoreHost: true,
+      priority: false,
+      watchSources: ['x-timeline'],
+      pollSchedule: `Scheduled (${config.autoWatchCron || '13 * * * *'})`,
+    });
+  }
+
+  return normalizeLineEndings(JSON.stringify({ profiles }, null, 2) + '\n');
+};
+
+export const generateAutoDetectYaml = (config: EnhancedConfig): string => {
+  const cron = (config.autoWatchCron || '13 * * * *').trim() || '13 * * * *';
+  return normalizeLineEndings(`name: Auto-Detect & Ingest Spaces
+
+on:
+  schedule:
+    - cron: '${cron}'
+  workflow_dispatch:
+    inputs:
+      x_handles:
+        description: 'Comma-separated X handles to scan (no @). Defaults to config/watched_hosts.json'
+        required: false
+        default: ''
+        type: string
+      limit:
+        description: 'Number of recent posts to scan per handle'
+        required: false
+        default: '20'
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  detect-and-ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install xactions CLI
+        run: npm install -g xactions
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Latest yt-dlp
+        run: |
+          python3 -m pip install --upgrade --no-cache-dir yt-dlp
+          yt-dlp --version
+
+      - name: Auto-Detect & Trigger Ingestion
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          X_AUTH_TOKEN: \${{ secrets.X_AUTH_TOKEN }}
+          X_CT0: \${{ secrets.X_CT0 }}
+          X_HANDLES: \${{ inputs.x_handles || '' }}
+          TWEET_LIMIT: \${{ inputs.limit || '20' }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+        run: |
+          node scripts/auto_detect_spaces.mjs
+`);
+};
+
+export const generateAutoDetectScript = (_config: EnhancedConfig): string =>
+  normalizeLineEndings(`#!/usr/bin/env node
+/**
+ * Standalone SpacePipe Auto-Detect & Ingest script.
+ * Reads watched X handles from config/watched_hosts.json (or X_HANDLES env),
+ * scans recent posts for ended Twitter/X Spaces, skips already archived Spaces,
+ * and dispatches .github/workflows/ingest.yml automatically.
+ */
+import { execFileSync } from 'child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'fs';
+import { homedir, tmpdir } from 'os';
+import { join } from 'path';
+
+const HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
+const SPACE_URL_RE = /https?:\\/\\/(?:x|twitter)\\.com\\/i\\/spaces\\/([A-Za-z0-9]+)/gi;
+
+function loadHandles() {
+  const fromEnv = (process.env.X_HANDLES || '').trim();
+  if (fromEnv) {
+    return fromEnv
+      .split(',')
+      .map(h => h.trim().replace(/^@/, ''))
+      .filter(h => HANDLE_RE.test(h));
+  }
+  const cfgPath = join(process.cwd(), 'config', 'watched_hosts.json');
+  if (!existsSync(cfgPath)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(cfgPath, 'utf-8'));
+    const profiles = Array.isArray(parsed?.profiles) ? parsed.profiles : [];
+    return profiles
+      .map(p => String(p?.handle || '').trim().replace(/^@/, ''))
+      .filter(h => HANDLE_RE.test(h));
+  } catch (err) {
+    console.error('Failed to read config/watched_hosts.json:', err.message);
+    return [];
+  }
+}
+
+function configureXactions(authToken, ct0) {
+  if (!authToken) return;
+  const dir = join(homedir(), '.xactions');
+  mkdirSync(dir, { recursive: true });
+  const cfg = { authToken, ...(ct0 ? { ct0 } : {}) };
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg, null, 2));
+}
+
+function writeCookiesFile(authToken, ct0) {
+  if (!authToken) return null;
+  const p = join(tmpdir(), 'spacepipe_x_cookies_' + Date.now() + '.txt');
+  const lines = [
+    '# Netscape HTTP Cookie File',
+    '.x.com\tTRUE\t/\tTRUE\t2147483647\tauth_token\t' + authToken,
+    '.twitter.com\tTRUE\t/\tTRUE\t2147483647\tauth_token\t' + authToken,
+  ];
+  if (ct0) {
+    lines.push('.x.com\tTRUE\t/\tTRUE\t2147483647\tct0\t' + ct0);
+    lines.push('.twitter.com\tTRUE\t/\tTRUE\t2147483647\tct0\t' + ct0);
+  }
+  writeFileSync(p, lines.join('\\n') + '\\n', { mode: 0o600 });
+  return p;
+}
+
+function getArchivedSpaceIds() {
+  const ids = new Set();
+  try {
+    const raw = execFileSync(
+      'gh',
+      ['release', 'list', '--limit', '200', '--json', 'tagName'],
+      { encoding: 'utf-8', timeout: 20000 }
+    );
+    for (const rel of JSON.parse(raw || '[]')) {
+      const m = String(rel?.tagName || '').match(/_([A-Za-z0-9]{10,})$/);
+      if (m) ids.add(m[1]);
+      if (rel?.tagName) ids.add(rel.tagName);
+    }
+  } catch {}
+  return ids;
+}
+
+function getActiveRunTitles() {
+  const titles = [];
+  for (const status of ['in_progress', 'queued']) {
+    try {
+      const raw = execFileSync(
+        'gh',
+        ['run', 'list', '--workflow', 'ingest.yml', '--status', status, '--limit', '40', '--json', 'displayTitle'],
+        { encoding: 'utf-8', timeout: 20000 }
+      );
+      for (const r of JSON.parse(raw || '[]')) {
+        if (r?.displayTitle) titles.push(r.displayTitle);
+      }
+    } catch {}
+  }
+  return titles;
+}
+
+function scanHandle(handle, limit, hasAuth) {
+  const found = new Map();
+  const collectText = (raw) => {
+    const text = typeof raw === 'string' ? raw : JSON.stringify(raw || '');
+    for (const m of text.matchAll(SPACE_URL_RE)) {
+      const id = m[1];
+      if (id && !found.has(id)) {
+        found.set(id, 'https://x.com/i/spaces/' + id);
+      }
+    }
+  };
+
+  try {
+    const out = execFileSync(
+      'xactions',
+      ['tweets', handle, '--replies', '--limit', String(limit), '--json'],
+      { encoding: 'utf-8', timeout: 60000, stdio: ['pipe', 'pipe', 'pipe'] }
+    );
+    collectText(out);
+  } catch (err) {
+    console.warn('Timeline fetch skipped for @' + handle + ':', err.message);
+  }
+
+  if (hasAuth) {
+    try {
+      const q = '(from:' + handle + ' OR @' + handle + ') (x.com/i/spaces OR twitter.com/i/spaces)';
+      const out = execFileSync(
+        'xactions',
+        ['search', q, '--filter', 'latest', '--limit', String(limit), '--json'],
+        { encoding: 'utf-8', timeout: 60000, stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+      collectText(out);
+    } catch (err) {
+      console.warn('Search fetch skipped for @' + handle + ':', err.message);
+    }
+  }
+
+  return found;
+}
+
+function isEndedDownloadableSpace(url, cookiesPath) {
+  const args = ['--dump-json', '--no-warnings', '--skip-download'];
+  if (cookiesPath) args.push('--cookies', cookiesPath);
+  args.push(url);
+  try {
+    const raw = execFileSync('yt-dlp', args, { encoding: 'utf-8', timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] });
+    const info = JSON.parse(raw.trim().split('\\n')[0] || '{}');
+    if (info.is_live === true || info.live_status === 'is_live') {
+      console.log('Skipping live Space (will archive once it ends):', url);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const handles = loadHandles();
+if (!handles.length) {
+  console.log('No watched X handles configured in config/watched_hosts.json yet. Nothing to scan.');
+  process.exit(0);
+}
+
+const authToken = (process.env.X_AUTH_TOKEN || '').trim();
+const ct0 = (process.env.X_CT0 || '').trim();
+const limit = Math.max(1, parseInt(process.env.TWEET_LIMIT || '20', 10));
+
+if (!authToken || !ct0) {
+  console.warn('Note: X_AUTH_TOKEN / X_CT0 secrets are not set. Add them in Repo Settings -> Secrets -> Actions for reliable X Space detection.');
+}
+
+configureXactions(authToken, ct0);
+const cookiesPath = writeCookiesFile(authToken, ct0);
+
+try {
+  console.log('Scanning ' + handles.length + ' watched account(s): ' + handles.map(h => '@' + h).join(', '));
+  const archived = getArchivedSpaceIds();
+  const activeTitles = getActiveRunTitles();
+  const discovered = new Map();
+
+  for (const h of handles) {
+    const hits = scanHandle(h, limit, Boolean(authToken));
+    for (const [id, url] of hits.entries()) {
+      if (!discovered.has(id)) discovered.set(id, { url, handle: h });
+    }
+  }
+
+  let triggered = 0;
+  for (const [id, { url, handle }] of discovered.entries()) {
+    if (archived.has(id) || activeTitles.some(t => t.includes(id))) continue;
+    if (!isEndedDownloadableSpace(url, cookiesPath)) continue;
+    console.log('Dispatching ingest.yml for new Space ' + id + ' (@' + handle + ')...');
+    execFileSync('gh', ['workflow', 'run', 'ingest.yml', '-f', 'space_url=' + url], { stdio: 'inherit', timeout: 20000 });
+    triggered++;
+  }
+
+  console.log('Scan complete. Discovered ' + discovered.size + ' Space link(s), triggered ' + triggered + ' new ingest run(s).');
+} finally {
+  if (cookiesPath && existsSync(cookiesPath)) {
+    try { unlinkSync(cookiesPath); } catch {}
+  }
+}
+`);

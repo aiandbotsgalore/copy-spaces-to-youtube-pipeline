@@ -4,11 +4,12 @@ import {
   AlertCircle, RefreshCw, SkipForward, Settings
 } from 'lucide-react';
 import { EnhancedConfig, DeployStep } from '../types';
-import { repoExists, createRepo, pushFile, enablePages, dataUrlToBase64 } from '../utils/github';
+import { repoExists, createRepo, pushFile, enablePages, dataUrlToBase64, readDefaultBranchTextFile } from '../utils/github';
 import { markDeployed } from '../utils/storage';
 import {
   generateIngestYaml, generateIngestScript, generateReadme,
   generateQueueFile, generateTestAudioYaml, generateMonitorYaml,
+  generateAutoDetectYaml, generateAutoDetectScript, generateWatchedHostsJson,
 } from '../utils/templates';
 import { createMachine } from '../utils/stateMachine';
 
@@ -30,6 +31,9 @@ const buildStepList = (config: EnhancedConfig): DeployStep[] => {
   ];
   if (config.artworkDataUrl) {
     steps.push({ id: 'artwork', label: 'Upload podcast artwork', status: 'pending' });
+  }
+  if (config.enableAutoWatch !== false) {
+    steps.push({ id: 'autowatch', label: 'Push auto-watch X accounts workflow', status: 'pending' });
   }
   if (config.enableScheduledMonitoring) {
     steps.push({ id: 'monitor', label: 'Push monitor workflow', status: 'pending' });
@@ -203,7 +207,27 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
         }
       }
 
-      // ── Step 8: Monitor workflow (conditional) ────────────────────────
+      // ── Step 8: Auto-Watch X accounts (conditional) ───────────────────
+      if (!skip('autowatch') && freshSteps.find(s => s.id === 'autowatch')) {
+        currentStepId = 'autowatch';
+        upd('autowatch', { status: 'running' });
+        const isOriginDemoRepo =
+          owner.toLowerCase() === 'aiandbotsgalore' &&
+          repo.toLowerCase() === 'copy-spaces-to-youtube-pipeline';
+        if (isOriginDemoRepo) {
+          upd('autowatch', { status: 'done', message: 'Preserved existing production auto-watch config' });
+        } else {
+          await pushFile(token, owner, repo, '.github/workflows/auto_detect_spaces.yml', generateAutoDetectYaml(config), 'ci: add SpacePipe auto-watch X accounts workflow');
+          await pushFile(token, owner, repo, 'scripts/auto_detect_spaces.mjs', generateAutoDetectScript(config), 'chore: add auto-detect Spaces scanner script');
+          const existingWatched = await readDefaultBranchTextFile(token, owner, repo, 'config/watched_hosts.json').catch(() => null);
+          if (!existingWatched) {
+            await pushFile(token, owner, repo, 'config/watched_hosts.json', generateWatchedHostsJson(config), 'chore: initialize watched X accounts list');
+          }
+          upd('autowatch', { status: 'done', message: `Scheduled (${config.autoWatchCron || '13 * * * *'})` });
+        }
+      }
+
+      // ── Step 9: Monitor workflow (conditional) ────────────────────────
       if (!skip('monitor') && freshSteps.find(s => s.id === 'monitor')) {
         currentStepId = 'monitor';
         upd('monitor', { status: 'running' });
@@ -321,8 +345,9 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
             <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide">What 1-click deploy installs</p>
             <ul className="space-y-1.5 text-xs text-slate-400">
               <li>• <code className="text-slate-300">.github/workflows/ingest.yml</code> — downloads, transcribes, and publishes Spaces</li>
-              <li>• <code className="text-slate-300">scripts/ingest.sh</code> — audio downloader &amp; 12-hour YouTube splitter</li>
-              <li>• <code className="text-slate-300">space_queue.txt</code> &amp; <code className="text-slate-300">batch_queue.txt</code> — queue files for automated runs</li>
+              <li>• <code className="text-slate-300">.github/workflows/auto_detect_spaces.yml</code> — watches chosen X accounts &amp; downloads new Spaces automatically</li>
+              <li>• <code className="text-slate-300">config/watched_hosts.json</code> — your repo’s list of monitored X handles</li>
+              <li>• <code className="text-slate-300">scripts/ingest.sh</code> &amp; <code className="text-slate-300">scripts/auto_detect_spaces.mjs</code> — download &amp; auto-scanner scripts</li>
               <li>• <code className="text-slate-300">README.md</code> &amp; GitHub Pages setup for your live RSS podcast feed</li>
             </ul>
           </div>
@@ -337,6 +362,7 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
                 <div className="flex justify-between"><span>Repository</span><span className="text-slate-300 font-mono text-xs">{config.ownerName}/{config.repoName}</span></div>
                 <div className="flex justify-between"><span>Podcast</span><span className="text-slate-300 text-right truncate max-w-48">{config.podcastTitle}</span></div>
                 <div className="flex justify-between"><span>Transcription</span><span className={config.enableTranscription ? 'text-emerald-400' : 'text-slate-500'}>{config.enableTranscription ? 'Enabled' : 'Disabled'}</span></div>
+                <div className="flex justify-between"><span>Auto-Watch X Accounts</span><span className={config.enableAutoWatch !== false ? 'text-emerald-400' : 'text-slate-500'}>{config.enableAutoWatch !== false ? `Enabled (${config.autoWatchCron || '13 * * * *'})` : 'Disabled'}</span></div>
                 <div className="flex justify-between"><span>Slack alerts</span><span className={config.enableSlackWebhook ? 'text-emerald-400' : 'text-slate-500'}>{config.enableSlackWebhook ? 'Enabled' : 'Disabled'}</span></div>
                 <div className="flex justify-between"><span>Discord alerts</span><span className={config.enableDiscordWebhook ? 'text-emerald-400' : 'text-slate-500'}>{config.enableDiscordWebhook ? 'Enabled' : 'Disabled'}</span></div>
                 <div className="flex justify-between"><span>Batch monitor</span><span className={config.enableScheduledMonitoring ? 'text-emerald-400' : 'text-slate-500'}>{config.enableScheduledMonitoring ? config.scheduledCron || 'Enabled' : 'Disabled'}</span></div>
@@ -384,7 +410,23 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
                     <ExternalLink size={13} /> View Actions
                   </a>
                 )}
+                {repoUrl && config.enableAutoWatch !== false && (
+                  <a href={`${repoUrl}/settings/secrets/actions`} target="_blank" rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors">
+                    <ExternalLink size={13} /> Add X Cookies (Secrets)
+                  </a>
+                )}
               </div>
+              {config.enableAutoWatch !== false && (
+                <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-lg text-xs text-slate-300 space-y-1">
+                  <p className="font-semibold text-white">One last step for automatic X Space watching:</p>
+                  <p className="text-slate-400">
+                    Open your repo’s <strong>Settings → Secrets and variables → Actions</strong> and add two secrets from your X session cookies:{' '}
+                    <code className="bg-slate-800 px-1 rounded text-indigo-300">X_AUTH_TOKEN</code> and{' '}
+                    <code className="bg-slate-800 px-1 rounded text-indigo-300">X_CT0</code>. Then manage your watched accounts anytime under <strong>Ingest</strong> or <strong>Feature Toggles</strong>.
+                  </p>
+                </div>
+              )}
               <div className="flex items-center gap-4">
                 <button
                   onClick={() => { machineRef.current.send('RESET'); setSteps([]); }}
