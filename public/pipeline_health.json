@@ -1,15 +1,15 @@
 {
-  "timestamp": "2026-12-18T04:01:39.870436+00:00",
-  "overall_status": "CRITICAL",
+  "timestamp": "2026-12-18T12:01:37.241877+00:00",
+  "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
     "enrolled": 15,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 969,
-    "indexed_transcripts": 969,
-    "expected_releases_live": 1038,
+    "on_disk_transcripts": 970,
+    "indexed_transcripts": 970,
+    "expected_releases_live": 1039,
     "gap_estimate": 69
   },
   "transcript_quality": {
@@ -29,10 +29,12 @@
   "speaker_labels_audit": {
     "checked_recent_episodes": 14,
     "zero_named_episodes": [
+      "20261217_1brXpzddyplPQq",
       "20261216_1QnqqyWRLbXQOX"
     ],
     "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
+      "20261217_1brXpzddyplPQq",
       "20261216_1QnqqyWRLbXQOX"
     ],
     "diarization_collapsed_episodes": [],
@@ -48,10 +50,6 @@
       {
         "episode": "20261212_1NgVzVmolvjjWK",
         "generic_speakers": 25
-      },
-      {
-        "episode": "20261211_1brvKQrEmypQLK",
-        "generic_speakers": 41
       }
     ],
     "recent_automated_label_changes": 2306,
@@ -64,41 +62,31 @@
       "why": "Tracking ran cleanly recently."
     },
     "downloading": {
-      "status": "broken",
-      "what_broke": "The latest Space download (Ingest) failed.",
-      "why": "yt-dlp hit an error from X/Twitter or a dead Space; check if the Space expired or X cookies need refresh."
+      "status": "ok",
+      "what_broke": "",
+      "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
       "status": "warning",
-      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (286.9h).",
+      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (294.9h).",
       "why": "A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
     },
     "speaker_labels": {
       "status": "warning",
-      "what_broke": "4 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "what_broke": "3 recent episode(s) split into >20 generic Speaker labels.",
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
   "stuck_release_locks": [
     {
       "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 286.93,
+      "age_hours": 294.93,
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
     }
   ],
-  "recent_failures_count": 4,
-  "triaged_failures": [
-    {
-      "run_id": 50176183183,
-      "name": "Ingest https://x.com/i/spaces/1ongZdrXnmRPRe?s=20",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/50176183183",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    }
-  ],
-  "auto_retried_count": 1,
+  "recent_failures_count": 0,
+  "triaged_failures": [],
+  "auto_retried_count": 0,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-18 04:01:39 UTC_\n\n## What Broke and Why\n- **Downloading (BROKEN):** The latest Space download (Ingest) failed. \u2014 _yt-dlp hit an error from X/Twitter or a dead Space; check if the Space expired or X cookies need refresh._\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (286.9h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 4 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Ingest https://x.com/i/spaces/1ongZdrXnmRPRe?s=20):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-18 12:01:37 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (294.9h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }

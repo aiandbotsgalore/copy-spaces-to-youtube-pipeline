@@ -1,11 +1,9 @@
-# SpacePipe Pipeline Health — CRITICAL
-_Updated: 2026-12-18 04:01:39 UTC_
+# SpacePipe Pipeline Health — DEGRADED
+_Updated: 2026-12-18 12:01:37 UTC_
 
 ## What Broke and Why
-- **Downloading (BROKEN):** The latest Space download (Ingest) failed. — _yt-dlp hit an error from X/Twitter or a dead Space; check if the Space expired or X cookies need refresh._
-- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (286.9h). — _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._
-- **Speaker Labels (NEEDS ATTENTION):** 4 recent episode(s) split into >20 generic Speaker labels. — _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._
-- **Workflow failed (Ingest https://x.com/i/spaces/1ongZdrXnmRPRe?s=20):** Transient Network / Rate Limit or Timeout — _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._
+- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (294.9h). — _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._
+- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. — _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._
 
-**Working fine:** Tracking.
+**Working fine:** Tracking, Downloading.
 **Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.
