@@ -76,6 +76,13 @@
       "reason": "1OdNyrYYJNkRWq: Twitter Space ended and replay is disabled",
       "quarantined_at": "2026-12-17T04:47:40.821007+00:00",
       "permanent": true
+    },
+    {
+      "space_id": "1ongZdrXnmRPRe",
+      "url": "https://x.com/i/spaces/1ongZdrXnmRPRe?s=20",
+      "reason": "1ongZdrXnmRPRe: Twitter Space ended and replay is disabled",
+      "quarantined_at": "2026-12-18T04:03:13.292081+00:00",
+      "permanent": true
     }
   ]
 }
