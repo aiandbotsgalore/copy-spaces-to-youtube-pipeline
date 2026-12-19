@@ -2344,27 +2344,29 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/15m44s_Harry_Potter_Soundboard_Dark_Lord_98d082.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261212_1jPXYpMXdnqpVV::185000_1471ed31",
-    "release_tag": "20261212_1jPXYpMXdnqpVV",
-    "episode": "Chicken n Dumplins 2026-12-12 06:43",
-    "episode_date": "2026-12-12",
     "title": "Awkward NDA For A Penis Picture",
     "category": "Humor & Banter",
-    "start_seconds": 185.0,
-    "end_seconds": 245.0,
-    "duration": 60.0,
+    "start_seconds": 185.2,
+    "end_seconds": 239.2,
     "speakers": [
-      "Sav",
       "Alana",
       "Multiple speakers"
     ],
     "viral_score": 6.1,
     "reason": "Hilarious rant about needing legal disclaimers and NDAs before receiving unsolicited photos from guys on the internet.",
     "transcript_snippet": "i think like finally i think if the boys are gonna send you a picture of their penis i don't i i you know what i tell them but when it comes to me i always say hey this is a sensitive picture...",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/03m05s_Awkward_NDA_For_A_Penis_Picture_b9711c.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261212_1jPXYpMXdnqpVV::185200_0b60c37e",
+    "release_tag": "20261212_1jPXYpMXdnqpVV",
+    "episode": "Chicken n Dumplins 2026-12-12 06:43",
+    "episode_date": "2026-12-12",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 183.7,
+    "clip_end_seconds": 240.0,
+    "duration": 56.3,
+    "source_duration_sec": 1894.15,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m05s_Awkward_NDA_For_A_Penis_Picture_b9711c.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m05s_Awkward_NDA_For_A_Penis_Picture_b9711c.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -2372,30 +2374,35 @@
       "audio_energy_0_3": 2.08,
       "works_standalone": 0.86,
       "not_filler": 0.96
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/03m05s_Awkward_NDA_For_A_Penis_Picture_b9711c.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m05s_Awkward_NDA_For_A_Penis_Picture_b9711c.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261212_1jPXYpMXdnqpVV::1014000_d808cd09",
-    "release_tag": "20261212_1jPXYpMXdnqpVV",
-    "episode": "Chicken n Dumplins 2026-12-12 06:43",
-    "episode_date": "2026-12-12",
     "title": "Chewed Gum On A Couple Straws",
     "category": "Humor & Banter",
-    "start_seconds": 1014.0,
-    "end_seconds": 1074.0,
-    "duration": 60.0,
+    "start_seconds": 1014.3,
+    "end_seconds": 1057.2,
     "speakers": [
       "Alana",
-      "Speaker 4",
-      "Speaker 1"
+      "Speaker 1",
+      "Speaker 4"
     ],
     "viral_score": 6.8,
     "reason": "Unforgettable and visceral comedic descriptions of male anatomy compared to chewed gum on straws.",
     "transcript_snippet": "Some people like a mushroom penis. But my dick is not a mushroom penis. Like, mushroom penis is a life... Like a wad of gum. Like chewed up gum on, like a, like a couple of straws taped together.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/16m54s_Chewed_Gum_On_A_Couple_Straws_008a6a.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261212_1jPXYpMXdnqpVV::1014300_8ce18d9a",
+    "release_tag": "20261212_1jPXYpMXdnqpVV",
+    "episode": "Chicken n Dumplins 2026-12-12 06:43",
+    "episode_date": "2026-12-12",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 1012.8,
+    "clip_end_seconds": 1058.0,
+    "duration": 45.2,
+    "source_duration_sec": 1894.15,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m54s_Chewed_Gum_On_A_Couple_Straws_008a6a.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m54s_Chewed_Gum_On_A_Couple_Straws_008a6a.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -2403,19 +2410,15 @@
       "audio_energy_0_3": 1.99,
       "works_standalone": 0.79,
       "not_filler": 0.97
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/16m54s_Chewed_Gum_On_A_Couple_Straws_008a6a.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m54s_Chewed_Gum_On_A_Couple_Straws_008a6a.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261212_1jPXYpMXdnqpVV::1137000_39bc058c",
-    "release_tag": "20261212_1jPXYpMXdnqpVV",
-    "episode": "Chicken n Dumplins 2026-12-12 06:43",
-    "episode_date": "2026-12-12",
     "title": "Late Term Circumcision Scar Tissue Tale",
     "category": "Wild Stories",
-    "start_seconds": 1137.0,
-    "end_seconds": 1197.0,
-    "duration": 60.0,
+    "start_seconds": 1137.5,
+    "end_seconds": 1195.9,
     "speakers": [
       "Alana",
       "Speaker 3",
@@ -2424,9 +2427,18 @@
     "viral_score": 6.9,
     "reason": "Alana shares an absolutely unhinged and wild personal story about a guy she dated who had a botched late-term circumcision that keloided and scarred his penis.",
     "transcript_snippet": "He had a late term circumcision. He was circumcised when he was a teenager. And it keloided. It means there was a bunch of scar tissue that grew over it. Over his ween? Yeah. So it prevented him from having a full erection.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/18m57s_Late_Term_Circumcision_Scar_Tissue_Tale_9858d1.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261212_1jPXYpMXdnqpVV::1137500_401792af",
+    "release_tag": "20261212_1jPXYpMXdnqpVV",
+    "episode": "Chicken n Dumplins 2026-12-12 06:43",
+    "episode_date": "2026-12-12",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 1136.0,
+    "clip_end_seconds": 1196.7,
+    "duration": 60.7,
+    "source_duration_sec": 1894.15,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/18m57s_Late_Term_Circumcision_Scar_Tissue_Tale_9858d1.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/18m57s_Late_Term_Circumcision_Scar_Tissue_Tale_9858d1.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -2434,28 +2446,36 @@
       "audio_energy_0_3": 2.3,
       "works_standalone": 0.89,
       "not_filler": 0.97
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/18m57s_Late_Term_Circumcision_Scar_Tissue_Tale_9858d1.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/18m57s_Late_Term_Circumcision_Scar_Tissue_Tale_9858d1.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261212_1jPXYpMXdnqpVV::1307000_7e7c5f70",
-    "release_tag": "20261212_1jPXYpMXdnqpVV",
-    "episode": "Chicken n Dumplins 2026-12-12 06:43",
-    "episode_date": "2026-12-12",
     "title": "Taking Off Tights With A Knife",
     "category": "Wild Stories",
-    "start_seconds": 1307.0,
-    "end_seconds": 1367.0,
-    "duration": 60.0,
+    "start_seconds": 1307.8,
+    "end_seconds": 1335.0,
     "speakers": [
-      "Speaker"
+      "Multiple speakers",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 9"
     ],
     "viral_score": 7,
     "reason": "An absurd and shocking anecdote dropped casually in the middle of a chaotic conversation about past romantic encounters.",
     "transcript_snippet": "Meanwhile, he fucking cut my tights off with a fucking knife. Like, girl. What? Yeah. Same kilo, but? No, no, no. Two incher? Cuts your tights off? There's no way.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/21m47s_Taking_Off_Tights_With_A_Knife_70aeeb.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261212_1jPXYpMXdnqpVV::1307800_43da8a83",
+    "release_tag": "20261212_1jPXYpMXdnqpVV",
+    "episode": "Chicken n Dumplins 2026-12-12 06:43",
+    "episode_date": "2026-12-12",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 1306.3,
+    "clip_end_seconds": 1335.8,
+    "duration": 29.5,
+    "source_duration_sec": 1894.15,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/21m47s_Taking_Off_Tights_With_A_Knife_70aeeb.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/21m47s_Taking_Off_Tights_With_A_Knife_70aeeb.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -2463,19 +2483,15 @@
       "audio_energy_0_3": 2.14,
       "works_standalone": 0.73,
       "not_filler": 0.96
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/21m47s_Taking_Off_Tights_With_A_Knife_70aeeb.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/21m47s_Taking_Off_Tights_With_A_Knife_70aeeb.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261212_1jPXYpMXdnqpVV::1665000_aea60397",
-    "release_tag": "20261212_1jPXYpMXdnqpVV",
-    "episode": "Chicken n Dumplins 2026-12-12 06:43",
-    "episode_date": "2026-12-12",
     "title": "Unfiltered Drunk Real Talk Advice",
     "category": "Passionate Rants",
-    "start_seconds": 1665.0,
-    "end_seconds": 1725.0,
-    "duration": 60.0,
+    "start_seconds": 1665.3,
+    "end_seconds": 1720.0,
     "speakers": [
       "Sav",
       "Multiple speakers",
@@ -2484,9 +2500,18 @@
     "viral_score": 6.5,
     "reason": "High-tension, highly animated drunken real talk and unfiltered advice between podcast guests that gets incredibly personal.",
     "transcript_snippet": "you also need to get your fucking shit together we've entered the vodka level of competitiveness... the shit storm that you created you need to actually solve yourself and take care of your children...",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/27m45s_Unfiltered_Drunk_Real_Talk_Advice_c65873.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261212_1jPXYpMXdnqpVV::1665300_d5030712",
+    "release_tag": "20261212_1jPXYpMXdnqpVV",
+    "episode": "Chicken n Dumplins 2026-12-12 06:43",
+    "episode_date": "2026-12-12",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 1663.8,
+    "clip_end_seconds": 1720.8,
+    "duration": 57.0,
+    "source_duration_sec": 1894.15,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/27m45s_Unfiltered_Drunk_Real_Talk_Advice_c65873.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/27m45s_Unfiltered_Drunk_Real_Talk_Advice_c65873.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -2494,7 +2519,9 @@
       "audio_energy_0_3": 2.26,
       "works_standalone": 0.56,
       "not_filler": 0.93
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261212_1jPXYpMXdnqpVV/27m45s_Unfiltered_Drunk_Real_Talk_Advice_c65873.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/27m45s_Unfiltered_Drunk_Real_Talk_Advice_c65873.mp3"
   },
   {
     "title": "A Spot-On Pretentious Impression",
@@ -15053,25 +15080,29 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/25m28s_The_Pre-Cog_Bullet_Dodge_Story_6cd599.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261111_local_1i69faszbw::214000_d798ca8b",
-    "release_tag": "20261111_local_1i69faszbw",
-    "episode": "angelaDeacon2",
-    "episode_date": "2026-11-11",
     "title": "Attacking A Domestic Violence Survivor",
     "category": "Passionate Rants",
-    "start_seconds": 214.0,
-    "end_seconds": 274.0,
-    "duration": 60.0,
+    "start_seconds": 214.7,
+    "end_seconds": 255.0,
     "speakers": [
-      "Speaker"
+      "Speaker G",
+      "Speaker H"
     ],
     "viral_score": 6.4,
     "reason": "High-intensity defense addressing false accusations regarding child abuse and explaining a real abusive history.",
     "transcript_snippet": "Your charge does not state my child anywhere. I never hit my child. I've never abused my child. That charge has nothing to do with my kid and the fact that you're accusing me of that as bullshit.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/03m34s_Attacking_A_Domestic_Violence_Survivor_8a3682.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261111_local_1i69faszbw::214700_513e1541",
+    "release_tag": "20261111_local_1i69faszbw",
+    "episode": "angelaDeacon2",
+    "episode_date": "2026-11-11",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 213.2,
+    "clip_end_seconds": 255.8,
+    "duration": 42.6,
+    "source_duration_sec": 598.97,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m34s_Attacking_A_Domestic_Violence_Survivor_8a3682.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m34s_Attacking_A_Domestic_Violence_Survivor_8a3682.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -15079,28 +15110,33 @@
       "audio_energy_0_3": 2.44,
       "works_standalone": 0.47,
       "not_filler": 0.92
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/03m34s_Attacking_A_Domestic_Violence_Survivor_8a3682.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m34s_Attacking_A_Domestic_Violence_Survivor_8a3682.mp3"
   },
   {
+    "title": "Hatred Blinds You Completely",
+    "category": "Passionate Rants",
+    "start_seconds": 418.0,
+    "end_seconds": 441.2,
+    "speakers": [
+      "Speaker H"
+    ],
+    "viral_score": 5.4,
+    "reason": "A surprisingly philosophical breakdown of how mutual hatred completely blinds people to manipulation.",
+    "transcript_snippet": "She's being manipulated. She's being fucking she's actually being manipulated by people who have very very very direct fucking motives for what they're doing. All right. And she's so stupid. She doesn't even know like the hatred that binds you fucking blinds you. You have a fucking common hatred for somebody and that's the thing that's blinding you don't fucking get it.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
     "id": "20261111_local_1i69faszbw::418000_25f03caa",
     "release_tag": "20261111_local_1i69faszbw",
     "episode": "angelaDeacon2",
     "episode_date": "2026-11-11",
-    "title": "Hatred Blinds You Completely",
-    "category": "Passionate Rants",
-    "start_seconds": 418.0,
-    "end_seconds": 478.0,
-    "duration": 60.0,
-    "speakers": [
-      "Speaker"
-    ],
-    "viral_score": 5.4,
-    "reason": "A surprisingly philosophical breakdown of how mutual hatred completely blinds people to manipulation.",
-    "transcript_snippet": "She's being manipulated. She's being fucking she's actually being manipulated by people who have very very very direct fucking motives for what they're doing. All right. And she's so stupid. She doesn't even know like the hatred that binds you fucking blinds you. You have a fucking common hatred for somebody and that's the thing that's blinding you don't fucking get it.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/06m58s_Hatred_Blinds_You_Completely_249003.mp3",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 416.5,
+    "clip_end_seconds": 442.0,
+    "duration": 25.5,
+    "source_duration_sec": 598.97,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06m58s_Hatred_Blinds_You_Completely_249003.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06m58s_Hatred_Blinds_You_Completely_249003.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -15108,28 +15144,33 @@
       "audio_energy_0_3": 2.0,
       "works_standalone": 0.65,
       "not_filler": 0.93
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/06m58s_Hatred_Blinds_You_Completely_249003.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/06m58s_Hatred_Blinds_You_Completely_249003.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261111_local_1i69faszbw::481000_65bee1e0",
-    "release_tag": "20261111_local_1i69faszbw",
-    "episode": "angelaDeacon2",
-    "episode_date": "2026-11-11",
     "title": "Who The Fuck Told You That",
     "category": "Passionate Rants",
-    "start_seconds": 481.0,
-    "end_seconds": 541.0,
-    "duration": 60.0,
+    "start_seconds": 481.4,
+    "end_seconds": 506.2,
     "speakers": [
-      "Speaker"
+      "Speaker H"
     ],
     "viral_score": 6.8,
     "reason": "Rapid-fire interrogation and repetition demanding names and accountability in an escalating shouting match.",
     "transcript_snippet": "No. No. No. No. No. No. No. Who the fuck told you that? It was the women's chap. But I don't know. Say the fucking names. Lin. Say the names. Put them on blast because they're lying to you. Who the fuck was it? Who the fuck put my name on that triple X fucking you a poke?",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/08m01s_Who_The_Fuck_Told_You_That_a71ac5.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261111_local_1i69faszbw::481400_ffe0fe9c",
+    "release_tag": "20261111_local_1i69faszbw",
+    "episode": "angelaDeacon2",
+    "episode_date": "2026-11-11",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 479.9,
+    "clip_end_seconds": 507.0,
+    "duration": 27.1,
+    "source_duration_sec": 598.97,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m01s_Who_The_Fuck_Told_You_That_a71ac5.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m01s_Who_The_Fuck_Told_You_That_a71ac5.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -15137,28 +15178,33 @@
       "audio_energy_0_3": 2.45,
       "works_standalone": 0.56,
       "not_filler": 0.94
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/08m01s_Who_The_Fuck_Told_You_That_a71ac5.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m01s_Who_The_Fuck_Told_You_That_a71ac5.mp3"
   },
   {
+    "title": "That Is Not How I Move",
+    "category": "Passionate Rants",
+    "start_seconds": 527.0,
+    "end_seconds": 549.1,
+    "speakers": [
+      "Speaker H"
+    ],
+    "viral_score": 6,
+    "reason": "Defiant declaration drawing a hard line on personal integrity and background drama.",
+    "transcript_snippet": "Fuck you for not fucking knowing that like that's not how I move. Fuck anybody who fucking mentioned my name and I came to you privately. Skywalkers. Fuck you. All of y'all. Fuck you.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
     "id": "20261111_local_1i69faszbw::527000_33aa82e4",
     "release_tag": "20261111_local_1i69faszbw",
     "episode": "angelaDeacon2",
     "episode_date": "2026-11-11",
-    "title": "That Is Not How I Move",
-    "category": "Passionate Rants",
-    "start_seconds": 527.0,
-    "end_seconds": 587.0,
-    "duration": 60.0,
-    "speakers": [
-      "Speaker"
-    ],
-    "viral_score": 6,
-    "reason": "Defiant declaration drawing a hard line on personal integrity and background drama.",
-    "transcript_snippet": "Fuck you for not fucking knowing that like that's not how I move. Fuck anybody who fucking mentioned my name and I came to you privately. Skywalkers. Fuck you. All of y'all. Fuck you.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/08m47s_That_Is_Not_How_I_Move_d1bedf.mp3",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 525.5,
+    "clip_end_seconds": 549.9,
+    "duration": 24.4,
+    "source_duration_sec": 598.97,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m47s_That_Is_Not_How_I_Move_d1bedf.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m47s_That_Is_Not_How_I_Move_d1bedf.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -15166,28 +15212,33 @@
       "audio_energy_0_3": 2.27,
       "works_standalone": 0.54,
       "not_filler": 0.94
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/08m47s_That_Is_Not_How_I_Move_d1bedf.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m47s_That_Is_Not_How_I_Move_d1bedf.mp3"
   },
   {
+    "title": "It Breaks My Heart In The End",
+    "category": "Passionate Rants",
+    "start_seconds": 568.0,
+    "end_seconds": 597.6,
+    "speakers": [
+      "Speaker H"
+    ],
+    "viral_score": 4.8,
+    "reason": "Sudden comedic whiplash from intense screaming straight into heartbroken reflection about trust and ethereum.",
+    "transcript_snippet": "I can't. You want me to? You want me to do this shit? I can do it. It's not that hard. This is fucking easy. I don't have to waste the time or energy on you fucking clown. All right? Like, dude. Do you understand how fucking ethereum is? We blame it. We should have never fucking even like get it out of us. It sucks. Like it breaks my heart that like the people that I fucking thought I'd trust in like the love",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
     "id": "20261111_local_1i69faszbw::568000_55d58572",
     "release_tag": "20261111_local_1i69faszbw",
     "episode": "angelaDeacon2",
     "episode_date": "2026-11-11",
-    "title": "It Breaks My Heart In The End",
-    "category": "Passionate Rants",
-    "start_seconds": 568.0,
-    "end_seconds": 597.62,
-    "duration": 29.62,
-    "speakers": [
-      "Speaker"
-    ],
-    "viral_score": 4.8,
-    "reason": "Sudden comedic whiplash from intense screaming straight into heartbroken reflection about trust and ethereum.",
-    "transcript_snippet": "I can't. You want me to? You want me to do this shit? I can do it. It's not that hard. This is fucking easy. I don't have to waste the time or energy on you fucking clown. All right? Like, dude. Do you understand how fucking ethereum is? We blame it. We should have never fucking even like get it out of us. It sucks. Like it breaks my heart that like the people that I fucking thought I'd trust in like the love",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/09m28s_It_Breaks_My_Heart_In_The_End_96b385.mp3",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 566.5,
+    "clip_end_seconds": 598.4,
+    "duration": 31.9,
+    "source_duration_sec": 598.97,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/09m28s_It_Breaks_My_Heart_In_The_End_96b385.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/09m28s_It_Breaks_My_Heart_In_The_End_96b385.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -15195,7 +15246,9 @@
       "audio_energy_0_3": 2.17,
       "works_standalone": 0.28,
       "not_filler": 0.85
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261111_local_1i69faszbw/09m28s_It_Breaks_My_Heart_In_The_End_96b385.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/09m28s_It_Breaks_My_Heart_In_The_End_96b385.mp3"
   },
   {
     "title": "Subwoofer Cured My Patient's Liver",
