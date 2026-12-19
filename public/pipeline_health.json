@@ -1,15 +1,15 @@
 {
-  "timestamp": "2026-12-18T21:38:51.911333+00:00",
-  "overall_status": "CRITICAL",
+  "timestamp": "2026-12-19T03:58:14.038845+00:00",
+  "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
     "enrolled": 15,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 970,
-    "indexed_transcripts": 970,
-    "expected_releases_live": 1039,
+    "on_disk_transcripts": 972,
+    "indexed_transcripts": 972,
+    "expected_releases_live": 1041,
     "gap_estimate": 69
   },
   "transcript_quality": {
@@ -40,16 +40,16 @@
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
       {
+        "episode": "20261218_1XyqKAqqovKQPO",
+        "generic_speakers": 22
+      },
+      {
         "episode": "20261214_1QnQXaoalqWJVm",
         "generic_speakers": 54
       },
       {
         "episode": "20261213_1XynAvyOKgWEnk",
         "generic_speakers": 776
-      },
-      {
-        "episode": "20261212_1NgVzVmolvjjWK",
-        "generic_speakers": 25
       }
     ],
     "recent_automated_label_changes": 2306,
@@ -67,9 +67,9 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "broken",
-      "what_broke": "The scheduled Kaggle transcription batch failed or stalled in queue. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (304.6h).",
-      "why": "Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered). A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
+      "status": "warning",
+      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (310.9h).",
+      "why": "A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
     },
     "speaker_labels": {
       "status": "warning",
@@ -80,23 +80,13 @@
   "stuck_release_locks": [
     {
       "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 304.55,
+      "age_hours": 310.87,
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
     }
   ],
-  "recent_failures_count": 1,
-  "triaged_failures": [
-    {
-      "run_id": 50378484725,
-      "name": "Kaggle GPU T4 x2 Batch (22 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/50378484725",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    }
-  ],
-  "auto_retried_count": 1,
+  "recent_failures_count": 0,
+  "triaged_failures": [],
+  "auto_retried_count": 0,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-18 21:38:51 UTC_\n\n## What Broke and Why\n- **Transcribing (BROKEN):** The scheduled Kaggle transcription batch failed or stalled in queue. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (304.6h). \u2014 _Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered). A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (22 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-19 03:58:14 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (310.9h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }
