@@ -1,25 +1,16 @@
 {
-  "last_updated": "2026-12-20T10:22:10.018255+00:00",
-  "total_episodes_with_audio": 1057,
-  "transcribed_count": 1056,
-  "untranscribed_count": 1,
+  "last_updated": "2026-12-20T13:16:32.099905+00:00",
+  "total_episodes_with_audio": 1058,
+  "transcribed_count": 1058,
+  "untranscribed_count": 0,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 1,
-  "focus_mode": "recent_only",
+  "recent_untranscribed_count": 0,
+  "focus_mode": "backlog",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.9,
-  "auto_chain_active": true,
-  "is_queue_complete": false,
+  "percent_complete": 100.0,
+  "auto_chain_active": false,
+  "is_queue_complete": true,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": [
-    {
-      "tag": "20261102_1onALOnVrPAKKe",
-      "name": "Mary, the Ancient Anglerfish Lure of Vegan Cthulhus-the Fishers of Men",
-      "date": "Nov 2, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 223114682
-    }
-  ]
+  "next_in_queue": []
 }
