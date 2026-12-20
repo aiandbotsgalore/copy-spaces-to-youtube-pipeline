@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-20T06:54:03.859459+00:00",
-  "total_episodes_with_audio": 1052,
-  "transcribed_count": 1016,
-  "untranscribed_count": 36,
+  "last_updated": "2026-12-20T07:14:50.212889+00:00",
+  "total_episodes_with_audio": 1053,
+  "transcribed_count": 1038,
+  "untranscribed_count": 15,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 36,
+  "recent_untranscribed_count": 15,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 96.6,
+  "percent_complete": 98.6,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -22,54 +22,6 @@
       "total_audio_bytes": 125665478
     },
     {
-      "tag": "20261220_1OdnkZmJbObOmb",
-      "name": "UFOx_FUCK_NORMIES",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 88412950
-    },
-    {
-      "tag": "20261220_1XynyWmgLmezoZ",
-      "name": "UFOx_BLOOD_IN_THE_WATER",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 126081386
-    },
-    {
-      "tag": "20261220_1rJRXPdBXJrYrq",
-      "name": "UFOx_DANAHER_JUJITSU_TILL_I_DIE",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 53958485
-    },
-    {
-      "tag": "20261220_1XyqvRzpJBqZkd",
-      "name": "UFOx_THE_COOK_OUT",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 47417582
-    },
-    {
-      "tag": "20261220_1mdYNLyyaklWQr",
-      "name": "SHARK_WEAK",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 133008451
-    },
-    {
-      "tag": "20261220_1vyMPRbNdddevk",
-      "name": "It_Was_Never_About_That..._Until_It_Was",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 125999313
-    },
-    {
       "tag": "20261217_1zkJqPmmMnaZVA",
       "name": "UFO JOE - THE SOL CRIME SCENE",
       "date": "Dec 17, 2026",
@@ -78,28 +30,12 @@
       "total_audio_bytes": 128003780
     },
     {
-      "tag": "20261216_1YRJeLmNbEKYKd",
-      "name": "MORNING LOVE LINE",
-      "date": "Dec 16, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 47204783
-    },
-    {
       "tag": "20261213_1BlozjKmVeBnKo",
       "name": "HOOD RAT DISCLOSURE Ep. 33",
       "date": "Dec 13, 2026",
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 152197846
-    },
-    {
-      "tag": "20261212_1onXmPLNqkvVJz",
-      "name": "THE NEXT BIG UFO STORY IS ABOUT TO BREAK",
-      "date": "Dec 12, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 48186465
     },
     {
       "tag": "20261209_1gqXJovYoQJajQ",
@@ -118,12 +54,12 @@
       "total_audio_bytes": 74717983
     },
     {
-      "tag": "20261208_1peyXVzzLgNqmo",
-      "name": "Downtown Sunrise Meditation",
-      "date": "Dec 8, 2026",
+      "tag": "20261109_1pekbQaYqvKQBQ",
+      "name": "Taint No Problem \ud83d\udca5\ud83d\udca8",
+      "date": "Nov 9, 2026",
       "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 54729833
+      "mp3_count": 3,
+      "total_audio_bytes": 946528461
     },
     {
       "tag": "20261102_1onALOnVrPAKKe",
@@ -132,14 +68,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 223114682
-    },
-    {
-      "tag": "20261030_1BlMOaamQljvQk",
-      "name": "it's all just one fucking day, man",
-      "date": "Oct 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 186936216
     },
     {
       "tag": "20261028_1vJpPNMYeZkJE",
@@ -158,20 +86,52 @@
       "total_audio_bytes": 223568921
     },
     {
-      "tag": "20261021_1nGnRBDbbLBGO",
-      "name": "Sombro PSA",
-      "date": "Oct 21, 2026",
+      "tag": "20260916_1vJpPNjrXgDJE",
+      "name": "some holds barred",
+      "date": "Sep 16, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 3517511
+      "total_audio_bytes": 205929106
     },
     {
-      "tag": "20261020_1yxBePndRMpJN",
-      "name": "Future Events Foretold w/ Phyllis",
-      "date": "Oct 20, 2026",
+      "tag": "20260711_1yKAPPYAZOzxb",
+      "name": "The Shane Plot",
+      "date": "Jul 11, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 35074522
+      "total_audio_bytes": 91372332
+    },
+    {
+      "tag": "20230918_1YqGoDePDBMJv",
+      "name": "Sandkings, 1979 - George RR Martin - Live Reading",
+      "date": "Sep 18, 2023",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 53196416
+    },
+    {
+      "tag": "20230910_1LyxBqXQjbjJN",
+      "name": "A Song For Lya by GRRM pt 4 + Sparklehorse- Posthumous \"Bird Machine\"",
+      "date": "Sep 10, 2023",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 48686839
+    },
+    {
+      "tag": "20230901_1YqGoAlevPBxv",
+      "name": "divisive discourse: all welcome",
+      "date": "Sep 1, 2023",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 121819520
+    },
+    {
+      "tag": "20230829_1mnGeRgQWrPJX",
+      "name": "Live Reading of \"A Song For Lya\" by George RR Martin, 1976. Pt. 1",
+      "date": "Aug 29, 2023",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 47968801
     }
   ]
 }
