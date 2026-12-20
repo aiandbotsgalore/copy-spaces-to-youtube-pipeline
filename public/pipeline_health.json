@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-20T03:46:29.090361+00:00",
+  "timestamp": "2026-12-20T11:42:01.387030+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
@@ -7,10 +7,10 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 972,
-    "indexed_transcripts": 972,
-    "expected_releases_live": 1042,
-    "gap_estimate": 70
+    "on_disk_transcripts": 989,
+    "indexed_transcripts": 989,
+    "expected_releases_live": 1104,
+    "gap_estimate": 115
   },
   "transcript_quality": {
     "cached_audited_total": 0,
@@ -27,29 +27,29 @@
     }
   },
   "speaker_labels_audit": {
-    "checked_recent_episodes": 14,
+    "checked_recent_episodes": 15,
     "zero_named_episodes": [
-      "20261217_1brXpzddyplPQq",
-      "20261216_1QnqqyWRLbXQOX"
+      "20261220_1rJRXPdBXJrYrq",
+      "20261220_1MEgONVQbzvZnm",
+      "20261220_1AMZJmWnnJXvWP",
+      "20261217_1zkJqPmmMnaZVA",
+      "20261217_1brXpzddyplPQq"
     ],
     "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
-      "20261217_1brXpzddyplPQq",
-      "20261216_1QnqqyWRLbXQOX"
+      "20261220_1rJRXPdBXJrYrq",
+      "20261220_1MEgONVQbzvZnm",
+      "20261220_1AMZJmWnnJXvWP",
+      "20261217_1zkJqPmmMnaZVA",
+      "20261217_1brXpzddyplPQq"
     ],
-    "diarization_collapsed_episodes": [],
+    "diarization_collapsed_episodes": [
+      "20261220_1MEgONVQbzvZnm"
+    ],
     "speaker_explosion_episodes": [
       {
         "episode": "20261218_1XyqKAqqovKQPO",
         "generic_speakers": 22
-      },
-      {
-        "episode": "20261214_1QnQXaoalqWJVm",
-        "generic_speakers": 54
-      },
-      {
-        "episode": "20261213_1XynAvyOKgWEnk",
-        "generic_speakers": 776
       }
     ],
     "recent_automated_label_changes": 2306,
@@ -68,35 +68,25 @@
     },
     "transcribing": {
       "status": "warning",
-      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (334.7h).",
-      "why": "A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
+      "what_broke": "1 recent episode(s) are still waiting for a transcript. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (342.6h).",
+      "why": "Episodes downloaded cleanly and are waiting for the next free GPU batch slot. A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
     },
     "speaker_labels": {
       "status": "warning",
-      "what_broke": "3 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "what_broke": "1 recent episode(s) collapsed into a single generic speaker; 1 recent episode(s) split into >20 generic Speaker labels.",
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
   "stuck_release_locks": [
     {
       "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 334.67,
+      "age_hours": 342.6,
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
     }
   ],
-  "recent_failures_count": 2,
-  "triaged_failures": [
-    {
-      "run_id": 50553849277,
-      "name": "Clips missing (15 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/50553849277",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    }
-  ],
-  "auto_retried_count": 1,
+  "recent_failures_count": 0,
+  "triaged_failures": [],
+  "auto_retried_count": 0,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-20 03:46:29 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (334.7h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-20 11:42:01 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 recent episode(s) are still waiting for a transcript. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (342.6h). \u2014 _Episodes downloaded cleanly and are waiting for the next free GPU batch slot. A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) collapsed into a single generic speaker; 1 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }
