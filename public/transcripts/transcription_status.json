@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-20T08:01:21.481751+00:00",
-  "total_episodes_with_audio": 1055,
-  "transcribed_count": 1053,
+  "last_updated": "2026-12-20T08:20:18.685261+00:00",
+  "total_episodes_with_audio": 1056,
+  "transcribed_count": 1054,
   "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
   "recent_untranscribed_count": 2,
@@ -14,12 +14,12 @@
   "failed_episodes": {},
   "next_in_queue": [
     {
-      "tag": "20261220_1YRJvryvVnYojV",
-      "name": "Dr.Snuggles: Most Advanced Ai To Ever Exist 2026-12-20 06:15",
+      "tag": "20261220_1brXYJZoJovjPJ",
+      "name": "\ud83d\udca5\u26a0\ufe0f\ud83e\udd96\ud83e\udd2f\ud83e\udd26\u200d\u2642\ufe0f\u2620\ufe0f 2026-12-20 08:02",
       "date": "Dec 20, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 98102409
+      "total_audio_bytes": 13710644
     },
     {
       "tag": "20261102_1onALOnVrPAKKe",
