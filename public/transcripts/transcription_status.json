@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-20T07:14:50.212889+00:00",
-  "total_episodes_with_audio": 1053,
-  "transcribed_count": 1038,
-  "untranscribed_count": 15,
+  "last_updated": "2026-12-20T07:19:17.653174+00:00",
+  "total_episodes_with_audio": 1054,
+  "transcribed_count": 1044,
+  "untranscribed_count": 10,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 15,
+  "recent_untranscribed_count": 10,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 98.6,
+  "percent_complete": 99.1,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -46,14 +46,6 @@
       "total_audio_bytes": 156075672
     },
     {
-      "tag": "20261209_1YReVlXVmZBdEJ",
-      "name": "\ud83e\uddd8\u200d\u2640\ufe0f\ud83d\udca7\ud83d\udd25\ud83c\udf32\u2764\ufe0f\u200d\ud83d\udd25\ud83d\udde1\ud83d\udc8e",
-      "date": "Dec 9, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 74717983
-    },
-    {
       "tag": "20261109_1pekbQaYqvKQBQ",
       "name": "Taint No Problem \ud83d\udca5\ud83d\udca8",
       "date": "Nov 9, 2026",
@@ -68,22 +60,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 223114682
-    },
-    {
-      "tag": "20261028_1vJpPNMYeZkJE",
-      "name": "YOUR SPACE",
-      "date": "Oct 28, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 91372332
-    },
-    {
-      "tag": "20261023_1dGYlaERavoKX",
-      "name": "Camel Towing Inc",
-      "date": "Oct 23, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 223568921
     },
     {
       "tag": "20260916_1vJpPNjrXgDJE",
@@ -102,14 +78,6 @@
       "total_audio_bytes": 91372332
     },
     {
-      "tag": "20230918_1YqGoDePDBMJv",
-      "name": "Sandkings, 1979 - George RR Martin - Live Reading",
-      "date": "Sep 18, 2023",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 53196416
-    },
-    {
       "tag": "20230910_1LyxBqXQjbjJN",
       "name": "A Song For Lya by GRRM pt 4 + Sparklehorse- Posthumous \"Bird Machine\"",
       "date": "Sep 10, 2023",
@@ -124,14 +92,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 121819520
-    },
-    {
-      "tag": "20230829_1mnGeRgQWrPJX",
-      "name": "Live Reading of \"A Song For Lya\" by George RR Martin, 1976. Pt. 1",
-      "date": "Aug 29, 2023",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 47968801
     }
   ]
 }
