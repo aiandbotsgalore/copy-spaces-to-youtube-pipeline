@@ -1,26 +1,18 @@
 {
-  "last_updated": "2026-12-20T07:37:17.754609+00:00",
+  "last_updated": "2026-12-20T07:44:31.314339+00:00",
   "total_episodes_with_audio": 1054,
-  "transcribed_count": 1049,
-  "untranscribed_count": 5,
+  "transcribed_count": 1050,
+  "untranscribed_count": 4,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 5,
+  "recent_untranscribed_count": 4,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.5,
+  "percent_complete": 99.6,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261213_1BlozjKmVeBnKo",
-      "name": "HOOD RAT DISCLOSURE Ep. 33",
-      "date": "Dec 13, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 152197846
-    },
     {
       "tag": "20261209_1gqXJovYoQJajQ",
       "name": "THE STORY OF THE FAKE UFO INSIDER",
