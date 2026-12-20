@@ -1,4 +1,6 @@
 {
+  "publicListId": "2134478133965574304",
+  "publicListUrl": "https://x.com/i/lists/2134478133965574304",
   "profiles": [
     {
       "id": "angela",
@@ -35,8 +37,10 @@
       "color": "pink",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)",
+      "recordAllAppearances": true,
+      "forceLiveIfUnrecorded": true,
+      "watchSources": ["x-list", "x-timeline"],
+      "pollSchedule": "Public X List + Hourly",
       "voiceProfileKey": "Sav"
     },
     {
@@ -209,8 +213,69 @@
       "color": "rose",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
+      "watchSources": ["x-list", "x-timeline"],
       "pollSchedule": "Hourly (Cron :13)"
+    },
+    {
+      "id": "student-o-mystery",
+      "handle": "studentomystery",
+      "displayName": "studentomystery",
+      "role": "Space Host / Participant",
+      "avatarEmoji": "🔍",
+      "color": "indigo",
+      "isCoreHost": false,
+      "priority": false,
+      "watchSources": ["x-list", "x-timeline"],
+      "pollSchedule": "Public X List + Hourly"
+    },
+    {
+      "id": "delores-cannoned",
+      "handle": "delorescannoned",
+      "displayName": "delorescannoned",
+      "role": "Space Host / Participant",
+      "avatarEmoji": "🌀",
+      "color": "purple",
+      "isCoreHost": false,
+      "priority": false,
+      "watchSources": ["x-list", "x-timeline"],
+      "pollSchedule": "Public X List + Hourly"
+    },
+    {
+      "id": "delta-waverider",
+      "handle": "delta_waverider",
+      "displayName": "delta_waverider",
+      "role": "Space Host / Participant",
+      "avatarEmoji": "🌊",
+      "color": "sky",
+      "isCoreHost": false,
+      "priority": false,
+      "watchSources": ["x-list", "x-timeline"],
+      "pollSchedule": "Public X List + Hourly"
+    },
+    {
+      "id": "high-earth-orbit",
+      "handle": "highearthorbit",
+      "displayName": "HighEarthOrbit",
+      "role": "Space Host / Participant",
+      "avatarEmoji": "🛰️",
+      "color": "cyan",
+      "isCoreHost": false,
+      "priority": false,
+      "watchSources": ["x-list", "x-timeline"],
+      "pollSchedule": "Public X List + Hourly"
+    },
+    {
+      "id": "no-fair-use",
+      "handle": "nofairuse",
+      "displayName": "nofairuse",
+      "role": "Space Host / Participant (Protected — Live Capture)",
+      "avatarEmoji": "⚖️",
+      "color": "amber",
+      "isCoreHost": true,
+      "priority": true,
+      "forceLiveIfUnrecorded": true,
+      "watchSources": ["x-list", "x-timeline"],
+      "pollSchedule": "Public X List + Hourly"
     }
   ]
 }

@@ -16,11 +16,15 @@ import { existsSync, mkdirSync, readFileSync, appendFileSync, openSync, closeSyn
 import path from 'path';
 import {
   createTempCookiesFile,
+  evaluateSpaceRecordingPolicy,
   extractSpacesFromTweets,
+  fetchSpacesFromPublicList,
   getExistingReleaseTags,
   isSpaceArchived,
+  loadPublicListIds,
   loadQuarantinedSpaces,
   loadWatchedProfiles,
+  probeSpaceWithAudioSpaceById,
   probeSpaceWithYtDlp,
   runXactions,
   sanitizeHandle,
@@ -30,9 +34,7 @@ import {
 
 const POLL_INTERVAL_MS = parseInt(process.env.POLL_INTERVAL_SECS || '60', 10) * 1000;
 const PROFILES = loadWatchedProfiles();
-const CORE_CREATORS = new Set(
-  PROFILES.filter(p => p.isCoreHost !== false).map(p => sanitizeHandle(p.handle).toLowerCase())
-);
+const PUBLIC_LIST_IDS = loadPublicListIds();
 
 const RAW_HANDLES = process.env.X_HANDLES || '';
 const HANDLES = RAW_HANDLES
@@ -190,17 +192,6 @@ function isAlreadyRecording(spaceId) {
   return false;
 }
 
-function mentionsCoreCreatorHandle(text) {
-  if (!text) return false;
-  const lower = text.toLowerCase();
-  for (const h of CORE_CREATORS) {
-    if (!h || h.length < 4) continue;
-    const re = new RegExp(`(?:^|[^a-z0-9_])@?${h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_])`, 'i');
-    if (re.test(lower)) return true;
-  }
-  return false;
-}
-
 function openLogFile(filePath) {
   try {
     appendFileSync(filePath, `=== Recording Started at ${new Date().toISOString()} ===\n`);
@@ -227,12 +218,27 @@ async function pollOnce() {
   const quarantinedMap = loadQuarantinedSpaces();
   const allDiscovered = new Map();
 
-  for (const handle of HANDLES) {
-    const tweets = fetchTweetsForHandle(handle);
-    const spaces = extractSpacesFromTweets(tweets, handle);
-    for (const [id, spaceInfo] of spaces.entries()) {
-      if (!allDiscovered.has(id)) {
-        allDiscovered.set(id, spaceInfo);
+  // Pass 1 (Zero-Cookie): Poll configured Public X List(s)
+  for (const listId of PUBLIC_LIST_IDS) {
+    const listRes = await fetchSpacesFromPublicList(listId);
+    if (listRes.ok) {
+      for (const [id, spaceInfo] of listRes.spaces.entries()) {
+        if (!allDiscovered.has(id)) {
+          allDiscovered.set(id, spaceInfo);
+        }
+      }
+    }
+  }
+
+  // Pass 2 (Optional xactions when X cookies are configured)
+  if (authToken || PUBLIC_LIST_IDS.length === 0) {
+    for (const handle of HANDLES) {
+      const tweets = fetchTweetsForHandle(handle);
+      const spaces = extractSpacesFromTweets(tweets, handle);
+      for (const [id, spaceInfo] of spaces.entries()) {
+        if (!allDiscovered.has(id)) {
+          allDiscovered.set(id, spaceInfo);
+        }
       }
     }
   }
@@ -242,29 +248,44 @@ async function pollOnce() {
     if (quarantinedMap.has(spaceId)) continue;
     if (isAlreadyRecording(spaceId)) continue;
 
-    const probe = probeSpaceWithYtDlp(space.url, {
-      cookiesPath: cookieState.cookiesPath,
-      timeout: 20000,
-    });
-    if (!probe.ok) continue;
+    // Inspect participants (admins, speakers, listeners) & replay flag via zero-cookie AudioSpaceById
+    const audioMeta = await probeSpaceWithAudioSpaceById(spaceId);
+    let probe = null;
+    if (!audioMeta.ok) {
+      probe = probeSpaceWithYtDlp(space.url, {
+        cookiesPath: cookieState.cookiesPath,
+        timeout: 20000,
+      });
+      if (!probe.ok) continue;
+    }
 
-    const { liveStatus, uploaderId, uploader, title, description } = probe;
+    const liveStatus = audioMeta.ok ? audioMeta.liveStatus : probe.liveStatus;
     if (liveStatus === 'is_live') {
-      const uploaderIdLower = sanitizeHandle(uploaderId).toLowerCase();
-      const uploaderLower = sanitizeHandle(uploader).toLowerCase();
-      const foundViaLower = sanitizeHandle(space.foundVia).toLowerCase();
+      const decision = evaluateSpaceRecordingPolicy({
+        probe,
+        audioMeta: audioMeta.ok ? audioMeta : null,
+        space,
+        profiles: PROFILES,
+      });
 
-      const isCoreHost = CORE_CREATORS.has(uploaderIdLower) || CORE_CREATORS.has(uploaderLower);
-      const isFoundViaCoreFeed = CORE_CREATORS.has(foundViaLower);
-      const mentionsCore = mentionsCoreCreatorHandle(`${title} ${description} ${space.tweetText || ''}`);
+      const uploaderId = (audioMeta.ok ? audioMeta.uploaderId : probe?.uploaderId) || '';
+      const uploader = (audioMeta.ok ? audioMeta.uploader : probe?.uploader) || '';
+      const title = (audioMeta.ok ? audioMeta.title : probe?.title) || '';
 
-      const isAllowed = isCoreHost || isFoundViaCoreFeed || mentionsCore;
-      if (!isAllowed) {
-        console.log(`⛔ Space ${spaceId} by @${uploaderId || uploader} not in approved circle. Skipping.`);
+      if (!decision.isApproved || !decision.shouldRecordLive) {
+        if (!decision.isApproved) {
+          console.log(`⛔ Space ${spaceId} by @${uploaderId || uploader} not in approved circle. Skipping.`);
+        }
         continue;
       }
 
-      console.log(`\n🔴 DETECTED LIVE BROADCAST: ${spaceId} ("${title}") by @${uploaderId || uploader}!`);
+      const reasonTag = decision.matchedMustRecord
+        ? `🚨 MUST-RECORD (@${decision.matchedMustRecord}${decision.hostNotRecording ? ' — host NOT recording!' : ''})`
+        : decision.hostNotRecording
+          ? '⚠️ Host NOT recording — forcing live capture'
+          : '🔴 Priority live broadcast';
+
+      console.log(`\n${reasonTag}: ${spaceId} ("${title}") by @${uploaderId || uploader}!`);
       console.log(`🚀 Spawning live stream recorder worker...`);
 
       mkdirSync('logs', { recursive: true });

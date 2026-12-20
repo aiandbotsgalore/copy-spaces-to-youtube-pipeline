@@ -9,11 +9,15 @@ import { execFileSync } from 'child_process';
 import { appendFileSync } from 'fs';
 import {
   createTempCookiesFile,
+  evaluateSpaceRecordingPolicy,
   extractSpacesFromTweets,
+  fetchSpacesFromPublicList,
   getExistingReleaseTags,
   isSpaceArchived,
+  loadPublicListIds,
   loadQuarantinedSpaces,
   loadWatchedProfiles,
+  probeSpaceWithAudioSpaceById,
   probeSpaceWithYtDlp,
   runXactions,
   sanitizeHandle,
@@ -22,12 +26,9 @@ import {
 } from './lib/x_spaces.mjs';
 
 const PROFILES = loadWatchedProfiles();
-const PRIORITY_HANDLES = new Set(
-  PROFILES.filter(p => p.priority).map(p => sanitizeHandle(p.handle).toLowerCase())
-);
-const CORE_CREATORS = new Set(
-  PROFILES.filter(p => p.isCoreHost !== false).map(p => sanitizeHandle(p.handle).toLowerCase())
-);
+const PUBLIC_LIST_IDS = loadPublicListIds();
+const DRY_RUN = process.argv.includes('--dry-run') || process.env.DRY_RUN === '1';
+const SKIP_XACTIONS = process.argv.includes('--list-only') || process.env.SKIP_XACTIONS === '1';
 
 const RAW_HANDLES = process.env.X_HANDLES || process.env.X_HANDLE || process.env.INPUT_X_HANDLE || '';
 const HANDLES = (
@@ -133,51 +134,64 @@ function isAlreadyActiveIngest(activeTitles, spaceId) {
   return activeTitles.some(t => t.includes(spaceId));
 }
 
-function mentionsCoreCreatorHandle(text) {
-  if (!text) return false;
-  const lower = text.toLowerCase();
-  for (const h of CORE_CREATORS) {
-    if (!h || h.length < 4) continue;
-    const re = new RegExp(`(?:^|[^a-z0-9_])@?${h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_])`, 'i');
-    if (re.test(lower)) return true;
-  }
-  return false;
-}
-
 async function run() {
   const { cookiesPath, cleanup } = createTempCookiesFile(authToken, csrfToken);
   try {
     const allDiscovered = new Map();
     const fetchFailures = [];
+    let publicListSucceeded = false;
 
-    // Bounded-concurrency handle scan with small jitter
-    let cursor = 0;
-    const scanWorker = async () => {
-      while (cursor < HANDLES.length) {
-        const handle = HANDLES[cursor++];
-        console.log(`\n── Scanning @${handle} ──`);
-        const tweets = fetchTweetsForHandle(handle);
-        if (tweets === null) {
-          fetchFailures.push(handle);
-        } else if (tweets.length === 0) {
-          console.log(`   @${handle}: no tweets returned (handle may be private or protected)`);
-        } else {
-          const spaces = extractSpacesFromTweets(tweets, handle);
-          console.log(`   @${handle}: found ${spaces.size} Space ID(s) in tweets`);
-          for (const [id, info] of spaces) {
-            if (!allDiscovered.has(id)) allDiscovered.set(id, info);
-          }
+    // Pass 1 (Zero-Cookie Primary): Poll configured public X List(s) via syndication.twitter.com
+    for (const listId of PUBLIC_LIST_IDS) {
+      console.log(`\n📋 Scanning public X List ${listId} (zero-cookie)...`);
+      const listRes = await fetchSpacesFromPublicList(listId);
+      if (listRes.ok) {
+        publicListSucceeded = true;
+        console.log(
+          `   ✅ List ${listId}: ${listRes.entryCount} recent posts, ${listRes.spaces.size} Space(s) found (rate ${listRes.remaining}/${listRes.limit})`
+        );
+        for (const [id, info] of listRes.spaces) {
+          if (!allDiscovered.has(id)) allDiscovered.set(id, info);
         }
-        await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 400)));
+      } else {
+        console.warn(`   ⚠️ Public X List ${listId} fetch failed: ${listRes.error}`);
       }
-    };
+    }
 
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, HANDLES.length) }, () => scanWorker()));
+    // Pass 2 (Optional xactions supplement when cookies are present and not in --list-only mode)
+    const shouldRunXactions = !SKIP_XACTIONS && (Boolean(authToken) || !publicListSucceeded);
+    if (shouldRunXactions) {
+      // Bounded-concurrency handle scan with small jitter
+      let cursor = 0;
+      const scanWorker = async () => {
+        while (cursor < HANDLES.length) {
+          const handle = HANDLES[cursor++];
+          console.log(`\n── Scanning @${handle} ──`);
+          const tweets = fetchTweetsForHandle(handle);
+          if (tweets === null) {
+            fetchFailures.push(handle);
+          } else if (tweets.length === 0) {
+            console.log(`   @${handle}: no tweets returned (handle may be private or protected)`);
+          } else {
+            const spaces = extractSpacesFromTweets(tweets, handle);
+            console.log(`   @${handle}: found ${spaces.size} Space ID(s) in tweets`);
+            for (const [id, info] of spaces) {
+              if (!allDiscovered.has(id)) allDiscovered.set(id, info);
+            }
+          }
+          await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 400)));
+        }
+      };
 
-    console.log(`\n📡 Total unique Spaces discovered across all handles: ${allDiscovered.size}`);
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, HANDLES.length) }, () => scanWorker()));
+    } else if (publicListSucceeded) {
+      console.log('\n⚡ Skipping cookie-based xactions scan (no X cookies set; public X List scan succeeded).');
+    }
 
-    if (fetchFailures.length === HANDLES.length && HANDLES.length > 0) {
-      console.error(`\n🚨 ALL handle fetches failed. xactions may be broken. Exiting non-zero.`);
+    console.log(`\n📡 Total unique Spaces discovered across all sources: ${allDiscovered.size}`);
+
+    if (!publicListSucceeded && fetchFailures.length === HANDLES.length && HANDLES.length > 0) {
+      console.error(`\n🚨 ALL discovery sources failed (public X List & xactions). Exiting non-zero.`);
       process.exit(1);
     }
 
@@ -228,49 +242,74 @@ async function run() {
     const liveDeferredSpaces = [];
 
     for (const space of newSpaces) {
-      console.log(`\n🔎 Checking availability & broadcast status: ${space.url}`);
-      const probe = probeSpaceWithYtDlp(space.url, { cookiesPath, timeout: 25000 });
+      console.log(`\n🔎 Checking availability, participant roster & broadcast status: ${space.url}`);
+      // Zero-cookie AudioSpaceById gives full admins/speakers/listeners + replay flag + scheduled_start
+      const audioMeta = await probeSpaceWithAudioSpaceById(space.spaceId);
+      let probe = null;
 
-      if (!probe.ok) {
-        unavailableSpaces.push(space);
-        const firstLine = probe.error.split('\n').map(l => l.trim()).filter(Boolean)[0] || 'replay unavailable or expired';
-        console.log(`   ⚠️ Space ${space.spaceId} probe failed (${firstLine}) — skipping`);
+      if (audioMeta.ok) {
+        console.log(
+          `   📋 AudioSpaceById: state=${audioMeta.state}, host=@${audioMeta.uploaderId || 'unknown'}, replay=${audioMeta.isReplayAvailable}, participants=${audioMeta.participantHandles.length}`
+        );
+      } else {
+        console.log(`   ⚠️ AudioSpaceById failed (${audioMeta.error}); falling back to yt-dlp probe...`);
+        probe = probeSpaceWithYtDlp(space.url, { cookiesPath, timeout: 25000 });
+        if (!probe.ok) {
+          unavailableSpaces.push(space);
+          const firstLine = probe.error.split('\n').map(l => l.trim()).filter(Boolean)[0] || 'replay unavailable or expired';
+          console.log(`   ⚠️ Space ${space.spaceId} probe failed (${firstLine}) — skipping`);
+          continue;
+        }
+      }
+
+      const decision = evaluateSpaceRecordingPolicy({
+        probe,
+        audioMeta: audioMeta.ok ? audioMeta : null,
+        space,
+        profiles: PROFILES,
+      });
+
+      const hostDisplay = (audioMeta.ok ? audioMeta.uploaderId || audioMeta.uploader : probe?.uploaderId || probe?.uploader) || 'unknown';
+
+      if (decision.isUpcoming) {
+        const startIso = audioMeta.scheduledStart ? new Date(audioMeta.scheduledStart).toISOString() : 'unknown';
+        console.log(`   ⏰ Space ${space.spaceId} is scheduled/upcoming (starts ${startIso}) — skipping until live.`);
         continue;
       }
 
-      const { liveStatus, uploaderId, uploader, title, description } = probe;
-      const uploaderIdLower = sanitizeHandle(uploaderId).toLowerCase();
-      const uploaderLower = sanitizeHandle(uploader).toLowerCase();
-      const foundViaLower = sanitizeHandle(space.foundVia).toLowerCase();
+      if (decision.isUnrecordableEnded) {
+        unavailableSpaces.push(space);
+        console.log(`   ⚠️ Space ${space.spaceId} ended with replay disabled (${decision.reason}) — skipping.`);
+        continue;
+      }
 
-      const isPriority =
-        PRIORITY_HANDLES.has(uploaderIdLower) ||
-        PRIORITY_HANDLES.has(foundViaLower);
-
-      if (liveStatus === 'is_live' && !isPriority) {
-        console.log(`   🔴 Space ${space.spaceId} is currently BROADCASTING LIVE (non-priority). Deferring until conclusion.`);
+      if (decision.shouldDeferLive) {
+        console.log(`   🔴 Space ${space.spaceId} is currently BROADCASTING LIVE (host recording=ON, non-priority). Deferring until conclusion.`);
         liveDeferredSpaces.push(space);
         continue;
       }
-      if (liveStatus === 'is_upcoming') {
-        console.log(`   ⏰ Space ${space.spaceId} is scheduled/upcoming — skipping.`);
+
+      if (!decision.isApproved) {
+        console.log(`   ⛔ Space ${space.spaceId} is hosted by @${hostDisplay} and not linked to watched creators (${decision.reason}). Skipping.`);
         continue;
       }
 
-      const isCoreHost = CORE_CREATORS.has(uploaderIdLower) || CORE_CREATORS.has(uploaderLower);
-      const isFoundViaCoreFeed = CORE_CREATORS.has(foundViaLower);
-      const mentionsCore = mentionsCoreCreatorHandle(`${description} ${title} ${space.tweetText || ''}`);
-
-      const isApproved = isCoreHost || isFoundViaCoreFeed || mentionsCore;
-      if (!isApproved) {
-        console.log(`   ⛔ Space ${space.spaceId} is hosted by @${uploaderId || uploader || 'unknown'} and not linked to watched creators. Skipping.`);
-        continue;
+      const shouldRecordLive = decision.shouldRecordLive;
+      if (decision.matchedMustRecord) {
+        console.log(
+          `   🚨 MUST-RECORD MATCH: @${decision.matchedMustRecord} detected in Space ${space.spaceId} (host: @${hostDisplay}, replay=${audioMeta.ok ? audioMeta.isReplayAvailable : 'unknown'}, record_live=${shouldRecordLive}, reason=${decision.reason})!`
+        );
+      } else {
+        console.log(
+          `   👑 Space ${space.spaceId} approved (host: @${hostDisplay}, via: @${space.foundVia || 'unknown'}, record_live=${shouldRecordLive}, reason=${decision.reason}).`
+        );
       }
 
-      const shouldRecordLive = liveStatus === 'is_live' && isPriority;
-      console.log(
-        `   👑 Space ${space.spaceId} approved (host: @${uploaderId || uploader || 'unknown'}, via: @${space.foundVia || 'unknown'}, live=${shouldRecordLive}).`
-      );
+      if (DRY_RUN) {
+        console.log(`   🧪 [DRY-RUN] Would dispatch ingest.yml for ${space.url}${shouldRecordLive ? ' (record_live=true)' : ''}`);
+        dispatched.push(space);
+        continue;
+      }
 
       try {
         const ghArgs = ['workflow', 'run', 'ingest.yml', '-f', `space_url=${space.url}`];

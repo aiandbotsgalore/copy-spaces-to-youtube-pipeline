@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "spacepipe-xlist-watcher",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-19",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "triggers": {
+    "crons": ["*/3 * * * *"]
+  },
+  "vars": {
+    "GITHUB_OWNER": "aiandbotsgalore",
+    "GITHUB_REPO": "copy-spaces-to-youtube-pipeline",
+    "GITHUB_BRANCH": "master",
+    "PUBLIC_LIST_IDS": "2134478133965574304"
+  }
+}
