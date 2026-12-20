@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-20T07:57:10.635167+00:00",
-  "total_episodes_with_audio": 1054,
-  "transcribed_count": 1052,
+  "last_updated": "2026-12-20T08:01:21.481751+00:00",
+  "total_episodes_with_audio": 1055,
+  "transcribed_count": 1053,
   "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
   "recent_untranscribed_count": 2,
@@ -14,12 +14,12 @@
   "failed_episodes": {},
   "next_in_queue": [
     {
-      "tag": "20261109_1pekbQaYqvKQBQ",
-      "name": "Taint No Problem \ud83d\udca5\ud83d\udca8",
-      "date": "Nov 9, 2026",
+      "tag": "20261220_1YRJvryvVnYojV",
+      "name": "Dr.Snuggles: Most Advanced Ai To Ever Exist 2026-12-20 06:15",
+      "date": "Dec 20, 2026",
       "is_recent": true,
-      "mp3_count": 3,
-      "total_audio_bytes": 946528461
+      "mp3_count": 1,
+      "total_audio_bytes": 98102409
     },
     {
       "tag": "20261102_1onALOnVrPAKKe",
