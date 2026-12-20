@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-20T07:19:17.653174+00:00",
+  "last_updated": "2026-12-20T07:23:35.185597+00:00",
   "total_episodes_with_audio": 1054,
-  "transcribed_count": 1044,
-  "untranscribed_count": 10,
+  "transcribed_count": 1047,
+  "untranscribed_count": 7,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 10,
+  "recent_untranscribed_count": 7,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.1,
+  "percent_complete": 99.3,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -20,14 +20,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 46932865
-    },
-    {
-      "tag": "20261217_1zkJqPmmMnaZVA",
-      "name": "UFO JOE - THE SOL CRIME SCENE",
-      "date": "Dec 17, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 128003780
     },
     {
       "tag": "20261213_1BlozjKmVeBnKo",
@@ -68,22 +60,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 205929106
-    },
-    {
-      "tag": "20260711_1yKAPPYAZOzxb",
-      "name": "The Shane Plot",
-      "date": "Jul 11, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 91372332
-    },
-    {
-      "tag": "20230910_1LyxBqXQjbjJN",
-      "name": "A Song For Lya by GRRM pt 4 + Sparklehorse- Posthumous \"Bird Machine\"",
-      "date": "Sep 10, 2023",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 48686839
     },
     {
       "tag": "20230901_1YqGoAlevPBxv",
