@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-20T06:32:00.923775+00:00",
-  "total_episodes_with_audio": 1027,
-  "transcribed_count": 1007,
-  "untranscribed_count": 20,
+  "last_updated": "2026-12-20T06:32:39.151903+00:00",
+  "total_episodes_with_audio": 1029,
+  "transcribed_count": 1006,
+  "untranscribed_count": 23,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 20,
+  "recent_untranscribed_count": 23,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 98.1,
+  "percent_complete": 97.8,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -166,12 +166,12 @@
       "total_audio_bytes": 91410550
     },
     {
-      "tag": "20251026_1zqKVdVqmXWJB",
-      "name": "Deep Ancient Thought quick convo",
-      "date": "Oct 26, 2025",
+      "tag": "20260616_1RJjppEELpeKw",
+      "name": "Mav is cleaning up UFOx spaces and dispelling false narratives",
+      "date": "Jun 16, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 15273258
+      "total_audio_bytes": 64040364
     }
   ]
 }
