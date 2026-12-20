@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-20T07:50:30.887335+00:00",
+  "last_updated": "2026-12-20T07:56:26.547299+00:00",
   "total_episodes_with_audio": 1054,
-  "transcribed_count": 1051,
-  "untranscribed_count": 3,
+  "transcribed_count": 1052,
+  "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 3,
+  "recent_untranscribed_count": 2,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.7,
+  "percent_complete": 99.8,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -28,14 +28,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 223114682
-    },
-    {
-      "tag": "20260916_1vJpPNjrXgDJE",
-      "name": "some holds barred",
-      "date": "Sep 16, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 205929106
     }
   ]
 }
