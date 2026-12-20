@@ -2,10 +2,10 @@
   "version": 1,
   "model": "speechbrain/spkrec-ecapa-voxceleb",
   "embedding_dim": 192,
-  "total_clusters": 12443,
-  "total_episodes_with_clusters": 867,
-  "total_episodes_scanned": 945,
-  "updated_at": "2026-12-14T03:50:11Z",
+  "total_clusters": 13108,
+  "total_episodes_with_clusters": 908,
+  "total_episodes_scanned": 989,
+  "updated_at": "2026-12-20T13:08:56Z",
   "index_path": "voice_index/speaker_voiceprints.npz",
-  "index_bytes": 4448415
+  "index_bytes": 4686790
 }
