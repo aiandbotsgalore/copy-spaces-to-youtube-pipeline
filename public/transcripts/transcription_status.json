@@ -1,16 +1,177 @@
 {
-  "last_updated": "2026-12-20T05:29:25.460831+00:00",
-  "total_episodes_with_audio": 996,
-  "transcribed_count": 996,
-  "untranscribed_count": 0,
+  "last_updated": "2026-12-20T06:32:00.923775+00:00",
+  "total_episodes_with_audio": 1027,
+  "transcribed_count": 1007,
+  "untranscribed_count": 20,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 0,
-  "focus_mode": "backlog",
+  "recent_untranscribed_count": 20,
+  "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 100.0,
-  "auto_chain_active": false,
-  "is_queue_complete": true,
+  "percent_complete": 98.1,
+  "auto_chain_active": true,
+  "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": []
+  "next_in_queue": [
+    {
+      "tag": "20261220_1VNJgLLAEooypk",
+      "name": "UFOx_THE_AMY_ESKRIDGE_SPACE",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 125665478
+    },
+    {
+      "tag": "20261220_1OdnkZmJbObOmb",
+      "name": "UFOx_FUCK_NORMIES",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 88412950
+    },
+    {
+      "tag": "20261220_1XynyWmgLmezoZ",
+      "name": "UFOx_BLOOD_IN_THE_WATER",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 126081386
+    },
+    {
+      "tag": "20261220_1rJRXPdBXJrYrq",
+      "name": "UFOx_DANAHER_JUJITSU_TILL_I_DIE",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 53958485
+    },
+    {
+      "tag": "20261220_1qVyEXrZpAgrdK",
+      "name": "UFOx_TRUMPACABRA_IS_OVER_PARTY",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 39649808
+    },
+    {
+      "tag": "20261220_1XyqvRzpJBqZkd",
+      "name": "UFOx_THE_COOK_OUT",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 47417582
+    },
+    {
+      "tag": "20261220_1mdYNLyyaklWQr",
+      "name": "SHARK_WEAK",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 133008451
+    },
+    {
+      "tag": "20261220_1ybJlZobWAYqlr",
+      "name": "UFOx_SHARK_TANK",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 51698621
+    },
+    {
+      "tag": "20261220_1JQJdOMggevMrd",
+      "name": "UFOx_KEAN_v._CHASE",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 69962533
+    },
+    {
+      "tag": "20261220_1vyMPRbNdddevk",
+      "name": "It_Was_Never_About_That..._Until_It_Was",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 125999313
+    },
+    {
+      "tag": "20261220_1evJdbEAzJeBXp",
+      "name": "UFOx_SHARK_WEEK",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 51768479
+    },
+    {
+      "tag": "20261220_1POpKZlqPBWPvK",
+      "name": "Psyoping_Psyops",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 80669650
+    },
+    {
+      "tag": "20261220_1gqmMvZovKQQoP",
+      "name": "Jade_Helm_Case_-_Exposing_the_Tactics",
+      "date": "Dec 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 67600461
+    },
+    {
+      "tag": "20261216_1YRJzLgyjgMqgd",
+      "name": "Midnight UFO Mass",
+      "date": "Dec 16, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 64208072
+    },
+    {
+      "tag": "20261106_1broBzoBymnlRR",
+      "name": "@RedPandaKoala Confesses to Gay Sex Crimes",
+      "date": "Nov 6, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 14851631
+    },
+    {
+      "tag": "20261102_1onALOnVrPAKKe",
+      "name": "Mary, the Ancient Anglerfish Lure of Vegan Cthulhus-the Fishers of Men",
+      "date": "Nov 2, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 223114682
+    },
+    {
+      "tag": "20261030_1BlMOaamQljvQk",
+      "name": "it's all just one fucking day, man",
+      "date": "Oct 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 186936216
+    },
+    {
+      "tag": "20261028_1vJpPNMYeZkJE",
+      "name": "YOUR SPACE",
+      "date": "Oct 28, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 169908404
+    },
+    {
+      "tag": "20261002_1qxvveVXnbAxB",
+      "name": "Tribute to the Old World",
+      "date": "Oct 2, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 91410550
+    },
+    {
+      "tag": "20251026_1zqKVdVqmXWJB",
+      "name": "Deep Ancient Thought quick convo",
+      "date": "Oct 26, 2025",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 15273258
+    }
+  ]
 }
