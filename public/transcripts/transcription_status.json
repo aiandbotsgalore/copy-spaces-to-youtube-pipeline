@@ -1,13 +1,13 @@
 {
-  "last_updated": "2026-12-20T06:32:39.151903+00:00",
-  "total_episodes_with_audio": 1029,
-  "transcribed_count": 1006,
-  "untranscribed_count": 23,
+  "last_updated": "2026-12-20T06:54:03.859459+00:00",
+  "total_episodes_with_audio": 1052,
+  "transcribed_count": 1016,
+  "untranscribed_count": 36,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 23,
+  "recent_untranscribed_count": 36,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 97.8,
+  "percent_complete": 96.6,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -46,14 +46,6 @@
       "total_audio_bytes": 53958485
     },
     {
-      "tag": "20261220_1qVyEXrZpAgrdK",
-      "name": "UFOx_TRUMPACABRA_IS_OVER_PARTY",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 39649808
-    },
-    {
       "tag": "20261220_1XyqvRzpJBqZkd",
       "name": "UFOx_THE_COOK_OUT",
       "date": "Dec 20, 2026",
@@ -70,22 +62,6 @@
       "total_audio_bytes": 133008451
     },
     {
-      "tag": "20261220_1ybJlZobWAYqlr",
-      "name": "UFOx_SHARK_TANK",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 51698621
-    },
-    {
-      "tag": "20261220_1JQJdOMggevMrd",
-      "name": "UFOx_KEAN_v._CHASE",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 69962533
-    },
-    {
       "tag": "20261220_1vyMPRbNdddevk",
       "name": "It_Was_Never_About_That..._Until_It_Was",
       "date": "Dec 20, 2026",
@@ -94,44 +70,60 @@
       "total_audio_bytes": 125999313
     },
     {
-      "tag": "20261220_1evJdbEAzJeBXp",
-      "name": "UFOx_SHARK_WEEK",
-      "date": "Dec 20, 2026",
+      "tag": "20261217_1zkJqPmmMnaZVA",
+      "name": "UFO JOE - THE SOL CRIME SCENE",
+      "date": "Dec 17, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 51768479
+      "total_audio_bytes": 128003780
     },
     {
-      "tag": "20261220_1POpKZlqPBWPvK",
-      "name": "Psyoping_Psyops",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 80669650
-    },
-    {
-      "tag": "20261220_1gqmMvZovKQQoP",
-      "name": "Jade_Helm_Case_-_Exposing_the_Tactics",
-      "date": "Dec 20, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 67600461
-    },
-    {
-      "tag": "20261216_1YRJzLgyjgMqgd",
-      "name": "Midnight UFO Mass",
+      "tag": "20261216_1YRJeLmNbEKYKd",
+      "name": "MORNING LOVE LINE",
       "date": "Dec 16, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 64208072
+      "total_audio_bytes": 47204783
     },
     {
-      "tag": "20261106_1broBzoBymnlRR",
-      "name": "@RedPandaKoala Confesses to Gay Sex Crimes",
-      "date": "Nov 6, 2026",
+      "tag": "20261213_1BlozjKmVeBnKo",
+      "name": "HOOD RAT DISCLOSURE Ep. 33",
+      "date": "Dec 13, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 14851631
+      "total_audio_bytes": 152197846
+    },
+    {
+      "tag": "20261212_1onXmPLNqkvVJz",
+      "name": "THE NEXT BIG UFO STORY IS ABOUT TO BREAK",
+      "date": "Dec 12, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 48186465
+    },
+    {
+      "tag": "20261209_1gqXJovYoQJajQ",
+      "name": "THE STORY OF THE FAKE UFO INSIDER",
+      "date": "Dec 9, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 156075672
+    },
+    {
+      "tag": "20261209_1YReVlXVmZBdEJ",
+      "name": "\ud83e\uddd8\u200d\u2640\ufe0f\ud83d\udca7\ud83d\udd25\ud83c\udf32\u2764\ufe0f\u200d\ud83d\udd25\ud83d\udde1\ud83d\udc8e",
+      "date": "Dec 9, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 74717983
+    },
+    {
+      "tag": "20261208_1peyXVzzLgNqmo",
+      "name": "Downtown Sunrise Meditation",
+      "date": "Dec 8, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 54729833
     },
     {
       "tag": "20261102_1onALOnVrPAKKe",
@@ -158,20 +150,28 @@
       "total_audio_bytes": 169908404
     },
     {
-      "tag": "20261002_1qxvveVXnbAxB",
-      "name": "Tribute to the Old World",
-      "date": "Oct 2, 2026",
+      "tag": "20261023_1dGYlaERavoKX",
+      "name": "Camel Towing Inc",
+      "date": "Oct 23, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 91410550
+      "total_audio_bytes": 223568921
     },
     {
-      "tag": "20260616_1RJjppEELpeKw",
-      "name": "Mav is cleaning up UFOx spaces and dispelling false narratives",
-      "date": "Jun 16, 2026",
+      "tag": "20261021_1nGnRBDbbLBGO",
+      "name": "Sombro PSA",
+      "date": "Oct 21, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 64040364
+      "total_audio_bytes": 3517511
+    },
+    {
+      "tag": "20261020_1yxBePndRMpJN",
+      "name": "Future Events Foretold w/ Phyllis",
+      "date": "Oct 20, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 35074522
     }
   ]
 }
