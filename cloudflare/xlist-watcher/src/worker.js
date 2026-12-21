@@ -41,6 +41,7 @@ function mapStateToLiveStatus(state) {
   if (s === 'ended') return 'was_live';
   if (s === 'timedout') return 'post_live';
   if (s === 'notstarted') return 'is_upcoming';
+  if (s === 'canceled' || s === 'cancelled') return 'canceled';
   return 'unknown';
 }
 
@@ -74,6 +75,21 @@ function evaluateSpaceRecordingPolicy({ audioMeta, space, profiles }) {
 
   const liveStatus = audioMeta.liveStatus;
   const isReplayAvailable = audioMeta.isReplayAvailable;
+  const endedAt = audioMeta.endedAt ? Number(audioMeta.endedAt) : null;
+  const isExpiredReplay =
+    (liveStatus === 'was_live' || liveStatus === 'post_live') &&
+    endedAt !== null &&
+    Number.isFinite(endedAt) &&
+    Date.now() - endedAt > 32 * 24 * 60 * 60 * 1000;
+
+  if (liveStatus === 'canceled' || isExpiredReplay) {
+    return {
+      isApproved: false,
+      isUnrecordableEnded: true,
+      shouldRecordLive: false,
+      reason: liveStatus === 'canceled' ? 'canceled_space' : 'expired_replay_over_32d',
+    };
+  }
   const uploaderIdLower = sanitizeHandle(audioMeta.uploaderId).toLowerCase();
   const uploaderLower = sanitizeHandle(audioMeta.uploader).toLowerCase();
   const foundViaLower = sanitizeHandle(space?.foundVia).toLowerCase();
@@ -372,6 +388,8 @@ async function probeSpaceWithAudioSpaceById(spaceId) {
       uploader,
       title: m.title || '',
       isReplayAvailable: Boolean(m.is_space_available_for_replay),
+      mediaKey: m.media_key || '',
+      endedAt: m.ended_at ? Number(m.ended_at) : null,
       scheduledStart: m.scheduled_start ? Number(m.scheduled_start) : null,
       participantHandles: Array.from(handleSet),
     };

@@ -484,6 +484,7 @@ export function mapAudioSpaceStateToLiveStatus(state) {
   if (s === 'ended') return 'was_live';
   if (s === 'timedout') return 'post_live';
   if (s === 'notstarted') return 'is_upcoming';
+  if (s === 'canceled' || s === 'cancelled') return 'canceled';
   return 'unknown';
 }
 
@@ -578,6 +579,8 @@ export async function probeSpaceWithAudioSpaceById(spaceId, { timeoutMs = 12000 
       uploader,
       title: m.title || '',
       isReplayAvailable: Boolean(m.is_space_available_for_replay),
+      mediaKey: m.media_key || '',
+      endedAt: m.ended_at ? Number(m.ended_at) : null,
       scheduledStart: m.scheduled_start ? Number(m.scheduled_start) : null,
       liveListeners: Number(m.total_live_listeners ?? 0),
       admins: admins.map(p => sanitizeHandle(p?.twitter_screen_name)).filter(Boolean),
@@ -634,6 +637,24 @@ export function evaluateSpaceRecordingPolicy({ probe = null, audioMeta = null, s
 
   const liveStatus = audioMeta?.ok ? audioMeta.liveStatus : (probe?.liveStatus || 'unknown');
   const isReplayAvailable = audioMeta?.ok ? audioMeta.isReplayAvailable : null;
+  const endedAt = audioMeta?.ok && audioMeta.endedAt ? Number(audioMeta.endedAt) : null;
+  const isExpiredReplay =
+    (liveStatus === 'was_live' || liveStatus === 'post_live') &&
+    endedAt !== null &&
+    Number.isFinite(endedAt) &&
+    Date.now() - endedAt > 32 * 24 * 60 * 60 * 1000;
+
+  if (liveStatus === 'canceled' || isExpiredReplay) {
+    return {
+      isApproved: false,
+      shouldDeferLive: false,
+      shouldRecordLive: false,
+      isUpcoming: false,
+      isUnrecordableEnded: true,
+      matchedMustRecord: null,
+      reason: liveStatus === 'canceled' ? 'canceled_space' : 'expired_replay_over_32d',
+    };
+  }
   const uploaderId = audioMeta?.ok && audioMeta.uploaderId ? audioMeta.uploaderId : (probe?.uploaderId || '');
   const uploader = audioMeta?.ok && audioMeta.uploader ? audioMeta.uploader : (probe?.uploader || '');
   const title = audioMeta?.ok && audioMeta.title ? audioMeta.title : (probe?.title || '');

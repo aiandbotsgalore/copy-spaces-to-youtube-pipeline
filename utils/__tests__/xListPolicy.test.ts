@@ -179,4 +179,48 @@ describe('Public X List & sweetnsavvvy recording policy', () => {
     expect(decision.isApproved).toBe(false);
     expect(decision.reason).toBe('not_in_watchlist');
   });
+
+  it('rejects canceled scheduled Spaces even when X reports replay=true', () => {
+    const decision = evaluateSpaceRecordingPolicy({
+      audioMeta: {
+        ok: true,
+        state: 'Canceled',
+        liveStatus: 'canceled',
+        uploaderId: 'AngelaMaggard3',
+        uploader: 'Angela',
+        title: 'Canceled Room',
+        isReplayAvailable: true,
+        participantHandles: ['angelamaggard3', 'sweetnsavvvy'],
+      },
+      space: { foundVia: 'AngelaMaggard3', tweetText: '' },
+      profiles,
+    });
+
+    expect(decision.isApproved).toBe(false);
+    expect(decision.isUnrecordableEnded).toBe(true);
+    expect(decision.reason).toBe('canceled_space');
+  });
+
+  it('rejects expired replays older than 32 days', () => {
+    const fortyDaysAgo = Date.now() - 40 * 24 * 60 * 60 * 1000;
+    const decision = evaluateSpaceRecordingPolicy({
+      audioMeta: {
+        ok: true,
+        state: 'Ended',
+        liveStatus: 'was_live',
+        uploaderId: 'tupacabra',
+        uploader: 'Tupa',
+        title: 'Old Expired Space',
+        isReplayAvailable: true,
+        endedAt: fortyDaysAgo,
+        participantHandles: ['tupacabra'],
+      },
+      space: { foundVia: 'tupacabra', tweetText: '' },
+      profiles,
+    });
+
+    expect(decision.isApproved).toBe(false);
+    expect(decision.isUnrecordableEnded).toBe(true);
+    expect(decision.reason).toBe('expired_replay_over_32d');
+  });
 });
