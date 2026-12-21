@@ -187,7 +187,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 md:p-12 max-w-5xl mx-auto w-full pb-28">
+    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 max-w-5xl mx-auto w-full pb-28">
       <SetupProgressBar
         config={config}
         githubUser={githubUser}
@@ -243,7 +243,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             <button
               onClick={handlePresubmit}
               disabled={!hasCredentials || !url.trim()}
-              className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
             >
               <Play size={15} /> Continue
             </button>

@@ -436,8 +436,8 @@ const SubmitSpacePanel: React.FC<Props> = ({
 
       {/* 2-Column Responsive Layout: Left = Tracked Profiles, Right = Ingest Form */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
-        {/* Left Column: Monitored & Tracked Profiles (Matches user diagram LIST: 1... 2... 3...) */}
-        <div className="lg:col-span-5 xl:col-span-5">
+        {/* Left Column: Monitored & Tracked Profiles (Below form on phones so Paste URL appears first) */}
+        <div className="order-2 lg:order-1 lg:col-span-5 xl:col-span-5">
           <TrackedProfilesPanel
             config={config}
             profilesList={tracked.profilesList}
@@ -467,8 +467,8 @@ const SubmitSpacePanel: React.FC<Props> = ({
           />
         </div>
 
-        {/* Right Column: Ingest Mode Selector & Submission Form */}
-        <div className="lg:col-span-7 xl:col-span-7 space-y-5">
+        {/* Right Column: Ingest Mode Selector & Submission Form (First on phones) */}
+        <div className="order-1 lg:order-2 lg:col-span-7 xl:col-span-7 space-y-5">
           {/* Mode Switcher Tabs */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-slate-900/90 border border-slate-800 rounded-xl">
             <button

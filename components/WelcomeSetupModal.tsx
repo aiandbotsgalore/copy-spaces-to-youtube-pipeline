@@ -75,9 +75,9 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-[#09101f]">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-800 bg-[#09101f]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 shrink-0">
+            <div className="p-2 sm:p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 shrink-0">
               <Mic2 size={20} />
             </div>
             <div className="min-w-0">
@@ -93,18 +93,18 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
             type="button"
             onClick={() => onClose(dontShowAgain)}
             aria-label="Close welcome guide"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 -mt-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
           >
-            <X size={17} />
+            <X size={18} />
           </button>
         </div>
 
         {/* Mode Switcher */}
-        <div className="flex items-center gap-1.5 px-5 pt-3 pb-0 border-b border-slate-800/80 bg-[#0a1222]">
+        <div className="flex items-center gap-1.5 px-4 sm:px-5 pt-2.5 pb-0 border-b border-slate-800/80 bg-[#0a1222] overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('overview')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 whitespace-nowrap text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
               tab === 'overview'
                 ? 'border-indigo-400 text-white'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -116,14 +116,14 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('setup')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 whitespace-nowrap text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
               tab === 'setup'
                 ? 'border-indigo-400 text-white'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             <Rocket size={14} className={tab === 'setup' ? 'text-indigo-400' : 'text-slate-500'} />
-            <span>Set Up Your Own SpacePipe</span>
+            <span>Set Up Your Own</span>
             <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-slate-800 text-indigo-300 border border-slate-700">
               {completedSteps}/3
             </span>
@@ -131,7 +131,7 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4">
           {tab === 'overview' ? (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -239,8 +239,8 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                 </div>
               </div>
 
-              {/* Navigation & Hover Hints Helper Strip */}
-              <div className="rounded-xl bg-slate-900/60 border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {/* Navigation & Hover Hints Helper Strip (Desktop only — phones don't hover or use Ctrl+K) */}
+              <div className="hidden sm:flex rounded-xl bg-slate-900/60 border border-slate-800 p-3.5 flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
                   <HelpCircle size={16} className="text-indigo-400 shrink-0 mt-0.5" />
                   <div className="text-xs text-slate-300 leading-relaxed">

@@ -103,13 +103,13 @@ const PlayerBar: React.FC = () => {
     <div
       data-component="player-bar"
       data-state={playbackState}
-      className="fixed bottom-0 left-0 right-0 md:left-64 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800/80 px-4 py-2.5 shadow-2xl transition-all"
+      className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0 left-0 right-0 md:left-64 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800/80 px-3 py-2 md:px-4 md:py-2.5 shadow-2xl transition-all"
     >
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
+      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-2 md:gap-3">
         
-        {/* Left: Track Info */}
-        <div className="flex items-center gap-3 min-w-0 w-full md:w-1/4">
-          <div className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-600/20 border border-indigo-500/30 rounded-xl text-indigo-400 shadow-inner">
+        {/* Left: Track Info (+ quick Close on phones) */}
+        <div className="flex items-center gap-2.5 md:gap-3 min-w-0 w-full md:w-1/4">
+          <div className="flex-shrink-0 w-8 h-8 md:w-9 md:h-9 flex items-center justify-center bg-indigo-600/20 border border-indigo-500/30 rounded-xl text-indigo-400 shadow-inner">
             <Music size={15} />
           </div>
           <div className="min-w-0 flex-1">
@@ -124,6 +124,25 @@ const PlayerBar: React.FC = () => {
             ) : (
               <PlayerBarClockText durationLabel={current.durationLabel} isBuffering={playbackState === 'buffering'} />
             )}
+          </div>
+          <div className="flex md:hidden items-center gap-1 shrink-0">
+            {current.audioUrl && (
+              <a
+                href={current.audioUrl}
+                download
+                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-slate-400 hover:text-emerald-400 rounded-lg transition-colors"
+                aria-label="Download audio"
+              >
+                <Download size={16} />
+              </a>
+            )}
+            <button
+              onClick={close}
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
+              aria-label="Close player"
+            >
+              <X size={17} />
+            </button>
           </div>
         </div>
 
@@ -231,8 +250,8 @@ const PlayerBar: React.FC = () => {
           <PlayerBarScrubber onSeek={seek} />
         </div>
 
-        {/* Right: Volume & Actions */}
-        <div className="flex items-center justify-end gap-2 w-full md:w-1/4">
+        {/* Right: Volume & Actions (Desktop — mobile puts Download & Close inline with title above) */}
+        <div className="hidden md:flex items-center justify-end gap-2 w-full md:w-1/4">
           {/* Volume Control */}
           <div
             className="relative flex items-center gap-1.5"

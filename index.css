@@ -27,6 +27,31 @@
   }
 }
 
+html,
+body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[role="button"],
+[role="tab"] {
+  touch-action: manipulation;
+}
+
+/* Prevent iOS Safari from auto-zooming the screen when tapping form fields on phones */
+@media (max-width: 575px) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: #2e354f transparent;

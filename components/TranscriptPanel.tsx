@@ -3705,6 +3705,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                 onClick={() => {
                   setSearchScope('all');
                   loadGlobalIndex();
+                  if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                    updateLayout({ episodeOpen: false, inspectorOpen: false });
+                  }
                 }}
                 className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors flex items-center justify-between gap-2 cursor-pointer border ${
                   searchScope === 'all'
@@ -3735,6 +3738,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
               return (
                 <button key={release.tag_name || release.id} onClick={() => {
                   setSearchScope('current');
+                  if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                    updateLayout({ episodeOpen: false, inspectorOpen: false });
+                  }
                   if (selectedId === release.id && (transcriptLoading || (transcript.releaseId === release.id && parsedUtterances.length > 0))) return;
                   loadTranscript(release);
                 }}

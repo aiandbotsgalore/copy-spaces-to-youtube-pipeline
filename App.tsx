@@ -5,7 +5,7 @@ import {
   Github, Eye, History, Rocket, ChevronRight, ChevronDown,
   Mic2, BookOpen, FlaskConical, Clock, Library, FileSearch, PlusCircle, LayoutDashboard, Flame, AudioWaveform,
   Film, Loader2, Archive, Bookmark, AlertCircle, CheckCircle2, Bot, Scale, Video, UserSearch,
-  PanelLeftClose, PanelLeftOpen, Search, HelpCircle, Compass
+  PanelLeftClose, PanelLeftOpen, Search, HelpCircle, Compass, X
 } from 'lucide-react';
 import PlayerBar from './components/PlayerBar';
 import { PlayerProvider } from './contexts/PlayerContext';
@@ -243,7 +243,7 @@ const NavItem: React.FC<NavItemProps> = ({ icon, label, active, onClick, badge, 
     data-tip={tooltip?.description}
     data-tip-how={tooltip?.how}
     data-tip-shortcut={tooltip?.shortcut}
-    className={`w-full flex items-center ${collapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'} group text-sm font-medium rounded-lg transition-all cursor-pointer ${
+    className={`w-full flex items-center ${collapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2.5 md:py-2 min-h-[44px] md:min-h-0'} group text-sm font-medium rounded-lg transition-all cursor-pointer ${
       active
         ? 'bg-indigo-500/15 text-indigo-300'
         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
@@ -604,9 +604,9 @@ function AppContent() {
         />
       )}
       {/* ── Sidebar ── */}
-      <aside className={`fixed inset-y-0 left-0 z-40 w-[min(86vw,20rem)] flex-shrink-0 border-r border-slate-800/80 bg-slate-950 flex flex-col h-screen transition-transform duration-200 md:relative md:sticky md:top-0 md:translate-x-0 ${isSidebarRail ? 'md:w-14' : 'md:w-[15.5rem]'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside className={`fixed inset-y-0 left-0 z-50 w-[min(86vw,20rem)] flex-shrink-0 border-r border-slate-800/80 bg-slate-950 flex flex-col h-dvh transition-transform duration-200 md:z-40 md:relative md:sticky md:top-0 md:translate-x-0 ${isSidebarRail ? 'md:w-14' : 'md:w-[15.5rem]'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         {/* Logo & Collapse button */}
-        <div className={`border-b border-slate-800/80 ${isSidebarRail ? 'p-2.5 flex flex-col items-center gap-2' : 'p-5'}`}>
+        <div className={`border-b border-slate-800/80 ${isSidebarRail ? 'p-2.5 flex flex-col items-center gap-2' : 'p-4 md:p-5'}`}>
           <div className="flex items-center justify-between w-full">
             <div className="flex items-center gap-3 min-w-0">
               <div className="p-2 bg-indigo-500/15 rounded-xl border border-indigo-500/20 shrink-0">
@@ -619,6 +619,14 @@ function AppContent() {
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              className="md:hidden inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
+              aria-label="Close menu"
+            >
+              <X size={20} />
+            </button>
             <button
               type="button"
               onClick={() => activePanel === 'transcripts'
@@ -1015,40 +1023,41 @@ function AppContent() {
       </aside>
 
       {/* ── Main Content ── */}
-      <main className="flex-1 min-w-0 flex flex-col h-screen overflow-hidden">
-        <div className="md:hidden flex items-center justify-between gap-2 h-12 shrink-0 px-3 border-b border-slate-800/80 bg-slate-950">
-          <div className="flex items-center gap-2 min-w-0">
+      <main className="flex-1 min-w-0 flex flex-col h-dvh overflow-hidden pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
+        <header className="md:hidden flex items-center justify-between gap-2 h-14 shrink-0 px-2.5 border-b border-slate-800/80 bg-slate-950/95 backdrop-blur-md">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               aria-label="Open navigation"
-              onClick={() => setMobileNavOpen(true)}
-              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+              onClick={() => { setSettingsExpanded(true); setMobileNavOpen(true); }}
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 active:bg-slate-800 cursor-pointer shrink-0"
             >
-              <PanelLeftOpen size={18} />
+              <PanelLeftOpen size={20} />
             </button>
-            <span className="text-sm font-semibold text-white truncate">SpacePipe</span>
-            <span className="text-slate-600">/</span>
-            <span className="text-xs font-medium text-indigo-300 truncate">{activePageLabel}</span>
+            <div className="min-w-0 flex flex-col leading-tight">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 truncate">SpacePipe</span>
+              <span className="text-sm font-bold text-white truncate">{activePageLabel}</span>
+            </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={openQuickJump}
               aria-label="Quick Jump"
-              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 active:bg-slate-800 cursor-pointer"
             >
-              <Search size={16} />
+              <Search size={18} />
             </button>
             <button
               type="button"
               onClick={() => setShowWelcome(true)}
               aria-label="Welcome & Setup Guide"
-              className="p-2 rounded-lg text-indigo-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl text-indigo-300 hover:text-white hover:bg-slate-800 active:bg-slate-800 cursor-pointer"
             >
-              <HelpCircle size={16} />
+              <HelpCircle size={18} />
             </button>
           </div>
-        </div>
+        </header>
         <PanelErrorBoundary activePanel={activePanel}>
           <Suspense fallback={
             <div className="flex-1 flex flex-col items-center justify-center h-full p-12 bg-slate-950">
@@ -1127,7 +1136,7 @@ function AppContent() {
 
         {(activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue') && (
           <div className="flex-1 min-h-0 flex flex-col">
-            <div role="tablist" aria-label="Ingest" className="flex-shrink-0 flex items-center gap-1 px-6 md:px-12 pt-4 border-b border-slate-800/80">
+            <div role="tablist" aria-label="Ingest" className="flex-shrink-0 flex items-center gap-1 px-3 sm:px-6 md:px-12 pt-2 md:pt-4 border-b border-slate-800/80 overflow-x-auto">
               {([
                 ['submit-space', 'Submit a Space'],
                 ['batch', 'Batch Submit'],
@@ -1138,7 +1147,7 @@ function AppContent() {
                   role="tab"
                   aria-selected={activePanel === id}
                   onClick={() => setActivePanel(id)}
-                  className={`px-4 py-2 text-xs font-semibold rounded-t-lg border-b-2 -mb-px transition-colors cursor-pointer ${
+                  className={`px-3.5 sm:px-4 py-2.5 md:py-2 min-h-[44px] md:min-h-0 whitespace-nowrap text-xs font-semibold rounded-t-lg border-b-2 -mb-px transition-colors cursor-pointer ${
                     activePanel === id
                       ? 'text-indigo-300 border-indigo-400'
                       : 'text-slate-400 border-transparent hover:text-slate-300'
@@ -1264,6 +1273,49 @@ function AppContent() {
         </Suspense>
         </PanelErrorBoundary>
       </main>
+      {/* Mobile Thumb-Friendly Bottom Navigation Bar */}
+      <nav
+        aria-label="Primary mobile navigation"
+        data-component="mobile-bottom-nav"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800/90 pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-5 h-16 px-1">
+          {([
+            { id: 'dashboard', label: 'Home', icon: LayoutDashboard, active: activePanel === 'dashboard' },
+            { id: 'library', label: 'Library', icon: Library, active: activePanel === 'library' },
+            { id: 'transcripts', label: 'Transcripts', icon: FileSearch, active: activePanel === 'transcripts' },
+            { id: 'clips', label: 'Clips', icon: Flame, active: activePanel === 'clips' },
+            {
+              id: 'submit-space',
+              label: 'Ingest',
+              icon: PlusCircle,
+              active: activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue',
+            },
+          ] as const).map(item => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActivePanel(item.id)}
+                aria-current={item.active ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-1 rounded-xl transition-colors cursor-pointer min-w-[44px] min-h-[44px] ${
+                  item.active
+                    ? 'text-indigo-400'
+                    : 'text-slate-400 hover:text-slate-200 active:text-white'
+                }`}
+              >
+                <span className={`px-3 py-1 rounded-full transition-colors ${item.active ? 'bg-indigo-500/20' : ''}`}>
+                  <Icon size={18} />
+                </span>
+                <span className={`text-[10px] leading-none truncate max-w-full px-0.5 ${item.active ? 'font-bold text-indigo-300' : 'font-medium'}`}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
       <OverlayErrorBoundary name="PlayerBar">
         <PlayerBar />
       </OverlayErrorBoundary>

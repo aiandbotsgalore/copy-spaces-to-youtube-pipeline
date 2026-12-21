@@ -182,12 +182,12 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
         </span>
 
         {/* Episode Select */}
-        <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-800">
+        <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-800 w-full sm:w-auto min-w-0">
           <Radio size={12} className="text-slate-300 flex-shrink-0" />
           <select
             value={selectedEpisode}
             onChange={e => setSelectedEpisode(e.target.value)}
-            className="bg-transparent text-white font-medium focus:outline-none cursor-pointer max-w-[180px] sm:max-w-[260px] truncate text-xs"
+            className="bg-transparent text-white font-medium focus:outline-none cursor-pointer w-full sm:w-auto sm:max-w-[260px] truncate text-xs"
           >
             <option value="ALL" className="bg-slate-900 text-white">All Spaces ({episodes.length})</option>
             {episodes.map(ep => (
@@ -199,12 +199,12 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
         </div>
 
         {/* Speaker Select */}
-        <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-800">
+        <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-800 w-full sm:w-auto min-w-0">
           <User size={12} className="text-emerald-400 flex-shrink-0" />
           <select
             value={selectedSpeaker}
             onChange={e => setSelectedSpeaker(e.target.value)}
-            className="bg-transparent text-white font-medium focus:outline-none cursor-pointer text-xs"
+            className="bg-transparent text-white font-medium focus:outline-none cursor-pointer w-full sm:w-auto text-xs"
           >
             <option value="ALL" className="bg-slate-900 text-white">All Speakers</option>
             {speakers.map(({ name, count }) => (

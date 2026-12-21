@@ -349,17 +349,17 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       ref={scrollParentRef}
       data-component="library-panel"
       data-state={status}
-      className="h-full overflow-y-auto p-6 md:p-12 pb-28 max-w-4xl mx-auto w-full"
+      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-28 max-w-4xl mx-auto w-full"
     >
-      <div className="mb-6 flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-white mb-2">Episode Library</h2>
-          <p className="text-slate-400 text-sm">
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-bold text-white mb-1.5 sm:mb-2">Episode Library</h2>
+          <p className="text-slate-400 text-xs sm:text-sm break-words">
             All archived episodes from{' '}
             <code className="text-slate-300 bg-slate-800 px-1 rounded text-xs">{config.ownerName}/{config.repoName}</code>
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
           {loaded && dupCount > 0 && !dupMode && (
             <button
               onClick={enterDupMode}
@@ -652,7 +652,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
               onChange={e => setSearch(e.target.value)}
               className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors"
             />
-            <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1 flex-shrink-0">
+            <div className="grid grid-cols-4 sm:flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1 flex-shrink-0">
               {(
                 [
                   { value: 'date-desc', label: 'Newest' },
@@ -664,7 +664,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                 <button
                   key={opt.value}
                   onClick={() => setSort(opt.value)}
-                  className={`px-2.5 py-1 text-xs rounded-md font-medium transition-colors ${
+                  className={`px-2 sm:px-2.5 py-2 sm:py-1 min-h-[38px] sm:min-h-0 text-xs rounded-md font-medium transition-colors cursor-pointer ${
                     sort === opt.value
                       ? 'bg-indigo-600 text-white'
                       : 'text-slate-400 hover:text-slate-300'

@@ -313,7 +313,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
     <div
       data-component="deploy-wizard"
       data-state={deployState}
-      className="h-full overflow-y-auto p-6 md:p-12 pb-28 max-w-3xl mx-auto w-full"
+      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-28 max-w-3xl mx-auto w-full"
     >
       <SetupProgressBar
         config={config}

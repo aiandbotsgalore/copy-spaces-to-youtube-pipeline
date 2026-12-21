@@ -80,7 +80,37 @@
 .sp-approved .sp-small-btn {border:1px solid #364266;border-radius:6px;color:#c1c8fa;padding:5px 8px;font-size:10px;cursor:pointer;}
 .sp-approved .sp-empty {text-align:center;color:#9db0ca;padding:25px 10px;font-size:12px;}
 @media(max-width:1180px) {.sp-approved .sp-inspector {max-width:260px;} .sp-approved .sp-wave-bars {height:40px;}}
-@media(max-width:820px) {.sp-approved .sp-rail {max-width:40vw;} .sp-approved .sp-inspector {max-width:38vw;} .sp-approved .sp-wave {margin:6px;} .sp-approved .sp-feed {padding:8px;} }
+@media(max-width:820px) {.sp-approved .sp-rail {max-width:40vw;} .sp-approved .sp-inspector {max-width:38vw;} .sp-approved .sp-wave {margin:6px;} .sp-approved .sp-feed {padding:8px 8px 96px 8px;} }
+@media(max-width:639px) {
+  .sp-approved .sp-page-heading { padding: 10px 12px; }
+  .sp-approved .sp-page-heading h2 { font-size: 18px; }
+  .sp-approved .sp-rail {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    width: 100% !important;
+    max-width: 100% !important;
+    border-right: 0;
+  }
+  .sp-approved .sp-inspector {
+    position: absolute;
+    inset: 0;
+    z-index: 31;
+    width: 100% !important;
+    max-width: 100% !important;
+    border-left: 0;
+  }
+  .sp-approved .sp-resizer { display: none; }
+  .sp-approved .sp-reopen { width: 36px; flex: 0 0 36px; }
+  .sp-approved .sp-main-header { padding: 10px 12px; min-height: auto; }
+  .sp-approved .sp-main-header h3 { font-size: 15px; }
+  .sp-approved .sp-workspace-toolbar { padding: 6px 10px; gap: 5px; }
+  .sp-approved .sp-workspace-toolbar button,
+  .sp-approved .sp-workspace-toolbar select { min-height: 36px; font-size: 12px; }
+  .sp-approved .sp-turn { padding: 11px 12px; }
+  .sp-approved .sp-turn p { font-size: 14px; line-height: 1.65; }
+  .sp-approved .sp-feed { padding: 10px 10px 112px 10px; }
+}
 @media(prefers-reduced-motion:reduce) {.sp-approved * {scroll-behavior:auto!important;transition:none!important;}}
 .sp-directory-card { content-visibility: auto; contain-intrinsic-size: auto 76px; }
 @supports not (content-visibility: auto) {

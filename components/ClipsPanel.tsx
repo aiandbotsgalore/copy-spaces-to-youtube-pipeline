@@ -758,13 +758,13 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
       />
 
       {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900/60 p-5 rounded-xl border border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900/60 p-4 sm:p-5 rounded-xl border border-slate-800">
         <div>
-          <div className="flex items-center gap-3 mb-1.5 flex-wrap">
+          <div className="flex items-center gap-2.5 sm:gap-3 mb-1.5 flex-wrap">
             <div className="p-2 bg-amber-500/20 border border-amber-500/30 rounded-xl text-amber-400">
-              <Flame size={22} className="animate-pulse" />
+              <Flame size={20} className="animate-pulse" />
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">Best Saved Clips & Highlights</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">Best Saved Clips &amp; Highlights</h1>
             <span className="px-2.5 py-0.5 text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full flex items-center gap-1">
               <Sparkles size={11} /> {clips.length} Curated Moments
             </span>
@@ -777,7 +777,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto flex-shrink-0">
+        <div className="flex items-center gap-2 flex-wrap self-stretch sm:self-start md:self-auto flex-shrink-0">
           <button
             onClick={() => {
               const url =
@@ -1207,7 +1207,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
       {/* PERSISTENT PRO AUDIO DOCK (Docked inside layout above global bottom overlays) */}
       {activeClip && (
-        <div className="sticky bottom-4 max-w-5xl mx-auto z-30 animate-in fade-in slide-in-from-bottom-5 duration-300">
+        <div className="sticky bottom-2 md:bottom-4 max-w-5xl mx-auto z-30 animate-in fade-in slide-in-from-bottom-5 duration-300">
           <div className="p-3.5 sm:p-4 bg-slate-950/95 border border-indigo-500/40 rounded-xl shadow-2xl shadow-black/80 backdrop-blur-xl flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-4">
             {/* Left: Info & Soundwave */}
             <div className="flex items-center gap-3 min-w-0 w-full md:w-auto">

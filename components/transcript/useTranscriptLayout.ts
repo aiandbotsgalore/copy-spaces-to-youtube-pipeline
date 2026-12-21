@@ -65,7 +65,16 @@ export function layoutForPreset(preset: TranscriptLayoutPreset, previous: Transc
 
 function readStoredLayout(): TranscriptLayout {
   if (typeof window === 'undefined') return cloneDefaults();
-  try { return restoreTranscriptLayout(localStorage.getItem(TRANSCRIPT_LAYOUT_KEY)); } catch { return cloneDefaults(); }
+  try {
+    const raw = localStorage.getItem(TRANSCRIPT_LAYOUT_KEY);
+    const base = restoreTranscriptLayout(raw);
+    if (window.innerWidth < 640) {
+      return { ...base, inspectorOpen: false };
+    }
+    return base;
+  } catch {
+    return cloneDefaults();
+  }
 }
 
 export function useTranscriptLayout() {
