@@ -41,7 +41,10 @@
   "exclude": [
     "node_modules",
     "dist",
+    "dist-public",
     "public",
+    "public-demo",
+    "functions",
     "transcripts",
     "batches",
     "work",

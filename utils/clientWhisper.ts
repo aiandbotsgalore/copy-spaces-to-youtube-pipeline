@@ -6,14 +6,6 @@
  * with zero server round-trips or API keys.
  */
 
-import { pipeline, env } from '@huggingface/transformers';
-
-// Configure transformers.js for optimized in-browser execution
-if (typeof window !== 'undefined') {
-  env.allowLocalModels = false;
-  env.useBrowserCache = true;
-}
-
 export interface WhisperSegment {
   start: number;
   end: number;
@@ -31,44 +23,49 @@ let isModelLoaded = false;
 
 /**
  * Pre-warms or retrieves the singleton Whisper pipeline with WebGPU acceleration.
+ * Dynamically imports @huggingface/transformers on demand so the 1MB+ ONNX runtime
+ * never slows down initial page load.
  */
 export async function getClientWhisperPipeline(onProgress?: (progress: number) => void) {
   if (!transcriberPromise) {
     const hasWebGPU = typeof navigator !== 'undefined' && 'gpu' in navigator;
     const device = hasWebGPU ? 'webgpu' : 'wasm';
 
-    transcriberPromise = pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny.en', {
-      device,
-      dtype: hasWebGPU ? 'fp32' : 'q8',
-      progress_callback: (info: any) => {
+    transcriberPromise = (async () => {
+      const { pipeline, env } = await import('@huggingface/transformers');
+      if (typeof window !== 'undefined') {
+        env.allowLocalModels = false;
+        env.useBrowserCache = true;
+      }
+      const makeProgressCb = () => (info: any) => {
         if (info.status === 'progress' && typeof info.progress === 'number') {
           onProgress?.(Math.round(info.progress));
         }
-      },
-    }).then(instance => {
-      isModelLoaded = true;
-      return instance;
-    }).catch(async (err) => {
-      // Graceful fallback to wasm if webgpu encounters driver/shader issues
-      if (device === 'webgpu') {
-        console.warn('WebGPU Whisper pipeline initialization failed, falling back to WASM:', err);
-        return pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny.en', {
-          device: 'wasm',
-          dtype: 'q8',
-          progress_callback: (info: any) => {
-            if (info.status === 'progress' && typeof info.progress === 'number') {
-              onProgress?.(Math.round(info.progress));
-            }
-          },
-        }).then(instance => {
+      };
+      try {
+        const instance = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny.en', {
+          device,
+          dtype: hasWebGPU ? 'fp32' : 'q8',
+          progress_callback: makeProgressCb(),
+        });
+        isModelLoaded = true;
+        return instance;
+      } catch (err) {
+        if (device === 'webgpu') {
+          console.warn('WebGPU Whisper pipeline initialization failed, falling back to WASM:', err);
+          const instance = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny.en', {
+            device: 'wasm',
+            dtype: 'q8',
+            progress_callback: makeProgressCb(),
+          });
           isModelLoaded = true;
           return instance;
-        });
+        }
+        transcriberPromise = null;
+        isModelLoaded = false;
+        throw err;
       }
-      transcriberPromise = null;
-      isModelLoaded = false;
-      throw err;
-    });
+    })();
   }
   return transcriberPromise;
 }

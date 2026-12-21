@@ -7,13 +7,19 @@ import { fetchJsonCandidates } from '../utils/safeFetch';
 export function buildClipsCatalogCandidates(owner?: string, repo?: string): string[] {
   const ts = Date.now();
   const baseUrl = (import.meta as any).env?.BASE_URL || '/';
+  const cleanOwner = (owner || '').trim();
+  const cleanRepo = (repo || '').trim();
+  if (__PUBLIC_BUILD__ && cleanOwner && cleanRepo) {
+    return [
+      `https://raw.githubusercontent.com/${cleanOwner}/${cleanRepo}/master/public/clips/clips_catalog.json?t=${ts}`,
+      `https://raw.githubusercontent.com/${cleanOwner}/${cleanRepo}/main/public/clips/clips_catalog.json?t=${ts}`,
+    ];
+  }
   const candidates = [
     `./clips/clips_catalog.json?t=${ts}`,
     `/clips/clips_catalog.json?t=${ts}`,
     `${baseUrl}clips/clips_catalog.json?t=${ts}`.replace(/\/+/g, '/'),
   ];
-  const cleanOwner = (owner || '').trim();
-  const cleanRepo = (repo || '').trim();
   if (cleanOwner && cleanRepo) {
     candidates.push(
       `https://raw.githubusercontent.com/${cleanOwner}/${cleanRepo}/master/public/clips/clips_catalog.json?t=${ts}`

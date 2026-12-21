@@ -9,12 +9,17 @@ export function useReleasesQuery(config: EnhancedConfig) {
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
   const token = (config.githubToken || '').trim();
-  const enabled = !!(owner && repo);
+  const hasRepo = !!(owner && repo);
+  const enabled = hasRepo || __PUBLIC_BUILD__;
 
   return useQuery<Release[]>({
     queryKey: ['releases', owner, repo, Boolean(token)],
     enabled,
     queryFn: async () => {
+      if (!hasRepo) {
+        const summaryIndex = await fetchSummaryIndex('', '').catch(() => []);
+        return mergeReleasesWithSummaryIndex([], summaryIndex, '', '');
+      }
       const [liveReleases, summaryIndex] = await Promise.all([
         getReleases(token, owner, repo).catch(() => [] as Release[]),
         fetchSummaryIndex(owner, repo).catch(() => []),

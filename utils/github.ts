@@ -162,6 +162,84 @@ function decodeText(content: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+export interface AccessibleRepo {
+  id: number;
+  name: string;
+  full_name: string;
+  owner: string;
+  isPrivate: boolean;
+  default_branch: string;
+  updated_at: string;
+  html_url: string;
+}
+
+function mapRawRepo(raw: any): AccessibleRepo | null {
+  if (!raw || typeof raw.name !== 'string' || !raw.owner?.login) return null;
+  return {
+    id: Number(raw.id) || 0,
+    name: raw.name,
+    full_name: raw.full_name || `${raw.owner.login}/${raw.name}`,
+    owner: String(raw.owner.login),
+    isPrivate: Boolean(raw.private),
+    default_branch: String(raw.default_branch || 'main'),
+    updated_at: String(raw.updated_at || ''),
+    html_url: String(raw.html_url || `https://github.com/${raw.owner.login}/${raw.name}`),
+  };
+}
+
+/**
+ * Lists GitHub repositories the current token can access.
+ * Works with both Personal Access Tokens and scoped GitHub App user tokens.
+ */
+export async function listAccessibleRepos(token: string): Promise<AccessibleRepo[]> {
+  if (!token || !token.trim()) return [];
+  const byFullName = new Map<string, AccessibleRepo>();
+
+  try {
+    const res = await ghFetch(token, '/user/repos?sort=updated&per_page=100&type=all');
+    assertNotRateLimited(res);
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          const mapped = mapRawRepo(item);
+          if (mapped) byFullName.set(mapped.full_name.toLowerCase(), mapped);
+        }
+      }
+    }
+  } catch {
+    // Fall through to GitHub App installation endpoint fallback
+  }
+
+  // Fallback for GitHub App user-to-server tokens when /user/repos returns empty
+  if (byFullName.size === 0) {
+    try {
+      const instRes = await ghFetch(token, '/user/installations?per_page=30');
+      if (instRes.ok) {
+        const instData = (await instRes.json()) as { installations?: Array<{ id: number }> };
+        const installations = Array.isArray(instData?.installations) ? instData.installations : [];
+        for (const inst of installations.slice(0, 10)) {
+          const reposRes = await ghFetch(token, `/user/installations/${inst.id}/repositories?per_page=100`);
+          if (!reposRes.ok) continue;
+          const reposData = (await reposRes.json()) as { repositories?: unknown[] };
+          if (Array.isArray(reposData?.repositories)) {
+            for (const item of reposData.repositories) {
+              const mapped = mapRawRepo(item);
+              if (mapped) byFullName.set(mapped.full_name.toLowerCase(), mapped);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore installation fallback errors and return what we have
+    }
+  }
+
+  return Array.from(byFullName.values()).sort((a, b) =>
+    (b.updated_at || '').localeCompare(a.updated_at || '')
+  );
+}
+
 export async function validateToken(token: string): Promise<GitHubUser> {
   const res = await ghFetch(token, '/user');
   assertNotRateLimited(res);
@@ -1241,7 +1319,18 @@ export async function fetchReleaseAssetText(
     }
   }
 
-  // 4. Direct browser download fallback
+  // 4. Public Cloudflare edge asset helper (no credentials forwarded) or direct browser download fallback
+  if (!isLocal && asset.browser_download_url) {
+    try {
+      const edgeRes = await fetch(`/api/fetch-asset?url=${encodeURIComponent(asset.browser_download_url)}`);
+      if (edgeRes.ok) {
+        return await edgeRes.text();
+      }
+    } catch {
+      // Fall through to direct fetch
+    }
+  }
+
   try {
     const res = await fetch(asset.browser_download_url, { cache: 'no-store' });
     if (res.ok) return await res.text();

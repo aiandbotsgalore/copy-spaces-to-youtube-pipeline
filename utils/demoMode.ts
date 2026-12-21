@@ -1,11 +1,16 @@
 /**
  * Controls which personal documentary or local-server-only tools are hidden on the
- * public GitHub Pages demo site while staying 100% available on localhost.
+ * public demo site while staying 100% available on localhost.
  *
- * Preview the exact public demo layout locally anytime by adding `?demo=1` to the URL
- * (or unlock full local-style views on a hosted build with `?studio=full`).
+ * When compiled with `VITE_PUBLIC_BUILD=1` (`__PUBLIC_BUILD__ === true`), public demo
+ * mode is locked on at compile time so URL parameters like `?studio=full` cannot unlock
+ * excluded panels and Vite/Rollup tree-shakes their code out of the bundle completely.
  */
+export const IS_PUBLIC_BUILD: boolean =
+  typeof __PUBLIC_BUILD__ !== 'undefined' && __PUBLIC_BUILD__ === true;
+
 export function isPublicDemoMode(): boolean {
+  if (IS_PUBLIC_BUILD) return true;
   if (typeof window === 'undefined') return false;
   try {
     const params = new URLSearchParams(window.location.search);
@@ -19,8 +24,7 @@ export function isPublicDemoMode(): boolean {
 }
 
 /**
- * Panels hidden on the public demo website because they are either personal
- * documentary workspaces or require the local Vite/Python dev backend.
+ * Panels excluded from the public website v1 launch.
  */
 export const PUBLIC_DEMO_HIDDEN_PANELS = new Set<string>([
   'logan',

@@ -1,6 +1,8 @@
 import { clearEpisodeTranscriptCache, seedEpisodeTranscriptCache } from './transcriptData';
 
-export const OVERLAP_WORKER_BASE = 'https://spacepipe-search.edge-slicer.workers.dev';
+export const OVERLAP_WORKER_BASE = __PUBLIC_BUILD__
+  ? ''
+  : 'https://spacepipe-search.edge-slicer.workers.dev';
 
 export interface OverlapContextTurn {
   speaker: string;

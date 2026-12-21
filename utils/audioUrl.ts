@@ -52,6 +52,9 @@ export function getEdgeSlicerBaseUrl(): string {
   try {
     if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_EDGE_SLICER_URL) {
       const edge = String(import.meta.env.VITE_EDGE_SLICER_URL).trim().replace(/\/+$/, '');
+      if (__PUBLIC_BUILD__) {
+        return edge;
+      }
       // Guard against non-functioning or unconfigured Cloudflare worker domains that lack CORS
       if (edge && !edge.includes('spacepipe-edge-slicer.edge-slicer.workers.dev')) {
         return edge;

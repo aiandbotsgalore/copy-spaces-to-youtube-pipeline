@@ -1,21 +1,37 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   Zap, Play, ListPlus, Loader, CheckCircle, XCircle, AlertCircle,
   Copy, Check, Github, ExternalLink, Library, FileText, ChevronRight, Radio,
 } from 'lucide-react';
-import { Release, EnhancedConfig } from '../types';
+import { Release, EnhancedConfig, GitHubUser } from '../types';
 import { dispatchWorkflow, appendLineToRepositoryTextFile, pickFullEpisodeMp3Asset } from '../utils/github';
 import { validateSubmission, friendlyGitHubError } from '../utils/submitSpace';
 import { useActiveOperations } from '../hooks/useActiveOperations';
 import { useReleasesQuery } from '../hooks/useStudioQueries';
+import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
+import { extractPublicListId } from '../utils/templates';
 import { usePlayerControls } from '../contexts/PlayerContext';
 import { getEpisodeRecordedDate } from '../utils/dates';
 import PipelineHealthWidget from './PipelineHealthWidget';
+import SetupProgressBar, { FirstSpaceNudge, SetupNeededBanner } from './SetupProgressBar';
 import { isPublicDemoMode } from '../utils/demoMode';
 
 interface Props {
   config: EnhancedConfig;
-  onNavigate: (panel: 'library' | 'transcripts' | 'run-history' | 'live-queue' | 'submit-space' | 'github') => void;
+  githubUser?: GitHubUser | null;
+  onNavigate: (
+    panel:
+      | 'library'
+      | 'transcripts'
+      | 'run-history'
+      | 'live-queue'
+      | 'submit-space'
+      | 'github'
+      | 'config'
+      | 'features'
+      | 'deploy'
+      | 'dashboard'
+  ) => void;
   onOpenTranscript?: (releaseId: number | string, startSec?: number) => void;
 }
 
@@ -29,12 +45,13 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscript }) => {
+const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, onOpenTranscript }) => {
   const [url, setUrl] = useState('');
   const [recordLive, setRecordLive] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState<'run' | 'queue' | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const quickIngestInputRef = useRef<HTMLInputElement | null>(null);
 
   const [copied, setCopied] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -58,6 +75,8 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
   const releasesError = releasesQueryError ? (releasesQueryError as Error).message : '';
 
   const recent: Release[] = useMemo(() => releases.slice(0, 4), [releases]);
+  const hasUserEpisodes = hasCredentials && releases.length > 0;
+  const onboarding = useOnboardingStatus(config, githubUser, hasUserEpisodes);
 
   const handlePlay = (rel: Release) => {
     const mp3 = pickFullEpisodeMp3Asset(rel.assets);
@@ -132,11 +151,16 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
     if (!hasCredentials) return;
     setScanning(true);
     setNotice(null);
-    const targetHandle = config.authorName?.replace(/^@/, '').trim() || 'LoganBlack';
+    const targetHandle = config.authorName?.replace(/^@/, '').trim() || (__PUBLIC_BUILD__ ? owner : 'LoganBlack');
     const watched = (config.watchedHosts && config.watchedHosts.length > 0)
       ? config.watchedHosts
-      : ['TurtleOfTime12', 'UFOkimball', 'Gabe_Trust', 'Kaalos_', 'shdw_nxs', 'DecipheringTV', 'RedPandaKoala', 'tupacabra', 'GodSawUs', 'StopTehMadness', 'YOIMSTEVE_'];
-    const allHandlesToScan = Array.from(new Set(['AngelaMaggard3', 'txrrxstrxxl', targetHandle, ...watched]));
+      : (__PUBLIC_BUILD__
+          ? []
+          : ['TurtleOfTime12', 'UFOkimball', 'Gabe_Trust', 'Kaalos_', 'shdw_nxs', 'DecipheringTV', 'RedPandaKoala', 'tupacabra', 'GodSawUs', 'StopTehMadness', 'YOIMSTEVE_']);
+    const seedHandles = __PUBLIC_BUILD__
+      ? [targetHandle, ...watched].filter(Boolean)
+      : ['AngelaMaggard3', 'txrrxstrxxl', targetHandle, ...watched];
+    const allHandlesToScan = Array.from(new Set(seedHandles));
 
     try {
       await dispatchWorkflow(
@@ -148,7 +172,9 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
       );
       setNotice({
         kind: 'success',
-        message: `🛰️ Auto-detection scan triggered for ${allHandlesToScan.length} monitored accounts (including @TurtleOfTime12, @UFOkimball, @${targetHandle})! Checking recent tweets for new Spaces in GitHub Actions...`,
+        message: __PUBLIC_BUILD__
+          ? `Auto-detection scan triggered for ${allHandlesToScan.length || 1} monitored account(s). Checking recent posts for new Spaces in GitHub Actions...`
+          : `🛰️ Auto-detection scan triggered for ${allHandlesToScan.length} monitored accounts (including @TurtleOfTime12, @UFOkimball, @${targetHandle})! Checking recent tweets for new Spaces in GitHub Actions...`,
       });
     } catch (err) {
       setNotice({
@@ -162,14 +188,23 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
 
   return (
     <div className="h-full overflow-y-auto p-6 md:p-12 max-w-5xl mx-auto w-full pb-28">
-      <div className="mb-8">
+      <SetupProgressBar
+        config={config}
+        githubUser={githubUser}
+        activePage="dashboard"
+        hasExistingEpisodes={hasUserEpisodes}
+        onNavigate={onNavigate}
+        className="mb-6"
+      />
+
+      <div className="mb-6">
         <h2 className="text-2xl font-bold text-white mb-1">Command Center</h2>
         <p className="text-slate-400 text-sm">Ingest a new Space, keep an eye on what's running, and jump back into recent episodes.</p>
       </div>
 
       {/* Automated Pipeline Health & Telemetry Monitor (Local Studio Only) */}
       {!demoMode && (
-        <div className="mb-8">
+        <div className="mb-6">
           <PipelineHealthWidget
             config={config}
             onNavigateToGitHub={() => onNavigate('github')}
@@ -177,14 +212,14 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
         </div>
       )}
 
-      {!hasCredentials && (
-        <div className="flex items-start gap-3 p-4 mb-8 bg-amber-500/10 border border-amber-500/30 rounded-xl">
-          <AlertCircle size={16} className="text-amber-400 flex-shrink-0 mt-0.5" />
-          <p className="text-sm text-amber-300">
-            Connect GitHub and set your repository details in Configuration to use Quick Ingest and see live data here.
-          </p>
-        </div>
-      )}
+      <SetupNeededBanner
+        config={config}
+        githubUser={githubUser}
+        hasExistingEpisodes={hasUserEpisodes}
+        onNavigate={onNavigate}
+        featureLabel="Quick Ingest"
+        className="mb-6"
+      />
 
       {/* Hero Quick Ingest */}
       <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl mb-6">
@@ -196,6 +231,7 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
         {!confirming ? (
           <>
             <input
+              ref={quickIngestInputRef}
               type="url"
               value={url}
               onChange={e => { setUrl(e.target.value); if (notice) setNotice(null); }}
@@ -305,7 +341,7 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs text-slate-400">
-                {demoMode
+                {demoMode || __PUBLIC_BUILD__
                   ? 'Auto-Detect monitors your configured X handles automatically'
                   : `Auto-Detect active (scans @AngelaMaggard3, @txrrxstrxxl, @${config.authorName?.replace(/^@/, '').trim() || 'LoganBlack'})`}
               </span>
@@ -429,10 +465,21 @@ const DashboardOverview: React.FC<Props> = ({ config, onNavigate, onOpenTranscri
         )}
 
         {!releasesLoading && !releasesError && recent.length === 0 && hasCredentials && (
-          <div className="flex flex-col items-center justify-center py-12 text-center bg-slate-900 border border-slate-800 rounded-xl">
-            <p className="text-slate-400 text-sm font-medium">No episodes yet</p>
-            <p className="text-slate-500 text-xs mt-1">Run your first ingest above to get started.</p>
-          </div>
+          onboarding.isSetupComplete ? (
+            <FirstSpaceNudge
+              hasPublicList={Boolean(extractPublicListId(config.publicListId))}
+              onSetupAutoWatch={() => onNavigate('features')}
+              onFocusQuickIngest={() => {
+                quickIngestInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                quickIngestInputRef.current?.focus();
+              }}
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center py-10 px-6 text-center bg-slate-900 border border-slate-800 rounded-xl">
+              <p className="text-slate-300 text-sm font-medium">No episodes yet</p>
+              <p className="text-slate-500 text-xs mt-1">Finish Step 3 above to install SpacePipe, then paste your first Space link.</p>
+            </div>
+          )
         )}
 
         {recent.length > 0 && (

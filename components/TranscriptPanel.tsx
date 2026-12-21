@@ -553,7 +553,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                 role: def.role || s.role,
               };
             }
-            if ((s.color === 'indigo' || !s.color || !SPEAKER_COLOR_MAP[s.color]) && cleanName.toLowerCase() !== 'logan') {
+            const primaryHost = __PUBLIC_BUILD__ ? 'maya lin' : 'logan';
+            if ((s.color === 'indigo' || !s.color || !SPEAKER_COLOR_MAP[s.color]) && cleanName.toLowerCase() !== primaryHost) {
               return {
                 ...s,
                 color: getAutoSpeakerColor(cleanName),
@@ -876,10 +877,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const title = release.name || release.tag_name || "";
     const titleAt = title.match(/@([A-Za-z0-9_]{3,20})/);
     if (titleAt) return titleAt[1];
-    if (/ufoshane/i.test(title)) return "TurtleOfTime12";
-    if (/felony/i.test(title)) return "felonytalk";
-    if (/streetHood/i.test(title)) return "RealCashpig";
-    if (/angela/i.test(title) && /truth/i.test(title)) return "AngelaMaggard3";
+    if (!__PUBLIC_BUILD__) {
+      if (/ufoshane/i.test(title)) return "TurtleOfTime12";
+      if (/felony/i.test(title)) return "felonytalk";
+      if (/streetHood/i.test(title)) return "RealCashpig";
+      if (/angela/i.test(title) && /truth/i.test(title)) return "AngelaMaggard3";
+    }
     return null;
   }, [summaryIndexMap, normalizeHostHandle]);
 
@@ -1474,7 +1477,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         || (release.tag_name ? localStorage.getItem(`spk_seek_offset_${release.tag_name}`) : null);
       if (savedSeekOffset !== null) {
         setAudioSeekOffsetSec(parseFloat(savedSeekOffset));
-      } else if (release.tag_name?.includes('20260918_1AxRnZMeZNYxl') || release.name?.includes('Angela_Maggard_fan_club')) {
+      } else if (
+        !__PUBLIC_BUILD__ &&
+        (release.tag_name?.includes('20260918_1AxRnZMeZNYxl') || release.name?.includes('Angela_Maggard_fan_club'))
+      ) {
         setAudioSeekOffsetSec(15);
       } else {
         setAudioSeekOffsetSec(0);
@@ -2904,8 +2910,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     }
   }, [selectedGlobalSpeaker, summaryIndex, globalIndex, owner, repo, releases, config.githubToken]);
 
-  // Load extracted audio clips manifest on mount
+  // Load extracted audio clips manifest on mount (local studio only)
   useEffect(() => {
+    if (__PUBLIC_BUILD__) return;
     const controller = new AbortController();
     fetchJsonCandidates<ExtractedClip[]>(
       [
@@ -4330,7 +4337,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </div>
                       </div>
 
-                      {activeResultsView === 'clips' && selectedGlobalSpeaker.toLowerCase() === 'angela' ? (
+                      {!__PUBLIC_BUILD__ && activeResultsView === 'clips' && selectedGlobalSpeaker.toLowerCase() === 'angela' ? (
                         <div className="space-y-3">
                           <div className="p-4 bg-slate-900 border border-emerald-500/40 rounded-xl shadow-lg flex items-center justify-between flex-wrap gap-3">
                             <div className="space-y-1">

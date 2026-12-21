@@ -2,7 +2,9 @@ import { getClipRecordedDate } from '../../utils/dates';
 import { ClipItem } from '../../utils/contracts/clipCatalog';
 import { toFetchableUrl, toSliceableUrl } from '../../utils/audioUrl';
 
-export const CLOUDFLARE_R2_BASE_URL = 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev';
+export const CLOUDFLARE_R2_BASE_URL = __PUBLIC_BUILD__
+  ? ''
+  : 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev';
 
 /** Stable unique identifier for a clip across playback, copy state, and React lists. */
 export const getClipKey = (clip?: Partial<ClipItem> | null): string => {
@@ -119,10 +121,17 @@ export const getAudioUrl = (clip: ClipItem): string => {
     }
     const cleanPath = decoded.replace(/\\/g, '/');
     const cleanFn = cleanPath.split('/').pop()?.split('?')[0]?.trim() || '';
-    if (cleanFn && (cleanFn.toLowerCase().endsWith('.mp3') || cleanFn.toLowerCase().endsWith('.wav'))) {
+    if (
+      CLOUDFLARE_R2_BASE_URL &&
+      cleanFn &&
+      (cleanFn.toLowerCase().endsWith('.mp3') || cleanFn.toLowerCase().endsWith('.wav'))
+    ) {
       return `${CLOUDFLARE_R2_BASE_URL}/${encodeURIComponent(cleanFn)}`;
     }
     if (rawUrl.startsWith('http')) return toFetchableUrl(rawUrl);
+    const base = ((import.meta as any).env?.BASE_URL || '/').replace(/\/$/, '');
+    const relClean = rawUrl.replace(/\\/g, '/').replace(/^\.?\/?public\//, '').replace(/^\.?\//, '');
+    return `${base}/${relClean}`.replace(/\/{2,}/g, '/');
   }
   if (clip.file_path && !clip.file_path.startsWith('http')) {
     const base = ((import.meta as any).env?.BASE_URL || '/').replace(/\/$/, '');

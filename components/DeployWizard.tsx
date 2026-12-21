@@ -1,20 +1,24 @@
 import React, { useState, useRef } from 'react';
 import {
   Rocket, CheckCircle, XCircle, Loader, Github, ExternalLink,
-  AlertCircle, RefreshCw, SkipForward, Settings
+  AlertCircle, RefreshCw, SkipForward, Settings, ArrowRight, ChevronDown, List, Radio
 } from 'lucide-react';
-import { EnhancedConfig, DeployStep } from '../types';
+import { EnhancedConfig, DeployStep, GitHubUser } from '../types';
+import SetupProgressBar from './SetupProgressBar';
 import { repoExists, createRepo, pushFile, enablePages, dataUrlToBase64, readDefaultBranchTextFile } from '../utils/github';
 import { markDeployed } from '../utils/storage';
 import {
   generateIngestYaml, generateIngestScript, generateReadme,
   generateQueueFile, generateTestAudioYaml, generateMonitorYaml,
   generateAutoDetectYaml, generateAutoDetectScript, generateWatchedHostsJson,
+  extractPublicListId,
 } from '../utils/templates';
 import { createMachine } from '../utils/stateMachine';
 
 interface Props {
   config: EnhancedConfig;
+  githubUser?: GitHubUser | null;
+  onUpdateConfig?: (updates: Partial<EnhancedConfig>) => void;
   onNavigate?: (panel: string) => void;
 }
 
@@ -69,7 +73,7 @@ const StepRow: React.FC<{ step: DeployStep }> = ({ step }) => (
   </div>
 );
 
-const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
+const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onNavigate }) => {
   const [steps, setSteps] = useState<DeployStep[]>([]);
   const [deployState, setDeployState] = useState<DeployState>('idle');
   const [repoUrl, setRepoUrl] = useState('');
@@ -212,6 +216,7 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
         currentStepId = 'autowatch';
         upd('autowatch', { status: 'running' });
         const isOriginDemoRepo =
+          !__PUBLIC_BUILD__ &&
           owner.toLowerCase() === 'aiandbotsgalore' &&
           repo.toLowerCase() === 'copy-spaces-to-youtube-pipeline';
         if (isOriginDemoRepo) {
@@ -220,10 +225,39 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
           await pushFile(token, owner, repo, '.github/workflows/auto_detect_spaces.yml', generateAutoDetectYaml(config), 'ci: add SpacePipe auto-watch X accounts workflow');
           await pushFile(token, owner, repo, 'scripts/auto_detect_spaces.mjs', generateAutoDetectScript(config), 'chore: add auto-detect Spaces scanner script');
           const existingWatched = await readDefaultBranchTextFile(token, owner, repo, 'config/watched_hosts.json').catch(() => null);
+          const configuredListId = extractPublicListId(config.publicListId);
           if (!existingWatched) {
             await pushFile(token, owner, repo, 'config/watched_hosts.json', generateWatchedHostsJson(config), 'chore: initialize watched X accounts list');
+          } else if (configuredListId) {
+            try {
+              const parsed = JSON.parse(existingWatched);
+              if (parsed && typeof parsed === 'object' && parsed.publicListId !== configuredListId) {
+                const updated = {
+                  publicListId: configuredListId,
+                  publicListUrl: `https://x.com/i/lists/${configuredListId}`,
+                  ...parsed,
+                };
+                updated.publicListId = configuredListId;
+                updated.publicListUrl = `https://x.com/i/lists/${configuredListId}`;
+                await pushFile(
+                  token,
+                  owner,
+                  repo,
+                  'config/watched_hosts.json',
+                  JSON.stringify(updated, null, 2) + '\n',
+                  'chore: update public X List for zero-cookie auto-watch'
+                );
+              }
+            } catch {
+              // Keep existing non-JSON file untouched
+            }
           }
-          upd('autowatch', { status: 'done', message: `Scheduled (${config.autoWatchCron || '13 * * * *'})` });
+          upd('autowatch', {
+            status: 'done',
+            message: configuredListId
+              ? `Public X List #${configuredListId} (Zero cookies)`
+              : `Scheduled (${config.autoWatchCron || '13 * * * *'})`,
+          });
         }
       }
 
@@ -267,30 +301,52 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
 
   const hasDoneSteps = steps.some(s => s.status === 'done');
 
+  const targetSlug =
+    config.ownerName.trim() && config.repoName.trim()
+      ? `${config.ownerName.trim()}/${config.repoName.trim()}`
+      : 'your GitHub repository';
+  const rawPublicList = (config.publicListId || '').trim();
+  const parsedPublicListId = extractPublicListId(rawPublicList);
+  const hasInvalidPublicList = rawPublicList.length > 0 && !parsedPublicListId;
+
   return (
     <div
       data-component="deploy-wizard"
       data-state={deployState}
-      className="h-full overflow-y-auto p-6 md:p-12 pb-24 max-w-2xl mx-auto w-full"
+      className="h-full overflow-y-auto p-6 md:p-12 pb-28 max-w-3xl mx-auto w-full"
     >
+      <SetupProgressBar
+        config={config}
+        githubUser={githubUser}
+        activePage="deploy"
+        onNavigate={onNavigate}
+      />
+
       <div className="mb-8">
-        <h2 className="text-2xl font-bold text-white mb-2">Deploy to GitHub</h2>
-        <p className="text-slate-400 text-sm">
-          Push all generated pipeline files directly to your GitHub repository. Re-running updates existing files in place.
+        <h2 className="text-2xl font-bold text-white mb-2">Step 3: Install SpacePipe Files</h2>
+        <p className="text-slate-400 text-sm leading-relaxed">
+          This automatically copies the SpacePipe downloader, transcriber, and podcast RSS setup into{' '}
+          <span className="text-slate-200 font-mono text-xs">{targetSlug}</span> — nothing to code manually.
         </p>
       </div>
 
       {!isReady ? (
         <div className="space-y-5">
-          <div className="p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
+          <div className="p-5 sm:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl shrink-0">
                 <AlertCircle size={18} className="text-amber-400" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-white">Finish setup to unlock 1-click deploy</p>
-                <p className="text-xs text-slate-400 mt-1">
-                  Connect a GitHub token and confirm your target repository name so SpacePipe can create or update your pipeline automatically.
+                <p className="text-sm font-semibold text-white">
+                  {!config.githubToken
+                    ? 'First, connect your GitHub account (Step 1)'
+                    : 'Next, pick your archive repository (Step 2)'}
+                </p>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  {!config.githubToken
+                    ? 'SpacePipe needs your GitHub login so it can install the automated downloader and podcast feed for you.'
+                    : 'Your GitHub account is connected! Choose or name the repository where your archived Spaces should live, then come right back here.'}
                 </p>
               </div>
             </div>
@@ -299,56 +355,57 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
               <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
                 <span className="flex items-center gap-2 text-slate-300">
                   <CheckCircle size={14} className={config.githubToken ? 'text-emerald-400' : 'text-slate-600'} />
-                  1. GitHub Personal Access Token
+                  1. Connect GitHub Account
                 </span>
                 <span className={config.githubToken ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
-                  {config.githubToken ? 'Connected' : 'Missing'}
+                  {config.githubToken ? 'Connected' : 'Needed'}
                 </span>
               </div>
               <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
                 <span className="flex items-center gap-2 text-slate-300">
                   <CheckCircle size={14} className={config.ownerName && config.repoName ? 'text-emerald-400' : 'text-slate-600'} />
-                  2. Repository Target
+                  2. Pick Archive Repository
                 </span>
-                <span className="text-slate-300 font-mono">
-                  {config.ownerName && config.repoName ? `${config.ownerName}/${config.repoName}` : 'Not set'}
+                <span className={config.ownerName && config.repoName ? 'text-emerald-400 font-mono' : 'text-amber-400 font-medium'}>
+                  {config.ownerName && config.repoName ? `${config.ownerName}/${config.repoName}` : 'Not picked yet'}
                 </span>
               </div>
             </div>
 
             {onNavigate && (
-              <div className="flex flex-wrap gap-2.5 pt-1">
-                {!config.githubToken && (
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {!config.githubToken ? (
                   <button
                     type="button"
                     onClick={() => onNavigate('github')}
-                    className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                   >
                     <Github size={14} />
-                    Connect GitHub
+                    <span>Go to Step 1: Connect GitHub</span>
+                    <ArrowRight size={14} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('config')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Settings size={14} />
+                    <span>Go to Step 2: Pick Your Repository</span>
+                    <ArrowRight size={14} />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('config')}
-                  className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors cursor-pointer"
-                >
-                  <Settings size={14} />
-                  Open Configuration
-                </button>
               </div>
             )}
           </div>
 
           {/* Preview of what gets deployed */}
           <div className="p-5 bg-slate-900/60 border border-slate-800/80 rounded-xl space-y-2.5">
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide">What 1-click deploy installs</p>
+            <p className="text-xs font-semibold text-slate-300">What this 1-click install adds for you</p>
             <ul className="space-y-1.5 text-xs text-slate-400">
-              <li>• <code className="text-slate-300">.github/workflows/ingest.yml</code> — downloads, transcribes, and publishes Spaces</li>
-              <li>• <code className="text-slate-300">.github/workflows/auto_detect_spaces.yml</code> — watches chosen X accounts &amp; downloads new Spaces automatically</li>
-              <li>• <code className="text-slate-300">config/watched_hosts.json</code> — your repo’s list of monitored X handles</li>
-              <li>• <code className="text-slate-300">scripts/ingest.sh</code> &amp; <code className="text-slate-300">scripts/auto_detect_spaces.mjs</code> — download &amp; auto-scanner scripts</li>
-              <li>• <code className="text-slate-300">README.md</code> &amp; GitHub Pages setup for your live RSS podcast feed</li>
+              <li>• <strong className="text-slate-300">Automated Space Downloader</strong> — saves audio &amp; transcripts whenever you paste a link</li>
+              <li>• <strong className="text-slate-300">Podcast RSS Feed</strong> — publishes a ready-to-use feed for YouTube &amp; Apple Podcasts</li>
+              <li>• <strong className="text-slate-300">Queue &amp; Auto-Watch Files</strong> — lets you queue links or monitor chosen X accounts</li>
             </ul>
           </div>
         </div>
@@ -356,25 +413,81 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
         <div className="space-y-6">
           {/* Pre-flight summary */}
           {deployState === 'idle' && (
-            <div className="p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide">What will be deployed</p>
+            <div className="p-5 sm:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
+              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide">Ready to install</p>
               <div className="space-y-2 text-sm text-slate-400">
-                <div className="flex justify-between"><span>Repository</span><span className="text-slate-300 font-mono text-xs">{config.ownerName}/{config.repoName}</span></div>
-                <div className="flex justify-between"><span>Podcast</span><span className="text-slate-300 text-right truncate max-w-48">{config.podcastTitle}</span></div>
-                <div className="flex justify-between"><span>Transcription</span><span className={config.enableTranscription ? 'text-emerald-400' : 'text-slate-500'}>{config.enableTranscription ? 'Enabled' : 'Disabled'}</span></div>
-                <div className="flex justify-between"><span>Auto-Watch X Accounts</span><span className={config.enableAutoWatch !== false ? 'text-emerald-400' : 'text-slate-500'}>{config.enableAutoWatch !== false ? `Enabled (${config.autoWatchCron || '13 * * * *'})` : 'Disabled'}</span></div>
-                <div className="flex justify-between"><span>Slack alerts</span><span className={config.enableSlackWebhook ? 'text-emerald-400' : 'text-slate-500'}>{config.enableSlackWebhook ? 'Enabled' : 'Disabled'}</span></div>
-                <div className="flex justify-between"><span>Discord alerts</span><span className={config.enableDiscordWebhook ? 'text-emerald-400' : 'text-slate-500'}>{config.enableDiscordWebhook ? 'Enabled' : 'Disabled'}</span></div>
-                <div className="flex justify-between"><span>Batch monitor</span><span className={config.enableScheduledMonitoring ? 'text-emerald-400' : 'text-slate-500'}>{config.enableScheduledMonitoring ? config.scheduledCron || 'Enabled' : 'Disabled'}</span></div>
-                <div className="flex justify-between"><span>Queued URLs</span><span className="text-slate-300">{config.batchUrls?.filter(u => u.trim()).length || 0}</span></div>
-                <div className="flex justify-between"><span>Artwork</span><span className={config.artworkDataUrl ? 'text-emerald-400' : 'text-slate-500'}>{config.artworkDataUrl ? 'Upload JPEG' : config.imageUrl ? 'URL (not uploaded)' : 'None'}</span></div>
+                <div className="flex justify-between gap-4"><span>Repository</span><span className="text-slate-200 font-mono text-xs truncate">{config.ownerName}/{config.repoName}</span></div>
+                <div className="flex justify-between gap-4"><span>Podcast Name</span><span className="text-slate-200 text-right truncate max-w-56">{config.podcastTitle}</span></div>
+                <div className="flex justify-between gap-4"><span>Transcription</span><span className={config.enableTranscription ? 'text-emerald-400' : 'text-slate-500'}>{config.enableTranscription ? 'Enabled' : 'Disabled'}</span></div>
+                <div className="flex justify-between gap-4">
+                  <span>Auto-Watch X Accounts</span>
+                  <span className={config.enableAutoWatch !== false ? 'text-emerald-400' : 'text-slate-500'}>
+                    {config.enableAutoWatch !== false
+                      ? extractPublicListId(config.publicListId)
+                        ? 'Public X List (Zero cookies)'
+                        : `Enabled (${config.autoWatchCron || '13 * * * *'})`
+                      : 'Disabled'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-4"><span>Artwork</span><span className={config.artworkDataUrl ? 'text-emerald-400' : 'text-slate-500'}>{config.artworkDataUrl ? 'Upload JPEG' : config.imageUrl ? 'URL linked' : 'Default'}</span></div>
               </div>
+
+              {onUpdateConfig && (
+                <div className="p-3.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label
+                      htmlFor="deploy-public-x-list"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200"
+                    >
+                      <List size={13} className="text-indigo-400" />
+                      <span>Optional: Auto-Watch a Public X List</span>
+                    </label>
+                    <span className="text-[11px] text-emerald-400 font-medium">Zero X cookies</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Paste a public X List link to archive Spaces automatically — or leave blank to paste links manually.
+                  </p>
+                  <input
+                    id="deploy-public-x-list"
+                    type="text"
+                    value={config.publicListId || ''}
+                    onChange={e => {
+                      const val = e.target.value;
+                      const parsed = extractPublicListId(val);
+                      onUpdateConfig({
+                        publicListId: val,
+                        ...(parsed ? { enableAutoWatch: true } : {}),
+                      });
+                    }}
+                    placeholder="https://x.com/i/lists/1234567890123456789 (optional)"
+                    className={`w-full bg-slate-900 border rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none transition-colors ${
+                      hasInvalidPublicList
+                        ? 'border-rose-500/60 focus:border-rose-400'
+                        : parsedPublicListId
+                          ? 'border-emerald-500/50 focus:border-emerald-400'
+                          : 'border-slate-700 focus:border-indigo-500'
+                    }`}
+                  />
+                  {parsedPublicListId && (
+                    <p className="text-[11px] text-emerald-400 font-medium">
+                      Ready: Auto-Watch will scan Public X List #{parsedPublicListId} with zero X cookies.
+                    </p>
+                  )}
+                  {hasInvalidPublicList && (
+                    <p className="text-[11px] text-rose-400">
+                      Paste a full <code className="text-rose-300">https://x.com/i/lists/...</code> link or numeric List ID.
+                    </p>
+                  )}
+                </div>
+              )}
+
               <button
+                type="button"
                 onClick={() => deploy()}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg shadow-lg transition-all active:scale-95"
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg shadow-lg transition-all active:scale-95 cursor-pointer"
               >
                 <Rocket size={18} />
-                Deploy Pipeline
+                Install SpacePipe in 1 Click
               </button>
             </div>
           )}
@@ -386,55 +499,113 @@ const DeployWizard: React.FC<Props> = ({ config, onNavigate }) => {
             </div>
           )}
 
-          {/* Success */}
+          {/* Success Celebration & Handoff to Step 4 */}
           {deployState === 'done' && (
-            <div className="p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl space-y-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle size={20} className="text-emerald-400" />
-                <span className="text-base font-semibold text-emerald-400">Deployment complete!</span>
+            <div
+              data-component="deploy-success-card"
+              className="p-5 sm:p-6 bg-emerald-500/10 border border-emerald-500/30 rounded-xl space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <CheckCircle size={22} className="text-emerald-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h3 className="text-base font-semibold text-white">
+                    SpacePipe is installed in <span className="font-mono text-emerald-300">{config.ownerName}/{config.repoName}</span>!
+                  </h3>
+                  <p className="text-sm text-slate-300 leading-relaxed">
+                    Your automated downloader, transcript setup, and podcast RSS feed are ready to go. Head to Command Center to archive your first Space.
+                  </p>
+                  {parsedPublicListId && (
+                    <p className="text-xs text-emerald-300 font-medium pt-0.5">
+                      Hands-free Auto-Watch is active for Public X List #{parsedPublicListId} (zero X cookies).
+                    </p>
+                  )}
+                </div>
               </div>
-              <p className="text-sm text-slate-400">
-                All pipeline files have been pushed. The ingest workflow triggers when you add a URL to{' '}
-                <code className="bg-slate-800 px-1 rounded text-slate-300">space_queue.txt</code> or run it manually.
-              </p>
-              <div className="flex gap-2 flex-wrap">
+
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('dashboard')}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-colors cursor-pointer"
+                >
+                  <span>Go to Command Center &amp; Archive Your First Space</span>
+                  <ArrowRight size={16} />
+                </button>
+              )}
+
+              <div className="flex items-center gap-3 flex-wrap pt-1">
+                {!parsedPublicListId && onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('features')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Radio size={13} /> Set up Hands-Free Auto-Watch
+                  </button>
+                )}
                 {repoUrl && (
-                  <a href={repoUrl} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors">
+                  <a
+                    href={repoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors"
+                  >
                     <Github size={13} /> Open Repository
                   </a>
                 )}
                 {repoUrl && (
-                  <a href={`${repoUrl}/actions`} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors">
+                  <a
+                    href={`${repoUrl}/actions`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors"
+                  >
                     <ExternalLink size={13} /> View Actions
                   </a>
                 )}
-                {repoUrl && config.enableAutoWatch !== false && (
-                  <a href={`${repoUrl}/settings/secrets/actions`} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors">
-                    <ExternalLink size={13} /> Add X Cookies (Secrets)
-                  </a>
-                )}
-              </div>
-              {config.enableAutoWatch !== false && (
-                <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-lg text-xs text-slate-300 space-y-1">
-                  <p className="font-semibold text-white">One last step for automatic X Space watching:</p>
-                  <p className="text-slate-400">
-                    Open your repo’s <strong>Settings → Secrets and variables → Actions</strong> and add two secrets from your X session cookies:{' '}
-                    <code className="bg-slate-800 px-1 rounded text-indigo-300">X_AUTH_TOKEN</code> and{' '}
-                    <code className="bg-slate-800 px-1 rounded text-indigo-300">X_CT0</code>. Then manage your watched accounts anytime under <strong>Ingest</strong> or <strong>Feature Toggles</strong>.
-                  </p>
-                </div>
-              )}
-              <div className="flex items-center gap-4">
                 <button
+                  type="button"
                   onClick={() => { machineRef.current.send('RESET'); setSteps([]); }}
-                  className="flex items-center gap-2 text-xs text-slate-400 hover:text-slate-300 transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
                 >
-                  <RefreshCw size={12} /> Deploy / Sync again
+                  <RefreshCw size={12} /> Re-sync files
                 </button>
               </div>
+
+              {/* Optional extras collapsed cleanly so new users aren't overwhelmed */}
+              <details className="rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-300 group">
+                <summary className="flex items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer select-none font-medium text-slate-200 hover:text-white list-none">
+                  <span>Optional extras: self-hosted Auto-Watch &amp; free AI transcription</span>
+                  <ChevronDown size={14} className="text-slate-400 transition-transform group-open:rotate-180 shrink-0" />
+                </summary>
+                <div className="px-3.5 pb-3.5 pt-1 space-y-2 text-slate-400 leading-relaxed border-t border-slate-800/80">
+                  <p>
+                    You can paste public recorded X Space links or upload audio files right away with no extra setup. Add these optional keys under your repo&apos;s{' '}
+                    <strong className="text-slate-200">Settings → Secrets and variables → Actions</strong> only if you want:
+                  </p>
+                  <ul className="list-disc pl-4 space-y-1">
+                    <li>
+                      <strong className="text-slate-200">Locked accounts &amp; bot-check fallback:</strong> Public X Lists work with zero cookies, but you can optionally add{' '}
+                      <code className="bg-slate-800 px-1 rounded text-indigo-300">X_AUTH_TOKEN</code> and{' '}
+                      <code className="bg-slate-800 px-1 rounded text-indigo-300">X_CT0</code> to archive locked accounts or retry if X bot-checks anonymous datacenter IPs.
+                    </li>
+                    <li>
+                      <strong className="text-slate-200">Automated AI transcripts:</strong> add a free Hugging Face, Kaggle, or Modal API token.
+                    </li>
+                  </ul>
+                  {repoUrl && (
+                    <a
+                      href={`${repoUrl}/settings/secrets/actions`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-medium pt-1"
+                    >
+                      <span>Open Repository Secrets on GitHub</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+              </details>
             </div>
           )}
 

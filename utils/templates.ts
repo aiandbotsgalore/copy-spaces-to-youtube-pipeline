@@ -748,6 +748,14 @@ jobs:
 
 const VALID_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 
+export const extractPublicListId = (raw?: string): string => {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (/^\d{5,25}$/.test(value)) return value;
+  const match = value.match(/(?:x|twitter)\.com\/i\/lists\/(\d{5,25})/i);
+  return match ? match[1] : '';
+};
+
 export const generateWatchedHostsJson = (config: EnhancedConfig): string => {
   const seen = new Set<string>();
   const profiles: Array<{
@@ -783,11 +791,21 @@ export const generateWatchedHostsJson = (config: EnhancedConfig): string => {
     });
   }
 
-  return normalizeLineEndings(JSON.stringify({ profiles }, null, 2) + '\n');
+  const publicListId = extractPublicListId(config.publicListId);
+  const payload: Record<string, unknown> = publicListId
+    ? {
+        publicListId,
+        publicListUrl: `https://x.com/i/lists/${publicListId}`,
+        profiles,
+      }
+    : { profiles };
+
+  return normalizeLineEndings(JSON.stringify(payload, null, 2) + '\n');
 };
 
 export const generateAutoDetectYaml = (config: EnhancedConfig): string => {
   const cron = (config.autoWatchCron || '13 * * * *').trim() || '13 * * * *';
+  const publicListId = extractPublicListId(config.publicListId);
   return normalizeLineEndings(`name: Auto-Detect & Ingest Spaces
 
 on:
@@ -795,13 +813,18 @@ on:
     - cron: '${cron}'
   workflow_dispatch:
     inputs:
+      public_list_id:
+        description: 'Public X List URL or ID (zero X cookies needed). Defaults to config/watched_hosts.json'
+        required: false
+        default: '${publicListId}'
+        type: string
       x_handles:
-        description: 'Comma-separated X handles to scan (no @). Defaults to config/watched_hosts.json'
+        description: 'Optional comma-separated X handles to scan (no @). Defaults to config/watched_hosts.json'
         required: false
         default: ''
         type: string
       limit:
-        description: 'Number of recent posts to scan per handle'
+        description: 'Number of recent posts to scan per handle (when using handle fallback)'
         required: false
         default: '20'
         type: string
@@ -823,8 +846,15 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install xactions CLI
-        run: npm install -g xactions
+      - name: Install xactions CLI (optional handle fallback)
+        env:
+          X_AUTH_TOKEN: \${{ secrets.X_AUTH_TOKEN }}
+        run: |
+          if [ -n "$X_AUTH_TOKEN" ]; then
+            npm install -g xactions
+          else
+            echo "Running in zero-cookie Public X List mode (skipping xactions install)."
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -841,6 +871,7 @@ jobs:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           X_AUTH_TOKEN: \${{ secrets.X_AUTH_TOKEN }}
           X_CT0: \${{ secrets.X_CT0 }}
+          X_PUBLIC_LIST_ID: \${{ inputs.public_list_id || '${publicListId}' }}
           X_HANDLES: \${{ inputs.x_handles || '' }}
           TWEET_LIMIT: \${{ inputs.limit || '20' }}
           GITHUB_REPOSITORY: \${{ github.repository }}
@@ -853,8 +884,10 @@ export const generateAutoDetectScript = (_config: EnhancedConfig): string =>
   normalizeLineEndings(`#!/usr/bin/env node
 /**
  * Standalone SpacePipe Auto-Detect & Ingest script.
- * Reads watched X handles from config/watched_hosts.json (or X_HANDLES env),
- * scans recent posts for ended Twitter/X Spaces, skips already archived Spaces,
+ * Primary (zero-cookie): scans a Public X List via Twitter's public syndication
+ * timeline and inspects Space status via guest-token AudioSpaceById.
+ * Optional fallback: scans individual X handles via xactions when X_AUTH_TOKEN is set.
+ * Skips live, scheduled, canceled, non-recorded, expired (>32d), or already archived Spaces,
  * and dispatches .github/workflows/ingest.yml automatically.
  */
 import { execFileSync } from 'child_process';
@@ -864,27 +897,42 @@ import { join } from 'path';
 
 const HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 const SPACE_URL_RE = /https?:\\/\\/(?:x|twitter)\\.com\\/i\\/spaces\\/([A-Za-z0-9]+)/gi;
+const X_PUBLIC_BEARER = 'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
+const X_AUDIO_SPACE_QUERY_ID = 'zm3JmUpYWDXIUsf_33-ZrA';
+const X_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const MAX_REPLAY_AGE_MS = 32 * 24 * 60 * 60 * 1000;
 
-function loadHandles() {
-  const fromEnv = (process.env.X_HANDLES || '').trim();
-  if (fromEnv) {
-    return fromEnv
-      .split(',')
-      .map(h => h.trim().replace(/^@/, ''))
-      .filter(h => HANDLE_RE.test(h));
-  }
+function extractPublicListId(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\\d{5,25}$/.test(s)) return s;
+  const m = s.match(/(?:x|twitter)\\.com\\/i\\/lists\\/(\\d{5,25})/i);
+  return m ? m[1] : '';
+}
+
+function loadWatchConfig() {
   const cfgPath = join(process.cwd(), 'config', 'watched_hosts.json');
-  if (!existsSync(cfgPath)) return [];
-  try {
-    const parsed = JSON.parse(readFileSync(cfgPath, 'utf-8'));
-    const profiles = Array.isArray(parsed?.profiles) ? parsed.profiles : [];
-    return profiles
-      .map(p => String(p?.handle || '').trim().replace(/^@/, ''))
-      .filter(h => HANDLE_RE.test(h));
-  } catch (err) {
-    console.error('Failed to read config/watched_hosts.json:', err.message);
-    return [];
+  let parsed = {};
+  if (existsSync(cfgPath)) {
+    try {
+      parsed = JSON.parse(readFileSync(cfgPath, 'utf-8')) || {};
+    } catch (err) {
+      console.error('Failed to read config/watched_hosts.json:', err.message);
+    }
   }
+
+  const publicListId = extractPublicListId(
+    process.env.X_PUBLIC_LIST_ID || parsed.publicListId || parsed.publicListUrl || ''
+  );
+
+  const fromEnv = (process.env.X_HANDLES || '').trim();
+  const handles = fromEnv
+    ? fromEnv.split(',').map(h => h.trim().replace(/^@/, '')).filter(h => HANDLE_RE.test(h))
+    : (Array.isArray(parsed.profiles) ? parsed.profiles : [])
+        .map(p => String(p?.handle || '').trim().replace(/^@/, ''))
+        .filter(h => HANDLE_RE.test(h));
+
+  return { publicListId, handles };
 }
 
 function configureXactions(authToken, ct0) {
@@ -945,6 +993,121 @@ function getActiveRunTitles() {
   return titles;
 }
 
+async function scanPublicXList(listId) {
+  const found = new Map();
+  const url = 'https://syndication.twitter.com/srv/timeline-list/list-id/' + encodeURIComponent(listId);
+  let res = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    res = await fetch(url, {
+      headers: {
+        'User-Agent': X_USER_AGENT,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    if (res.status !== 429) break;
+  }
+  if (!res || !res.ok) {
+    console.warn('Public X List fetch returned HTTP ' + (res ? res.status : 'unknown') + ' for list ' + listId);
+    return found;
+  }
+  const html = await res.text();
+  const nextDataMatch = html.match(/<script id="__NEXT_DATA__" type="application\\/json">([\\s\\S]*?)<\\/script>/);
+  if (!nextDataMatch) return found;
+
+  let entries = [];
+  try {
+    const data = JSON.parse(nextDataMatch[1]);
+    entries = data?.props?.pageProps?.timeline?.entries || [];
+  } catch {
+    return found;
+  }
+
+  for (const entry of entries) {
+    const t = entry?.content?.tweet;
+    if (!t) continue;
+    const nodes = [t, t.retweeted_status, t.quoted_status].filter(Boolean);
+    for (const node of nodes) {
+      const handle = String(node?.user?.screen_name || t?.user?.screen_name || 'list').trim();
+      const cardName = String(node?.card?.name || '').toLowerCase();
+      const cardSpaceId = cardName.includes('audiospace')
+        ? String(node?.card?.binding_values?.id?.string_value || '').trim()
+        : '';
+      if (cardSpaceId && !found.has(cardSpaceId)) {
+        found.set(cardSpaceId, { url: 'https://x.com/i/spaces/' + cardSpaceId, handle });
+      }
+      const urls = Array.isArray(node?.entities?.urls) ? node.entities.urls : [];
+      for (const u of urls) {
+        const expanded = String(u?.expanded_url || u?.url || '');
+        for (const m of expanded.matchAll(SPACE_URL_RE)) {
+          const id = m[1];
+          if (id && !found.has(id)) {
+            found.set(id, { url: 'https://x.com/i/spaces/' + id, handle });
+          }
+        }
+      }
+    }
+  }
+
+  return found;
+}
+
+let cachedGuestToken = null;
+async function getGuestToken() {
+  if (cachedGuestToken) return cachedGuestToken;
+  try {
+    const res = await fetch('https://api.x.com/1.1/guest/activate.json', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + X_PUBLIC_BEARER,
+        'User-Agent': X_USER_AGENT,
+      },
+      body: '',
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    cachedGuestToken = json?.guest_token || null;
+    return cachedGuestToken;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAudioSpaceMeta(spaceId) {
+  const guestToken = await getGuestToken();
+  if (!guestToken) return null;
+  const variables = JSON.stringify({
+    id: spaceId,
+    isMetatagsQuery: false,
+    withReplays: true,
+    withListeners: false,
+  });
+  const features = JSON.stringify({
+    spaces_2022_h2_spaces_communities: true,
+    spaces_2022_h2_clipping: true,
+    creator_subscriptions_tweet_preview_api_enabled: true,
+    responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+    responsive_web_graphql_timeline_navigation_enabled: true,
+  });
+  const apiUrl =
+    'https://x.com/i/api/graphql/' + X_AUDIO_SPACE_QUERY_ID + '/AudioSpaceById' +
+    '?variables=' + encodeURIComponent(variables) +
+    '&features=' + encodeURIComponent(features);
+  try {
+    const res = await fetch(apiUrl, {
+      headers: {
+        'Authorization': 'Bearer ' + X_PUBLIC_BEARER,
+        'x-guest-token': guestToken,
+        'User-Agent': X_USER_AGENT,
+      },
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.data?.audioSpace?.metadata || null;
+  } catch {
+    return null;
+  }
+}
+
 function scanHandle(handle, limit, hasAuth) {
   const found = new Map();
   const collectText = (raw) => {
@@ -985,7 +1148,34 @@ function scanHandle(handle, limit, hasAuth) {
   return found;
 }
 
-function isEndedDownloadableSpace(url, cookiesPath) {
+async function isEndedDownloadableSpace(spaceId, url, cookiesPath) {
+  const meta = await fetchAudioSpaceMeta(spaceId);
+  if (meta) {
+    const state = String(meta.state || '').toLowerCase();
+    if (state === 'running') {
+      console.log('Skipping live Space (will archive once it ends):', url);
+      return false;
+    }
+    if (state === 'notstarted') {
+      console.log('Skipping scheduled Space (not started yet):', url);
+      return false;
+    }
+    if (state === 'canceled' || state === 'cancelled') {
+      console.log('Skipping canceled Space:', url);
+      return false;
+    }
+    if (meta.is_space_available_for_replay === false) {
+      console.log('Skipping unrecorded Space (replay unavailable):', url);
+      return false;
+    }
+    const endedAt = Number(meta.ended_at || 0);
+    if (endedAt > 0 && Date.now() - endedAt > MAX_REPLAY_AGE_MS) {
+      console.log('Skipping expired Space replay (>32 days old):', url);
+      return false;
+    }
+    return true;
+  }
+
   const args = ['--dump-json', '--no-warnings', '--skip-download'];
   if (cookiesPath) args.push('--cookies', cookiesPath);
   args.push(url);
@@ -1002,9 +1192,9 @@ function isEndedDownloadableSpace(url, cookiesPath) {
   }
 }
 
-const handles = loadHandles();
-if (!handles.length) {
-  console.log('No watched X handles configured in config/watched_hosts.json yet. Nothing to scan.');
+const { publicListId, handles } = loadWatchConfig();
+if (!publicListId && !handles.length) {
+  console.log('No Public X List or watched handles configured in config/watched_hosts.json yet. Nothing to scan.');
   process.exit(0);
 }
 
@@ -1012,30 +1202,40 @@ const authToken = (process.env.X_AUTH_TOKEN || '').trim();
 const ct0 = (process.env.X_CT0 || '').trim();
 const limit = Math.max(1, parseInt(process.env.TWEET_LIMIT || '20', 10));
 
-if (!authToken || !ct0) {
-  console.warn('Note: X_AUTH_TOKEN / X_CT0 secrets are not set. Add them in Repo Settings -> Secrets -> Actions for reliable X Space detection.');
+if (!publicListId && (!authToken || !ct0)) {
+  console.warn('Tip: Add a Public X List in config/watched_hosts.json for zero-cookie Space discovery, or add X_AUTH_TOKEN / X_CT0 secrets.');
 }
 
 configureXactions(authToken, ct0);
 const cookiesPath = writeCookiesFile(authToken, ct0);
 
 try {
-  console.log('Scanning ' + handles.length + ' watched account(s): ' + handles.map(h => '@' + h).join(', '));
   const archived = getArchivedSpaceIds();
   const activeTitles = getActiveRunTitles();
   const discovered = new Map();
 
-  for (const h of handles) {
-    const hits = scanHandle(h, limit, Boolean(authToken));
-    for (const [id, url] of hits.entries()) {
-      if (!discovered.has(id)) discovered.set(id, { url, handle: h });
+  if (publicListId) {
+    console.log('Scanning Public X List #' + publicListId + ' (zero cookies)...');
+    const listHits = await scanPublicXList(publicListId);
+    for (const [id, entry] of listHits.entries()) {
+      if (!discovered.has(id)) discovered.set(id, entry);
+    }
+  }
+
+  if (handles.length > 0 && (authToken || !publicListId)) {
+    console.log('Scanning ' + handles.length + ' watched account(s): ' + handles.map(h => '@' + h).join(', '));
+    for (const h of handles) {
+      const hits = scanHandle(h, limit, Boolean(authToken));
+      for (const [id, url] of hits.entries()) {
+        if (!discovered.has(id)) discovered.set(id, { url, handle: h });
+      }
     }
   }
 
   let triggered = 0;
   for (const [id, { url, handle }] of discovered.entries()) {
     if (archived.has(id) || activeTitles.some(t => t.includes(id))) continue;
-    if (!isEndedDownloadableSpace(url, cookiesPath)) continue;
+    if (!(await isEndedDownloadableSpace(id, url, cookiesPath))) continue;
     console.log('Dispatching ingest.yml for new Space ' + id + ' (@' + handle + ')...');
     execFileSync('gh', ['workflow', 'run', 'ingest.yml', '-f', 'space_url=' + url], { stdio: 'inherit', timeout: 20000 });
     triggered++;

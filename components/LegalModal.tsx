@@ -1,0 +1,169 @@
+import React, { useState } from 'react';
+import { ShieldCheck, FileText, Scale, X, ExternalLink } from 'lucide-react';
+
+export type LegalTab = 'terms' | 'privacy' | 'takedown';
+
+interface LegalModalProps {
+  isOpen: boolean;
+  initialTab?: LegalTab;
+  onClose: () => void;
+}
+
+export const LegalModal: React.FC<LegalModalProps> = ({
+  isOpen,
+  initialTab = 'terms',
+  onClose,
+}) => {
+  const [tab, setTab] = useState<LegalTab>(initialTab);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="legal-modal-title"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1425] border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-[#09101f]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 shrink-0">
+              <ShieldCheck size={18} />
+            </div>
+            <div className="min-w-0">
+              <h2 id="legal-modal-title" className="text-base font-bold text-white leading-tight">
+                Legal, Privacy &amp; Copyright Policy
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                SpacePipe Studio · Published by SpacePipe
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close legal policy modal"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
+          >
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 px-5 pt-2.5 border-b border-slate-800/80 bg-[#0a1222]">
+          {([
+            { id: 'terms', label: 'Terms of Use', icon: <FileText size={13} /> },
+            { id: 'privacy', label: 'Privacy Notice', icon: <ShieldCheck size={13} /> },
+            { id: 'takedown', label: 'Copyright & Takedowns', icon: <Scale size={13} /> },
+          ] as const).map(item => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                tab === item.id
+                  ? 'border-indigo-400 text-white'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-slate-300 leading-relaxed">
+          {tab === 'terms' && (
+            <>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-1">1. Bring-Your-Own-Infrastructure Tool</h3>
+                <p>
+                  SpacePipe Studio is a client-side configuration generator and archive browser operated by SpacePipe.
+                  When you deploy a pipeline, all workflows, recordings, transcripts, and RSS feeds run inside and are hosted by your own GitHub account—not on SpacePipe servers.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-1">2. Authorized Recording &amp; Third-Party Rules</h3>
+                <p>
+                  You are solely responsible for ensuring you own the rights or have explicit permission from broadcast hosts and speakers before recording, transcribing, or redistributing any audio.
+                  Automated downloading from third-party platforms (including X/Twitter) using session cookies may violate those platforms&apos; Terms of Service and can result in account restrictions. Use local file uploads or authorized feeds whenever possible.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-1">3. No Warranty</h3>
+                <p>
+                  SpacePipe Studio is provided &ldquo;as is&rdquo; without warranties of any kind. SpacePipe is not liable for lost recordings, third-party account actions, API charges, or downstream distribution issues.
+                </p>
+              </div>
+            </>
+          )}
+
+          {tab === 'privacy' && (
+            <>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-1">1. Local-First Browser Storage</h3>
+                <p>
+                  Your repository configuration and GitHub access tokens are stored locally in your own web browser (`localStorage`). SpacePipe does not maintain a user database or store your tokens on our servers.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-1">2. GitHub Sign-In &amp; Scoped Access</h3>
+                <p>
+                  When signing in via the SpacePipe GitHub App, temporary OAuth state verification runs on Cloudflare edge functions solely to complete the GitHub handshake and return your scoped token to your browser. You can revoke access anytime in your GitHub Account Settings or by clicking Disconnect.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-1">3. No Biometric Voiceprint Collection</h3>
+                <p>
+                  This public web edition does not extract, collect, or store biometric voiceprints or speaker embeddings.
+                </p>
+              </div>
+            </>
+          )}
+
+          {tab === 'takedown' && (
+            <>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-1">Copyright &amp; Removal Requests</h3>
+                <p>
+                  Demo episodes included on this site are synthetic/open demonstration recordings or hosted with creator permission.
+                  If you believe any demonstration material hosted directly on this website infringes your copyright or includes your broadcast without authorization, submit a removal notice and we will promptly remove it.
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+                <p className="font-semibold text-white">How to report an issue or takedown request:</p>
+                <p className="text-slate-400">
+                  Include the URL of the item in question, proof of ownership or host identity, and your contact information via the SpacePipe organization page:
+                </p>
+                <a
+                  href="https://github.com/SpacePipe"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-semibold"
+                >
+                  <span>github.com/SpacePipe</span>
+                  <ExternalLink size={12} />
+                </a>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between px-5 py-3 border-t border-slate-800 bg-[#09101f] text-[11px] text-slate-400">
+          <span>&copy; {new Date().getFullYear()} SpacePipe. All rights reserved.</span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer transition-colors"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

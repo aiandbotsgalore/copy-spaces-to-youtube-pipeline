@@ -111,18 +111,25 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
   const hasCredentials = !!(owner && repo);
+  const canLoadDemo = __PUBLIC_BUILD__ && !hasCredentials;
 
   const fetchLibrary = useCallback(async () => {
-    if (!hasCredentials) return;
+    if (!hasCredentials && !canLoadDemo) return;
     machineRef.current.send('FETCH_START');
     setError('');
     try {
-      const [liveReleases, summaryIndex] = await Promise.all([
-        getReleases(config.githubToken, owner, repo),
-        fetchSummaryIndex(owner, repo).catch(() => []),
-      ]);
-      const merged = mergeReleasesWithSummaryIndex(liveReleases, summaryIndex, owner, repo);
-      setReleases(merged);
+      if (canLoadDemo) {
+        const summaryIndex = await fetchSummaryIndex('', '').catch(() => []);
+        const merged = mergeReleasesWithSummaryIndex([], summaryIndex, '', '');
+        setReleases(merged);
+      } else {
+        const [liveReleases, summaryIndex] = await Promise.all([
+          getReleases(config.githubToken, owner, repo),
+          fetchSummaryIndex(owner, repo).catch(() => []),
+        ]);
+        const merged = mergeReleasesWithSummaryIndex(liveReleases, summaryIndex, owner, repo);
+        setReleases(merged);
+      }
       setLoaded(true);
       setDupMode(false);
       setSelected(new Set());
@@ -132,15 +139,15 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       setError(msg);
       machineRef.current.send('FETCH_ERROR');
     }
-  }, [config.githubToken, owner, repo, hasCredentials]);
+  }, [config.githubToken, owner, repo, hasCredentials, canLoadDemo]);
 
   const loading = status === 'loading';
 
   useEffect(() => {
-    if (hasCredentials && !loaded && status === 'idle') {
+    if ((hasCredentials || canLoadDemo) && !loaded && status === 'idle') {
       fetchLibrary();
     }
-  }, [hasCredentials, loaded, status, fetchLibrary]);
+  }, [hasCredentials, canLoadDemo, loaded, status, fetchLibrary]);
 
   const enterDupMode = () => {
     const groups = findDuplicates(releases);
@@ -373,7 +380,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           )}
           <button
             onClick={fetchLibrary}
-            disabled={loading || !hasCredentials || deleting}
+            disabled={loading || (!hasCredentials && !canLoadDemo) || deleting}
             className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
@@ -382,11 +389,17 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         </div>
       </div>
 
-      {!hasCredentials && (
+      {!hasCredentials && !canLoadDemo && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="p-4 bg-slate-800 rounded-xl mb-4"><AlertCircle size={28} className="text-slate-400" /></div>
           <p className="text-slate-400 text-sm font-medium">GitHub connection required</p>
           <p className="text-slate-500 text-xs mt-1">Connect your account and configure the repo to browse your library.</p>
+        </div>
+      )}
+
+      {canLoadDemo && (
+        <div className="flex items-center justify-between gap-3 p-3.5 mb-5 bg-indigo-500/10 border border-indigo-500/25 rounded-xl text-xs text-indigo-200">
+          <span>Browsing built-in Demo Spaces. Connect your GitHub repository anytime in Setup &amp; Settings to load your own archive.</span>
         </div>
       )}
 

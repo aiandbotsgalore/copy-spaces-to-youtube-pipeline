@@ -188,7 +188,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                 if (e.key === 'Enter') handleApply();
                 if (e.key === 'Escape') onClose();
               }}
-              placeholder="e.g. Angela, Logan, Rick Doty…"
+              placeholder={__PUBLIC_BUILD__ ? 'e.g. Maya Lin, Marcus Vance, Guest…' : 'e.g. Angela, Logan, Rick Doty…'}
               className="w-full px-4 py-2.5 text-sm font-bold bg-slate-950 border-2 border-indigo-500 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-400/50 shadow-inner"
             />
             {quickRenameVal && (

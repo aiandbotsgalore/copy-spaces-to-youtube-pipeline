@@ -262,6 +262,7 @@ export function findPreCutClipMatch(
  * Asynchronously fetch and index all pre-cut clips from public catalogs.
  */
 export async function getOrFetchPreCutClips(): Promise<PreCutClip[]> {
+  if (__PUBLIC_BUILD__) return cachedPreCutClips;
   try {
     const res = await fetch('/clips/angela/manifest.json');
     if (res.ok) {

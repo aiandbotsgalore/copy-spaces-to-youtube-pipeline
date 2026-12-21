@@ -2,6 +2,7 @@ import { EnhancedConfig } from '../types';
 
 const CONFIG_KEY = 'spacepipe_config_v2';
 const TOKEN_KEY = 'spacepipe_token_v1';
+const TOKEN_EXPIRES_AT_KEY = 'spacepipe_token_expires_at_v1';
 const DEPLOYED_KEY = 'spacepipe_deployed_v1';
 const DIRECTOR_KEY = 'spacepipe_director_key_v1';
 const DIRECTOR_MODEL_KEY = 'spacepipe_director_model_v1';
@@ -22,13 +23,69 @@ export function saveConfig(config: EnhancedConfig): void {
   }
 }
 
-export function saveToken(token: string): void {
+export function saveToken(token: string, expiresAt?: number | null): void {
   try {
     if (token) {
       localStorage.setItem(TOKEN_KEY, token);
+      if (typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > 0) {
+        localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAt));
+      } else if (expiresAt === null) {
+        localStorage.removeItem(TOKEN_EXPIRES_AT_KEY);
+      }
     } else {
       localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(TOKEN_EXPIRES_AT_KEY);
     }
+  } catch {}
+}
+
+export function loadTokenExpiresAt(): number | null {
+  try {
+    const raw = localStorage.getItem(TOKEN_EXPIRES_AT_KEY);
+    if (!raw) return null;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isTokenExpiringSoon(bufferMs = 15 * 60 * 1000): boolean {
+  const expiresAt = loadTokenExpiresAt();
+  if (!expiresAt) return false;
+  return Date.now() >= expiresAt - bufferMs;
+}
+
+export async function refreshGitHubSessionToken(): Promise<{ token: string; expiresAt: number | null } | null> {
+  if (typeof fetch !== 'function') return null;
+  try {
+    const res = await fetch('/api/auth/github/refresh', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) return null;
+    const data = (await res.json()) as { ok?: boolean; access_token?: string; expires_at?: number | null };
+    if (!data?.ok || !data.access_token) return null;
+    const expiresAt = typeof data.expires_at === 'number' && data.expires_at > 0 ? data.expires_at : null;
+    saveToken(data.access_token, expiresAt);
+    return { token: data.access_token, expiresAt };
+  } catch {
+    return null;
+  }
+}
+
+export async function logoutGitHubSession(): Promise<void> {
+  clearStoredToken();
+  if (typeof fetch !== 'function') return;
+  try {
+    await fetch('/api/auth/github/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
   } catch {}
 }
 
@@ -51,6 +108,7 @@ export function hasStoredToken(): boolean {
 export function clearStoredToken(): void {
   try {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_EXPIRES_AT_KEY);
   } catch {}
 }
 
@@ -59,14 +117,16 @@ export function loadConfig(): Partial<StorableConfig> {
     const raw = localStorage.getItem(CONFIG_KEY);
     if (!raw) return {};
     const rest = JSON.parse(raw) as Partial<StorableConfig>;
-    if (rest.repoName === 'my-spaces-archive' || rest.repoName === 'spaces-pipeline') {
-      rest.repoName = 'copy-spaces-to-youtube-pipeline';
-    }
-    if (!rest.ownerName) {
-      rest.ownerName = 'aiandbotsgalore';
-    }
-    if (rest.authorName && /^(maya\s+chen|jane\s+smith)$/i.test(rest.authorName.trim())) {
-      rest.authorName = 'Logan Black';
+    if (!__PUBLIC_BUILD__) {
+      if (rest.repoName === 'my-spaces-archive' || rest.repoName === 'spaces-pipeline') {
+        rest.repoName = 'copy-spaces-to-youtube-pipeline';
+      }
+      if (!rest.ownerName) {
+        rest.ownerName = 'aiandbotsgalore';
+      }
+      if (rest.authorName && /^(maya\s+chen|jane\s+smith)$/i.test(rest.authorName.trim())) {
+        rest.authorName = 'Logan Black';
+      }
     }
     return rest;
   } catch {
@@ -74,9 +134,14 @@ export function loadConfig(): Partial<StorableConfig> {
   }
 }
 
+export const DEPLOYED_CHANGE_EVENT = 'spacepipe:deployed-change';
+
 export function markDeployed(owner: string, repo: string): void {
   try {
     localStorage.setItem(DEPLOYED_KEY, JSON.stringify({ owner, repo, at: Date.now() }));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(DEPLOYED_CHANGE_EVENT, { detail: { owner, repo } }));
+    }
   } catch {}
 }
 

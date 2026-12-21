@@ -27,6 +27,7 @@ export interface PipelineConfig {
   scheduledCron: string;
   enableAutoWatch?: boolean;
   autoWatchCron?: string;
+  publicListId?: string;
   branchName?: string;
   // Pipeline Settings (all optional; defaults live in DEFAULT_CONFIG)
   clipMinScore?: number;

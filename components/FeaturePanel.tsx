@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Mic, Bell, BellOff, Clock, Zap, Info, Rocket, FolderGit2, Radio, Plus, X, KeyRound, ExternalLink, ChevronDown } from 'lucide-react';
+import { Mic, Bell, BellOff, Clock, Zap, Info, Rocket, FolderGit2, Radio, Plus, X, KeyRound, ExternalLink, ChevronDown, CheckCircle2, List } from 'lucide-react';
 import { EnhancedConfig } from '../types';
 import { KillSwitchCard } from './KillSwitchCard';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { extractPublicListId } from '../utils/templates';
 
 const VALID_X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 
@@ -46,7 +47,7 @@ const ToggleRow: React.FC<ToggleRowProps> = ({ enabled, onToggle, icon, title, d
         <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${enabled ? 'translate-x-5' : 'translate-x-0'}`} />
       </button>
     </div>
-    {enabled && children && <div className="mt-4 ml-11 space-y-3">{children}</div>}
+    {enabled && children && <div className="mt-4 sm:ml-11 space-y-3">{children}</div>}
   </div>
 );
 
@@ -58,6 +59,9 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
 
   const autoWatchEnabled = config.enableAutoWatch !== false;
   const watchedList = config.watchedHosts || [];
+  const rawPublicList = (config.publicListId || '').trim();
+  const parsedPublicListId = extractPublicListId(rawPublicList);
+  const hasInvalidPublicList = rawPublicList.length > 0 && !parsedPublicListId;
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
 
@@ -128,10 +132,83 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
           onToggle={() => onChange({ enableAutoWatch: !autoWatchEnabled })}
           icon={<Radio size={16} />}
           title="Auto-Watch X Accounts"
-          badge={autoWatchEnabled ? `${watchedList.length} watched` : undefined}
-          description="Automatically scan chosen X (Twitter) accounts on a schedule and download any newly finished Spaces without lifting a finger."
+          badge={
+            autoWatchEnabled
+              ? parsedPublicListId
+                ? 'Zero-cookie List'
+                : `${watchedList.length} watched`
+              : undefined
+          }
+          description="Automatically spot newly finished X Spaces on a schedule and archive them without lifting a finger. Paste a Public X List link below for zero-cookie discovery."
         >
-          <div className="space-y-3">
+          <div className="space-y-4">
+            {/* Public X List (Zero Cookies — Recommended) */}
+            <div className="space-y-2 p-3.5 rounded-lg bg-slate-950/70 border border-indigo-500/25">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label
+                  htmlFor="public-x-list-input"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-white"
+                >
+                  <List size={13} className="text-indigo-400" />
+                  <span>Public X List Link or ID</span>
+                </label>
+                <span className="text-[11px] font-medium text-emerald-400">
+                  Recommended · Zero X cookies
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Create one public X List with the hosts and regulars you want to archive, then paste its link here. SpacePipe checks it automatically without needing your X login.
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  id="public-x-list-input"
+                  type="text"
+                  value={config.publicListId || ''}
+                  onChange={e => onChange({ publicListId: e.target.value })}
+                  placeholder="https://x.com/i/lists/1234567890123456789"
+                  className={`flex-1 min-w-0 bg-slate-900 border rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none transition-colors ${
+                    hasInvalidPublicList
+                      ? 'border-rose-500/60 focus:border-rose-400'
+                      : parsedPublicListId
+                        ? 'border-emerald-500/50 focus:border-emerald-400'
+                        : 'border-slate-700 focus:border-indigo-500'
+                  }`}
+                />
+                {rawPublicList && (
+                  <button
+                    type="button"
+                    onClick={() => onChange({ publicListId: '' })}
+                    aria-label="Clear Public X List"
+                    className="px-2.5 py-2 text-xs text-slate-400 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {parsedPublicListId && (
+                <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-emerald-400 pt-0.5">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <CheckCircle2 size={12} className="shrink-0" />
+                    <span>Watching List #{parsedPublicListId} with zero X cookies</span>
+                  </span>
+                  <a
+                    href={`https://x.com/i/lists/${parsedPublicListId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 hover:underline"
+                  >
+                    <span>Open List on X</span>
+                    <ExternalLink size={11} />
+                  </a>
+                </div>
+              )}
+              {hasInvalidPublicList && (
+                <p className="text-[11px] text-rose-400">
+                  Paste a full <code className="text-rose-300">https://x.com/i/lists/...</code> link or numeric List ID.
+                </p>
+              )}
+            </div>
+
             {/* Check Schedule */}
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-slate-400">How often to check for new Spaces (UTC cron)</label>
@@ -160,7 +237,9 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
 
             {/* Watched Handles Manager */}
             <div className="space-y-2">
-              <label className="text-xs font-medium text-slate-400">Watched X Handles</label>
+              <label className="text-xs font-medium text-slate-400">
+                Optional: Extra Individual X Handles <span className="text-slate-500 font-normal">(for locked accounts or handle fallback)</span>
+              </label>
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -214,13 +293,13 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
               >
                 <span className="flex items-center gap-2">
                   <KeyRound size={13} className="text-indigo-400" />
-                  <span>Required for GitHub Actions: Add X_AUTH_TOKEN &amp; X_CT0 Secrets</span>
+                  <span>Optional: Add X_AUTH_TOKEN &amp; X_CT0 Secrets (for locked accounts only)</span>
                 </span>
                 <ChevronDown size={13} className={`transition-transform ${showCookieGuide ? 'rotate-180' : ''}`} />
               </button>
               {showCookieGuide && (
                 <div className="px-3 pb-3 pt-1 text-[11px] text-slate-400 space-y-1.5 border-t border-slate-800/80">
-                  <p>X blocks logged-out timeline scraping. To let your GitHub repo check accounts automatically:</p>
+                  <p>Not needed if you use a Public X List above. Only add these if you want to scan locked/private accounts or enable direct per-handle timeline fallback:</p>
                   <ol className="list-decimal pl-4 space-y-1">
                     <li>Open <strong>x.com</strong> in your browser, press <strong>F12 → Application → Cookies → https://x.com</strong>.</li>
                     <li>Copy the values for <code className="text-indigo-300">auth_token</code> and <code className="text-indigo-300">ct0</code>.</li>

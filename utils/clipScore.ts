@@ -13,7 +13,7 @@ export function normalizeViralScore(raw: unknown, fallback = 8): number {
 export function canonicalizeSpeakerName(speaker: string): string {
   const trimmed = String(speaker ?? '').trim();
   if (!trimmed) return '';
-  if (/^logan(\s+black)?$/i.test(trimmed) || /^logan\b/i.test(trimmed)) {
+  if (!__PUBLIC_BUILD__ && (/^logan(\s+black)?$/i.test(trimmed) || /^logan\b/i.test(trimmed))) {
     return 'Logan';
   }
   return trimmed;

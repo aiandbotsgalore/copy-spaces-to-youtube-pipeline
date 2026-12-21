@@ -1,4 +1,6 @@
-export const DEFAULT_CLOUD_SEARCH_URL = 'https://spacepipe-search.edge-slicer.workers.dev';
+export const DEFAULT_CLOUD_SEARCH_URL = __PUBLIC_BUILD__
+  ? ''
+  : 'https://spacepipe-search.edge-slicer.workers.dev';
 
 export const CLOUD_SEARCH_API_URL = (
   ((import.meta as any).env?.VITE_CLOUD_SEARCH_URL as string) || DEFAULT_CLOUD_SEARCH_URL

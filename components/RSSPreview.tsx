@@ -109,7 +109,13 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
 
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
-  const rssUrl = owner && repo ? `https://${owner}.github.io/${repo}/${selectedFeed}` : '';
+  const demoFeedUrl =
+    __PUBLIC_BUILD__ && (!owner || !repo)
+      ? typeof window !== 'undefined'
+        ? new URL(`./${selectedFeed}`, window.location.href).toString()
+        : `./${selectedFeed}`
+      : '';
+  const rssUrl = owner && repo ? `https://${owner}.github.io/${repo}/${selectedFeed}` : demoFeedUrl;
   const activeFeedOption = FEED_OPTIONS.find(f => f.file === selectedFeed) || FEED_OPTIONS[0];
 
   const copyRss = () => {
@@ -120,7 +126,13 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   };
 
   const validateLiveFeed = useCallback(async () => {
-    if (!owner || !repo) {
+    const targetUrl =
+      owner && repo
+        ? `https://${owner}.github.io/${repo}/${selectedFeed}`
+        : __PUBLIC_BUILD__
+          ? `./${selectedFeed}`
+          : '';
+    if (!targetUrl) {
       setFetchError('Enter your GitHub username and repository name in Configuration first.');
       setFetchState('error');
       return;
@@ -130,7 +142,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
     setVisibleCount(PAGE_SIZE);
 
     try {
-      const xml = await fetchRssXml(`https://${owner}.github.io/${repo}/${selectedFeed}`);
+      const xml = await fetchRssXml(targetUrl);
       if (!xml.includes('<rss')) {
         throw new Error('Response does not appear to be a valid RSS feed.');
       }
@@ -152,7 +164,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
 
   // Auto-load the live RSS feed whenever the repo or selected feed changes
   useEffect(() => {
-    if (owner && repo) {
+    if ((owner && repo) || __PUBLIC_BUILD__) {
       void validateLiveFeed();
     }
   }, [owner, repo, selectedFeed, validateLiveFeed]);
@@ -162,7 +174,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   const visibleEpisodes = allEpisodes.slice(0, visibleCount);
   const artwork = config.artworkDataUrl || liveMeta?.imageUrl || config.imageUrl || null;
   const displayTitle = liveMeta?.title || config.podcastTitle || 'Your Podcast Title';
-  const displayAuthor = liveMeta?.author || config.authorName || 'Logan Black';
+  const displayAuthor = liveMeta?.author || config.authorName || (__PUBLIC_BUILD__ ? 'SpacePipe Demo' : 'Logan Black');
   const displayDescription = liveMeta?.description || config.podcastDescription || 'Your podcast description will appear here.';
 
   return (

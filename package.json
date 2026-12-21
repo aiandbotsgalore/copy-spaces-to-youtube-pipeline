@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:public": "node scripts/build_public.mjs",
+    "verify:public": "node scripts/verify_public_build_clean.mjs",
+    "deploy:public": "node scripts/deploy_public.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "verify:all": "node scripts/verify_all.mjs",

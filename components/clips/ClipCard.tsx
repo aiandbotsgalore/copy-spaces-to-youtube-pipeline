@@ -30,7 +30,7 @@ export interface ClipCardProps {
   copiedId: string | null;
   onPlay: (clip: ClipItem) => void;
   onCopyQuote: (clipId: string, text: string) => void;
-  onOpenAvatarModal: (clip: ClipItem) => void;
+  onOpenAvatarModal?: (clip: ClipItem) => void;
   onOpenShortModal?: (clip: ClipItem) => void;
 }
 
@@ -164,13 +164,15 @@ export const ClipCard: React.FC<ClipCardProps> = ({
             >
               <Download size={14} />
             </a>
-            <button
-              onClick={() => onOpenAvatarModal(clip)}
-              className="p-2 text-slate-400 hover:text-purple-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              title="Animate Talking Avatar (EchoMimicV3 Cloud GPU)"
-            >
-              <Video size={14} />
-            </button>
+            {onOpenAvatarModal && (
+              <button
+                onClick={() => onOpenAvatarModal(clip)}
+                className="p-2 text-slate-400 hover:text-purple-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                title="Animate Talking Avatar (EchoMimicV3 Cloud GPU)"
+              >
+                <Video size={14} />
+              </button>
+            )}
             {onOpenShortModal && (
               <button
                 onClick={() => onOpenShortModal(clip)}

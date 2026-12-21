@@ -18,7 +18,9 @@ import {
   Trash2,
   Youtube,
 } from 'lucide-react';
-import { EnhancedConfig } from '../types';
+import { EnhancedConfig, GitHubUser } from '../types';
+import { SetupNeededBanner } from './SetupProgressBar';
+import { SetupPanelTarget } from '../utils/onboarding';
 import {
   appendLinesToRepositoryTextFile,
   dispatchWorkflow,
@@ -33,7 +35,9 @@ import {
 
 interface Props {
   config: EnhancedConfig;
+  githubUser?: GitHubUser | null;
   onChange: (updates: Partial<EnhancedConfig>) => void;
+  onNavigate?: (panel: SetupPanelTarget) => void;
   onViewRunHistory?: () => void;
   onViewQueue?: () => void;
   onDispatched?: (url: string) => void;
@@ -104,7 +108,9 @@ function detectPlatform(url: string): PlatformInfo {
 
 const BatchUrlEditor: React.FC<Props> = ({
   config,
+  githubUser,
   onChange,
+  onNavigate,
   onViewRunHistory,
   onViewQueue,
   onDispatched,
@@ -379,18 +385,14 @@ const BatchUrlEditor: React.FC<Props> = ({
         </p>
       </div>
 
-      {/* GitHub Authentication Warning */}
-      {!hasCredentials && (
-        <div className="flex items-start gap-3 p-4 mb-6 bg-amber-500/10 border border-amber-500/30 rounded-xl">
-          <AlertCircle size={16} className="text-amber-400 flex-shrink-0 mt-0.5" />
-          <div className="text-sm">
-            <p className="text-amber-300 font-medium">GitHub Connection Required</p>
-            <p className="text-amber-400/80 text-xs mt-0.5">
-              Connect GitHub and set your repository in Configuration to submit URLs directly to <code className="bg-amber-500/20 px-1 py-0.5 rounded">batch_queue.txt</code> or dispatch workflows.
-            </p>
-          </div>
-        </div>
-      )}
+      {/* Guided Setup Banner */}
+      <SetupNeededBanner
+        config={config}
+        githubUser={githubUser}
+        onNavigate={onNavigate}
+        featureLabel="Batch Submit"
+        className="mb-6"
+      />
 
       <div className="space-y-6">
         {/* URL Input Box */}

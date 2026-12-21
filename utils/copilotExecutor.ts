@@ -641,8 +641,8 @@ export async function executeCopilotAction(
 
       case 'GET_RUN_JOBS': {
         const { githubToken, ownerName, repoName } = ctx.config;
-        const owner = ownerName?.trim() || 'aiandbotsgalore';
-        const repo = repoName?.trim() || 'copy-spaces-to-youtube-pipeline';
+        const owner = ownerName?.trim() || (__PUBLIC_BUILD__ ? '' : 'aiandbotsgalore');
+        const repo = repoName?.trim() || (__PUBLIC_BUILD__ ? '' : 'copy-spaces-to-youtube-pipeline');
         const runId = Number(params.runId);
         if (!runId) {
           return {

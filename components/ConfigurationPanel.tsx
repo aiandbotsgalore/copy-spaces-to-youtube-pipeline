@@ -1,18 +1,24 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Archive, AlertCircle, CheckCircle2, Bookmark, Github, Mic2, BookOpen, Zap, FolderGit2, Rocket, RotateCcw
+  Archive, AlertCircle, CheckCircle2, Bookmark, Github, Mic2, BookOpen, Zap, FolderGit2, Rocket, RotateCcw, RefreshCw, ArrowRight
 } from 'lucide-react';
+import { GitHubUser } from '../types';
 import { useConfig } from '../contexts/ConfigContext';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { useAccessibleRepos } from '../hooks/useAccessibleRepos';
+import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
+import SetupProgressBar from './SetupProgressBar';
 import ArtworkUpload from './ArtworkUpload';
 
 interface ConfigurationPanelProps {
+  githubUser?: GitHubUser | null;
   onNavigate: (panel: string) => void;
   onExportZip: () => void;
   isExportingZip: boolean;
 }
 
 export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
+  githubUser,
   onNavigate,
   onExportZip,
   isExportingZip,
@@ -31,6 +37,20 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
 
   const [newProfileName, setNewProfileName] = useState('');
   const demoMode = useMemo(() => isPublicDemoMode(), []);
+  const onboarding = useOnboardingStatus(config, githubUser);
+  const {
+    repos,
+    loading: reposLoading,
+    refresh: refreshRepos,
+  } = useAccessibleRepos(config.githubToken);
+
+  const currentRepoFullName =
+    config.ownerName.trim() && config.repoName.trim()
+      ? `${config.ownerName.trim()}/${config.repoName.trim()}`
+      : '';
+  const selectedAccessibleRepo = repos.find(
+    r => r.full_name.toLowerCase() === currentRepoFullName.toLowerCase()
+  );
 
   const handleInput = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -39,6 +59,13 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
 
   return (
     <div className="h-full overflow-y-auto p-6 md:p-12 pb-24 max-w-4xl mx-auto w-full">
+      <SetupProgressBar
+        config={config}
+        githubUser={githubUser}
+        activePage="config"
+        onNavigate={onNavigate}
+      />
+
       <div className="mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-white mb-2">Pipeline Configuration</h2>
@@ -53,7 +80,11 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
             type="button"
             onClick={resetConfig}
             data-tip-title="Reset Defaults"
-            data-tip="Restores default repository and podcast settings (including Author: Logan Black)."
+            data-tip={
+              __PUBLIC_BUILD__
+                ? 'Restores default repository and podcast settings.'
+                : 'Restores default repository and podcast settings (including Author: Logan Black).'
+            }
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-lg border border-slate-700 transition-colors cursor-pointer"
           >
             <RotateCcw size={13} />
@@ -149,10 +180,53 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
       <div className="grid gap-8">
         {/* Repository Details */}
         <section className="space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-800">
-            <Github size={16} className="text-slate-400" />
-            <h3 className="text-xs font-bold text-slate-300 uppercase tracking-widest">Repository Details</h3>
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <Github size={16} className="text-slate-400" />
+              <h3 className="text-xs font-bold text-slate-300 uppercase tracking-widest">Repository Details</h3>
+            </div>
+            {config.githubToken && (
+              <button
+                type="button"
+                onClick={refreshRepos}
+                disabled={reposLoading}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 hover:text-indigo-300 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <RefreshCw size={11} className={reposLoading ? 'animate-spin' : ''} />
+                <span>{reposLoading ? 'Loading repos…' : 'Refresh Repos'}</span>
+              </button>
+            )}
           </div>
+
+          {config.githubToken && repos.length > 0 && (
+            <div className="space-y-1.5">
+              <label htmlFor="config-repo-picker" className="text-xs font-semibold text-slate-300">
+                Choose from your GitHub repositories
+              </label>
+              <select
+                id="config-repo-picker"
+                value={selectedAccessibleRepo ? selectedAccessibleRepo.full_name : ''}
+                onChange={e => {
+                  const chosen = repos.find(r => r.full_name === e.target.value);
+                  if (chosen) {
+                    updateConfig({ ownerName: chosen.owner, repoName: chosen.name });
+                  }
+                }}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
+              >
+                <option value="">Pick an existing repository (or type manually below)…</option>
+                {repos.map(r => (
+                  <option key={r.full_name} value={r.full_name}>
+                    {r.full_name} {r.isPrivate ? '(Private)' : '(Public)'}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500">
+                Selecting a repository fills in both fields below automatically, or you can type a new name manually.
+              </p>
+            </div>
+          )}
+
           <div className="grid md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-400">Owner / Username</label>
@@ -160,7 +234,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 type="text"
                 name="ownerName"
                 autoComplete="off"
-                placeholder="e.g. aiandbotsgalore"
+                placeholder={__PUBLIC_BUILD__ ? 'e.g. your-github-username' : 'e.g. aiandbotsgalore'}
                 value={config.ownerName}
                 onChange={handleInput}
                 className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors"
@@ -181,6 +255,19 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
               <p className="text-[11px] text-slate-500">New or existing repo name</p>
             </div>
           </div>
+
+          {!onboarding.isSetupComplete && onboarding.step2Done && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => onNavigate('deploy')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                <span>Continue to Step 3: Install Pipeline</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Podcast Metadata */}
@@ -219,7 +306,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                   type="text"
                   name="authorName"
                   autoComplete="off"
-                  placeholder="e.g. Logan Black"
+                  placeholder={__PUBLIC_BUILD__ ? 'e.g. Alex Rivera' : 'e.g. Logan Black'}
                   value={config.authorName}
                   onChange={handleInput}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors"

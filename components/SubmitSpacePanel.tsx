@@ -12,15 +12,24 @@ import {
   Loader,
   Play,
   Radio,
+  RefreshCw,
   Sparkles,
   Tag,
   Trash2,
   UploadCloud,
+  UserPlus,
   Users,
 } from 'lucide-react';
-import { EnhancedConfig } from '../types';
+import { EnhancedConfig, GitHubUser } from '../types';
 import { useConfig } from '../contexts/ConfigContext';
 import TrackedProfilesPanel from './TrackedProfilesPanel';
+import { SetupNeededBanner } from './SetupProgressBar';
+import { SetupPanelTarget } from '../utils/onboarding';
+import { useTrackedProfiles } from '../hooks/useTrackedProfiles';
+import {
+  extractProfileHandleFromUrl,
+  parseXProfileHandles,
+} from '../utils/trackedProfiles';
 import {
   appendLineToRepositoryTextFile,
   createOrUpdateRelease,
@@ -39,8 +48,10 @@ import {
 
 interface Props {
   config: EnhancedConfig;
+  githubUser?: GitHubUser | null;
   onViewRunHistory: () => void;
   onDispatched?: (url: string) => void;
+  onNavigate?: (panel: SetupPanelTarget) => void;
   onNavigateBatch?: () => void;
   onNavigateVoiceProfiles?: () => void;
   onUpdateWatchedHosts?: (hosts: string[]) => void;
@@ -48,9 +59,11 @@ interface Props {
 
 type Action = SubmitAction;
 type Notice = { kind: 'success' | 'error'; message: string; action?: Action } | null;
-type IngestMode = 'url' | 'file';
+type IngestMode = 'url' | 'file' | 'track';
 
-const KNOWN_SPEAKER_CHIPS = ['Logan Black', 'Angela', 'Oor', 'Eric Hecker', 'Mary', 'Shane', 'Rick Doty'];
+const KNOWN_SPEAKER_CHIPS = __PUBLIC_BUILD__
+  ? ['Host', 'Co-Host', 'Guest Speaker', 'Moderator']
+  : ['Logan Black', 'Angela', 'Oor', 'Eric Hecker', 'Mary', 'Shane', 'Rick Doty'];
 
 function formatTodayIso(): string {
   const now = new Date();
@@ -76,8 +89,10 @@ function cleanTitleFromFilename(filename: string): string {
 
 const SubmitSpacePanel: React.FC<Props> = ({
   config,
+  githubUser,
   onViewRunHistory,
   onDispatched,
+  onNavigate,
   onNavigateBatch,
   onNavigateVoiceProfiles,
   onUpdateWatchedHosts,
@@ -85,10 +100,22 @@ const SubmitSpacePanel: React.FC<Props> = ({
   const { updateConfig } = useConfig();
   const [mode, setMode] = useState<IngestMode>('url');
 
+  const tracked = useTrackedProfiles(
+    config,
+    onUpdateWatchedHosts || (hosts => updateConfig({ watchedHosts: hosts }))
+  );
+
   // URL mode state
   const [url, setUrl] = useState('');
   const [recordLive, setRecordLive] = useState(false);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Track Profile mode state
+  const [trackInput, setTrackInput] = useState('');
+  const [trackDisplayName, setTrackDisplayName] = useState('');
+  const [trackRole, setTrackRole] = useState('');
+  const [trackPriority, setTrackPriority] = useState(false);
+  const trackInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Local file upload state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -100,7 +127,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
 
   const [meta, setMeta] = useState<LocalAudioMetadata>({
     title: '',
-    speakers: config.authorName || 'Logan Black',
+    speakers: config.authorName || (__PUBLIC_BUILD__ ? '' : 'Logan Black'),
     recordedDate: formatTodayIso(),
     description: '',
     durationFormatted: '00:00:00',
@@ -138,7 +165,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
       ...prev,
       title: prev.title.trim() ? prev.title : inferredTitle,
       recordedDate: inferredDate,
-      speakers: prev.speakers.trim() ? prev.speakers : (config.authorName || 'Logan Black'),
+      speakers: prev.speakers.trim() ? prev.speakers : (config.authorName || (__PUBLIC_BUILD__ ? '' : 'Logan Black')),
     }));
 
     setProbingDuration(true);
@@ -292,7 +319,84 @@ const SubmitSpacePanel: React.FC<Props> = ({
     }
   };
 
-  const isLoading = activeAction !== null;
+  const parsedTrackHandles = parseXProfileHandles(trackInput);
+  const detectedProfileUrlHandle = extractProfileHandleFromUrl(url);
+
+  const submitTrackProfiles = async (overrideHandles?: string[]) => {
+    const handles = overrideHandles ?? parsedTrackHandles.valid;
+    if (handles.length === 0) {
+      setNotice({
+        kind: 'error',
+        action: 'track',
+        message: parsedTrackHandles.invalid.length > 0
+          ? `Could not recognize: ${parsedTrackHandles.invalid.slice(0, 3).join(', ')}. Enter an X handle (like @host_handle) or profile URL.`
+          : 'Enter at least one X handle or profile URL to track.',
+      });
+      return;
+    }
+
+    setActiveAction('track');
+    setNotice(null);
+    try {
+      const isSingle = handles.length === 1 && !overrideHandles;
+      const result = await tracked.addProfiles(
+        handles.map(handle => ({
+          handle,
+          ...(isSingle && trackDisplayName.trim() ? { displayName: trackDisplayName.trim() } : {}),
+          ...(isSingle && trackRole.trim() ? { role: trackRole.trim() } : {}),
+          ...(isSingle && trackPriority ? { priority: true } : {}),
+        }))
+      );
+      setNotice({
+        kind: result.notice.kind,
+        message: result.notice.message,
+        action: 'track',
+      });
+      if (result.ok) {
+        if (overrideHandles) {
+          setUrl('');
+        } else {
+          setTrackInput(parsedTrackHandles.invalid.join('\n'));
+          setTrackDisplayName('');
+          setTrackRole('');
+          setTrackPriority(false);
+        }
+      }
+    } finally {
+      setActiveAction(null);
+    }
+  };
+
+  const triggerQuickScan = async () => {
+    if (!tracked.hasCredentials) return;
+    setActiveAction('scan');
+    setNotice(null);
+    try {
+      const allHandles = tracked.profilesList.map(p => p.handle).join(',');
+      await dispatchWorkflow(
+        config.githubToken,
+        tracked.owner,
+        tracked.repo,
+        'auto_detect_spaces.yml',
+        { x_handles: allHandles }
+      );
+      setNotice({
+        kind: 'success',
+        action: 'scan',
+        message: `Auto-detection scan dispatched for ${tracked.profilesList.length} tracked account(s).`,
+      });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        action: 'scan',
+        message: friendlyGitHubError(error, 'dispatch'),
+      });
+    } finally {
+      setActiveAction(null);
+    }
+  };
+
+  const isLoading = activeAction !== null || tracked.syncingGithub;
   const stagedPreview = selectedFile && meta.title.trim() && /^\d{4}-\d{2}-\d{2}$/.test(meta.recordedDate)
     ? buildLocalReleasePayload(selectedFile, meta)
     : null;
@@ -322,12 +426,29 @@ const SubmitSpacePanel: React.FC<Props> = ({
         </button>
       </div>
 
+      <SetupNeededBanner
+        config={config}
+        githubUser={githubUser}
+        onNavigate={onNavigate}
+        featureLabel="Submit Space"
+        className="mb-6"
+      />
+
       {/* 2-Column Responsive Layout: Left = Tracked Profiles, Right = Ingest Form */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
         {/* Left Column: Monitored & Tracked Profiles (Matches user diagram LIST: 1... 2... 3...) */}
         <div className="lg:col-span-5 xl:col-span-5">
           <TrackedProfilesPanel
             config={config}
+            profilesList={tracked.profilesList}
+            syncingGithub={tracked.syncingGithub}
+            hasCredentials={tracked.hasCredentials}
+            isOriginDemoRepo={tracked.isOriginDemoRepo}
+            owner={tracked.owner}
+            repo={tracked.repo}
+            cron={tracked.cron}
+            onAddProfiles={tracked.addProfiles}
+            onRemoveProfile={tracked.removeProfile}
             onNavigateVoiceProfiles={onNavigateVoiceProfiles}
             onSelectHandleForIngest={handle => {
               setMode('url');
@@ -338,14 +459,18 @@ const SubmitSpacePanel: React.FC<Props> = ({
               });
               window.setTimeout(() => urlInputRef.current?.focus(), 30);
             }}
-            onUpdateWatchedHosts={onUpdateWatchedHosts || (hosts => updateConfig({ watchedHosts: hosts }))}
+            onOpenTrackTab={() => {
+              setMode('track');
+              if (notice) setNotice(null);
+              window.setTimeout(() => trackInputRef.current?.focus(), 30);
+            }}
           />
         </div>
 
         {/* Right Column: Ingest Mode Selector & Submission Form */}
         <div className="lg:col-span-7 xl:col-span-7 space-y-5">
           {/* Mode Switcher Tabs */}
-          <div className="grid grid-cols-3 gap-2 p-1.5 bg-slate-900/90 border border-slate-800 rounded-xl">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-slate-900/90 border border-slate-800 rounded-xl">
             <button
               type="button"
               onClick={() => {
@@ -353,13 +478,13 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 if (notice) setNotice(null);
               }}
               disabled={isLoading}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 mode === 'url'
                   ? 'bg-indigo-600 text-white shadow-lg'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
               }`}
             >
-              <Link2 size={15} />
+              <Link2 size={14} />
               Single URL
             </button>
             <button
@@ -370,9 +495,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 }
               }}
               disabled={isLoading}
-              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-all cursor-pointer"
+              className="flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-all cursor-pointer whitespace-nowrap"
             >
-              <ListPlus size={15} />
+              <ListPlus size={14} />
               Batch Submit
             </button>
             <button
@@ -382,14 +507,31 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 if (notice) setNotice(null);
               }}
               disabled={isLoading}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 mode === 'file'
                   ? 'bg-indigo-600 text-white shadow-lg'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
               }`}
             >
-              <UploadCloud size={15} />
-              Upload Local File
+              <UploadCloud size={14} />
+              Upload File
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('track');
+                if (notice) setNotice(null);
+                window.setTimeout(() => trackInputRef.current?.focus(), 30);
+              }}
+              disabled={isLoading}
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                mode === 'track'
+                  ? 'bg-indigo-600 text-white shadow-lg'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <UserPlus size={14} />
+              Track Profile
             </button>
           </div>
 
@@ -443,6 +585,22 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 <p className="mt-2 text-[11px] text-slate-400">
                   Supports X Spaces and other audio URLs handled by your ingest workflow. Pasting multiple lines will automatically open Batch Submit.
                 </p>
+                {detectedProfileUrlHandle && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/30">
+                    <span className="text-xs text-indigo-200">
+                      That looks like an X profile link for <strong className="font-mono text-white">@{detectedProfileUrlHandle}</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => void submitTrackProfiles([detectedProfileUrlHandle])}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                    >
+                      <UserPlus size={13} />
+                      {activeAction === 'track' ? 'Tracking…' : `Track @${detectedProfileUrlHandle}`}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className={`p-3.5 rounded-lg border transition-all ${
@@ -541,6 +699,147 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 </button>
               </section>
             </div>
+          </>
+        ) : mode === 'track' ? (
+          <>
+            <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-5">
+              <div className="space-y-2">
+                <label
+                  htmlFor="track-profile-input"
+                  className="block text-xs font-semibold text-slate-300 uppercase tracking-wider"
+                >
+                  X Handle or Profile URL
+                </label>
+                <textarea
+                  ref={trackInputRef}
+                  id="track-profile-input"
+                  rows={3}
+                  value={trackInput}
+                  onChange={e => {
+                    setTrackInput(e.target.value);
+                    if (notice) setNotice(null);
+                  }}
+                  onKeyDown={e => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isLoading) {
+                      e.preventDefault();
+                      void submitTrackProfiles();
+                    }
+                  }}
+                  placeholder={'@host_handle\nhttps://x.com/another_host'}
+                  disabled={isLoading}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 transition-colors resize-y"
+                />
+                <p className="text-[11px] text-slate-400">
+                  Enter one or more handles or X profile URLs separated by new lines or commas. Space URLs belong in Single URL.
+                </p>
+
+                {(parsedTrackHandles.valid.length > 0 || parsedTrackHandles.invalid.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {parsedTrackHandles.valid.map(handle => (
+                      <span
+                        key={handle.toLowerCase()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
+                      >
+                        @{handle}
+                      </span>
+                    ))}
+                    {parsedTrackHandles.invalid.map((bad, idx) => (
+                      <span
+                        key={`${bad}-${idx}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-rose-500/10 text-rose-300 border border-rose-500/25"
+                      >
+                        {bad}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {parsedTrackHandles.valid.length <= 1 && (
+                <div className="pt-3 border-t border-slate-800/80 space-y-4">
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="track-display-name" className="block text-xs font-semibold text-slate-300">
+                        Display Name <span className="text-slate-500 font-normal">(Optional)</span>
+                      </label>
+                      <input
+                        id="track-display-name"
+                        type="text"
+                        value={trackDisplayName}
+                        onChange={e => setTrackDisplayName(e.target.value)}
+                        placeholder="Defaults to @handle"
+                        disabled={isLoading}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="track-role" className="block text-xs font-semibold text-slate-300">
+                        Role <span className="text-slate-500 font-normal">(Optional)</span>
+                      </label>
+                      <input
+                        id="track-role"
+                        type="text"
+                        value={trackRole}
+                        onChange={e => setTrackRole(e.target.value)}
+                        placeholder="Watched Space Host"
+                        disabled={isLoading}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={trackPriority}
+                      onChange={e => setTrackPriority(e.target.checked)}
+                      disabled={isLoading}
+                      className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                    />
+                    <span className="text-xs text-slate-300">
+                      Mark as priority host in auto-detection
+                    </span>
+                  </label>
+                </div>
+              )}
+            </section>
+
+            <section className="p-5 border bg-indigo-500/[0.07] border-indigo-500/25 rounded-xl space-y-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <UserPlus size={16} className="text-indigo-400" />
+                  <h3 className="text-sm font-semibold text-white">Add to Tracked Profiles</h3>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  {tracked.hasCredentials
+                    ? (
+                      <>
+                        Saves directly to <code className="text-indigo-300">config/watched_hosts.json</code> in{' '}
+                        <span className="text-slate-300 font-mono">{tracked.owner}/{tracked.repo}</span> so new Spaces are picked up automatically on schedule ({tracked.cron}).
+                      </>
+                    )
+                    : 'Saves to your browser watchlist now. Connect GitHub in Settings to sync to your repository for automatic scheduled downloads.'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void submitTrackProfiles()}
+                disabled={isLoading || parsedTrackHandles.valid.length === 0}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {activeAction === 'track' || tracked.syncingGithub ? (
+                  <Loader size={16} className="animate-spin" />
+                ) : (
+                  <UserPlus size={16} />
+                )}
+                {activeAction === 'track' || tracked.syncingGithub
+                  ? 'Saving to Watchlist…'
+                  : parsedTrackHandles.valid.length > 1
+                    ? `Track ${parsedTrackHandles.valid.length} Profiles`
+                    : 'Track Profile'}
+              </button>
+            </section>
           </>
         ) : (
           <>
@@ -697,7 +996,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                       setMeta(prev => ({ ...prev, speakers: e.target.value }));
                       if (notice) setNotice(null);
                     }}
-                    placeholder="e.g. Logan Black, Angela, Rick Doty"
+                    placeholder={__PUBLIC_BUILD__ ? 'e.g. Maya Lin, Marcus Vance, Elena Rostova' : 'e.g. Logan Black, Angela, Rick Doty'}
                     disabled={isLoading}
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
                   />
@@ -818,7 +1117,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
               <p className={`text-sm ${notice.kind === 'success' ? 'text-emerald-300' : 'text-rose-300'}`}>
                 {notice.message}
               </p>
-              {notice.kind === 'success' && (notice.action === 'run' || notice.action === 'upload') && (
+              {notice.kind === 'success' && (notice.action === 'run' || notice.action === 'upload' || notice.action === 'scan') && (
                 <button
                   type="button"
                   onClick={onViewRunHistory}
@@ -826,6 +1125,17 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 >
                   <History size={13} />
                   View Run History
+                </button>
+              )}
+              {notice.kind === 'success' && notice.action === 'track' && tracked.hasCredentials && (
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => void triggerQuickScan()}
+                  className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 disabled:opacity-50 transition-colors focus:outline-none focus:underline cursor-pointer"
+                >
+                  <RefreshCw size={13} />
+                  Scan Tracked Profiles Now
                 </button>
               )}
             </div>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Radio,
   AlertTriangle,
@@ -15,35 +15,19 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { EnhancedConfig } from '../types';
-import { dispatchWorkflow, pushFile, readDefaultBranchTextFile } from '../utils/github';
+import { dispatchWorkflow } from '../utils/github';
 import { friendlyGitHubError } from '../utils/submitSpace';
 import { useWorkflowRuns, isActiveRun } from '../hooks/useWorkflowRuns';
 import { useVoiceProfilesQuery } from '../hooks/useStudioQueries';
-import { useConfig } from '../contexts/ConfigContext';
 import { isPublicDemoMode } from '../utils/demoMode';
-import watchedHostsJson from '../config/watched_hosts.json';
+import {
+  parseXProfileHandles,
+  TrackedProfileItem,
+  TrackedProfileSubmission,
+} from '../utils/trackedProfiles';
+import { AddProfilesResult, TrackedProfilesNotice } from '../hooks/useTrackedProfiles';
 
-const VALID_X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
-
-export interface TrackedProfileItem {
-  id: string;
-  handle: string;
-  displayName: string;
-  role: string;
-  avatarEmoji?: string;
-  color?: string;
-  isCoreHost?: boolean;
-  priority?: boolean;
-  watchSources: Array<'x-timeline'>;
-  pollSchedule: string;
-  voiceProfileKey?: string;
-  custom?: boolean;
-}
-
-// Single source of truth imported from config/watched_hosts.json
-export const BASE_TRACKED_PROFILES: TrackedProfileItem[] = (
-  watchedHostsJson.profiles || []
-) as TrackedProfileItem[];
+export type { TrackedProfileItem };
 
 interface VoiceProfileData {
   name: string;
@@ -57,9 +41,18 @@ interface VoiceProfileData {
 
 interface Props {
   config: EnhancedConfig;
+  profilesList: TrackedProfileItem[];
+  syncingGithub: boolean;
+  hasCredentials: boolean;
+  isOriginDemoRepo: boolean;
+  owner: string;
+  repo: string;
+  cron: string;
+  onAddProfiles: (submissions: TrackedProfileSubmission[]) => Promise<AddProfilesResult>;
+  onRemoveProfile: (handle: string) => Promise<TrackedProfilesNotice>;
   onNavigateVoiceProfiles?: () => void;
   onSelectHandleForIngest?: (handle: string) => void;
-  onUpdateWatchedHosts?: (hosts: string[]) => void;
+  onOpenTrackTab?: () => void;
 }
 
 function timeAgo(dateString?: string): string {
@@ -79,142 +72,37 @@ function timeAgo(dateString?: string): string {
 
 export const TrackedProfilesPanel: React.FC<Props> = ({
   config,
+  profilesList,
+  syncingGithub,
+  hasCredentials,
+  isOriginDemoRepo,
+  owner,
+  repo,
+  cron,
+  onAddProfiles,
+  onRemoveProfile,
   onNavigateVoiceProfiles,
   onSelectHandleForIngest,
-  onUpdateWatchedHosts,
+  onOpenTrackTab,
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'verified' | 'needs_audio' | 'watched_only'>('all');
   const [scanning, setScanning] = useState(false);
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [notice, setNotice] = useState<TrackedProfilesNotice | null>(null);
 
-  // New handle quick addition
+  // Quick-add form in header
   const [newHandle, setNewHandle] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
   const [showSecretsGuide, setShowSecretsGuide] = useState(false);
-  const [syncingGithub, setSyncingGithub] = useState(false);
-  const [repoProfiles, setRepoProfiles] = useState<TrackedProfileItem[] | null>(null);
 
   const demoMode = useMemo(() => isPublicDemoMode(), []);
-  const { updateConfig } = useConfig();
 
   // Workflow runs for checking real-time status and last run timestamps
-  const { runs, loading: runsLoading, refresh: refreshRuns } = useWorkflowRuns(config);
-
-  const owner = (config.ownerName || '').trim();
-  const repo = (config.repoName || '').trim();
-  const hasCredentials = !!(config.githubToken && owner && repo);
-  const isOriginDemoRepo =
-    owner.toLowerCase() === 'aiandbotsgalore' &&
-    repo.toLowerCase() === 'copy-spaces-to-youtube-pipeline';
-
-  // Load live config/watched_hosts.json from the connected GitHub repo
-  useEffect(() => {
-    let cancelled = false;
-    if (!hasCredentials) {
-      setRepoProfiles(null);
-      return;
-    }
-    readDefaultBranchTextFile(config.githubToken, owner, repo, 'config/watched_hosts.json')
-      .then(raw => {
-        if (cancelled) return;
-        if (!raw) {
-          setRepoProfiles([]);
-          return;
-        }
-        try {
-          const parsed = JSON.parse(raw);
-          const list = Array.isArray(parsed?.profiles) ? (parsed.profiles as TrackedProfileItem[]) : [];
-          setRepoProfiles(list);
-        } catch {
-          setRepoProfiles([]);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setRepoProfiles(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [hasCredentials, config.githubToken, owner, repo]);
+  const { runs, refresh: refreshRuns } = useWorkflowRuns(config);
 
   // Load voice_profiles.json via shared React Query cache
   const { data: voiceCatalogData } = useVoiceProfilesQuery(owner, repo);
   const voiceCatalog: Record<string, VoiceProfileData> = voiceCatalogData?.profiles || {};
-
-  // Build active watchlist:
-  // - On a user's own repo (!isOriginDemoRepo), use their GitHub watched_hosts.json + local watchedHosts (never Logan's defaults).
-  // - On the origin demo repo, use live GitHub watched_hosts.json if fetched, falling back to bundled watched_hosts.json.
-  const profilesList = useMemo(() => {
-    const baseSource: TrackedProfileItem[] =
-      repoProfiles !== null
-        ? repoProfiles
-        : isOriginDemoRepo
-          ? BASE_TRACKED_PROFILES
-          : [];
-
-    const list: TrackedProfileItem[] = baseSource.map(p => ({
-      ...p,
-      custom: !isOriginDemoRepo ? true : Boolean(p.custom),
-    }));
-    const existingHandles = new Set(list.map(p => p.handle.toLowerCase()));
-
-    if (config.watchedHosts && Array.isArray(config.watchedHosts)) {
-      config.watchedHosts.forEach(h => {
-        const clean = h.trim().replace(/^@/, '');
-        if (clean && VALID_X_HANDLE_RE.test(clean) && !existingHandles.has(clean.toLowerCase())) {
-          existingHandles.add(clean.toLowerCase());
-          list.push({
-            id: `custom-${clean.toLowerCase()}`,
-            handle: clean,
-            displayName: `@${clean}`,
-            role: hasCredentials ? 'Watched Account (Syncing)' : 'Watched Account (Browser Only)',
-            avatarEmoji: '🛰️',
-            color: 'indigo',
-            watchSources: ['x-timeline'],
-            pollSchedule: hasCredentials ? `Scheduled (${config.autoWatchCron || '13 * * * *'})` : 'Manual Scan Only',
-            custom: true,
-          });
-        }
-      });
-    }
-
-    return list;
-  }, [repoProfiles, isOriginDemoRepo, config.watchedHosts, hasCredentials, config.autoWatchCron]);
-
-  const persistWatchlistToGithub = useCallback(
-    async (nextProfiles: TrackedProfileItem[], commitMessage: string): Promise<boolean> => {
-      if (!hasCredentials) return false;
-      setSyncingGithub(true);
-      try {
-        const cleaned: TrackedProfileItem[] = nextProfiles.map(({ custom: _c, ...rest }) => ({
-          ...rest,
-          pollSchedule: rest.pollSchedule || `Scheduled (${config.autoWatchCron || '13 * * * *'})`,
-          watchSources: rest.watchSources?.length ? rest.watchSources : (['x-timeline'] as Array<'x-timeline'>),
-        }));
-        const jsonContent = JSON.stringify({ profiles: cleaned }, null, 2) + '\n';
-        await pushFile(
-          config.githubToken,
-          owner,
-          repo,
-          'config/watched_hosts.json',
-          jsonContent,
-          commitMessage
-        );
-        setRepoProfiles(cleaned);
-        return true;
-      } catch (err) {
-        setNotice({
-          kind: 'error',
-          message: friendlyGitHubError(err, 'saving watched accounts to GitHub'),
-        });
-        return false;
-      } finally {
-        setSyncingGithub(false);
-      }
-    },
-    [hasCredentials, config.githubToken, owner, repo, config.autoWatchCron]
-  );
 
   // Extract latest auto-detect workflow runs
   const autoDetectRun = useMemo(() => {
@@ -330,90 +218,34 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     }
   };
 
-  // Add watched handle (commits directly to config/watched_hosts.json when GitHub is connected)
+  // Add watched handle(s) or profile URL(s)
   const handleAddHandle = async () => {
-    const clean = newHandle.trim().replace(/^@/, '');
-    if (!clean) return;
-    if (!VALID_X_HANDLE_RE.test(clean)) {
+    const parsed = parseXProfileHandles(newHandle);
+    if (parsed.valid.length === 0) {
       setNotice({
         kind: 'error',
-        message: `Invalid X handle "@${clean}". Handles must be 1-15 letters, digits, or underscores.`,
+        message: parsed.invalid.length > 0
+          ? `Invalid handle or X profile URL: ${parsed.invalid.slice(0, 3).join(', ')}.`
+          : 'Enter an X handle or profile URL (for example @host_handle or https://x.com/host_handle).',
       });
       return;
     }
 
-    const currentWatched = config.watchedHosts || [];
-    if (!currentWatched.some(h => h.toLowerCase() === clean.toLowerCase())) {
-      const updated = [...currentWatched, clean];
-      if (onUpdateWatchedHosts) {
-        onUpdateWatchedHosts(updated);
+    const result = await onAddProfiles(parsed.valid.map(handle => ({ handle })));
+    setNotice(result.notice);
+    if (result.ok) {
+      if (parsed.invalid.length > 0) {
+        setNewHandle(parsed.invalid.join(', '));
       } else {
-        updateConfig({ watchedHosts: updated });
+        setNewHandle('');
+        setShowAddForm(false);
       }
-    }
-    setNewHandle('');
-    setShowAddForm(false);
-
-    if (hasCredentials) {
-      const alreadyInList = profilesList.some(p => p.handle.toLowerCase() === clean.toLowerCase());
-      const nextProfiles: TrackedProfileItem[] = alreadyInList
-        ? profilesList
-        : [
-            ...profilesList,
-            {
-              id: clean.toLowerCase(),
-              handle: clean,
-              displayName: `@${clean}`,
-              role: 'Watched Space Host',
-              avatarEmoji: '🎙️',
-              color: 'indigo',
-              isCoreHost: true,
-              priority: false,
-              watchSources: ['x-timeline'],
-              pollSchedule: `Scheduled (${config.autoWatchCron || '13 * * * *'})`,
-              custom: true,
-            },
-          ];
-      const saved = await persistWatchlistToGithub(nextProfiles, `chore: watch @${clean} for automatic Space downloads`);
-      if (saved) {
-        setNotice({
-          kind: 'success',
-          message: `Saved @${clean} to ${owner}/${repo} (config/watched_hosts.json). New Spaces will auto-download on schedule.`,
-        });
-      }
-    } else {
-      setNotice({
-        kind: 'success',
-        message: `Added @${clean} locally. Connect GitHub in Settings to save it to your repo for automatic hourly downloads.`,
-      });
     }
   };
 
   const handleRemoveCustomHandle = async (handle: string) => {
-    const updated = (config.watchedHosts || []).filter(
-      h => h.trim().replace(/^@/, '').toLowerCase() !== handle.toLowerCase()
-    );
-    if (onUpdateWatchedHosts) {
-      onUpdateWatchedHosts(updated);
-    } else {
-      updateConfig({ watchedHosts: updated });
-    }
-
-    if (hasCredentials) {
-      const nextProfiles = profilesList.filter(p => p.handle.toLowerCase() !== handle.toLowerCase());
-      const saved = await persistWatchlistToGithub(nextProfiles, `chore: remove @${handle} from watched X accounts`);
-      if (saved) {
-        setNotice({
-          kind: 'success',
-          message: `Removed @${handle} from ${owner}/${repo} (config/watched_hosts.json).`,
-        });
-      }
-    } else {
-      setNotice({
-        kind: 'success',
-        message: `Removed @${handle} from browser watchlist.`,
-      });
-    }
+    const resultNotice = await onRemoveProfile(handle);
+    setNotice(resultNotice);
   };
 
   // Stats summary counts
@@ -425,37 +257,108 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
     <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col h-full shadow-xl">
       {/* Header */}
       <div className="p-4 md:p-5 border-b border-slate-800/80 bg-slate-950/40">
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-indigo-500/15 border border-indigo-500/30 rounded-lg text-indigo-400">
+        <div className="flex flex-wrap items-start justify-between gap-2.5 mb-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 bg-indigo-500/15 border border-indigo-500/30 rounded-lg text-indigo-400 shrink-0">
               <Radio size={16} className={isScanningNow ? 'animate-pulse text-rose-400' : ''} />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-white tracking-wide">
+                <h3 className="text-sm font-bold text-white tracking-wide whitespace-nowrap">
                   Tracked Profiles &amp; Hosts
                 </h3>
-                <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded-full font-mono">
+                <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded-full font-mono shrink-0">
                   {profileDetails.length}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">
-                Monitored for new Space broadcasts &amp; speaker diarization
+              <p className="text-[11px] text-slate-400 truncate">
+                Monitored for new Spaces &amp; diarization
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleScanAllNow}
-            disabled={isScanningNow || !hasCredentials}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm transition-all cursor-pointer"
-            title="Trigger GitHub Actions Auto-Detect workflow for all handles now"
-          >
-            <RefreshCw size={12} className={isScanningNow ? 'animate-spin' : ''} />
-            <span>{isScanningNow ? 'Scanning…' : 'Scan Now'}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowAddForm(prev => !prev)}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              aria-expanded={showAddForm}
+            >
+              <Plus size={12} />
+              <span>Add</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleScanAllNow}
+              disabled={isScanningNow || !hasCredentials}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap"
+              title="Trigger GitHub Actions Auto-Detect workflow for all handles now"
+            >
+              <RefreshCw size={12} className={isScanningNow ? 'animate-spin' : ''} />
+              <span>{isScanningNow ? 'Scanning…' : 'Scan Now'}</span>
+            </button>
+          </div>
         </div>
+
+        {/* Inline Quick-Add Form (visible right at the top when toggled) */}
+        {showAddForm && (
+          <div className="mb-3 p-3 rounded-lg bg-slate-950/90 border border-indigo-500/30 space-y-2">
+            <label htmlFor="quick-track-handle" className="block text-[11px] font-semibold text-slate-200">
+              Add X handle or profile URL
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="quick-track-handle"
+                type="text"
+                value={newHandle}
+                onChange={e => setNewHandle(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') void handleAddHandle();
+                  if (e.key === 'Escape') setShowAddForm(false);
+                }}
+                placeholder="@host_handle or https://x.com/host_handle"
+                autoFocus
+                disabled={syncingGithub}
+                className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+              />
+              <button
+                type="button"
+                disabled={syncingGithub}
+                onClick={() => void handleAddHandle()}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg cursor-pointer shrink-0"
+              >
+                {syncingGithub ? 'Saving…' : 'Track'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                aria-label="Cancel adding profile"
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer shrink-0"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span>
+                {hasCredentials
+                  ? `Saves to ${owner}/${repo} (config/watched_hosts.json).`
+                  : 'Saves locally until GitHub is connected.'}
+              </span>
+              {onOpenTrackTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddForm(false);
+                    onOpenTrackTab();
+                  }}
+                  className="text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer"
+                >
+                  Bulk / details →
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Global Schedule & Telemetry Banner */}
         <div className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -471,7 +374,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
               {isScanningNow ? 'Active Auto-Detection Scan in Progress' : 'Continuous Cron Active'}
             </span>
             <span className="text-slate-400">·</span>
-            <span className="text-slate-400 font-mono">Hourly (:13)</span>
+            <span className="text-slate-400 font-mono">{cron === '13 * * * *' ? 'Hourly (:13)' : cron}</span>
           </div>
 
           <div className="flex items-center gap-1.5 text-slate-400">
@@ -531,8 +434,10 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
           >
             <span>{notice.message}</span>
             <button
+              type="button"
+              aria-label="Dismiss notice"
               onClick={() => setNotice(null)}
-              className="text-slate-400 hover:text-white text-xs"
+              className="text-slate-400 hover:text-white text-xs cursor-pointer"
             >
               ✕
             </button>
@@ -543,8 +448,12 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
       {/* Search & Filter Controls */}
       <div className="p-3 border-b border-slate-800/80 bg-slate-900/60 space-y-2">
         <div className="relative">
+          <label htmlFor="tracked-profiles-search" className="sr-only">
+            Search tracked profiles
+          </label>
           <Search size={13} className="absolute left-3 top-2.5 text-slate-400" />
           <input
+            id="tracked-profiles-search"
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -553,8 +462,10 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
           />
           {search && (
             <button
+              type="button"
+              aria-label="Clear search"
               onClick={() => setSearch('')}
-              className="absolute right-2.5 top-2 text-slate-400 hover:text-white text-xs"
+              className="absolute right-2.5 top-2 text-slate-400 hover:text-white text-xs cursor-pointer"
             >
               ✕
             </button>
@@ -618,8 +529,12 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
       {/* Profiles List */}
       <div className="flex-1 overflow-y-auto divide-y divide-slate-800/60 p-2 space-y-1 max-h-[560px]">
         {filteredProfiles.length === 0 ? (
-          <div className="py-10 text-center text-slate-400 text-xs">
-            No tracked profiles match "{search}".
+          <div className="py-10 px-4 text-center text-slate-400 text-xs">
+            {search.trim()
+              ? `No tracked profiles match "${search.trim()}".`
+              : filter !== 'all'
+                ? 'No tracked profiles match this filter.'
+                : 'No tracked profiles yet. Use Track Profile or + Add above to start monitoring an X account.'}
           </div>
         ) : (
           filteredProfiles.map((p, idx) => {
@@ -680,24 +595,24 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
                 </div>
 
                 {/* Sub-details / Telemetry row */}
-                <div className="mt-2.5 pt-2 border-t border-slate-800/40 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <div className="mt-2.5 pt-2 border-t border-slate-800/40 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="flex items-center gap-1">
+                    <span className="flex items-center gap-1 whitespace-nowrap">
                       <Clock size={10} className="text-indigo-400" />
                       Checked {timeAgo(p.lastCheckedIso)}
                     </span>
                     <span>·</span>
-                    <span className="text-slate-400">
+                    <span className="text-slate-400 whitespace-nowrap">
                       X Auto-Detect
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5 shrink-0">
                     {p.inAppStatus === 'needs_audio' && onNavigateVoiceProfiles && (
                       <button
                         type="button"
                         onClick={onNavigateVoiceProfiles}
-                        className="text-amber-400 hover:text-amber-300 font-medium cursor-pointer underline text-[10px]"
+                        className="text-amber-400 hover:text-amber-300 font-medium cursor-pointer underline text-[10px] whitespace-nowrap"
                       >
                         Enroll Audio →
                       </button>
@@ -706,7 +621,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={onNavigateVoiceProfiles}
-                        className="text-indigo-400 hover:text-indigo-300 cursor-pointer text-[10px]"
+                        className="text-indigo-400 hover:text-indigo-300 cursor-pointer text-[10px] whitespace-nowrap"
                       >
                         Voice Profile
                       </button>
@@ -715,7 +630,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onSelectHandleForIngest(p.handle)}
-                        className="text-slate-400 hover:text-white cursor-pointer text-[10px]"
+                        className="text-slate-400 hover:text-white cursor-pointer text-[10px] whitespace-nowrap"
                         title="Submit space for this host"
                       >
                         Ingest Space →
@@ -726,7 +641,7 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
                         type="button"
                         disabled={syncingGithub}
                         onClick={() => handleRemoveCustomHandle(p.handle)}
-                        className="text-rose-400 hover:text-rose-300 disabled:opacity-50 cursor-pointer text-[10px] inline-flex items-center gap-0.5"
+                        className="text-rose-400 hover:text-rose-300 disabled:opacity-50 cursor-pointer text-[10px] inline-flex items-center gap-0.5 whitespace-nowrap"
                         title={`Remove @${p.handle}`}
                         aria-label={`Remove @${p.handle}`}
                       >
@@ -742,55 +657,16 @@ export const TrackedProfilesPanel: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Footer / Quick Add Handle */}
+      {/* Compact Footer */}
       <div className="p-3 border-t border-slate-800/80 bg-slate-950/60">
-        {!showAddForm ? (
-          <button
-            type="button"
-            onClick={() => setShowAddForm(true)}
-            className="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 rounded-lg border border-dashed border-indigo-500/30 transition-colors cursor-pointer"
-          >
-            <Plus size={13} />
-            Add Custom Tracked Account
-          </button>
-        ) : (
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={newHandle}
-                onChange={e => setNewHandle(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') handleAddHandle();
-                  if (e.key === 'Escape') setShowAddForm(false);
-                }}
-                placeholder="Twitter / X handle (e.g. news_speaker)"
-                autoFocus
-                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
-              />
-              <button
-                type="button"
-                disabled={syncingGithub}
-                onClick={handleAddHandle}
-                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg cursor-pointer"
-              >
-                {syncingGithub ? 'Saving…' : 'Add'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAddForm(false)}
-                className="px-2 py-1.5 text-slate-400 hover:text-white text-xs cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-            <p className="text-[10px] text-slate-400">
-              {hasCredentials
-                ? `Saves directly to ${owner}/${repo} (config/watched_hosts.json) so new Spaces download automatically on schedule.`
-                : 'Connect GitHub in Settings to save added handles directly to your repository for automatic hourly downloads.'}
-            </p>
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => (onOpenTrackTab ? onOpenTrackTab() : setShowAddForm(true))}
+          className="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 rounded-lg border border-dashed border-indigo-500/30 transition-colors cursor-pointer"
+        >
+          <Plus size={13} />
+          Add Profile to Track
+        </button>
       </div>
     </div>
   );

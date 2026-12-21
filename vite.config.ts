@@ -1,4 +1,5 @@
 /// <reference types="vitest" />
+import './server/initBuildFlag';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -423,6 +424,10 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const isPublicBuild =
+    mode === 'public' ||
+    env.VITE_PUBLIC_BUILD === '1' ||
+    process.env.VITE_PUBLIC_BUILD === '1';
   // AI Prompt Director API. Reads .env.local per request (server-side only; the key never reaches the client bundle).
   const director = createDirectorMiddleware({ getEnv: () => loadEnv(mode, process.cwd(), '') });
   const audioProxy = createAudioProxy({ allowRemote: () => loadEnv(mode, process.cwd(), '').DIRECTOR_ALLOW_REMOTE === '1' });
@@ -436,6 +441,9 @@ export default defineConfig(({ mode }) => {
   };
   return {
     base: './',
+    define: {
+      __PUBLIC_BUILD__: JSON.stringify(isPublicBuild),
+    },
     server: {
       port: 5000,
       host: env.VITE_ALLOW_REMOTE === '1' || process.env.VITE_ALLOW_REMOTE === '1' ? '0.0.0.0' : '127.0.0.1',
@@ -512,6 +520,27 @@ export default defineConfig(({ mode }) => {
       format: 'es',
     },
     plugins: [
+      ...(isPublicBuild
+        ? [
+            {
+              name: 'public-build-module-swap',
+              enforce: 'pre' as const,
+              resolveId(source: string) {
+                const clean = source.replace(/\\/g, '/').replace(/\.(ts|tsx)$/, '');
+                if (/(?:^|\/)speakerDirectory$/.test(clean)) {
+                  return path.resolve(__dirname, 'utils/speakerDirectory.public.ts');
+                }
+                if (/(?:^|\/)masterClipsSeed$/.test(clean)) {
+                  return path.resolve(__dirname, 'utils/masterClipsSeed.public.ts');
+                }
+                if (/(?:^|\/)copilotExecutor$/.test(clean)) {
+                  return path.resolve(__dirname, 'utils/copilotExecutor.public.ts');
+                }
+                return null;
+              },
+            },
+          ]
+        : []),
       react(),
       tailwindcss(),
       {
@@ -556,11 +585,12 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
-      }
+      },
     },
     build: {
+      outDir: isPublicBuild ? 'dist-public' : 'dist',
       copyPublicDir: false,
-      emptyOutDir: false,
+      emptyOutDir: isPublicBuild,
       chunkSizeWarningLimit: 600,
       rollupOptions: {
         output: {

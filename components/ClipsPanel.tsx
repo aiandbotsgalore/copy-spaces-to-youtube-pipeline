@@ -115,10 +115,12 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
   const getDefaultSpeakerAvatarUrl = (name: string): string => {
     const clean = name.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (clean === 'logan' || clean === 'loganblack') return 'https://unavatar.io/twitter/LoganBlack';
-    if (clean === 'angela' || clean === 'angelamaggard' || clean === 'angelamaggard3') return 'https://unavatar.io/twitter/AngelaMaggard3';
-    if (clean === 'teejay' || clean === 'felony' || clean === 'felonytalk') return 'https://unavatar.io/twitter/felonytalk';
-    if (clean === 'consciousculprit' || clean === 'mystery' || clean === 'studentomystery') return 'https://unavatar.io/twitter/studentomystery';
+    if (!__PUBLIC_BUILD__) {
+      if (clean === 'logan' || clean === 'loganblack') return 'https://unavatar.io/twitter/LoganBlack';
+      if (clean === 'angela' || clean === 'angelamaggard' || clean === 'angelamaggard3') return 'https://unavatar.io/twitter/AngelaMaggard3';
+      if (clean === 'teejay' || clean === 'felony' || clean === 'felonytalk') return 'https://unavatar.io/twitter/felonytalk';
+      if (clean === 'consciousculprit' || clean === 'mystery' || clean === 'studentomystery') return 'https://unavatar.io/twitter/studentomystery';
+    }
     return `https://unavatar.io/twitter/${clean || 'twitter'}`;
   };
 
@@ -128,7 +130,8 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     // Clip catalogs are not schema validated, so speaker lists can be missing, out of shape or
     // full of placeholders; cleanClipSpeakers gives the same stage list the worker will use.
     const spks = cleanClipSpeakers(avatarModalClip.speakers);
-    const stageSpeakers = (spks.length ? spks : ['Logan', 'Guest']).slice(0, MAX_STAGE_SPEAKERS);
+    const defaultPair = __PUBLIC_BUILD__ ? ['Host', 'Guest'] : ['Logan', 'Guest'];
+    const stageSpeakers = (spks.length ? spks : defaultPair).slice(0, MAX_STAGE_SPEAKERS);
     let profiles: Record<string, { avatar_url?: string }> = {};
     try {
       const saved = localStorage.getItem('spacepipe_voice_profiles_catalog');
@@ -197,8 +200,8 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   const globalPlayer = usePlayerControls();
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const owner = config?.ownerName || 'aiandbotsgalore';
-  const repo = config?.repoName || 'copy-spaces-to-youtube-pipeline';
+  const owner = config?.ownerName || (__PUBLIC_BUILD__ ? '' : 'aiandbotsgalore');
+  const repo = config?.repoName || (__PUBLIC_BUILD__ ? '' : 'copy-spaces-to-youtube-pipeline');
   const token = config?.githubToken || '';
 
   // Auto-pause clips player if global episode player starts playing
@@ -777,7 +780,12 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
         <div className="flex items-center gap-2 self-start md:self-auto flex-shrink-0">
           <button
             onClick={() => {
-              const url = `https://${owner}.github.io/${repo}/clips.xml`;
+              const url =
+                owner && repo
+                  ? `https://${owner}.github.io/${repo}/clips.xml`
+                  : typeof window !== 'undefined'
+                    ? new URL('./clips.xml', window.location.href).toString()
+                    : './clips.xml';
               navigator.clipboard.writeText(url);
               setCopiedRss(true);
               setTimeout(() => setCopiedRss(false), 2500);
@@ -963,10 +971,14 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                             copiedId={copiedId}
                             onPlay={handlePlayClip}
                             onCopyQuote={handleCopyQuote}
-                            onOpenAvatarModal={c => {
-                              setAvatarModalClip(c);
-                              setAvatarDispatchStatus(null);
-                            }}
+                            onOpenAvatarModal={
+                              __PUBLIC_BUILD__
+                                ? undefined
+                                : c => {
+                                    setAvatarModalClip(c);
+                                    setAvatarDispatchStatus(null);
+                                  }
+                            }
                             onOpenShortModal={c => setShortModalClip(c)}
                           />
                         );
@@ -1006,10 +1018,14 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                   copiedId={copiedId}
                   onPlay={handlePlayClip}
                   onCopyQuote={handleCopyQuote}
-                  onOpenAvatarModal={c => {
-                    setAvatarModalClip(c);
-                    setAvatarDispatchStatus(null);
-                  }}
+                  onOpenAvatarModal={
+                    __PUBLIC_BUILD__
+                      ? undefined
+                      : c => {
+                          setAvatarModalClip(c);
+                          setAvatarDispatchStatus(null);
+                        }
+                  }
                   onOpenShortModal={c => setShortModalClip(c)}
                 />
               );
@@ -1143,16 +1159,18 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                           >
                             <Download size={13} />
                           </a>
-                          <button
-                            onClick={() => {
-                              setAvatarModalClip(clip);
-                              setAvatarDispatchStatus(null);
-                            }}
-                            className="p-1.5 text-slate-400 hover:text-purple-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                            title="Animate Talking Avatar (EchoMimicV3 Cloud GPU)"
-                          >
-                            <Video size={13} />
-                          </button>
+                          {!__PUBLIC_BUILD__ && (
+                            <button
+                              onClick={() => {
+                                setAvatarModalClip(clip);
+                                setAvatarDispatchStatus(null);
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-purple-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                              title="Animate Talking Avatar (EchoMimicV3 Cloud GPU)"
+                            >
+                              <Video size={13} />
+                            </button>
+                          )}
                           <button
                             onClick={() => setShortModalClip(clip)}
                             className="p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"

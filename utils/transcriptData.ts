@@ -143,57 +143,88 @@ export interface ThematicCategory {
   keywords: string[];
 }
 
-export const THEMATIC_CATEGORIES: ThematicCategory[] = [
-  {
-    id: 'ALL',
-    name: 'All Categories',
-    emoji: '📋',
-    description: 'All transcribed turns',
-    keywords: [],
-  },
-  {
-    id: 'DOXXING',
-    name: 'Doxxing Admissions',
-    emoji: '🎯',
-    description: 'Admissions of releasing personal info, front door photos, addresses',
-    keywords: ['dox', 'doxx', 'doxed', 'doxxing', 'front door', 'address', 'phone number', 'personal info', 'infiltrat', 'second device', 'screenshot'],
-  },
-  {
-    id: 'LEGAL',
-    name: 'Lawsuits & Bankruptcy',
-    emoji: '⚖️',
-    description: 'Threats to bankrupt, sue, drag through court, cease and desist',
-    keywords: ['lawsuit', 'bankrupt', 'sue', 'court', 'attorney', 'cease and desist', 'damages', 'out of pocket', 'slap them with', 'powerpoint'],
-  },
-  {
-    id: 'AUTHORITIES',
-    name: 'Police, IC3 & CPS',
-    emoji: '🚔',
-    description: 'Law enforcement reports, federal filings, IC3, CPS, well checks',
-    keywords: ['police', 'cop', 'ic3', 'cps', 'well check', 'investigat', 'federal', 'fbi', 'report', 'vital records'],
-  },
-  {
-    id: 'SEXUAL_AI',
-    name: 'AI Deepfakes & Predators',
-    emoji: '⚠️',
-    description: 'Accusations of generating AI porn, platforming predators, deepfakes of minors',
-    keywords: ['predator', 'ai porn', 'deepfake', 'pedophile', 'nudes', 'minor', 'porn', 'fucking porn', 'sexual'],
-  },
-  {
-    id: 'HAREM_CULT',
-    name: 'AI Harem & Manipulation',
-    emoji: '🕸️',
-    description: 'Accusations of running an AI harem, triangulating women, psychological ops',
-    keywords: ['harem', 'triangulat', 'impressionable', 'cult', 'manipulat', 'validation', 'back channels', 'proxy', 'psychological operations'],
-  },
-  {
-    id: 'MILITARY_CIA',
-    name: 'CIA & Military Claims',
-    emoji: '🎖️',
-    description: 'Claims of Green Beret family, Fort Bragg, CIA adoption, intelligence operations',
-    keywords: ['cia', 'fort bragg', 'green beret', 'maggard', 'trafficking', 'military', 'kidnapped', 'vital records', 'rockefeller', 'secret forces'],
-  },
-];
+export const THEMATIC_CATEGORIES: ThematicCategory[] = __PUBLIC_BUILD__
+  ? [
+      {
+        id: 'ALL',
+        name: 'All Categories',
+        emoji: '📋',
+        description: 'All transcribed turns',
+        keywords: [],
+      },
+      {
+        id: 'ARCHITECTURE',
+        name: 'Architecture & Systems',
+        emoji: '⚙️',
+        description: 'System design, latency, streaming, infrastructure, scaling',
+        keywords: ['architecture', 'latency', 'streaming', 'pipeline', 'worker', 'edge', 'cache', 'database'],
+      },
+      {
+        id: 'AI_AUDIO',
+        name: 'Speech & AI Models',
+        emoji: '🎙️',
+        description: 'Transcription, diarization, Whisper, models, benchmarks',
+        keywords: ['whisper', 'diarization', 'transcript', 'model', 'speaker', 'inference', 'benchmark', 'audio'],
+      },
+      {
+        id: 'CREATOR_OPS',
+        name: 'Podcast & Creator Workflows',
+        emoji: '📡',
+        description: 'RSS feeds, distribution, chapters, clips, audience growth',
+        keywords: ['rss', 'podcast', 'youtube', 'clip', 'audience', 'episode', 'publish', 'archive'],
+      },
+    ]
+  : [
+      {
+        id: 'ALL',
+        name: 'All Categories',
+        emoji: '📋',
+        description: 'All transcribed turns',
+        keywords: [],
+      },
+      {
+        id: 'DOXXING',
+        name: 'Doxxing Admissions',
+        emoji: '🎯',
+        description: 'Admissions of releasing personal info, front door photos, addresses',
+        keywords: ['dox', 'doxx', 'doxed', 'doxxing', 'front door', 'address', 'phone number', 'personal info', 'infiltrat', 'second device', 'screenshot'],
+      },
+      {
+        id: 'LEGAL',
+        name: 'Lawsuits & Bankruptcy',
+        emoji: '⚖️',
+        description: 'Threats to bankrupt, sue, drag through court, cease and desist',
+        keywords: ['lawsuit', 'bankrupt', 'sue', 'court', 'attorney', 'cease and desist', 'damages', 'out of pocket', 'slap them with', 'powerpoint'],
+      },
+      {
+        id: 'AUTHORITIES',
+        name: 'Police, IC3 & CPS',
+        emoji: '🚔',
+        description: 'Law enforcement reports, federal filings, IC3, CPS, well checks',
+        keywords: ['police', 'cop', 'ic3', 'cps', 'well check', 'investigat', 'federal', 'fbi', 'report', 'vital records'],
+      },
+      {
+        id: 'SEXUAL_AI',
+        name: 'AI Deepfakes & Predators',
+        emoji: '⚠️',
+        description: 'Accusations of generating AI porn, platforming predators, deepfakes of minors',
+        keywords: ['predator', 'ai porn', 'deepfake', 'pedophile', 'nudes', 'minor', 'porn', 'fucking porn', 'sexual'],
+      },
+      {
+        id: 'HAREM_CULT',
+        name: 'AI Harem & Manipulation',
+        emoji: '🕸️',
+        description: 'Accusations of running an AI harem, triangulating women, psychological ops',
+        keywords: ['harem', 'triangulat', 'impressionable', 'cult', 'manipulat', 'validation', 'back channels', 'proxy', 'psychological operations'],
+      },
+      {
+        id: 'MILITARY_CIA',
+        name: 'CIA & Military Claims',
+        emoji: '🎖️',
+        description: 'Claims of Green Beret family, Fort Bragg, CIA adoption, intelligence operations',
+        keywords: ['cia', 'fort bragg', 'green beret', 'maggard', 'trafficking', 'military', 'kidnapped', 'vital records', 'rockefeller', 'secret forces'],
+      },
+    ];
 
 export interface MentionTarget {
   id: string;
@@ -201,15 +232,21 @@ export interface MentionTarget {
   keywords: string[];
 }
 
-export const MENTION_TARGETS: MentionTarget[] = [
-  { id: 'ALL', name: 'All Mentions', keywords: [] },
-  { id: 'ANGELA', name: 'Angela Maggard', keywords: ['angela', 'maggard'] },
-  { id: 'LOGAN', name: 'Logan / Logan Black', keywords: ['logan', 'logan black', 'black', 'logey'] },
-  { id: 'SAV', name: 'Savannah / Sav', keywords: ['sav', 'savannah'] },
-  { id: 'SHANE', name: 'Shane', keywords: ['shane'] },
-  { id: 'CARLOS_GABE', name: 'Carlos / Gabe', keywords: ['carlos', 'gabe'] },
-  { id: 'AUTHORITIES', name: 'Police / Lawsuits', keywords: ['police', 'cop', 'lawsuit', 'ic3', 'cps', 'bankrupt'] },
-];
+export const MENTION_TARGETS: MentionTarget[] = __PUBLIC_BUILD__
+  ? [
+      { id: 'ALL', name: 'All Mentions', keywords: [] },
+      { id: 'OPEN_SOURCE', name: 'Open Source', keywords: ['open source', 'github', 'mit', 'repo'] },
+      { id: 'PODCAST_RSS', name: 'RSS & Podcasts', keywords: ['rss', 'podcast', 'feed', 'youtube'] },
+    ]
+  : [
+      { id: 'ALL', name: 'All Mentions', keywords: [] },
+      { id: 'ANGELA', name: 'Angela Maggard', keywords: ['angela', 'maggard'] },
+      { id: 'LOGAN', name: 'Logan / Logan Black', keywords: ['logan', 'logan black', 'black', 'logey'] },
+      { id: 'SAV', name: 'Savannah / Sav', keywords: ['sav', 'savannah'] },
+      { id: 'SHANE', name: 'Shane', keywords: ['shane'] },
+      { id: 'CARLOS_GABE', name: 'Carlos / Gabe', keywords: ['carlos', 'gabe'] },
+      { id: 'AUTHORITIES', name: 'Police / Lawsuits', keywords: ['police', 'cop', 'lawsuit', 'ic3', 'cps', 'bankrupt'] },
+    ];
 
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -470,31 +507,39 @@ export const SPEAKER_COLOR_MAP: Record<string, { bg: string; text: string; borde
   red:     { bg: 'bg-red-950/70',     text: 'text-red-200',     border: 'border-red-500/50',     badge: 'bg-red-500/20 text-red-200 border border-red-400/60 font-bold shadow-sm shadow-red-950/50',             dot: 'bg-red-400 ring-2 ring-red-400/40',         avatar: 'bg-gradient-to-br from-red-500 to-red-700 text-white font-bold ring-2 ring-red-400/40 shadow-md shadow-red-950/60'     },
 };
 
-export const DEFAULT_SAVED_SPEAKERS: SavedSpeaker[] = [
-  { id: 'logan',             name: 'Logan',             avatarEmoji: '🎙️', color: 'indigo',  role: 'Host'          },
-  { id: 'rose',              name: 'Rose',              avatarEmoji: '🌹', color: 'rose',    role: 'Special Guest' },
-  { id: 'angela',            name: 'Angela',            avatarEmoji: '🌸', color: 'pink',    role: 'Host'          },
-  { id: 'oor',               name: 'Oor',               avatarEmoji: '⚡', color: 'sky',     role: 'Speaker'       },
-  { id: 'brian',             name: 'Brian',             avatarEmoji: '🧠', color: 'teal',    role: 'Speaker'       },
-  { id: 'conscious-culprit', name: 'ConsciousCulprit',  avatarEmoji: '👁️', color: 'purple',  role: 'Special Guest' },
-  { id: 'teejay',            name: 'teejay',            avatarEmoji: '🎧', color: 'orange',  role: 'Speaker'       },
-  { id: 'rotary',            name: 'Rotary',            avatarEmoji: '⚙️', color: 'amber',   role: 'Speaker'       },
-  { id: 'linn',              name: 'Linn',              avatarEmoji: '💫', color: 'cyan',    role: 'Speaker'       },
-  { id: 'eric-hecker',       name: 'Eric Hecker',       avatarEmoji: '🛸', color: 'emerald', role: 'Special Guest' },
-  { id: 'god-sauce',         name: 'God Sauce',         avatarEmoji: '✨', color: 'amber',   role: 'Special Guest' },
-  { id: 'mary',              name: 'Mary',              avatarEmoji: '👩‍🎨', color: 'violet',  role: 'Co-Host'       },
-  { id: 'shane',             name: 'Shane',             avatarEmoji: '🔥', color: 'lime',    role: 'Co-Host'       },
-  { id: 'rick-doty',         name: 'Rick Doty',         avatarEmoji: '🛸', color: 'emerald', role: 'Special Guest' },
-  { id: 'tom',               name: 'Tom',               avatarEmoji: '🗣️', color: 'blue',    role: 'Speaker'       },
-  { id: 'lana',              name: 'Lana',              avatarEmoji: '🌺', color: 'pink',    role: 'Speaker'       },
-  { id: 'chan',              name: 'Chan',              avatarEmoji: '💬', color: 'yellow',  role: 'Speaker'       },
-  { id: 'parr',              name: 'Parr',              avatarEmoji: '🎯', color: 'red',     role: 'Speaker'       },
-  { id: 'dougie',            name: 'Dougie',            avatarEmoji: '💎', color: 'fuchsia', role: 'Speaker'       },
-  { id: 'dr-snuggles',       name: 'Dr. Snuggles',      avatarEmoji: '🧸', color: 'teal',    role: 'Speaker'       },
-  { id: 'sarah',             name: 'Sarah',             avatarEmoji: '🌟', color: 'amber',   role: 'Speaker'       },
-  { id: 'daz',               name: 'Daz',               avatarEmoji: '🐺', color: 'cyan',    role: 'Speaker'       },
-  { id: 'grider',            name: 'Grider',            avatarEmoji: '🚀', color: 'orange',  role: 'Speaker'       },
-];
+export const DEFAULT_SAVED_SPEAKERS: SavedSpeaker[] = __PUBLIC_BUILD__
+  ? [
+      { id: 'maya-lin',      name: 'Maya Lin',      avatarEmoji: '🎙️', color: 'indigo',  role: 'Host'          },
+      { id: 'marcus-vance',  name: 'Marcus Vance',  avatarEmoji: '⚡', color: 'emerald', role: 'Co-Host'       },
+      { id: 'elena-rostova', name: 'Elena Rostova', avatarEmoji: '🧠', color: 'sky',     role: 'Special Guest' },
+      { id: 'devon-brooks',  name: 'Devon Brooks',  avatarEmoji: '🎧', color: 'amber',   role: 'Speaker'       },
+      { id: 'priya-patel',   name: 'Priya Patel',   avatarEmoji: '🚀', color: 'purple',  role: 'Speaker'       },
+    ]
+  : [
+      { id: 'logan',             name: 'Logan',             avatarEmoji: '🎙️', color: 'indigo',  role: 'Host'          },
+      { id: 'rose',              name: 'Rose',              avatarEmoji: '🌹', color: 'rose',    role: 'Special Guest' },
+      { id: 'angela',            name: 'Angela',            avatarEmoji: '🌸', color: 'pink',    role: 'Host'          },
+      { id: 'oor',               name: 'Oor',               avatarEmoji: '⚡', color: 'sky',     role: 'Speaker'       },
+      { id: 'brian',             name: 'Brian',             avatarEmoji: '🧠', color: 'teal',    role: 'Speaker'       },
+      { id: 'conscious-culprit', name: 'ConsciousCulprit',  avatarEmoji: '👁️', color: 'purple',  role: 'Special Guest' },
+      { id: 'teejay',            name: 'teejay',            avatarEmoji: '🎧', color: 'orange',  role: 'Speaker'       },
+      { id: 'rotary',            name: 'Rotary',            avatarEmoji: '⚙️', color: 'amber',   role: 'Speaker'       },
+      { id: 'linn',              name: 'Linn',              avatarEmoji: '💫', color: 'cyan',    role: 'Speaker'       },
+      { id: 'eric-hecker',       name: 'Eric Hecker',       avatarEmoji: '🛸', color: 'emerald', role: 'Special Guest' },
+      { id: 'god-sauce',         name: 'God Sauce',         avatarEmoji: '✨', color: 'amber',   role: 'Special Guest' },
+      { id: 'mary',              name: 'Mary',              avatarEmoji: '👩‍🎨', color: 'violet',  role: 'Co-Host'       },
+      { id: 'shane',             name: 'Shane',             avatarEmoji: '🔥', color: 'lime',    role: 'Co-Host'       },
+      { id: 'rick-doty',         name: 'Rick Doty',         avatarEmoji: '🛸', color: 'emerald', role: 'Special Guest' },
+      { id: 'tom',               name: 'Tom',               avatarEmoji: '🗣️', color: 'blue',    role: 'Speaker'       },
+      { id: 'lana',              name: 'Lana',              avatarEmoji: '🌺', color: 'pink',    role: 'Speaker'       },
+      { id: 'chan',              name: 'Chan',              avatarEmoji: '💬', color: 'yellow',  role: 'Speaker'       },
+      { id: 'parr',              name: 'Parr',              avatarEmoji: '🎯', color: 'red',     role: 'Speaker'       },
+      { id: 'dougie',            name: 'Dougie',            avatarEmoji: '💎', color: 'fuchsia', role: 'Speaker'       },
+      { id: 'dr-snuggles',       name: 'Dr. Snuggles',      avatarEmoji: '🧸', color: 'teal',    role: 'Speaker'       },
+      { id: 'sarah',             name: 'Sarah',             avatarEmoji: '🌟', color: 'amber',   role: 'Speaker'       },
+      { id: 'daz',               name: 'Daz',               avatarEmoji: '🐺', color: 'cyan',    role: 'Speaker'       },
+      { id: 'grider',            name: 'Grider',            avatarEmoji: '🚀', color: 'orange',  role: 'Speaker'       },
+    ];
 
 // High-contrast alternating palette ensuring consecutive generic speakers (1, 2, 3... or A, B, C...) have contrasting hues
 export const DYNAMIC_COLOR_ORDER = [
@@ -546,8 +591,9 @@ export function getSpeakerTheme(displayName: string, savedSpeakers: SavedSpeaker
     let colorKey = match.color;
     let emoji = match.avatarEmoji;
     
-    // Auto-heal legacy poisoned 'indigo' / generic '🎙️' saved entries for non-Logan speakers
-    if ((colorKey === 'indigo' || !colorKey || !SPEAKER_COLOR_MAP[colorKey]) && cleanName.toLowerCase() !== 'logan') {
+    // Auto-heal legacy poisoned 'indigo' / generic '🎙️' saved entries for non-primary speakers
+    const primaryHostName = __PUBLIC_BUILD__ ? 'maya lin' : 'logan';
+    if ((colorKey === 'indigo' || !colorKey || !SPEAKER_COLOR_MAP[colorKey]) && cleanName.toLowerCase() !== primaryHostName) {
       const def = DEFAULT_SAVED_SPEAKERS.find(s => s.name.toLowerCase() === cleanName.toLowerCase());
       colorKey = def?.color || getAutoSpeakerColor(cleanName);
       if (emoji === '🎙️' || !emoji) {
@@ -667,26 +713,38 @@ export function buildLocalAndRemoteCandidateUrls(relPath: string, owner?: string
   const cleanRel = relPath.replace(/^\/+/, '');
   const primary = `${base}/${cleanRel}`.replace(/\/{2,}/g, '/');
   const rootFallback = `/${cleanRel}`;
-  const r2Url = `${R2_STREAM_CDN_BASE.replace(/\/$/, '')}/${cleanRel}`;
+  const cleanOwner = (owner || '').trim();
+  const cleanRepo = (repo || '').trim();
+
+  if (__PUBLIC_BUILD__) {
+    if (cleanOwner && cleanRepo) {
+      return [
+        `https://raw.githubusercontent.com/${cleanOwner}/${cleanRepo}/master/public/${cleanRel}`,
+        `https://raw.githubusercontent.com/${cleanOwner}/${cleanRepo}/main/public/${cleanRel}`,
+      ];
+    }
+    return Array.from(new Set([primary, rootFallback]));
+  }
+
+  const r2Base = R2_STREAM_CDN_BASE.replace(/\/$/, '');
+  const r2Url = r2Base ? `${r2Base}/${cleanRel}` : '';
   const isEpisodeJson = /^transcripts\/episodes\//i.test(cleanRel);
   const localDev = isLocalDevHost();
 
   const urls: string[] = [];
-  if (isEpisodeJson && !localDev) {
-    // Production (GitHub Pages): episode JSONs are not bundled into Pages dist/;
-    // serve directly from Cloudflare R2 edge CDN first (gzipped, zero egress, no wasted 404).
+  if (isEpisodeJson && !localDev && r2Url) {
     urls.push(r2Url);
     urls.push(primary);
     if (rootFallback !== primary) urls.push(rootFallback);
   } else {
     urls.push(primary);
     if (rootFallback !== primary) urls.push(rootFallback);
-    if (/^transcripts\//i.test(cleanRel)) {
+    if (/^transcripts\//i.test(cleanRel) && r2Url) {
       urls.push(r2Url);
     }
   }
-  if (owner && repo) {
-    urls.push(`https://raw.githubusercontent.com/${owner}/${repo}/master/public/${cleanRel}`);
+  if (cleanOwner && cleanRepo) {
+    urls.push(`https://raw.githubusercontent.com/${cleanOwner}/${cleanRepo}/master/public/${cleanRel}`);
   }
   return Array.from(new Set(urls));
 }
@@ -945,6 +1003,17 @@ export async function getEpisodeSegments(releaseTag: string, owner?: string, rep
 
 export async function fetchSearchIndex(owner?: string, repo?: string): Promise<SearchIndexEpisode[]> {
   const summaries = await fetchSummaryIndex(owner, repo);
+  if (__PUBLIC_BUILD__ && summaries.length > 0 && summaries.length <= 25) {
+    await Promise.all(
+      summaries.map(async (ep) => {
+        if (ep.segments && ep.segments.length > 0) {
+          cacheEpisodeSegments(ep.release_tag, ep.segments);
+        } else if (!EPISODE_SEGMENTS_CACHE.has(ep.release_tag)) {
+          await getEpisodeSegments(ep.release_tag, owner, repo).catch(() => []);
+        }
+      })
+    );
+  }
   return summaries.map(ep => ({
     release_id: ep.release_id,
     release_tag: ep.release_tag,
@@ -952,7 +1021,7 @@ export async function fetchSearchIndex(owner?: string, repo?: string): Promise<S
     published_at: ep.published_at,
     audio_url: ep.audio_url,
     segment_count: ep.segment_count,
-    segments: EPISODE_SEGMENTS_CACHE.get(ep.release_tag) || [],
+    segments: EPISODE_SEGMENTS_CACHE.get(ep.release_tag) || ep.segments || [],
   }));
 }
 

@@ -92,7 +92,11 @@ export const AvatarModal: React.FC<AvatarModalProps> = ({
           <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-4">
             <div className="flex items-center justify-around flex-wrap gap-4 py-2">
               {speakersList.map((speaker, sIdx) => {
-                const avatarImg = speakerAvatarMap[speaker] || 'https://unavatar.io/twitter/LoganBlack';
+                const avatarImg =
+                  speakerAvatarMap[speaker] ||
+                  (__PUBLIC_BUILD__
+                    ? 'https://unavatar.io/twitter/twitter'
+                    : 'https://unavatar.io/twitter/LoganBlack');
                 return (
                   <div key={speaker} className="flex flex-col items-center gap-2 max-w-[120px]">
                     <div className="relative group/avatar">

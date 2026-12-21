@@ -14,15 +14,19 @@ import { CopilotProvider, useCopilot } from './contexts/CopilotContext';
 import { ConfigProvider, useConfig, DEFAULT_CONFIG } from './contexts/ConfigContext';
 import { DialogProvider, useDialog } from './contexts/DialogContext';
 import { OverlayErrorBoundary } from './components/OverlayErrorBoundary';
-import { MontageReelDrawer } from './components/MontageReelDrawer';
 import { CopilotCommandPalette } from './components/copilot/CopilotCommandPalette';
-import { FloatingCopilotWidget } from './components/FloatingCopilotWidget';
 import { GlobalTooltipProvider, useTooltipSettings } from './components/GlobalTooltipLayer';
 import { WelcomeSetupModal, WELCOME_DISMISSED_KEY } from './components/WelcomeSetupModal';
+import { LegalModal, type LegalTab } from './components/LegalModal';
 import { PAGE_TOOLTIPS, RichTooltipInfo } from './utils/tooltipCatalog';
 import { isPublicDemoMode, isPanelVisibleInCurrentMode } from './utils/demoMode';
 import { EnhancedConfig, GitHubUser, PipelineFile } from './types';
-import { loadStoredToken, saveToken } from './utils/storage';
+import {
+  loadStoredToken,
+  saveToken,
+  isTokenExpiringSoon,
+  refreshGitHubSessionToken,
+} from './utils/storage';
 import { validateToken } from './utils/github';
 import { exportPipelineZip } from './utils/exportZip';
 import { getActivePanelFromHash, syncHashWithPanel } from './components/registry/studios';
@@ -30,18 +34,34 @@ import { confirmLeaveAsync, hasUnsavedChanges } from './utils/unsavedGuard';
 import { recordActiveOperationDispatch } from './hooks/useActiveOperations';
 
 // Code-split / Lazy-loaded Panels
+// Excluded studio/personal panels are dead-code eliminated at compile time when __PUBLIC_BUILD__ is true.
+const NullPanel: React.FC<any> = () => null;
 const DashboardOverview = React.lazy(() => import('./components/DashboardOverview'));
 const SubmitSpacePanel = React.lazy(() => import('./components/SubmitSpacePanel'));
 const LibraryPanel = React.lazy(() => import('./components/LibraryPanel'));
 const TranscriptPanel = React.lazy(() => import('./components/TranscriptPanel'));
 const ClipsPanel = React.lazy(() => import('./components/ClipsPanel').then(m => ({ default: m.ClipsPanel })));
-const InvestigativeRadar = React.lazy(() => import('./components/InvestigativeRadar').then(m => ({ default: m.InvestigativeRadar })));
-const LoganMentionsPanel = React.lazy(() => import('./components/LoganMentionsPanel').then(m => ({ default: m.LoganMentionsPanel })));
-const MontageStudio = React.lazy(() => import('./components/MontageStudio'));
-const ScriptStudio = React.lazy(() => import('./components/ScriptStudio'));
-const VoiceProfileLibrary = React.lazy(() => import('./components/VoiceProfileLibrary'));
-const VoxStudio = React.lazy(() => import('./components/VoxStudio'));
-const AvatarStudio = React.lazy(() => import('./components/AvatarStudio'));
+const InvestigativeRadar = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/InvestigativeRadar').then(m => ({ default: m.InvestigativeRadar })));
+const LoganMentionsPanel = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/LoganMentionsPanel').then(m => ({ default: m.LoganMentionsPanel })));
+const MontageStudio = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/MontageStudio'));
+const ScriptStudio = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/ScriptStudio'));
+const VoiceProfileLibrary = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/VoiceProfileLibrary'));
+const VoxStudio = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/VoxStudio'));
+const AvatarStudio = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/AvatarStudio'));
 const RunHistory = React.lazy(() => import('./components/RunHistory'));
 const RSSPreview = React.lazy(() => import('./components/RSSPreview'));
 const LiveQueuePanel = React.lazy(() => import('./components/LiveQueuePanel'));
@@ -51,7 +71,15 @@ const FeaturePanel = React.lazy(() => import('./components/FeaturePanel'));
 const BatchUrlEditor = React.lazy(() => import('./components/BatchUrlEditor'));
 const ConfigurationPanel = React.lazy(() => import('./components/ConfigurationPanel'));
 const FileViewer = React.lazy(() => import('./components/FileViewer'));
-const AICopilotPanel = React.lazy(() => import('./components/AICopilotPanel').then(m => ({ default: m.AICopilotPanel })));
+const AICopilotPanel = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/AICopilotPanel').then(m => ({ default: m.AICopilotPanel })));
+const MontageReelDrawer = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/MontageReelDrawer').then(m => ({ default: m.MontageReelDrawer })));
+const FloatingCopilotWidget = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/FloatingCopilotWidget').then(m => ({ default: m.FloatingCopilotWidget })));
 import {
   generateIngestYaml,
   generateIngestScript,
@@ -347,6 +375,7 @@ function AppContent() {
   }, []);
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [legalModalState, setLegalModalState] = useState<{ open: boolean; tab: LegalTab }>({ open: false, tab: 'terms' });
   const { hintsEnabled, toggleHints } = useTooltipSettings();
   const [showWelcome, setShowWelcome] = useState<boolean>(() => {
     try {
@@ -423,22 +452,65 @@ function AppContent() {
     }
   }, [activePanel]);
 
-  // Auto-restore and validate stored GitHub token permanently on mount
+  // Auto-restore, validate, and silently refresh GitHub App tokens before they expire
   useEffect(() => {
-    const storedToken = loadStoredToken();
-    if (storedToken) {
-      validateToken(storedToken)
-        .then(u => {
+    let cancelled = false;
+
+    const restoreSession = async () => {
+      let activeToken = loadStoredToken();
+
+      if (!activeToken || isTokenExpiringSoon()) {
+        const refreshed = await refreshGitHubSessionToken();
+        if (refreshed?.token) {
+          activeToken = refreshed.token;
+        }
+      }
+
+      if (!activeToken || cancelled) return;
+
+      try {
+        const u = await validateToken(activeToken);
+        if (cancelled) return;
+        setGithubUser(u);
+        updateConfig({
+          githubToken: activeToken,
+          ownerName: config.ownerName || u.login,
+        });
+      } catch (err) {
+        // Token may have expired while the browser was closed — try one silent refresh
+        const refreshed = await refreshGitHubSessionToken();
+        if (!refreshed?.token || cancelled) {
+          console.warn('Stored GitHub token could not be verified on mount:', err);
+          return;
+        }
+        try {
+          const u = await validateToken(refreshed.token);
+          if (cancelled) return;
           setGithubUser(u);
           updateConfig({
-            githubToken: storedToken,
+            githubToken: refreshed.token,
             ownerName: config.ownerName || u.login,
           });
-        })
-        .catch(err => {
-          console.warn('Stored GitHub token could not be verified on mount:', err);
-        });
-    }
+        } catch (refreshErr) {
+          console.warn('Refreshed GitHub token could not be verified:', refreshErr);
+        }
+      }
+    };
+
+    void restoreSession();
+
+    const intervalId = window.setInterval(async () => {
+      if (!isTokenExpiringSoon()) return;
+      const refreshed = await refreshGitHubSessionToken();
+      if (refreshed?.token && !cancelled) {
+        updateConfig({ githubToken: refreshed.token });
+      }
+    }, 15 * 60 * 1000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
   }, []);
 
 
@@ -911,6 +983,33 @@ function AppContent() {
               </span>
             )}
           </button>
+          {(demoMode || __PUBLIC_BUILD__) && !isSidebarRail && (
+            <div className="pt-1 flex items-center justify-center gap-2 text-[10px] text-slate-500">
+              <button
+                type="button"
+                onClick={() => setLegalModalState({ open: true, tab: 'terms' })}
+                className="hover:text-slate-300 transition-colors cursor-pointer"
+              >
+                Terms
+              </button>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setLegalModalState({ open: true, tab: 'privacy' })}
+                className="hover:text-slate-300 transition-colors cursor-pointer"
+              >
+                Privacy
+              </button>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setLegalModalState({ open: true, tab: 'takedown' })}
+                className="hover:text-slate-300 transition-colors cursor-pointer"
+              >
+                Takedown
+              </button>
+            </div>
+          )}
         </div>
 
       </aside>
@@ -961,7 +1060,8 @@ function AppContent() {
         {activePanel === 'dashboard' && (
           <DashboardOverview
             config={config}
-            onNavigate={panel => setActivePanel(panel)}
+            githubUser={githubUser}
+            onNavigate={panel => setActivePanel(panel as Panel)}
             onOpenTranscript={(id, seconds) => {
               setSelectedTranscriptId(id, seconds);
               setActivePanel('transcripts');
@@ -971,6 +1071,7 @@ function AppContent() {
 
         {activePanel === 'github' && (
           <GitHubConnect
+            config={config}
             token={config.githubToken}
             user={githubUser}
             onTokenChange={token => {
@@ -981,12 +1082,14 @@ function AppContent() {
               setGithubUser(user);
               if (user) updateConfig({ ownerName: user.login });
             }}
+            onUpdateConfig={updateConfig}
             onNavigate={panel => setActivePanel(panel as Panel)}
           />
         )}
 
         {activePanel === 'config' && (
           <ConfigurationPanel
+            githubUser={githubUser}
             onNavigate={(panel) => setActivePanel(panel as Panel)}
             onExportZip={handleExportZip}
             isExportingZip={isExportingZip}
@@ -1049,8 +1152,10 @@ function AppContent() {
               {activePanel === 'submit-space' ? (
                 <SubmitSpacePanel
                   config={config}
+                  githubUser={githubUser}
                   onViewRunHistory={() => setActivePanel('run-history')}
                   onDispatched={recordActiveOperationDispatch}
+                  onNavigate={panel => setActivePanel(panel as Panel)}
                   onNavigateBatch={() => setActivePanel('batch')}
                   onNavigateVoiceProfiles={demoMode ? undefined : () => setActivePanel('voice-profiles')}
                   onUpdateWatchedHosts={hosts => updateConfig({ watchedHosts: hosts })}
@@ -1059,7 +1164,9 @@ function AppContent() {
                 <React.Suspense fallback={<div className="p-8 text-slate-400 text-sm">Loading Batch Submit…</div>}>
                   <BatchUrlEditor
                     config={config}
+                    githubUser={githubUser}
                     onChange={updateConfig}
+                    onNavigate={panel => setActivePanel(panel as Panel)}
                     onViewRunHistory={() => setActivePanel('run-history')}
                     onViewQueue={() => setActivePanel('live-queue')}
                   />
@@ -1072,7 +1179,12 @@ function AppContent() {
         )}
 
         {activePanel === 'deploy' && (
-          <DeployWizard config={config} onNavigate={panel => setActivePanel(panel as Panel)} />
+          <DeployWizard
+            config={config}
+            githubUser={githubUser}
+            onUpdateConfig={updateConfig}
+            onNavigate={panel => setActivePanel(panel as Panel)}
+          />
         )}
 
         {activePanel === 'library' && (
@@ -1155,17 +1267,21 @@ function AppContent() {
       <OverlayErrorBoundary name="PlayerBar">
         <PlayerBar />
       </OverlayErrorBoundary>
-      {!demoMode && (
+      {!__PUBLIC_BUILD__ && !demoMode && (
         <OverlayErrorBoundary name="MontageReelDrawer">
-          <MontageReelDrawer isHidden={activePanel === 'montage'} />
+          <Suspense fallback={null}>
+            <MontageReelDrawer isHidden={activePanel === 'montage'} />
+          </Suspense>
         </OverlayErrorBoundary>
       )}
       <OverlayErrorBoundary name="CopilotCommandPalette">
         <CopilotCommandPalette />
       </OverlayErrorBoundary>
-      {!demoMode && (
+      {!__PUBLIC_BUILD__ && !demoMode && (
         <OverlayErrorBoundary name="FloatingCopilotWidget">
-          <FloatingCopilotWidget activeTab={activePanel} />
+          <Suspense fallback={null}>
+            <FloatingCopilotWidget activeTab={activePanel} />
+          </Suspense>
         </OverlayErrorBoundary>
       )}
       <WelcomeSetupModal
@@ -1176,6 +1292,11 @@ function AppContent() {
         onNavigate={panel => setActivePanel(panel as Panel)}
         onOpenQuickJump={openQuickJump}
         onClose={handleCloseWelcome}
+      />
+      <LegalModal
+        isOpen={legalModalState.open}
+        initialTab={legalModalState.tab}
+        onClose={() => setLegalModalState(prev => ({ ...prev, open: false }))}
       />
     </div>
     </CopilotProvider>

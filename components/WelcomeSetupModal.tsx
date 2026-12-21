@@ -20,6 +20,7 @@ import {
 import { EnhancedConfig, GitHubUser } from '../types';
 import { useTooltipSettings } from './GlobalTooltipLayer';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
 
 export const WELCOME_DISMISSED_KEY = 'spacepipe:welcome:dismissed:v1';
 
@@ -43,19 +44,22 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<'overview' | 'setup'>('overview');
-  const [dontShowAgain, setDontShowAgain] = useState(true);
+  const onboarding = useOnboardingStatus(config, githubUser);
+  const [dontShowAgain, setDontShowAgain] = useState(onboarding.isSetupComplete);
   const { hintsEnabled, toggleHints } = useTooltipSettings();
   const demoMode = isPublicDemoMode();
 
   if (!isOpen) return null;
 
-  const step1Done = Boolean(githubUser || config.githubToken.trim());
-  const step2Done = Boolean(config.repoName.trim() && config.podcastTitle.trim());
-  const completedSteps = [step1Done, step2Done, false].filter(Boolean).length;
+  const { step1Done, step2Done, step3Done, completedSetupSteps: completedSteps } = onboarding;
 
-  const jumpAndClose = (panel: string) => {
+  /**
+   * Clicking a setup step button takes the user to that step WITHOUT permanently
+   * saving "Don't show again" so unfinished setup can always be resumed cleanly.
+   */
+  const jumpAndClose = (panel: string, persistDismissal = false) => {
     onNavigate(panel);
-    onClose(dontShowAgain);
+    onClose(persistDismissal && dontShowAgain);
   };
 
   return (
@@ -219,7 +223,7 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                         <span>2. Name your repo &amp; podcast</span>
                       </li>
                       <li className="flex items-center gap-2">
-                        <CheckCircle2 size={13} className="text-slate-600 shrink-0" />
+                        <CheckCircle2 size={13} className={step3Done ? 'text-emerald-400 shrink-0' : 'text-slate-600 shrink-0'} />
                         <span>3. Push pipeline files in 1 click</span>
                       </li>
                     </ul>
@@ -293,20 +297,24 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {!step1Done && (
-                      <a
-                        href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=SpacePipe%20Studio"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-                      >
-                        <span>Create Token</span>
-                        <ExternalLink size={12} />
-                      </a>
-                    )}
+                      {!step1Done && (
+                        <a
+                          href={
+                            __PUBLIC_BUILD__
+                              ? 'https://github.com/settings/personal-access-tokens/new'
+                              : 'https://github.com/settings/tokens/new?scopes=repo,workflow&description=SpacePipe%20Studio'
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                        >
+                          <span>{__PUBLIC_BUILD__ ? 'Fine-Grained Token' : 'Create Token'}</span>
+                          <ExternalLink size={12} />
+                        </a>
+                      )}
                     <button
                       type="button"
-                      onClick={() => jumpAndClose('github')}
+                      onClick={() => jumpAndClose('github', false)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer transition-colors"
                     >
                       <Github size={13} />
@@ -332,7 +340,7 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => jumpAndClose('config')}
+                    onClick={() => jumpAndClose('config', false)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer transition-colors"
                   >
                     <Settings size={13} />
@@ -367,25 +375,46 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
               <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                      3
+                    <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${step3Done ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'}`}>
+                      {step3Done ? <CheckCircle2 size={14} /> : '3'}
                     </span>
                     <div>
                       <h3 className="text-sm font-semibold text-white">Deploy Pipeline to GitHub</h3>
                       <p className="text-xs text-slate-400">
-                        Push all downloader scripts, transcription workflows, and RSS setup in one click.
+                        {step3Done
+                          ? `Installed in ${onboarding.repoSlug}. You are ready to archive Spaces!`
+                          : 'Push all downloader scripts, transcription workflows, and RSS setup in one click.'}
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => jumpAndClose('deploy')}
+                    onClick={() => jumpAndClose(step3Done ? 'dashboard' : 'deploy', false)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition-colors"
                   >
                     <Rocket size={13} />
-                    <span>Open Deploy Wizard</span>
+                    <span>{step3Done ? 'Open Command Center' : 'Open Deploy Wizard'}</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Upfront Requirements & Responsible Use Disclosure */}
+              <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 p-3.5 text-xs text-slate-300 space-y-1.5">
+                <p className="font-semibold text-amber-300">Good to know before deploying:</p>
+                <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-400 leading-relaxed">
+                  <li>
+                    <strong className="text-slate-200">Works right out of the box with a free GitHub account:</strong>{' '}
+                    Pasting public recorded X Space links (downloaded anonymously via <code className="bg-slate-800 px-1 rounded text-slate-300">yt-dlp</code>), uploading audio files, hosting transcripts &amp; highlight clips, and publishing RSS feeds for YouTube / Apple Podcasts.
+                  </li>
+                  <li>
+                    <strong className="text-slate-200">Optional self-hosted Auto-Watch &amp; AI transcription:</strong>{' '}
+                    Automatically scanning X timelines for new Spaces (or falling back if X intermittently bot-checks GitHub datacenter IPs) uses optional X session secrets in your repo, and automated Whisper transcription uses a free Hugging Face, Kaggle, or Modal API token.
+                  </li>
+                  <li>
+                    <strong className="text-slate-200">Permissions:</strong>{' '}
+                    Only archive broadcasts you host or have permission to record.
+                  </li>
+                </ul>
               </div>
             </div>
           )}

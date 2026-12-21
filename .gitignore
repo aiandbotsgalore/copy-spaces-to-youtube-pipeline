@@ -11,6 +11,8 @@ node_modules
 cloudflare/search-worker/node_modules/
 dist
 dist-ssr
+dist-public
+public-demo
 *.local
 
 # Editor directories and files

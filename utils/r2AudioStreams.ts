@@ -6,8 +6,10 @@
  * immediately without needing a full web app rebuild.
  */
 
-export const R2_STREAM_CDN_BASE = 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev';
-const R2_LIVE_MANIFEST_URL = `${R2_STREAM_CDN_BASE}/streams/manifest.json`;
+export const R2_STREAM_CDN_BASE = __PUBLIC_BUILD__
+  ? ''
+  : 'https://pub-b492226ab4ed45d692e9f14794366106.r2.dev';
+const R2_LIVE_MANIFEST_URL = R2_STREAM_CDN_BASE ? `${R2_STREAM_CDN_BASE}/streams/manifest.json` : '';
 const LOCAL_MANIFEST_PATH = `${import.meta.env?.BASE_URL || '/'}r2_audio_streams.json`.replace(/\/{2,}/g, '/');
 const LIVE_REFRESH_TTL_MS = 5 * 60 * 1000;
 
@@ -105,7 +107,7 @@ export function ensureR2StreamsLoaded(): Promise<void> {
   loadPromise = (async () => {
     const [localManifest, liveManifest] = await Promise.all([
       fetchManifestSafe(LOCAL_MANIFEST_PATH, 'default'),
-      fetchManifestSafe(R2_LIVE_MANIFEST_URL, 'no-cache'),
+      R2_LIVE_MANIFEST_URL ? fetchManifestSafe(R2_LIVE_MANIFEST_URL, 'no-cache') : Promise.resolve(null),
     ]);
     ingestR2StreamsManifest(localManifest);
     ingestR2StreamsManifest(liveManifest);
