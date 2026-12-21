@@ -113,8 +113,9 @@ describe('Template Generation & Escaping Safety', () => {
     expect(yaml).toContain('json.dumps({"text":');
     expect(yaml).toContain('json.dumps({"content":');
 
-    // Heredoc PYEOF must not be indented
-    expect(yaml).toContain('\nPYEOF\n');
+    // Heredoc PYEOF must align with the 10-space YAML run:| block so YAML strips it to column 0 for bash
+    expect(yaml).toContain('\n          PYEOF\n');
+    expect(yaml).not.toContain('\nPYEOF\n');
   });
 
   it('generates Python RSS script starting at column 0 without unexpected indentation', () => {

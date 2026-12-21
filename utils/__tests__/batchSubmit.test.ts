@@ -116,6 +116,13 @@ describe('Batch Episode Submission', () => {
       expect(msg).toContain('could not start the workflow');
     });
 
+    it('includes GitHub 422 detail message when actionable', () => {
+      const err = new github.GitHubApiError('Unexpected inputs provided: ["record_live"]', 422);
+      const msg = friendlyGitHubError(err, 'run');
+      expect(msg).toContain('could not start the workflow');
+      expect(msg).toContain('Unexpected inputs provided: ["record_live"]');
+    });
+
     it('handles 404 for queue update', () => {
       const err = new github.GitHubApiError('Not found', 404);
       const msg = friendlyGitHubError(err, 'queue');

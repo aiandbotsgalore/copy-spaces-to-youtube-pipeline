@@ -205,9 +205,18 @@ export function friendlyGitHubError(error: unknown, action: SubmitAction): strin
         : 'The repository or its default branch was not found. Check the owner and repository settings.';
     }
     if (error.status === 422) {
-      return action === 'run' || action === 'upload' || action === 'batch_dispatch' || action === 'dispatch'
-        ? 'GitHub could not start the workflow. Check its workflow_dispatch input and default branch.'
-        : 'GitHub could not update the queue on the configured branch. Reload and try again.';
+      const hasDetail = error.message && !/^Unprocessable/i.test(error.message);
+      const detail = hasDetail ? ` (${error.message})` : '';
+      const isWorkflowIssue =
+        action === 'run' || action === 'upload' || action === 'batch_dispatch' || action === 'dispatch';
+      if (isWorkflowIssue) {
+        const resyncHint =
+          hasDetail && /unexpected inputs|workflow_dispatch|does not exist|invalid/i.test(error.message)
+            ? ' Open Deploy to GitHub and tap Re-sync files to update ingest.yml.'
+            : '';
+        return `GitHub could not start the workflow. Check its workflow_dispatch input and default branch.${detail}${resyncHint}`;
+      }
+      return `GitHub could not update the queue on the configured branch. Reload and try again.${detail}`;
     }
     return `GitHub could not complete the request. ${error.message}`;
   }

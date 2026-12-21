@@ -47,7 +47,10 @@ export const generateIngestYaml = (config: EnhancedConfig): string => {
           fi
 ` : '';
 
-  const pythonScript = buildPythonRSSScript();
+  const pythonScript = buildPythonRSSScript()
+    .split('\n')
+    .map(line => (line.length > 0 ? `          ${line}` : ''))
+    .join('\n');
 
   return normalizeLineEndings(`name: Ingest Space
 run-name: Ingest \${{ inputs.release_tag || inputs.space_url || 'Queue' }}
@@ -118,7 +121,7 @@ jobs:
         env:
           MANUAL_URL: \${{ inputs.space_url }}
           MANUAL_RELEASE_TAG: \${{ inputs.release_tag }}
-          RECORD_LIVE: \${{ inputs.record_live }}
+          RECORD_LIVE: \${{ inputs.record_live || 'false' }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: \${{ github.repository }}
           TWITTER_COOKIES: \${{ secrets.TWITTER_COOKIES }}
@@ -210,7 +213,7 @@ ${slackStep}${discordStep}
             echo "Falling back to inline generate_rss.py"
             cat <<'PYEOF' > generate_rss.py
 ${pythonScript}
-PYEOF
+          PYEOF
             python3 generate_rss.py
           fi
 
