@@ -4579,29 +4579,25 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/59m00s_The_Microwave_Shit_Sandwich_Analogy_8896c6.mp3"
   },
   {
+    "schema_version": 2,
+    "id": "20261216_1YRJeLmNbEKYKd::934000_142ee505",
+    "release_tag": "20261216_1YRJeLmNbEKYKd",
+    "episode": "MORNING LOVE LINE",
+    "episode_date": "2026-12-16",
     "title": "Old Nerds Getting Horned Up",
     "category": "Passionate Rants",
-    "start_seconds": 934.7,
-    "end_seconds": 999.8,
+    "start_seconds": 934.0,
+    "end_seconds": 994.0,
+    "duration": 60.0,
     "speakers": [
-      "Speaker 4",
-      "Speaker 1"
+      "Speaker"
     ],
     "viral_score": 7.1,
     "reason": "An outrageous rant about aging academic nerds in the UFO community losing their minds when attractive people are introduced into the mix.",
     "transcript_snippet": "Yeah. Well, I just think these dudes are horned up. You know what I mean? I think these dudes are horned up. I think everyone in the UFO community is horned up... And they think they're in some academic thing. And then all of a sudden, they find that everybody's horned in on drugs.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261216_1YRJeLmNbEKYKd::934700_67460267",
-    "release_tag": "20261216_1YRJeLmNbEKYKd",
-    "episode": "MORNING LOVE LINE",
-    "episode_date": "2026-12-16",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 933.2,
-    "clip_end_seconds": 1000.6,
-    "duration": 67.4,
-    "source_duration_sec": 3967.04,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/15m34s_Old_Nerds_Getting_Horned_Up_81cfd9.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/15m34s_Old_Nerds_Getting_Horned_Up_81cfd9.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/15m34s_Old_Nerds_Getting_Horned_Up_81cfd9.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -4609,34 +4605,28 @@
       "audio_energy_0_3": 2.28,
       "works_standalone": 0.82,
       "not_filler": 0.97
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/15m34s_Old_Nerds_Getting_Horned_Up_81cfd9.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/15m34s_Old_Nerds_Getting_Horned_Up_81cfd9.mp3"
+    }
   },
   {
+    "schema_version": 2,
+    "id": "20261216_1YRJeLmNbEKYKd::1056000_184e6124",
+    "release_tag": "20261216_1YRJeLmNbEKYKd",
+    "episode": "MORNING LOVE LINE",
+    "episode_date": "2026-12-16",
     "title": "Skin to Skin Brain Break",
     "category": "Passionate Rants",
-    "start_seconds": 1056.7,
-    "end_seconds": 1125.1,
+    "start_seconds": 1056.0,
+    "end_seconds": 1116.0,
+    "duration": 60.0,
     "speakers": [
-      "Speaker 6",
-      "Speaker 1"
+      "Speaker"
     ],
     "viral_score": 6.4,
     "reason": "A high-energy, animated rant about how intelligence goes out the window the second people experience physical touch after decades of studying.",
     "transcript_snippet": "They got sia up into being a horned... As soon as it's skin to skin, your mind changes and you might not be prepared for that. It's a lot of things going on chemically and mentally and emotionally.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261216_1YRJeLmNbEKYKd::1056700_8f17bcd5",
-    "release_tag": "20261216_1YRJeLmNbEKYKd",
-    "episode": "MORNING LOVE LINE",
-    "episode_date": "2026-12-16",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 1055.2,
-    "clip_end_seconds": 1125.9,
-    "duration": 70.7,
-    "source_duration_sec": 3967.04,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/17m36s_Skin_to_Skin_Brain_Break_8c8755.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/17m36s_Skin_to_Skin_Brain_Break_8c8755.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/17m36s_Skin_to_Skin_Brain_Break_8c8755.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -4644,34 +4634,28 @@
       "audio_energy_0_3": 2.29,
       "works_standalone": 0.65,
       "not_filler": 0.97
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/17m36s_Skin_to_Skin_Brain_Break_8c8755.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/17m36s_Skin_to_Skin_Brain_Break_8c8755.mp3"
+    }
   },
   {
+    "schema_version": 2,
+    "id": "20261216_1YRJeLmNbEKYKd::1665000_d24ecf86",
+    "release_tag": "20261216_1YRJeLmNbEKYKd",
+    "episode": "MORNING LOVE LINE",
+    "episode_date": "2026-12-16",
     "title": "The Love Contest Article",
     "category": "Humor & Banter",
-    "start_seconds": 1665.3,
-    "end_seconds": 1724.7,
+    "start_seconds": 1665.0,
+    "end_seconds": 1725.0,
+    "duration": 60.0,
     "speakers": [
-      "Speaker 5",
-      "Speaker 1"
+      "Speaker"
     ],
     "viral_score": 6.8,
     "reason": "Wildly entertaining speculation about investigative journalism articles being used as a secret love contest and glazing war between writers.",
     "transcript_snippet": "Things are having me up. Uh, dude, my thoughts though are, are revolved around like, what about the role that Ralph Blooming's all played in all this? The co-writer for Leslie? ... Jonathan Gray is actually reportedly involved with Ralph as well. And it turns out that the article ended up becoming kind of like the battlefield for their love contest.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261216_1YRJeLmNbEKYKd::1665300_ae75038f",
-    "release_tag": "20261216_1YRJeLmNbEKYKd",
-    "episode": "MORNING LOVE LINE",
-    "episode_date": "2026-12-16",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 1663.8,
-    "clip_end_seconds": 1725.5,
-    "duration": 61.7,
-    "source_duration_sec": 3967.04,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/27m45s_The_Love_Contest_Article_c92acd.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/27m45s_The_Love_Contest_Article_c92acd.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/27m45s_The_Love_Contest_Article_c92acd.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -4679,34 +4663,28 @@
       "audio_energy_0_3": 2.0,
       "works_standalone": 0.66,
       "not_filler": 0.95
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/27m45s_The_Love_Contest_Article_c92acd.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/27m45s_The_Love_Contest_Article_c92acd.mp3"
+    }
   },
   {
+    "schema_version": 2,
+    "id": "20261216_1YRJeLmNbEKYKd::3172000_dc5475f6",
+    "release_tag": "20261216_1YRJeLmNbEKYKd",
+    "episode": "MORNING LOVE LINE",
+    "episode_date": "2026-12-16",
     "title": "Steak Dinner and Five Dollar Tip",
     "category": "Wild Stories",
-    "start_seconds": 3172.7,
-    "end_seconds": 3251.4,
+    "start_seconds": 3172.0,
+    "end_seconds": 3232.0,
+    "duration": 60.0,
     "speakers": [
-      "Speaker 1",
-      "Speaker 10"
+      "Speaker"
     ],
     "viral_score": 6.7,
     "reason": "An unbelievable anecdote about Jonathan Gray smoking a cigarette borrowed from kitchen staff mid-dinner and leaving a meager five-dollar tip on a massive bill.",
     "transcript_snippet": "So I was going to an interview on UAP reporting center with Scott Walter and John Stewart and Scott Walter. Oh, you saw it. He, he, he tells the story about how he went out to a nice stake dinner with Jonathan Gray... And then at the end of the dinner, he tips like five bucks for a $300 meal.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261216_1YRJeLmNbEKYKd::3172700_a714d93e",
-    "release_tag": "20261216_1YRJeLmNbEKYKd",
-    "episode": "MORNING LOVE LINE",
-    "episode_date": "2026-12-16",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 3171.2,
-    "clip_end_seconds": 3252.2,
-    "duration": 81.0,
-    "source_duration_sec": 3967.04,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/52m52s_Steak_Dinner_and_Five_Dollar_Tip_fdd152.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/52m52s_Steak_Dinner_and_Five_Dollar_Tip_fdd152.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/52m52s_Steak_Dinner_and_Five_Dollar_Tip_fdd152.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -4714,33 +4692,28 @@
       "audio_energy_0_3": 2.18,
       "works_standalone": 0.75,
       "not_filler": 0.95
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/52m52s_Steak_Dinner_and_Five_Dollar_Tip_fdd152.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/52m52s_Steak_Dinner_and_Five_Dollar_Tip_fdd152.mp3"
+    }
   },
   {
-    "title": "Continents, Asia, and King Kong",
+    "schema_version": 2,
+    "id": "20261216_1YRJeLmNbEKYKd::3393000_374d881e",
+    "release_tag": "20261216_1YRJeLmNbEKYKd",
+    "episode": "MORNING LOVE LINE",
+    "episode_date": "2026-12-16",
+    "title": "Continents Asia and King Kong",
     "category": "Humor & Banter",
-    "start_seconds": 3393.5,
-    "end_seconds": 3468.3,
+    "start_seconds": 3393.0,
+    "end_seconds": 3453.0,
+    "duration": 60.0,
     "speakers": [
-      "Speaker 6"
+      "Speaker"
     ],
     "viral_score": 7.2,
     "reason": "Absolute comedic chaos when a guest tries to explain world geography and continents, leading to total bewilderment.",
     "transcript_snippet": "I'm a teacher agent. What do you mean agents? ... I believe there's another AA out there. I think that AA gave birth to Africa. And I want to say, is it Austria? Which was the other one with the AA?",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261216_1YRJeLmNbEKYKd::3393500_d028d064",
-    "release_tag": "20261216_1YRJeLmNbEKYKd",
-    "episode": "MORNING LOVE LINE",
-    "episode_date": "2026-12-16",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 3392.0,
-    "clip_end_seconds": 3469.1,
-    "duration": 77.1,
-    "source_duration_sec": 3967.04,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/56m33s_Continents_Asia_and_King_Kong_99c528.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/56m33s_Continents_Asia_and_King_Kong_99c528.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/56m33s_Continents_Asia_and_King_Kong_99c528.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -4748,9 +4721,7 @@
       "audio_energy_0_3": 2.25,
       "works_standalone": 0.67,
       "not_filler": 0.96
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261216_1YRJeLmNbEKYKd/56m33s_Continents_Asia_and_King_Kong_99c528.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/56m33s_Continents_Asia_and_King_Kong_99c528.mp3"
+    }
   },
   {
     "title": "Black Hole at Earth's Core",
