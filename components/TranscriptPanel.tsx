@@ -1199,8 +1199,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     });
   };
 
-  const loadGlobalIndex = useCallback(async () => {
+  const summaryAttemptedKeyRef = useRef<string | null>(null);
+  const globalIndexAttemptedKeyRef = useRef<string | null>(null);
+  const repoIndexKey = `${owner}/${repo}`;
+
+  const loadGlobalIndex = useCallback(async (force = false) => {
     if (globalIndex || globalIndexLoading) return;
+    if (!force && globalIndexAttemptedKeyRef.current === repoIndexKey) return;
+    globalIndexAttemptedKeyRef.current = repoIndexKey;
     setGlobalIndexLoading(true);
     setGlobalIndexError('');
     try {
@@ -1211,7 +1217,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     } finally {
       setGlobalIndexLoading(false);
     }
-  }, [globalIndex, globalIndexLoading, owner, repo]);
+  }, [globalIndex, globalIndexLoading, owner, repo, repoIndexKey]);
 
   const loadSegmentsForEpisodes = useCallback(async (tags: string[]) => {
     const limitedTags = tags.slice(0, 5);
@@ -1237,8 +1243,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     });
   }, [owner, repo]);
 
-  const loadSummaryIndex = useCallback(async () => {
+  const loadSummaryIndex = useCallback(async (force = false) => {
     if (summaryIndex || summaryLoading) return;
+    if (!force && summaryAttemptedKeyRef.current === repoIndexKey) return;
+    summaryAttemptedKeyRef.current = repoIndexKey;
     setSummaryLoading(true);
     try {
       const data = await fetchSummaryIndex(owner, repo);
@@ -1246,22 +1254,23 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     } catch (e) {
       console.warn('Failed to load summary index, will fallback to global index if needed:', e);
       if (!releases.length) {
-        loadGlobalIndex();
+        void loadGlobalIndex(force);
       }
     } finally {
       setSummaryLoading(false);
     }
-  }, [summaryIndex, summaryLoading, owner, repo, releases.length, loadGlobalIndex]);
+  }, [summaryIndex, summaryLoading, owner, repo, repoIndexKey, releases.length, loadGlobalIndex]);
 
   useEffect(() => {
-    loadSummaryIndex();
-  }, [loadSummaryIndex]);
+    if (summaryAttemptedKeyRef.current === repoIndexKey) return;
+    void loadSummaryIndex(false);
+  }, [repoIndexKey, loadSummaryIndex]);
 
   useEffect(() => {
-    if (searchScope === 'all' && !globalIndex && !globalIndexLoading) {
-      loadGlobalIndex();
+    if (searchScope === 'all' && !globalIndex && !globalIndexLoading && globalIndexAttemptedKeyRef.current !== repoIndexKey) {
+      void loadGlobalIndex(false);
     }
-  }, [searchScope, globalIndex, globalIndexLoading, loadGlobalIndex]);
+  }, [searchScope, globalIndex, globalIndexLoading, repoIndexKey, loadGlobalIndex]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -1419,6 +1428,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     if (!canFetchReleases) return;
     setLoading(true);
     if (!manual) setError('');
+    if (manual) {
+      summaryAttemptedKeyRef.current = null;
+      globalIndexAttemptedKeyRef.current = null;
+    }
     currentLoadedIdRef.current = null;
     try {
       const data = await getReleases(config.githubToken, owner, repo);
@@ -3999,7 +4012,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           type="button"
                           onClick={() => {
                             setGlobalIndex(null);
-                            loadGlobalIndex();
+                            globalIndexAttemptedKeyRef.current = null;
+                            void loadGlobalIndex(true);
                           }}
                           className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-semibold cursor-pointer transition-colors"
                         >

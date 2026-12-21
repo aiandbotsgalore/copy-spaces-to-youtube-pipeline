@@ -400,8 +400,14 @@ export function useTranscriptSession({
     void fetchReleases();
   }, [hasCredentials, owner, repo, config.githubToken, fetchReleases]);
 
-  const loadGlobalIndex = useCallback(async () => {
+  const summaryAttemptedKeyRef = useRef<string | null>(null);
+  const globalIndexAttemptedKeyRef = useRef<string | null>(null);
+  const repoIndexKey = `${owner}/${repo}`;
+
+  const loadGlobalIndex = useCallback(async (force = false) => {
     if (globalIndex || globalIndexLoading) return;
+    if (!force && globalIndexAttemptedKeyRef.current === repoIndexKey) return;
+    globalIndexAttemptedKeyRef.current = repoIndexKey;
     setGlobalIndexLoading(true);
     setGlobalIndexError('');
     try {
@@ -412,7 +418,7 @@ export function useTranscriptSession({
     } finally {
       setGlobalIndexLoading(false);
     }
-  }, [globalIndex, globalIndexLoading, owner, repo]);
+  }, [globalIndex, globalIndexLoading, owner, repo, repoIndexKey]);
 
   const loadSegmentsForEpisodes = useCallback(async (tags: string[]) => {
     const limitedTags = tags.slice(0, 5);
@@ -438,8 +444,10 @@ export function useTranscriptSession({
     });
   }, [owner, repo]);
 
-  const loadSummaryIndex = useCallback(async () => {
+  const loadSummaryIndex = useCallback(async (force = false) => {
     if (summaryIndex || summaryLoading) return;
+    if (!force && summaryAttemptedKeyRef.current === repoIndexKey) return;
+    summaryAttemptedKeyRef.current = repoIndexKey;
     setSummaryLoading(true);
     try {
       const data = await fetchSummaryIndex(owner, repo);
@@ -447,16 +455,17 @@ export function useTranscriptSession({
     } catch (e) {
       console.warn('Failed to load summary index, will fallback to global index if needed:', e);
       if (!releases.length) {
-        loadGlobalIndex();
+        void loadGlobalIndex(force);
       }
     } finally {
       setSummaryLoading(false);
     }
-  }, [summaryIndex, summaryLoading, owner, repo, releases.length, loadGlobalIndex]);
+  }, [summaryIndex, summaryLoading, owner, repo, repoIndexKey, releases.length, loadGlobalIndex]);
 
   useEffect(() => {
-    loadSummaryIndex();
-  }, [loadSummaryIndex]);
+    if (summaryAttemptedKeyRef.current === repoIndexKey) return;
+    void loadSummaryIndex(false);
+  }, [repoIndexKey, loadSummaryIndex]);
 
   // Initialize background Search Worker
   useEffect(() => {
