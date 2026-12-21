@@ -606,7 +606,7 @@ function AppContent() {
       {/* ── Sidebar ── */}
       <aside className={`fixed inset-y-0 left-0 z-50 w-[min(86vw,20rem)] flex-shrink-0 border-r border-slate-800/80 bg-slate-950 flex flex-col h-dvh transition-transform duration-200 md:z-40 md:relative md:sticky md:top-0 md:translate-x-0 ${isSidebarRail ? 'md:w-14' : 'md:w-[15.5rem]'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         {/* Logo & Collapse button */}
-        <div className={`border-b border-slate-800/80 ${isSidebarRail ? 'p-2.5 flex flex-col items-center gap-2' : 'p-4 md:p-5'}`}>
+        <div className={`border-b border-slate-800/80 ${isSidebarRail ? 'p-2.5 flex flex-col items-center gap-2' : 'px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))] md:p-5'}`}>
           <div className="flex items-center justify-between w-full">
             <div className="flex items-center gap-3 min-w-0">
               <div className="p-2 bg-indigo-500/15 rounded-xl border border-indigo-500/20 shrink-0">
@@ -1024,7 +1024,8 @@ function AppContent() {
 
       {/* ── Main Content ── */}
       <main className="flex-1 min-w-0 flex flex-col h-dvh overflow-hidden pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
-        <header className="md:hidden flex items-center justify-between gap-2 h-14 shrink-0 px-2.5 border-b border-slate-800/80 bg-slate-950/95 backdrop-blur-md">
+        <header className="md:hidden shrink-0 pt-[env(safe-area-inset-top)] border-b border-slate-800/80 bg-slate-950/95 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 h-12 px-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
@@ -1035,11 +1036,11 @@ function AppContent() {
               <PanelLeftOpen size={20} />
             </button>
             <div className="min-w-0 flex flex-col leading-tight">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 truncate">SpacePipe</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 truncate">SpacePipe</span>
               <span className="text-sm font-bold text-white truncate">{activePageLabel}</span>
             </div>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={openQuickJump}
@@ -1057,7 +1058,9 @@ function AppContent() {
               <HelpCircle size={18} />
             </button>
           </div>
+          </div>
         </header>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <PanelErrorBoundary activePanel={activePanel}>
           <Suspense fallback={
             <div className="flex-1 flex flex-col items-center justify-center h-full p-12 bg-slate-950">
@@ -1272,6 +1275,7 @@ function AppContent() {
         )}
         </Suspense>
         </PanelErrorBoundary>
+        </div>
       </main>
       {/* Mobile Thumb-Friendly Bottom Navigation Bar */}
       <nav

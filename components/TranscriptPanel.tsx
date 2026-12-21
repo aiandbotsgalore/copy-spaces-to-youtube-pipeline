@@ -500,6 +500,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const [selectedMentionTarget, setSelectedMentionTarget] = useState<string>('ALL');
   const [slicerTarget, setSlicerTarget] = useState<SlicerTurnTarget | null>(null);
   const [isSlicerOpen, setIsSlicerOpen] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [isCurrentAudioCached, setIsCurrentAudioCached] = useState(false);
   const [isCachingCurrentAudio, setIsCachingCurrentAudio] = useState(false);
   const [currentAudioCachePct, setCurrentAudioCachePct] = useState(0);
@@ -3378,7 +3379,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       </div>
 
       {!hasCredentials && (
-        <div className="mx-4 md:mx-10 my-2 px-3.5 py-2 bg-indigo-950/40 border border-indigo-500/30 rounded-lg flex items-center justify-between gap-3 text-xs text-indigo-300 flex-shrink-0">
+        <div className="hidden sm:flex mx-4 md:mx-10 my-2 px-3.5 py-2 bg-indigo-950/40 border border-indigo-500/30 rounded-lg items-center justify-between gap-3 text-xs text-indigo-300 flex-shrink-0">
           <div className="flex items-center gap-2">
             <Globe size={14} className="text-indigo-400 flex-shrink-0" />
             <span>Showing {effectiveReleases.length} episodes{loaded ? ' (synced with GitHub Releases)' : ' from transcript archive'}. Add a GitHub Token in settings to rename speakers or dispatch jobs.</span>
@@ -3792,6 +3793,17 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           <div className="sp-main flex-1 flex flex-col min-w-0 bg-slate-950">
             {searchScope === 'all' ? (
               <div className="flex-1 flex flex-col min-h-0 bg-slate-950">
+                <div className="sm:hidden flex items-center justify-between gap-2 px-2.5 py-2 bg-slate-900/95 border-b border-slate-800/90 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => updateLayout({ episodeOpen: true, inspectorOpen: false })}
+                    className="inline-flex items-center gap-1.5 px-2.5 min-h-[38px] rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer"
+                  >
+                    <PanelLeftOpen size={14} className="text-indigo-400" />
+                    <span>Episodes</span>
+                  </button>
+                  <span className="text-xs font-semibold text-slate-300 truncate">Search All Transcripts</span>
+                </div>
                 {/* Global Search Header / Filter Bar */}
                 <TranscriptSearchBar
                   search={search}
@@ -4703,12 +4715,65 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                 </div>
               ) : (
                 <>
-                  {/* Episode Player Header */}
-                  <div className="sp-main-header py-2.5 px-4 md:px-6 bg-slate-900/90 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+                  {/* Compact Mobile Episode Bar (gives phones ~80% vertical space for reading) */}
+                  <div className="sm:hidden flex items-center gap-1.5 px-2.5 py-2 bg-slate-900/95 border-b border-slate-800/90 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => updateLayout({ episodeOpen: true, inspectorOpen: false })}
+                      className="inline-flex items-center gap-1 px-2.5 min-h-[38px] rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 shrink-0 cursor-pointer"
+                      aria-label="Browse episodes"
+                    >
+                      <PanelLeftOpen size={14} className="text-indigo-400" />
+                      <span>Episodes</span>
+                    </button>
+                    {mp3Asset && (
+                      <button
+                        type="button"
+                        onClick={handlePlayEpisodeToggle}
+                        className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shrink-0 cursor-pointer"
+                        aria-label={isCurrentEpisodePlaying ? 'Pause audio' : 'Play audio'}
+                      >
+                        {isCurrentEpisodePlaying ? <Pause size={15} /> : <Play size={15} className="translate-x-0.5" />}
+                      </button>
+                    )}
+                    <div className="min-w-0 flex-1 px-0.5">
+                      <p className="text-xs font-bold text-white truncate leading-tight">
+                        {selectedRelease.name || selectedRelease.tag_name}
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
+                        {getEpisodeRecordedDate(selectedRelease).displayDate}
+                        {utterances.length > 0 ? ` · ${utterances.length} turns` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMobileToolsOpen(v => !v)}
+                      aria-expanded={mobileToolsOpen}
+                      aria-label="Toggle search and transcript tools"
+                      className={`inline-flex items-center justify-center w-[38px] h-[38px] rounded-lg border shrink-0 cursor-pointer transition-colors ${
+                        mobileToolsOpen || search.trim() || speakerFilter !== 'ALL'
+                          ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                          : 'bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      <Search size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateLayout({ inspectorOpen: true, episodeOpen: false })}
+                      aria-label="Episode details and speakers"
+                      className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-lg bg-slate-800 border border-slate-700 text-slate-300 shrink-0 cursor-pointer"
+                    >
+                      <SlidersHorizontal size={15} />
+                    </button>
+                  </div>
+
+                  {/* Episode Player Header (always visible on desktop; collapsible on phones) */}
+                  <div className={`sp-main-header py-2.5 px-4 md:px-6 bg-slate-900/90 border-b border-slate-800/80 ${mobileToolsOpen ? 'flex' : 'hidden sm:flex'} flex-wrap items-center justify-between gap-3`}>
                     <div className="flex items-center gap-3 min-w-0">
                       {mp3Asset && (
                         <button onClick={handlePlayEpisodeToggle}
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center shadow-md transition-all cursor-pointer ${isCurrentEpisodePlaying ? 'bg-indigo-500 text-white' : 'bg-indigo-600 hover:bg-indigo-500 text-white hover:scale-105'}`}
+                          className={`w-9 h-9 shrink-0 rounded-xl flex items-center justify-center shadow-md transition-all cursor-pointer ${isCurrentEpisodePlaying ? 'bg-indigo-500 text-white' : 'bg-indigo-600 hover:bg-indigo-500 text-white hover:scale-105'}`}
                           title={isCurrentEpisodePlaying ? 'Pause Audio' : 'Play Episode Audio'}>
                           {isCurrentEpisodePlaying ? <Pause size={15} /> : <Play size={15} className="translate-x-0.5" />}
                         </button>
@@ -4964,7 +5029,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   )}
 
                   {mp3Asset && (
-                    <div className="sp-wave" aria-label="Audio timeline">
+                    <div className={`sp-wave ${mobileToolsOpen ? 'block' : 'hidden sm:block'}`} aria-label="Audio timeline">
                       <div className="sp-wave-caption"><span>EPISODE TIMELINE · {utterances.length} turns</span><span>{isCurrentEpisodePlaying ? 'PLAYING' : 'READY'}</span></div>
                       <div className="sp-wave-bars">
                         {conversationHeatmap.length ? conversationHeatmap.map(bucket => (
@@ -4982,9 +5047,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div>
                   )}
 
-                  {/* Filter & Sync Toolbar */}
-                  <div className="px-4 py-2.5 md:px-6 bg-slate-900/60 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
+                  {/* Filter & Sync Toolbar (always visible on desktop; toggled via Search icon on phones) */}
+                  <div className={`px-3 sm:px-4 py-2.5 md:px-6 bg-slate-900/60 border-b border-slate-800/80 ${mobileToolsOpen ? 'flex' : 'hidden sm:flex'} flex-wrap items-center justify-between gap-2.5`}>
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0 sm:min-w-[260px]">
                       {/* Scope Toggle */}
                       <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800 flex-shrink-0">
                         <button
@@ -5004,7 +5069,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </button>
                       </div>
 
-                      <div className="relative flex-1 min-w-[180px] max-w-md">
+                      <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px] max-w-md">
                         <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                         <input
                           type="text"
@@ -5397,27 +5462,27 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               {/* Body */}
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
-                                  <div className="flex items-center gap-2 relative">
+                                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap relative min-w-0">
 
                                     {/* Speaker Tag */}
                                     <button
                                       type="button"
                                       onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text }); }}
-                                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-bold ${theme.badge} hover:ring-2 hover:ring-indigo-400/60 hover:brightness-110 transition-all cursor-pointer group/tag shadow-sm`}
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-bold whitespace-nowrap max-w-full ${theme.badge} hover:ring-2 hover:ring-indigo-400/60 hover:brightness-110 transition-all cursor-pointer group/tag shadow-sm`}
                                       title={`Click to rename ${utterance.speaker} across this episode`}
                                     >
-                                      {theme.emoji ? <span className="text-xs">{theme.emoji}</span> : <span className={`w-1.5 h-1.5 rounded-full ${theme.dot}`} />}
-                                      <span>{utterance.speaker}</span>
-                                      <Pencil size={10} className="opacity-50 group-hover/tag:opacity-100 transition-opacity ml-0.5 text-slate-200" />
+                                      {theme.emoji ? <span className="text-xs shrink-0">{theme.emoji}</span> : <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${theme.dot}`} />}
+                                      <span className="truncate">{utterance.speaker}</span>
+                                      <Pencil size={10} className="opacity-50 group-hover/tag:opacity-100 transition-opacity ml-0.5 text-slate-200 shrink-0" />
                                     </button>
 
                                     {/* Timestamp seek button */}
                                     <button onClick={e => { e.stopPropagation(); handlePlayUtterance(utterance.startSec); }}
-                                      className="inline-flex items-center gap-1 text-[11px] font-mono font-medium px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-300 border border-slate-700/60 transition-colors cursor-pointer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono font-medium whitespace-nowrap px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-300 border border-slate-700/60 transition-colors cursor-pointer shrink-0"
                                       title="Seek global player to this turn">
-                                      <Play size={9} className="text-indigo-400 fill-indigo-400/40" />
+                                      <Play size={9} className="text-indigo-400 fill-indigo-400/40 shrink-0" />
                                       <span>{utterance.startLabel}</span>
-                                      {utterance.endLabel && <span className="text-slate-400 font-normal"> – {utterance.endLabel}</span>}
+                                      {utterance.endLabel && <span className="text-slate-400 font-normal">– {utterance.endLabel}</span>}
                                     </button>
 
                                     {/* Instant Solo Turn Audition via Edge Slicer */}
@@ -5574,6 +5639,18 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
               <>
               <div className="sp-resizer" role="separator" tabIndex={0} aria-label="Resize inspector" aria-orientation="vertical" aria-valuemin={240} aria-valuemax={460} aria-valuenow={layout.inspectorWidth} onPointerDown={e => startPanelResize('inspector',e)} onKeyDown={e => onResizeKeyboard('inspector',e)} />
               <aside className="sp-inspector" style={{width:layout.inspectorWidth}} aria-label="Episode inspector">
+                <div className="sm:hidden flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-slate-900/95 shrink-0">
+                  <span className="text-xs font-bold text-white">Episode Details</span>
+                  <button
+                    type="button"
+                    onClick={() => updateLayout({ inspectorOpen: false })}
+                    aria-label="Close episode details"
+                    className="inline-flex items-center justify-center gap-1 px-2.5 min-h-[36px] rounded-lg bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer"
+                  >
+                    <X size={14} />
+                    <span>Done</span>
+                  </button>
+                </div>
                 <div className="sp-inspector-tabs" role="tablist" aria-label="Inspector tabs">
                   {(['details','speakers','chapters','clips'] as const).map(tab => (
                     <button type="button" role="tab" key={tab} aria-selected={layout.inspectorTab===tab} className={layout.inspectorTab===tab?'active':''} onClick={() => updateLayout({inspectorTab:tab})}>{tab[0].toUpperCase()+tab.slice(1)}</button>
