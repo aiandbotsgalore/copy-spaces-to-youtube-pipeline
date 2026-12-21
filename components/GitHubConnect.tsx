@@ -14,7 +14,7 @@ import {
   FolderGit2,
 } from 'lucide-react';
 import { EnhancedConfig, GitHubUser } from '../types';
-import { validateToken } from '../utils/github';
+import { validateToken, isGitHubAppToken } from '../utils/github';
 import { saveToken, hasStoredToken, logoutGitHubSession } from '../utils/storage';
 import { isPublicDemoMode } from '../utils/demoMode';
 import { clearAccessibleReposCache, useAccessibleRepos } from '../hooks/useAccessibleRepos';
@@ -55,7 +55,7 @@ const GitHubConnect: React.FC<Props> = ({
   const [oauthStatus, setOauthStatus] = useState<OAuthStatus>({
     checked: false,
     configured: false,
-    appSlug: 'spacepipe-studio',
+    appSlug: 'spacepipe',
   });
   const demoMode = isPublicDemoMode();
   const status = useOnboardingStatus(config, user);
@@ -94,7 +94,7 @@ const GitHubConnect: React.FC<Props> = ({
         setOauthStatus({
           checked: true,
           configured: Boolean(data?.configured),
-          appSlug: data?.appSlug || 'spacepipe-studio',
+          appSlug: data?.appSlug || 'spacepipe',
         });
       })
       .catch(() => {
@@ -154,7 +154,9 @@ const GitHubConnect: React.FC<Props> = ({
   };
 
   const storedTokenExists = hasStoredToken();
+  const usingGitHubAppToken = isGitHubAppToken(token);
   const selectReposUrl = `https://github.com/apps/${encodeURIComponent(oauthStatus.appSlug)}/installations/new`;
+  const createRepoUrl = 'https://github.com/new?name=my-spaces-archive&description=Automated+X+Spaces+archive+powered+by+SpacePipe';
 
   const currentFullName =
     config.ownerName.trim() && config.repoName.trim()
@@ -172,9 +174,10 @@ const GitHubConnect: React.FC<Props> = ({
         : '';
 
   const showManualInput =
-    useCustomRepo ||
-    (reposLoaded && repos.length === 0) ||
-    Boolean(currentFullName && reposLoaded && !matchingRepo);
+    !usingGitHubAppToken &&
+    (useCustomRepo ||
+      (reposLoaded && repos.length === 0) ||
+      Boolean(currentFullName && reposLoaded && !matchingRepo));
 
   const canProceedToDeploy = Boolean(config.ownerName.trim() && config.repoName.trim());
 
@@ -298,31 +301,52 @@ const GitHubConnect: React.FC<Props> = ({
             {/* Case A: 0 accessible repositories */}
             {reposLoaded && repos.length === 0 && (
               <div className="p-4 bg-indigo-950/25 border border-indigo-500/30 rounded-xl space-y-3">
-                <p className="text-sm font-medium text-white">
-                  Next, tell GitHub which repository SpacePipe is allowed to use
+                <p className="text-sm font-semibold text-white">
+                  Next: Create or approve the repository SpacePipe can use
                 </p>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Click <strong>Select Repos on GitHub</strong> below to pick an existing repository (or create a blank one on GitHub first), then come back and click <strong>Refresh Repo List</strong>.
+                  For your safety, GitHub only lets SpacePipe write to repositories you explicitly approve (otherwise Step 3 will be blocked by GitHub).
                 </p>
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <ol className="text-xs text-slate-300 space-y-1.5 list-decimal pl-4 leading-relaxed">
+                  <li>
+                    <strong className="text-white">Need a fresh archive folder?</strong> Tap <strong>Create Blank Repo</strong> below (we pre-fill <code className="bg-slate-800 px-1 rounded text-indigo-300">my-spaces-archive</code> for you — just tap <em>Create repository</em> on GitHub).
+                  </li>
+                  <li>
+                    <strong className="text-white">Approve SpacePipe:</strong> Tap <strong>Approve Repo on GitHub</strong>, choose that repository (or an existing one), and save.
+                  </li>
+                  <li>
+                    Come back here and tap <strong>Refresh Repo List</strong> — your approved repo will appear automatically.
+                  </li>
+                </ol>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <a
+                    href={createRepoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold transition-colors"
+                  >
+                    <FolderGit2 size={14} className="text-indigo-400" />
+                    <span>1. Create Blank Repo</span>
+                    <ExternalLink size={12} />
+                  </a>
                   <a
                     href={selectReposUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
                   >
                     <ShieldCheck size={14} />
-                    <span>Select Repos on GitHub</span>
+                    <span>2. Approve Repo on GitHub</span>
                     <ExternalLink size={12} />
                   </a>
                   <button
                     type="button"
                     onClick={refreshRepos}
                     disabled={reposLoading}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <RefreshCw size={13} className={reposLoading ? 'animate-spin' : ''} />
-                    <span>Refresh Repo List</span>
+                    <span>3. Refresh Repo List</span>
                   </button>
                 </div>
               </div>
@@ -330,10 +354,10 @@ const GitHubConnect: React.FC<Props> = ({
 
             {/* Case B: 1+ accessible repositories */}
             {repos.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label htmlFor="github-connect-repo-select" className="text-xs font-semibold text-slate-300">
-                    Repository
+                    Approved Archive Repository
                   </label>
                   {oauthStatus.configured && (
                     <a
@@ -342,7 +366,7 @@ const GitHubConnect: React.FC<Props> = ({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 transition-colors"
                     >
-                      <span>Grant access to another repo on GitHub</span>
+                      <span>Approve another repo on GitHub</span>
                       <ExternalLink size={11} />
                     </a>
                   )}
@@ -359,12 +383,15 @@ const GitHubConnect: React.FC<Props> = ({
                       {r.full_name} {r.isPrivate ? '(Private)' : '(Public)'}
                     </option>
                   ))}
-                  <option value={CUSTOM_REPO_OPTION}>+ Create or type a new repository name…</option>
+                  {!usingGitHubAppToken && (
+                    <option value={CUSTOM_REPO_OPTION}>+ Create or type a new repository name…</option>
+                  )}
                 </select>
-                {repos.length === 1 && matchingRepo && (
-                  <p className="text-[11px] text-emerald-400">
-                    Selected your connected repository <span className="font-mono">{matchingRepo.full_name}</span> automatically.
-                  </p>
+                {matchingRepo && (
+                  <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-200 leading-relaxed">
+                    <strong className="text-emerald-300">Where did this repo come from?</strong>{' '}
+                    <span className="font-mono text-white">{matchingRepo.full_name}</span> was automatically detected from your GitHub account (or starter repository created during signup) and pre-selected for you to approve. SpacePipe will only write inside this repository — or you can pick a different one above anytime.
+                  </div>
                 )}
               </div>
             )}
@@ -475,6 +502,42 @@ const GitHubConnect: React.FC<Props> = ({
         </div>
       ) : (
         <div className="space-y-6">
+          {/* Before You Begin Checklist (Prepares users ahead of time for Steps 1–3) */}
+          <section
+            data-component="pre-setup-checklist"
+            className="p-4 sm:p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-3"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-white">Before You Begin — 2-Minute Checklist</h3>
+              <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                Here is everything you&apos;ll need and what to expect during setup — no coding required:
+              </p>
+            </div>
+            <ol className="space-y-2.5 text-xs text-slate-300 leading-relaxed">
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">1</span>
+                <span>
+                  <strong className="text-white">A free GitHub account (required):</strong>{' '}
+                  GitHub hosts your audio archive, transcripts, and podcast RSS feed for free. After signing in, you&apos;ll review and approve an archive repository (either an existing one or a fresh starter repo).
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">2</span>
+                <span>
+                  <strong className="text-white">Optional: A Public X List for hands-free Auto-Watch (~30 sec):</strong>{' '}
+                  If you want SpacePipe to automatically spot and record new Spaces from your favorite hosts <em>without</em> X login cookies, create a Public List on X ahead of time: open X → <strong>Lists</strong> → <strong>New List</strong> → leave <strong>Private OFF</strong> → add the accounts you follow → copy the link for Step 3. <em>(You can skip this and paste individual Space links manually anytime.)</em>
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">3</span>
+                <span>
+                  <strong className="text-white">1-Click Install:</strong>{' '}
+                  In Step 3, SpacePipe copies the automated downloader and podcast feed straight into your approved repo — then you&apos;re ready to archive your first Space!
+                </span>
+              </li>
+            </ol>
+          </section>
+
           {/* Option 1: 1-Click Scoped GitHub App Sign-In */}
           {(demoMode || __PUBLIC_BUILD__ || oauthStatus.configured) && (
             <div className="p-5 bg-indigo-950/25 border border-indigo-500/30 rounded-xl space-y-3.5">

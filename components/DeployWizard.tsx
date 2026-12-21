@@ -5,7 +5,16 @@ import {
 } from 'lucide-react';
 import { EnhancedConfig, DeployStep, GitHubUser } from '../types';
 import SetupProgressBar from './SetupProgressBar';
-import { repoExists, createRepo, pushFile, enablePages, dataUrlToBase64, readDefaultBranchTextFile } from '../utils/github';
+import {
+  repoExists,
+  createRepo,
+  pushFile,
+  enablePages,
+  dataUrlToBase64,
+  readDefaultBranchTextFile,
+  isGitHubAppToken,
+  inspectGitHubAppRepoAccess,
+} from '../utils/github';
 import { markDeployed } from '../utils/storage';
 import {
   generateIngestYaml, generateIngestScript, generateReadme,
@@ -77,6 +86,8 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
   const [steps, setSteps] = useState<DeployStep[]>([]);
   const [deployState, setDeployState] = useState<DeployState>('idle');
   const [repoUrl, setRepoUrl] = useState('');
+  const [permissionFixUrl, setPermissionFixUrl] = useState('');
+  const [permissionFixReason, setPermissionFixReason] = useState('');
 
   const machineRef = useRef(
     createMachine<DeployState, 'START' | 'FINISH' | 'FAIL' | 'RESET'>(
@@ -118,6 +129,8 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
     setSteps(initialised);
     machineRef.current.send('START');
     if (!isResume) setRepoUrl('');
+    setPermissionFixUrl('');
+    setPermissionFixReason('');
 
     const setter: React.Dispatch<React.SetStateAction<DeployStep[]>> = setSteps;
     const upd = (id: string, u: Partial<DeployStep>) => update(setter, id, u);
@@ -158,6 +171,29 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
       if (!skip('workflow')) {
         currentStepId = 'workflow';
         upd('workflow', { status: 'running' });
+        if (isGitHubAppToken(token)) {
+          const access = await inspectGitHubAppRepoAccess(token, owner, repo);
+          if (!access.installedOnRepo) {
+            setPermissionFixUrl(access.installationHtmlUrl);
+            setPermissionFixReason(
+              `SpacePipe doesn't have permission to write to ${owner}/${repo} yet. Approve this repository in the SpacePipe GitHub App settings, then tap Resume.`
+            );
+            throw Object.assign(
+              new Error(`SpacePipe GitHub App is not approved for ${owner}/${repo} yet.`),
+              { stepId: 'workflow' }
+            );
+          }
+          if (!access.hasWorkflowsWrite || !access.hasContentsWrite) {
+            setPermissionFixUrl(access.installationHtmlUrl);
+            setPermissionFixReason(
+              `Your SpacePipe GitHub App installation needs Workflows & Contents write permission on ${owner}/${repo}. Open GitHub App settings, approve the permissions, then tap Resume.`
+            );
+            throw Object.assign(
+              new Error(`Missing Workflows write permission for ${owner}/${repo}.`),
+              { stepId: 'workflow' }
+            );
+          }
+        }
         await pushFile(token, owner, repo, '.github/workflows/ingest.yml', generateIngestYaml(config), 'ci: update SpacePipe ingest workflow');
         await pushFile(token, owner, repo, '.github/workflows/test_audio.yml', generateTestAudioYaml(config), 'ci: update audio test workflow');
         upd('workflow', { status: 'done' });
@@ -284,8 +320,19 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
       markDeployed(owner, repo);
       machineRef.current.send('FINISH');
     } catch (e) {
-      const err = e as Error & { stepId?: string };
+      const err = e as Error & { stepId?: string; status?: number };
       const failId = err.stepId || currentStepId;
+      if (
+        !permissionFixUrl &&
+        (err.status === 403 || /resource not accessible by integration|workflows write|not approved/i.test(err.message || ''))
+      ) {
+        setPermissionFixUrl('https://github.com/apps/spacepipe/installations/new');
+        setPermissionFixReason(
+          isGitHubAppToken(token)
+            ? `GitHub blocked installing workflow files into ${owner}/${repo}. Open SpacePipe on GitHub, make sure ${owner}/${repo} is selected under Repository Access (and accept any pending permission updates), then tap Resume.`
+            : `Your Personal Access Token is missing Workflows (Read & write) permission for ${owner}/${repo}. Update the token permissions on GitHub or reconnect with 1-Click GitHub Sign-In.`
+        );
+      }
       setSteps(prev => prev.map(s =>
         s.id === failId ? { ...s, status: 'error', message: err.message } :
         s.status === 'running' ? { ...s, status: 'error' } : s
@@ -478,6 +525,22 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                       Paste a full <code className="text-rose-300">https://x.com/i/lists/...</code> link or numeric List ID.
                     </p>
                   )}
+                  <details className="pt-1 text-[11px] text-slate-400">
+                    <summary className="cursor-pointer select-none text-indigo-300 hover:text-indigo-200 font-medium">
+                      Why use a Public X List &amp; how to make one (30 sec)
+                    </summary>
+                    <div className="mt-2 space-y-1.5 pl-2 border-l border-slate-800 leading-relaxed">
+                      <p>
+                        <strong className="text-slate-200">Why it helps:</strong> SpacePipe can watch a single Public X List and automatically archive new Spaces from everyone on it — with <strong className="text-emerald-300">zero X login cookies</strong>.
+                      </p>
+                      <ol className="list-decimal pl-4 space-y-1">
+                        <li>Open <strong>X</strong> (phone app or website) and tap <strong>Lists</strong>.</li>
+                        <li>Tap <strong>New List</strong>, give it any name, and leave <strong>Private OFF</strong> (must be Public).</li>
+                        <li>Add the hosts/accounts you want recorded, open the list, tap <strong>Share → Copy link</strong>, and paste it above.</li>
+                      </ol>
+                      <p className="text-slate-500">Not ready yet? Leave this blank — you can still paste Space links manually or add a List later in Features.</p>
+                    </div>
+                  </details>
                 </div>
               )}
 
@@ -612,11 +675,36 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
           {/* Error recovery */}
           {deployState === 'error' && (
             <div className="space-y-3">
-              <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl">
-                <p className="text-sm text-rose-400 font-medium mb-1">Deployment failed</p>
-                <p className="text-xs text-slate-400">
-                  Fix the issue above, then use Resume to continue from where it stopped — completed steps will not be repeated.
+              <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl space-y-2.5">
+                <p className="text-sm text-rose-400 font-semibold">
+                  {permissionFixReason ? 'GitHub Repository Permission Needed' : 'Deployment failed'}
                 </p>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {permissionFixReason || 'Fix the issue above, then use Resume to continue from where it stopped — completed steps will not be repeated.'}
+                </p>
+                {permissionFixUrl && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href={permissionFixUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors"
+                    >
+                      <Github size={14} />
+                      <span>Approve {config.ownerName}/{config.repoName} on GitHub</span>
+                      <ExternalLink size={12} />
+                    </a>
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('github')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+                      >
+                        Switch Repository
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex gap-3">
                 {hasDoneSteps && (

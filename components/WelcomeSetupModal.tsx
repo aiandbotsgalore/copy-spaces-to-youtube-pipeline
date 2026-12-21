@@ -280,6 +280,21 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
             </>
           ) : (
             <div className="space-y-3">
+              {/* Before You Begin Checklist */}
+              <div className="rounded-xl bg-indigo-950/25 border border-indigo-500/30 p-3.5 space-y-2">
+                <p className="text-xs font-semibold text-indigo-200">
+                  Before you begin — what you&apos;ll need (2 min, no coding):
+                </p>
+                <ul className="space-y-1.5 text-[11px] text-slate-300 leading-relaxed list-disc pl-4">
+                  <li>
+                    <strong className="text-white">A free GitHub account:</strong> You&apos;ll approve one archive repository (either an existing one or a fresh starter repo prepared for you) where SpacePipe saves your audio &amp; podcast feed.
+                  </li>
+                  <li>
+                    <strong className="text-white">Optional — a Public X List (~30 sec):</strong> Lets SpacePipe auto-record new Spaces with <strong className="text-emerald-300">zero X cookies</strong>. On X, go to <strong>Lists → New List → leave Private OFF</strong>, add your favorite hosts, and copy the link for Step 3. (You can also skip this and paste Space links manually.)
+                  </li>
+                </ul>
+              </div>
+
               {/* Step 1: Connect GitHub */}
               <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -407,8 +422,8 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                     Pasting public recorded X Space links (downloaded anonymously via <code className="bg-slate-800 px-1 rounded text-slate-300">yt-dlp</code>), uploading audio files, hosting transcripts &amp; highlight clips, and publishing RSS feeds for YouTube / Apple Podcasts.
                   </li>
                   <li>
-                    <strong className="text-slate-200">Optional self-hosted Auto-Watch &amp; AI transcription:</strong>{' '}
-                    Automatically scanning X timelines for new Spaces (or falling back if X intermittently bot-checks GitHub datacenter IPs) uses optional X session secrets in your repo, and automated Whisper transcription uses a free Hugging Face, Kaggle, or Modal API token.
+                    <strong className="text-slate-200">Optional hands-free Auto-Watch &amp; AI transcription:</strong>{' '}
+                    Paste a <strong>Public X List</strong> link in Step 3 for zero-cookie Auto-Watch (X session secrets are only needed for locked accounts), and add a free Hugging Face, Kaggle, or Modal token if you want automated Whisper transcripts.
                   </li>
                   <li>
                     <strong className="text-slate-200">Permissions:</strong>{' '}

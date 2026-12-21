@@ -125,22 +125,16 @@ describe('listAccessibleRepos', () => {
       )
     );
 
-    const repos = await listAccessibleRepos('ghu_multi_repo_token');
+    const repos = await listAccessibleRepos('github_pat_multi_repo_token');
     expect(repos).toHaveLength(2);
     expect(repos[0].full_name).toBe('alice/spaces-archive');
     expect(repos[0].isPrivate).toBe(true);
     expect(repos[1].full_name).toBe('alice/older-repo');
   });
 
-  it('falls back to /user/installations when /user/repos returns empty', async () => {
+  it('uses /user/installations directly for GitHub App ghu_ tokens', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     fetchSpy
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify([]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      )
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ installations: [{ id: 99 }] }), {
           status: 200,

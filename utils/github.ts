@@ -173,6 +173,24 @@ export interface AccessibleRepo {
   html_url: string;
 }
 
+export interface GitHubAppRepoAccessCheck {
+  isAppToken: boolean;
+  installedOnRepo: boolean;
+  hasContentsWrite: boolean;
+  hasWorkflowsWrite: boolean;
+  installationHtmlUrl: string;
+}
+
+/**
+ * GitHub App user-to-server OAuth tokens always begin with `ghu_`.
+ * Unlike classic PATs, `GET /user/repos` with a `ghu_` token returns public repos
+ * that the GitHub App is NOT installed on (which fail on write with 403
+ * "Resource not accessible by integration").
+ */
+export function isGitHubAppToken(token: string): boolean {
+  return (token || '').trim().startsWith('ghu_');
+}
+
 function mapRawRepo(raw: any): AccessibleRepo | null {
   if (!raw || typeof raw.name !== 'string' || !raw.owner?.login) return null;
   return {
@@ -188,56 +206,146 @@ function mapRawRepo(raw: any): AccessibleRepo | null {
 }
 
 /**
- * Lists GitHub repositories the current token can access.
- * Works with both Personal Access Tokens and scoped GitHub App user tokens.
+ * Lists GitHub repositories the current token can actually write to.
+ * - For GitHub App tokens (`ghu_`), ONLY returns repositories explicitly granted
+ *   to the user's SpacePipe GitHub App installations (prevents selecting an
+ *   unapproved public repo that would fail on Step 3 with 403).
+ * - For Personal Access Tokens (`ghp_` / `github_pat_`), queries `/user/repos`.
  */
 export async function listAccessibleRepos(token: string): Promise<AccessibleRepo[]> {
   if (!token || !token.trim()) return [];
   const byFullName = new Map<string, AccessibleRepo>();
+  const appToken = isGitHubAppToken(token);
 
-  try {
-    const res = await ghFetch(token, '/user/repos?sort=updated&per_page=100&type=all');
-    assertNotRateLimited(res);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        for (const item of data) {
-          const mapped = mapRawRepo(item);
-          if (mapped) byFullName.set(mapped.full_name.toLowerCase(), mapped);
-        }
-      }
-    }
-  } catch {
-    // Fall through to GitHub App installation endpoint fallback
-  }
-
-  // Fallback for GitHub App user-to-server tokens when /user/repos returns empty
-  if (byFullName.size === 0) {
+  const collectFromInstallations = async () => {
     try {
       const instRes = await ghFetch(token, '/user/installations?per_page=30');
-      if (instRes.ok) {
-        const instData = (await instRes.json()) as { installations?: Array<{ id: number }> };
-        const installations = Array.isArray(instData?.installations) ? instData.installations : [];
-        for (const inst of installations.slice(0, 10)) {
-          const reposRes = await ghFetch(token, `/user/installations/${inst.id}/repositories?per_page=100`);
-          if (!reposRes.ok) continue;
-          const reposData = (await reposRes.json()) as { repositories?: unknown[] };
-          if (Array.isArray(reposData?.repositories)) {
-            for (const item of reposData.repositories) {
-              const mapped = mapRawRepo(item);
-              if (mapped) byFullName.set(mapped.full_name.toLowerCase(), mapped);
-            }
+      assertNotRateLimited(instRes);
+      if (!instRes.ok) return;
+      const instData = (await instRes.json()) as { installations?: Array<{ id: number }> };
+      const installations = Array.isArray(instData?.installations) ? instData.installations : [];
+      for (const inst of installations.slice(0, 10)) {
+        const reposRes = await ghFetch(token, `/user/installations/${inst.id}/repositories?per_page=100`);
+        if (!reposRes.ok) continue;
+        const reposData = (await reposRes.json()) as { repositories?: unknown[] };
+        if (Array.isArray(reposData?.repositories)) {
+          for (const item of reposData.repositories) {
+            const mapped = mapRawRepo(item);
+            if (mapped) byFullName.set(mapped.full_name.toLowerCase(), mapped);
           }
         }
       }
     } catch {
-      // Ignore installation fallback errors and return what we have
+      // Ignore installation lookup failures and return whatever was gathered
+    }
+  };
+
+  if (appToken) {
+    await collectFromInstallations();
+  } else {
+    try {
+      const res = await ghFetch(token, '/user/repos?sort=updated&per_page=100&type=all');
+      assertNotRateLimited(res);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          for (const item of data) {
+            const mapped = mapRawRepo(item);
+            if (mapped) byFullName.set(mapped.full_name.toLowerCase(), mapped);
+          }
+        }
+      }
+    } catch {
+      // Fall through to installation lookup fallback
+    }
+    if (byFullName.size === 0) {
+      await collectFromInstallations();
     }
   }
 
   return Array.from(byFullName.values()).sort((a, b) =>
     (b.updated_at || '').localeCompare(a.updated_at || '')
   );
+}
+
+/**
+ * Verifies whether a GitHub App token (`ghu_`) has an installation covering `owner/repo`
+ * with both `contents: write` and `workflows: write`.
+ */
+export async function inspectGitHubAppRepoAccess(
+  token: string,
+  owner: string,
+  repo: string,
+  appSlug = 'spacepipe'
+): Promise<GitHubAppRepoAccessCheck> {
+  const defaultInstallUrl = `https://github.com/apps/${encodeURIComponent(appSlug)}/installations/new`;
+  if (!isGitHubAppToken(token)) {
+    return {
+      isAppToken: false,
+      installedOnRepo: true,
+      hasContentsWrite: true,
+      hasWorkflowsWrite: true,
+      installationHtmlUrl: defaultInstallUrl,
+    };
+  }
+
+  const targetSlug = `${owner.trim()}/${repo.trim()}`.toLowerCase();
+  let fallbackInstallUrl = defaultInstallUrl;
+
+  try {
+    const instRes = await ghFetch(token, '/user/installations?per_page=30');
+    assertNotRateLimited(instRes);
+    if (!instRes.ok) {
+      return {
+        isAppToken: true,
+        installedOnRepo: false,
+        hasContentsWrite: false,
+        hasWorkflowsWrite: false,
+        installationHtmlUrl: defaultInstallUrl,
+      };
+    }
+
+    const instData = (await instRes.json()) as {
+      installations?: Array<{
+        id: number;
+        html_url?: string;
+        permissions?: Record<string, string>;
+      }>;
+    };
+    const installations = Array.isArray(instData?.installations) ? instData.installations : [];
+    if (installations[0]?.html_url) {
+      fallbackInstallUrl = installations[0].html_url;
+    }
+
+    for (const inst of installations.slice(0, 10)) {
+      const reposRes = await ghFetch(token, `/user/installations/${inst.id}/repositories?per_page=100`);
+      if (!reposRes.ok) continue;
+      const reposData = (await reposRes.json()) as { repositories?: Array<{ full_name?: string }> };
+      const match = (reposData?.repositories || []).some(
+        r => String(r?.full_name || '').toLowerCase() === targetSlug
+      );
+      if (match) {
+        const perms = inst.permissions || {};
+        return {
+          isAppToken: true,
+          installedOnRepo: true,
+          hasContentsWrite: perms.contents === 'write',
+          hasWorkflowsWrite: perms.workflows === 'write',
+          installationHtmlUrl: inst.html_url || defaultInstallUrl,
+        };
+      }
+    }
+  } catch {
+    // Fall through to safe negative result
+  }
+
+  return {
+    isAppToken: true,
+    installedOnRepo: false,
+    hasContentsWrite: false,
+    hasWorkflowsWrite: false,
+    installationHtmlUrl: fallbackInstallUrl,
+  };
 }
 
 export async function validateToken(token: string): Promise<GitHubUser> {
@@ -451,8 +559,15 @@ export async function createRepo(token: string, name: string, description: strin
   });
   assertNotRateLimited(res);
   if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.message || 'Failed to create repository.');
+    const err = await res.json().catch(() => ({})) as { message?: string };
+    const rawMsg = err.message || 'Failed to create repository.';
+    if (res.status === 403 && /resource not accessible by integration/i.test(rawMsg)) {
+      throw new GitHubApiError(
+        'SpacePipe GitHub App cannot auto-create brand-new repositories directly. Create an empty repository on GitHub first, approve SpacePipe for it, then tap Resume.',
+        403
+      );
+    }
+    throw new GitHubApiError(rawMsg, res.status);
   }
 }
 
@@ -503,8 +618,18 @@ export async function pushFile(
   });
   assertNotRateLimited(res);
   if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.message || `Failed to push ${path}`);
+    const err = await res.json().catch(() => ({})) as { message?: string };
+    const rawMsg = err.message || `Failed to push ${path}`;
+    if (res.status === 403 && /resource not accessible by integration/i.test(rawMsg)) {
+      const isWorkflow = path.startsWith('.github/workflows/');
+      throw new GitHubApiError(
+        isWorkflow
+          ? `GitHub blocked pushing ${path} ("Resource not accessible by integration"). Grant the SpacePipe GitHub App access to ${owner}/${repo} (with Workflows: Read & write) on GitHub, then tap Resume.`
+          : `GitHub blocked writing ${path} ("Resource not accessible by integration"). Approve the SpacePipe GitHub App for ${owner}/${repo} on GitHub, then tap Resume.`,
+        403
+      );
+    }
+    throw new GitHubApiError(rawMsg, res.status);
   }
 }
 

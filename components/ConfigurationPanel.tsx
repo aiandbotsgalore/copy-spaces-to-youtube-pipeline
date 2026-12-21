@@ -201,8 +201,11 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
           {config.githubToken && repos.length > 0 && (
             <div className="space-y-1.5">
               <label htmlFor="config-repo-picker" className="text-xs font-semibold text-slate-300">
-                Choose from your GitHub repositories
+                Choose from your approved GitHub repositories
               </label>
+              <p className="text-[11px] text-slate-400">
+                Any repository pre-selected here was detected from your GitHub account (or starter repo created during signup) for you to review and approve.
+              </p>
               <select
                 id="config-repo-picker"
                 value={selectedAccessibleRepo ? selectedAccessibleRepo.full_name : ''}
