@@ -118,6 +118,13 @@
       "reason": "28_2119841047660679168: Replay stream expired (HTTP 404 Not Found, >30 days old)",
       "quarantined_at": "2026-12-20T23:45:00Z",
       "permanent": true
+    },
+    {
+      "space_id": "1vympzlZBZVaEZ",
+      "url": "https://x.com/i/spaces/1vympzlZBZVaEZ",
+      "reason": "1vympzlZBZVaEZ: Twitter Space ended and replay is disabled",
+      "quarantined_at": "2026-12-21T07:02:14.035662+00:00",
+      "permanent": true
     }
   ]
 }
