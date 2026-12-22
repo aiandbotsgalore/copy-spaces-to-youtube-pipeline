@@ -1,5 +1,32 @@
 [
   {
+    "release_id": 492164291,
+    "release_tag": "20261222_1vymMVVlpVKdnp",
+    "title": "The holiday week is here 2026-12-22 01:02",
+    "published_at": "2026-12-22T02:38:37Z",
+    "episode_date": "2026-12-22",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261222_1vymMVVlpVKdnp/20261222_1vymMVVlpVKdnp_The_holiday_week_is_here_2026-12-22_01_02.m4a",
+    "segment_count": 791,
+    "body": "- **Space Title:** The holiday week is here 2026-12-22 01:02\n- **Duration:** 01:32:17\n- **Processed:** 20261222_1vymMVVlpVKdnp\n- **Source ID:** 1vymMVVlpVKdnp\n\n---\nMETADATA::DURATION::01:32:17\nMETADATA::SOURCE_ID::1vymMVVlpVKdnp\nMETADATA::EPISODE_DATE::20261222\nMETADATA::HOST::BrendanStreams\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 5537,
+    "host_handle": "BrendanStreams",
+    "speakers": [
+      "Eric Hecker",
+      "God Sauce",
+      "Oor",
+      "Speaker 10",
+      "Speaker 12",
+      "Speaker 13",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 5",
+      "Speaker 6",
+      "Speaker 7",
+      "Speaker 8",
+      "Speaker 9"
+    ]
+  },
+  {
     "release_id": 492057316,
     "release_tag": "20261221_1PORBMzrejKemn",
     "title": "Christmas Cheer  🎁🎄 2026-12-21 22:58",
