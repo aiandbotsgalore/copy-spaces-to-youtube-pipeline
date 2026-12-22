@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-21T14:20:28.050723+00:00",
+  "timestamp": "2026-12-22T00:05:53.785832+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
@@ -7,9 +7,9 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 994,
-    "indexed_transcripts": 994,
-    "expected_releases_live": 1108,
+    "on_disk_transcripts": 996,
+    "indexed_transcripts": 996,
+    "expected_releases_live": 1110,
     "gap_estimate": 114
   },
   "transcript_quality": {
@@ -29,23 +29,25 @@
   "speaker_labels_audit": {
     "checked_recent_episodes": 15,
     "zero_named_episodes": [
+      "20261221_1qVaOmbjqOoZop",
       "20261221_1RebXYYdLjjWeB",
       "20261221_1NgEXJPVjjLRNQ",
+      "20261221_1LPEYAYWgymvQz",
       "20261220_1rJRXPdBXJrYrq",
       "20261220_1MEgONVQbzvZnm",
       "20261220_1EmeBdAjPOazvX",
-      "20261220_1AMZJmWnnJXvWP",
-      "20261217_1zkJqPmmMnaZVA"
+      "20261220_1AMZJmWnnJXvWP"
     ],
     "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
+      "20261221_1qVaOmbjqOoZop",
       "20261221_1RebXYYdLjjWeB",
       "20261221_1NgEXJPVjjLRNQ",
+      "20261221_1LPEYAYWgymvQz",
       "20261220_1rJRXPdBXJrYrq",
       "20261220_1MEgONVQbzvZnm",
       "20261220_1EmeBdAjPOazvX",
-      "20261220_1AMZJmWnnJXvWP",
-      "20261217_1zkJqPmmMnaZVA"
+      "20261220_1AMZJmWnnJXvWP"
     ],
     "diarization_collapsed_episodes": [
       "20261220_1MEgONVQbzvZnm"
@@ -80,25 +82,25 @@
     },
     "transcribing": {
       "status": "warning",
-      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (369.2h).",
+      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (379.0h).",
       "why": "A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
     },
     "speaker_labels": {
       "status": "warning",
       "what_broke": "1 recent episode(s) collapsed into a single generic speaker; 3 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (7 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (8 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
   "stuck_release_locks": [
     {
       "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 369.24,
+      "age_hours": 379.0,
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
     }
   ],
-  "recent_failures_count": 1,
+  "recent_failures_count": 2,
   "triaged_failures": [],
   "auto_retried_count": 0,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-21 14:20:28 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (369.2h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) collapsed into a single generic speaker; 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (7 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-22 00:05:53 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (379.0h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) collapsed into a single generic speaker; 3 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (8 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }
