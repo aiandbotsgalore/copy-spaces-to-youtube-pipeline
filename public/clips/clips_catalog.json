@@ -1,5 +1,107 @@
 [
   {
+    "title": "I Am Going To Kill You",
+    "category": "Passionate Rants",
+    "start_seconds": 22.9,
+    "end_seconds": 52.4,
+    "speakers": [
+      "Speaker 1"
+    ],
+    "viral_score": 6.9,
+    "reason": "An intense, dark, and highly dramatic rant directed at Trey, escalating rapidly into threats of execution.",
+    "transcript_snippet": "I am going to fucking kill you. So you can take that for what it's worth. But apparently I'm the one who has to be executioner on this one. I don't want to, Trey, I don't want to. But you are playing a game and I'm not.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261222_1ZBmeROVpQZJeo::22900_605ee41f",
+    "release_tag": "20261222_1ZBmeROVpQZJeo",
+    "episode": "twitter-spaces video #1ZBmeROVpQZJeo",
+    "episode_date": "2026-12-22",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 21.4,
+    "clip_end_seconds": 53.2,
+    "duration": 31.8,
+    "source_duration_sec": 226.6,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/00m22s_I_Am_Going_To_Kill_You_2ce9d2.mp3",
+    "decision_judge": "gemini-decision-1",
+    "decision_audio_judged": true,
+    "decision_breakdown": {
+      "entertainment_0_4": 2.41,
+      "audio_energy_0_3": 2.35,
+      "works_standalone": 0.45,
+      "not_filler": 0.94
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261222_1ZBmeROVpQZJeo/00m22s_I_Am_Going_To_Kill_You_2ce9d2.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/00m22s_I_Am_Going_To_Kill_You_2ce9d2.mp3"
+  },
+  {
+    "title": "Visiting Tunes Grave Right Now",
+    "category": "Passionate Rants",
+    "start_seconds": 60.7,
+    "end_seconds": 90.0,
+    "speakers": [
+      "Speaker 1"
+    ],
+    "viral_score": 5,
+    "reason": "Bizarre and aggressive warnings comparing situations to grave visits, escalating the tension to a boiling point.",
+    "transcript_snippet": "If you continue down this road, just like I'm about to visit Tune's grave right now, I am the gonna be the headspin. I'm gonna have to be the headspin. You are, yeah, I see you. I fucking know. I know. You think that this is a fucking game. It's not a fucking game. This is real life.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261222_1ZBmeROVpQZJeo::60700_fd12a97a",
+    "release_tag": "20261222_1ZBmeROVpQZJeo",
+    "episode": "twitter-spaces video #1ZBmeROVpQZJeo",
+    "episode_date": "2026-12-22",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 59.2,
+    "clip_end_seconds": 90.8,
+    "duration": 31.6,
+    "source_duration_sec": 226.6,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01m00s_Visiting_Tunes_Grave_Right_Now_f66835.mp3",
+    "decision_judge": "gemini-decision-1",
+    "decision_audio_judged": true,
+    "decision_breakdown": {
+      "entertainment_0_4": 2.01,
+      "audio_energy_0_3": 2.26,
+      "works_standalone": 0.27,
+      "not_filler": 0.91
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261222_1ZBmeROVpQZJeo/01m00s_Visiting_Tunes_Grave_Right_Now_f66835.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01m00s_Visiting_Tunes_Grave_Right_Now_f66835.mp3"
+  },
+  {
+    "title": "A Hatchet And A Settlement",
+    "category": "Passionate Rants",
+    "start_seconds": 196.2,
+    "end_seconds": 221.37,
+    "speakers": [
+      "Speaker 1"
+    ],
+    "viral_score": 6.8,
+    "reason": "A cinematic and ominous conclusion to the entire chaotic rant, ending with a final warning to Trey.",
+    "transcript_snippet": "There's Lake Erie right there. I am but a hatchet and a settlement. If I have to do this again, I won't be speaking words anymore. Sorry for everyone who came in late, but strengthen the journey, journey well. Trey, stand the fuck down.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261222_1ZBmeROVpQZJeo::196200_cd0e7df9",
+    "release_tag": "20261222_1ZBmeROVpQZJeo",
+    "episode": "twitter-spaces video #1ZBmeROVpQZJeo",
+    "episode_date": "2026-12-22",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 194.7,
+    "clip_end_seconds": 222.17,
+    "duration": 27.47,
+    "source_duration_sec": 226.6,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m16s_A_Hatchet_And_A_Settlement_d69825.mp3",
+    "decision_judge": "gemini-decision-1",
+    "decision_audio_judged": true,
+    "decision_breakdown": {
+      "entertainment_0_4": 2.53,
+      "audio_energy_0_3": 2.19,
+      "works_standalone": 0.33,
+      "not_filler": 0.94
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261222_1ZBmeROVpQZJeo/03m16s_A_Hatchet_And_A_Settlement_d69825.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/03m16s_A_Hatchet_And_A_Settlement_d69825.mp3"
+  },
+  {
     "title": "Procuring Adequate Backwoods in Canada",
     "category": "Humor & Banter",
     "start_seconds": 262.4,
