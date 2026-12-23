@@ -1,5 +1,29 @@
 [
   {
+    "release_id": 494005226,
+    "release_tag": "20261223_1OdyZyJrRZlpAV",
+    "title": "UFOx_DISCLOSURE_IS_DEAD_WEEKLY_MEETING",
+    "published_at": "2026-12-23T04:22:58Z",
+    "episode_date": "2026-12-23",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261223_1OdyZyJrRZlpAV/20261223_1OdyZyJrRZlpAV_UFOx_DISCLOSURE_IS_DEAD_WEEKLY_MEETING.m4a",
+    "segment_count": 1388,
+    "body": "- **Space Title:** UFOx_DISCLOSURE_IS_DEAD_WEEKLY_MEETING\n- **Duration:** 01:40:27\n- **Processed:** 20261223_1OdyZyJrRZlpAV\n- **Source ID:** 1OdyZyJrRZlpAV\n\n---\nMETADATA::DURATION::01:40:27\nMETADATA::SOURCE_ID::1OdyZyJrRZlpAV\nMETADATA::EPISODE_DATE::20261223\nMETADATA::HOST::\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 6027,
+    "host_handle": null,
+    "speakers": [
+      "Speaker 1",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 5",
+      "Speaker 6",
+      "Speaker 7",
+      "Speaker 8",
+      "Speaker 9",
+      "Unknown"
+    ]
+  },
+  {
     "release_id": 492937865,
     "release_tag": "20261222_1aWkEaNmnbNgjE",
     "title": "#nosleep but for real 2026-12-22 10:38",
