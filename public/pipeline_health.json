@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-23T04:54:08.157231+00:00",
+  "timestamp": "2026-12-23T13:10:41.986640+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
@@ -7,9 +7,9 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 1006,
-    "indexed_transcripts": 1006,
-    "expected_releases_live": 1121,
+    "on_disk_transcripts": 1008,
+    "indexed_transcripts": 1008,
+    "expected_releases_live": 1123,
     "gap_estimate": 115
   },
   "transcript_quality": {
@@ -33,9 +33,7 @@
       "20261222_1nQbmnjoALARLO",
       "20261222_1YRrpvEaAqqllz",
       "20261221_1qVaOmbjqOoZop",
-      "20261221_1RebXYYdLjjWeB",
-      "20261221_1NgEXJPVjjLRNQ",
-      "20261221_1LPEYAYWgymvQz"
+      "20261221_1RebXYYdLjjWeB"
     ],
     "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
@@ -43,9 +41,7 @@
       "20261222_1nQbmnjoALARLO",
       "20261222_1YRrpvEaAqqllz",
       "20261221_1qVaOmbjqOoZop",
-      "20261221_1RebXYYdLjjWeB",
-      "20261221_1NgEXJPVjjLRNQ",
-      "20261221_1LPEYAYWgymvQz"
+      "20261221_1RebXYYdLjjWeB"
     ],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
@@ -70,25 +66,35 @@
     },
     "transcribing": {
       "status": "warning",
-      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (407.8h).",
+      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (416.1h).",
       "why": "A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
     },
     "speaker_labels": {
       "status": "warning",
       "what_broke": "1 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (7 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
   "stuck_release_locks": [
     {
       "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 407.8,
+      "age_hours": 416.08,
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
     }
   ],
-  "recent_failures_count": 4,
-  "triaged_failures": [],
-  "auto_retried_count": 0,
+  "recent_failures_count": 5,
+  "triaged_failures": [
+    {
+      "run_id": 51324625522,
+      "name": "Clips missing (15 episodes)",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51324625522",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    }
+  ],
+  "auto_retried_count": 1,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-23 04:54:08 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (407.8h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (7 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-23 13:10:41 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (416.1h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 2306 automated turn change(s) logged, 4 human-corrected turn(s) protected from overwrite.\n"
 }
