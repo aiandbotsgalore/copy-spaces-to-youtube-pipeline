@@ -16,7 +16,7 @@ MAX_YT_SECONDS = 11 * 3600 + 58 * 60
 
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from youtube_content_filter import is_explicit_youtube_title
+from youtube_content_filter import is_explicit_youtube_text
 
 fails: list[str] = []
 warns: list[str] = []
@@ -57,6 +57,28 @@ def feed_items(rel: str):
     return ET.parse(ROOT / rel).findall(".//item")
 
 
+def _item_has_explicit_text(it: ET.Element) -> bool:
+    return is_explicit_youtube_text(
+        it.findtext("title") or "",
+        it.findtext("description") or "",
+        it.findtext(f"{ITUNES}summary") or "",
+        it.findtext(f"{ITUNES}keywords") or "",
+        it.findtext(f"{ITUNES}author") or "",
+    )
+
+
+def _clip_record_has_explicit_text(c: dict) -> bool:
+    speakers = ", ".join(c.get("speakers", [])) if isinstance(c.get("speakers"), list) else str(c.get("speakers") or "")
+    return is_explicit_youtube_text(
+        str(c.get("title") or ""),
+        str(c.get("category") or ""),
+        speakers,
+        str(c.get("reason") or ""),
+        str(c.get("transcript_snippet") or ""),
+        str(c.get("download_url") or c.get("file_path") or ""),
+    )
+
+
 def check_rss() -> None:
     print("[RSS invariants]")
     pod = feed_items("podcast.xml")
@@ -71,18 +93,18 @@ def check_rss() -> None:
             over.append(title)
         if "clip_" in url or "/clips/" in url or "r2.dev" in url:
             leaks.append(title)
-        if is_explicit_youtube_title(title):
+        if _item_has_explicit_text(it):
             explicit.append(title)
     if over:
         fail(f"podcast.xml has {len(over)} item(s) over 11h58m, e.g. {over[0]!r}")
     if leaks:
         fail(f"podcast.xml contains {len(leaks)} highlight-clip item(s), e.g. {leaks[0]!r}")
     if explicit:
-        fail(f"podcast.xml contains {len(explicit)} sexually explicit title(s), e.g. {explicit[0]!r} -> run: python scripts/generate_rss.py --podcast")
+        fail(f"podcast.xml contains {len(explicit)} item(s) with explicit/adult text, e.g. {explicit[0]!r} -> run: python scripts/generate_rss.py --podcast")
     if bad:
         fail(f"podcast.xml has {bad} item(s) with unreadable duration")
     if not (over or leaks or explicit or bad):
-        ok(f"podcast.xml: {len(pod)} items, none over 11h58m, no clip leaks, no explicit titles")
+        ok(f"podcast.xml: {len(pod)} items, none over 11h58m, no clip leaks, no explicit text")
     if (ROOT / "podcast_archive.xml").exists():
         ok(f"podcast_archive.xml: {len(feed_items('podcast_archive.xml'))} items")
     else:
@@ -99,17 +121,17 @@ def check_clips() -> None:
         fail(f"{len(bad)} catalog clip(s) have no remote download_url")
     if bounds:
         fail(f"{len(bounds)} catalog clip(s) have end <= start")
-    safe_clips = [c for c in clips if not is_explicit_youtube_title(str(c.get("title") or ""))]
+    safe_clips = [c for c in clips if not _clip_record_has_explicit_text(c)]
     filtered_explicit_count = len(clips) - len(safe_clips)
     cat_urls = {c.get("download_url") for c in safe_clips}
     clip_feed_items = feed_items("clips.xml")
     xml_explicit = [
         (i.findtext("title") or "")
         for i in clip_feed_items
-        if is_explicit_youtube_title(i.findtext("title") or "")
+        if _item_has_explicit_text(i)
     ]
     if xml_explicit:
-        fail(f"clips.xml contains {len(xml_explicit)} sexually explicit title(s), e.g. {xml_explicit[0]!r} -> run: python scripts/generate_rss.py --clips")
+        fail(f"clips.xml contains {len(xml_explicit)} item(s) with explicit/adult text, e.g. {xml_explicit[0]!r} -> run: python scripts/generate_rss.py --clips")
     xml_urls = {i.find("enclosure").attrib["url"] for i in clip_feed_items if i.find("enclosure") is not None}
     missing, extra = cat_urls - xml_urls, xml_urls - cat_urls
     if missing or extra:

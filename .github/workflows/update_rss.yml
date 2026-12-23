@@ -112,8 +112,9 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, str(Path("scripts").resolve()))
-          from youtube_content_filter import is_explicit_youtube_title
+          from youtube_content_filter import is_explicit_youtube_text
 
+          ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
           clip_re = re.compile(r'^(?:(\d+)h)?(\d+)m(\d+)s_|^clip_', re.I)
           for feed in ["podcast.xml", "podcast_archive.xml", "clips.xml"]:
               p = Path(feed)
@@ -137,13 +138,17 @@ jobs:
                           print(f"Error: {feed} has item exceeding YouTube 11h58m cap: {dur}")
                           sys.exit(1)
                   root = ET.fromstring(txt)
-                  explicit_leaks = [
-                      (it.findtext("title") or "")
-                      for it in root.findall(".//item")
-                      if is_explicit_youtube_title(it.findtext("title") or "")
-                  ]
+                  explicit_leaks = []
+                  for it in root.findall(".//item"):
+                      t = it.findtext("title") or ""
+                      d = it.findtext("description") or ""
+                      s = it.findtext(f"{ITUNES}summary") or ""
+                      k = it.findtext(f"{ITUNES}keywords") or ""
+                      a = it.findtext(f"{ITUNES}author") or ""
+                      if is_explicit_youtube_text(t, d, s, k, a):
+                          explicit_leaks.append(t)
                   if explicit_leaks:
-                      print(f"Error: {feed} contains {len(explicit_leaks)} sexually explicit title(s): {explicit_leaks[:3]}")
+                      print(f"Error: {feed} contains {len(explicit_leaks)} item(s) with explicit/adult text: {explicit_leaks[:3]}")
                       sys.exit(1)
               print(f"Valid RSS, isolation & YouTube content filter OK: {feed} ({len(enclosures)} items)")
           PYEOF

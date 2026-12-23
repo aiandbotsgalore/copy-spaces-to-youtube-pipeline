@@ -233,7 +233,7 @@ def generate_podcast_rss():
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
-    from youtube_content_filter import match_explicit_title_terms
+    from youtube_content_filter import match_explicit_youtube_text
 
     d = get_repo_details()
     releases = fetch_all_releases(d["repo"], d["token"])
@@ -345,10 +345,15 @@ def generate_podcast_rss():
             archive_items.append(item_xml)
 
             # Check if this item qualifies for YouTube Podcasts:
-            # Must be approved, must NOT have a sexually explicit title,
+            # Must be approved, must NOT contain sexually explicit / adult content
+            # in any text sent to YouTube (title or description/summary),
             # must NOT be an uncut monolith alongside split parts,
             # and must NOT exceed YouTube's maximum duration (11h 58m buffer).
-            explicit_hits = match_explicit_title_terms(rel.get("name") or "") or match_explicit_title_terms(item_title)
+            explicit_hits = match_explicit_youtube_text(
+                rel.get("name") or "",
+                item_title,
+                body[:800],
+            )
             if archive_only_monolith:
                 over_limit_episodes.append((f"{rel['name']} (uncut monolith excluded — split parts present)", duration))
             elif explicit_hits:
@@ -392,7 +397,7 @@ def generate_podcast_rss():
     print(f"[✓] Generated podcast_archive.xml: {len(archive_items)} total episodes")
     print(f"    Held back (Unlisted / Pending): {len(unlisted_episodes)}")
     print(f"    Excluded (> 11h 58m marathon):  {len(over_limit_episodes)}")
-    print(f"    Blocked (Explicit YT title):    {len(explicit_filtered_episodes)}")
+    print(f"    Blocked (Explicit YT text):     {len(explicit_filtered_episodes)}")
     for blocked_title, blocked_reason in explicit_filtered_episodes:
         print(f"      - [FILTERED] {blocked_title} ({blocked_reason})")
 
@@ -408,8 +413,8 @@ def generate_clips_rss():
         sort_clips_canonical,
     )
     from youtube_content_filter import (
-        is_explicit_youtube_title,
-        match_explicit_title_terms,
+        is_explicit_youtube_text,
+        match_explicit_youtube_text,
     )
 
     d = get_repo_details()
@@ -474,9 +479,6 @@ def generate_clips_rss():
             continue
 
         raw_title = str(c.get("title") or "Highlight Clip").strip()
-        if match_explicit_title_terms(raw_title):
-            skipped_explicit += 1
-            continue
         category = str(c.get("category") or "Highlights").strip()
         minutes = int(duration_sec // 60)
         seconds = int(duration_sec % 60)
@@ -528,17 +530,25 @@ def generate_clips_rss():
             desc_parts.append(f"\nHighlight Note:\n{reason}")
         if snippet:
             desc_parts.append(f"\nTranscript Quote:\n\"{snippet}\"")
-        if ep_title and not is_explicit_youtube_title(ep_title):
+        if ep_title and not is_explicit_youtube_text(ep_title):
             desc_parts.append(f"\nOriginal Space: {ep_title}")
         desc_parts.append(f"\nDirect Audio: {url}")
 
-        full_desc = xml_text("\n".join(desc_parts))
+        raw_desc = "\n".join(desc_parts)
+        raw_tags = f"Twitter Space,X Space,Highlights,{category},{speakers},{d['author']},viral clip"
+        # Moderate ALL text sent to YouTube (title, category, speakers, highlight note,
+        # transcript quote, description, and keywords) for adult / sexually explicit content.
+        if match_explicit_youtube_text(raw_title, category, speakers, reason, snippet, raw_desc, raw_tags):
+            skipped_explicit += 1
+            continue
+
+        full_desc = xml_text(raw_desc)
         clean_title = xml_text(f"[{category}] {raw_title}")
 
         title_slug = re.sub(r'[^a-z0-9]', '', raw_title.lower())[:12]
         stable_digest = hashlib.sha256(f"{c.get('id') or url}|{raw_title}".encode("utf-8")).hexdigest()[:16]
         guid = f"clip_{asset['id']}_{title_slug}" if asset and asset.get("id") else f"clip_{stable_digest}"
-        tags = xml_text(f"Twitter Space,X Space,Highlights,{category},{speakers},{d['author']},viral clip")
+        tags = xml_text(raw_tags)
 
         item_xml = f"""    <item>
       <title>{clean_title}</title>
@@ -586,7 +596,7 @@ def generate_clips_rss():
             f.write(rss_content)
     print(
         f"[✓] Generated clips.xml: {len(items)} curated highlight items "
-        f"(skipped {skipped_invalid} invalid/excluded, {skipped_explicit} sexually explicit titles)"
+        f"(skipped {skipped_invalid} invalid/excluded, {skipped_explicit} explicit/adult text)"
     )
 
     if os.path.exists("site"):

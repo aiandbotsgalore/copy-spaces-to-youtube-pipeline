@@ -10,7 +10,12 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import generate_rss
-from youtube_content_filter import is_explicit_youtube_title, match_explicit_title_terms
+from youtube_content_filter import (
+    is_explicit_youtube_text,
+    is_explicit_youtube_title,
+    match_explicit_title_terms,
+    match_explicit_youtube_text,
+)
 
 
 @pytest.mark.parametrize(
@@ -40,6 +45,7 @@ from youtube_content_filter import is_explicit_youtube_title, match_explicit_tit
         "Late Night P0rn Debate",
         "Talking About S*x Toys",
         "He Got a Hard-On During the Space",
+        "Singing Slob on My Knob",
     ],
 )
 def test_blocks_sexually_explicit_titles(title: str):
@@ -72,6 +78,8 @@ def test_blocks_sexually_explicit_titles(title: str):
         "Unisex Merch Drop",
         "The Tao of Not Giving a Fuck",
         "Who The Fuck Told You That",
+        "Twitter Space participated by 🪶Captain_Loki.xxx, Kimball, Oor",
+        "I started a book club about mobi dick and indie games",
     ],
 )
 def test_allows_benign_and_lookalike_titles(title: str):
@@ -121,6 +129,21 @@ def test_generate_rss_filters_explicit_titles_from_youtube_feeds(tmp_path, monke
                 }
             ],
         },
+        {
+            "id": 1003,
+            "tag_name": "20261203_explicit_desc",
+            "name": "Late Night Space Chat",
+            "published_at": "2026-12-03T12:00:00Z",
+            "body": "Notes: graphic tentacle porn discussion.\nMETADATA::DURATION::01:15:00\nMETADATA::YOUTUBE_STATUS::APPROVED",
+            "assets": [
+                {
+                    "id": 13,
+                    "name": "20261203_explicit_desc.m4a",
+                    "size": 1934567,
+                    "browser_download_url": "https://example.com/20261203_explicit_desc.m4a",
+                }
+            ],
+        },
     ]
     (tmp_path / "releases.json").write_text(json.dumps(releases), encoding="utf-8")
 
@@ -132,6 +155,8 @@ def test_generate_rss_filters_explicit_titles_from_youtube_feeds(tmp_path, monke
             "duration": 45.0,
             "start_seconds": 10.0,
             "end_seconds": 55.0,
+            "reason": "Wild sighting near Phoenix.",
+            "transcript_snippet": "We watched the lights hover over the desert.",
             "episode": "GOTHIC_MILKSHAKE_A.I._GOD_SEX_WAR_-_PANTS_DOWN_MICS_OPEN",
             "episode_date": "2026-12-02",
             "release_tag": "20261202_explicit",
@@ -149,6 +174,34 @@ def test_generate_rss_filters_explicit_titles_from_youtube_feeds(tmp_path, monke
             "release_tag": "20261201_safe",
             "download_url": "https://cdn.example.com/clip-explicit-1.mp3",
         },
+        {
+            "id": "clip-explicit-quote",
+            "title": "Cotton Candy and Bus Analogies",
+            "category": "Humor & Banter",
+            "duration": 42.0,
+            "start_seconds": 200.0,
+            "end_seconds": 242.0,
+            "reason": "Clean summary with benign title.",
+            "transcript_snippet": "He literally talked about masturbating on the bus.",
+            "episode": "UFO Disclosure Roundtable",
+            "episode_date": "2026-12-01",
+            "release_tag": "20261201_safe",
+            "download_url": "https://cdn.example.com/clip-explicit-quote.mp3",
+        },
+        {
+            "id": "clip-explicit-reason",
+            "title": "Late Night Kitchen Banter",
+            "category": "Humor & Banter",
+            "duration": 35.0,
+            "start_seconds": 300.0,
+            "end_seconds": 335.0,
+            "reason": "Wild story about a strip club confrontation.",
+            "transcript_snippet": "We walked right back out the front door.",
+            "episode": "UFO Disclosure Roundtable",
+            "episode_date": "2026-12-01",
+            "release_tag": "20261201_safe",
+            "download_url": "https://cdn.example.com/clip-explicit-reason.mp3",
+        },
     ]
     (tmp_path / "public" / "clips" / "clips_catalog.json").write_text(
         json.dumps(clips), encoding="utf-8"
@@ -164,9 +217,12 @@ def test_generate_rss_filters_explicit_titles_from_youtube_feeds(tmp_path, monke
     clip_descs = [it.findtext("description") or "" for it in clip_items]
 
     assert pod_titles == ["UFO Disclosure Roundtable"]
-    assert len(arc_titles) == 2
+    assert len(arc_titles) == 3
     assert "GOTHIC_MILKSHAKE_A.I._GOD_SEX_WAR_-_PANTS_DOWN_MICS_OPEN" in arc_titles
+    assert "Late Night Space Chat" in arc_titles
     assert clip_titles == ["[Wild Stories] Orb Sighting Over Phoenix"]
     # Explicit parent episode title must NOT leak into clips.xml description
     assert "GOD_SEX_WAR" not in clip_descs[0]
     assert "Original Space:" not in clip_descs[0]
+    assert is_explicit_youtube_text("Clean Title", "Explicit quote mentioning dildos") is True
+    assert match_explicit_youtube_text("Clean Title", "Completely clean text") == []

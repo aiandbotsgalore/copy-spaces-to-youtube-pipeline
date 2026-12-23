@@ -3,9 +3,10 @@
 scripts/youtube_content_filter.py
 
 Content safety filter for YouTube Podcasts RSS feeds (podcast.xml and clips.xml).
-Blocks any episode or highlight clip whose title contains sexually explicit
+Blocks any episode or highlight clip whose YouTube-bound text (title, description,
+summary, highlight note, transcript quote, or keywords) contains sexually explicit
 language, nudity/pornography references, or explicit anatomical/sexual-act slang
-so YouTube Podcasts never auto-ingests policy-violating titles onto the channel.
+so YouTube Podcasts never auto-ingests policy-violating content onto the channel.
 
 Items filtered here remain preserved in podcast_archive.xml and
 public/clips/clips_catalog.json for private/local archive browsing; they are
@@ -23,11 +24,12 @@ from typing import List, Tuple
 # so ordinary titles (e.g. "Philip K. Dick", "breast cancer", "oral history")
 # are never falsely excluded.
 _SAFE_CONTEXT_PATTERNS: Tuple[re.Pattern[str], ...] = (
-    # Author / proper names containing "Dick"
+    # Author / proper names containing "Dick" or benign handles ending in ".xxx"
     re.compile(r"\bphilip\s+k\.?\s+dick\b", re.IGNORECASE),
-    re.compile(r"\bmoby\s+dick\b", re.IGNORECASE),
+    re.compile(r"\bmob[yi]\s+dick\b", re.IGNORECASE),
     re.compile(r"\bdick\s+(?:williamson|cheney|tracy|van\s+dyke|clark|nixon|cavett|butt?kus|wolf)\b", re.IGNORECASE),
     re.compile(r"\bandy\s+dick\b", re.IGNORECASE),
+    re.compile(r"\bcaptain[\s_]+loki\.?\s*xxx\b", re.IGNORECASE),
     # Medical / culinary / non-sexual idioms
     re.compile(r"\b(?:chicken|turkey|duck)\s+breasts?\b", re.IGNORECASE),
     re.compile(r"\bbreast\s+(?:cancer|feeding|feed|milk)\b", re.IGNORECASE),
@@ -127,6 +129,7 @@ _EXPLICIT_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("explicit_phrases", re.compile(
         r"\b(?:suck(?:ing|s|ed)?\s+(?:my\s+|a\s+|his\s+|their\s+|mad\s+|big\s+)?(?:dick|dicks|cock|cocks|balls)|"
         r"eat(?:ing|s)?\s+(?:my\s+|her\s+)?pussy|"
+        r"slob\s+on\s+my\s+knob|"
         r"fuck(?:ing)?\s+(?:me|her|him|a\s+football|my\s+wife|my\s+husband))\b",
         re.IGNORECASE,
     )),
@@ -213,6 +216,27 @@ def match_explicit_title_terms(title: str) -> List[str]:
                 matches.append(key)
 
     return matches
+
+
+def match_explicit_youtube_text(*texts: str) -> List[str]:
+    """
+    Check one or more text fields bound for YouTube (title, description, summary,
+    highlight note, transcript quote, keywords) and return all unique matched
+    sexually-explicit filter labels/tokens. Returns an empty list when clean.
+    """
+    matches: List[str] = []
+    seen = set()
+    for text in texts:
+        for hit in match_explicit_title_terms(text):
+            if hit not in seen:
+                seen.add(hit)
+                matches.append(hit)
+    return matches
+
+
+def is_explicit_youtube_text(*texts: str) -> bool:
+    """Return True if ANY text field bound for YouTube contains adult/explicit content."""
+    return bool(match_explicit_youtube_text(*texts))
 
 
 def is_explicit_youtube_title(title: str) -> bool:
