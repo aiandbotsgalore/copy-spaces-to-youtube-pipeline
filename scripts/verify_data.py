@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parent.parent
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 MAX_YT_SECONDS = 11 * 3600 + 58 * 60
 
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from youtube_content_filter import is_explicit_youtube_title
+
 fails: list[str] = []
 warns: list[str] = []
 
@@ -56,24 +60,29 @@ def feed_items(rel: str):
 def check_rss() -> None:
     print("[RSS invariants]")
     pod = feed_items("podcast.xml")
-    over, leaks, bad = [], [], 0
+    over, leaks, explicit, bad = [], [], [], 0
     for it in pod:
+        title = it.findtext("title") or ""
         secs = parse_duration(it.findtext(f"{ITUNES}duration") or "")
         url = (it.find("enclosure").attrib.get("url", "") if it.find("enclosure") is not None else "").lower()
         if secs is None:
             bad += 1
         elif secs > MAX_YT_SECONDS:
-            over.append(it.findtext("title"))
+            over.append(title)
         if "clip_" in url or "/clips/" in url or "r2.dev" in url:
-            leaks.append(it.findtext("title"))
+            leaks.append(title)
+        if is_explicit_youtube_title(title):
+            explicit.append(title)
     if over:
         fail(f"podcast.xml has {len(over)} item(s) over 11h58m, e.g. {over[0]!r}")
     if leaks:
         fail(f"podcast.xml contains {len(leaks)} highlight-clip item(s), e.g. {leaks[0]!r}")
+    if explicit:
+        fail(f"podcast.xml contains {len(explicit)} sexually explicit title(s), e.g. {explicit[0]!r} -> run: python scripts/generate_rss.py --podcast")
     if bad:
         fail(f"podcast.xml has {bad} item(s) with unreadable duration")
-    if not (over or leaks or bad):
-        ok(f"podcast.xml: {len(pod)} items, none over 11h58m, no clip leaks")
+    if not (over or leaks or explicit or bad):
+        ok(f"podcast.xml: {len(pod)} items, none over 11h58m, no clip leaks, no explicit titles")
     if (ROOT / "podcast_archive.xml").exists():
         ok(f"podcast_archive.xml: {len(feed_items('podcast_archive.xml'))} items")
     else:
@@ -90,16 +99,29 @@ def check_clips() -> None:
         fail(f"{len(bad)} catalog clip(s) have no remote download_url")
     if bounds:
         fail(f"{len(bounds)} catalog clip(s) have end <= start")
-    cat_urls = {c.get("download_url") for c in clips}
-    xml_urls = {i.find("enclosure").attrib["url"] for i in feed_items("clips.xml") if i.find("enclosure") is not None}
+    safe_clips = [c for c in clips if not is_explicit_youtube_title(str(c.get("title") or ""))]
+    filtered_explicit_count = len(clips) - len(safe_clips)
+    cat_urls = {c.get("download_url") for c in safe_clips}
+    clip_feed_items = feed_items("clips.xml")
+    xml_explicit = [
+        (i.findtext("title") or "")
+        for i in clip_feed_items
+        if is_explicit_youtube_title(i.findtext("title") or "")
+    ]
+    if xml_explicit:
+        fail(f"clips.xml contains {len(xml_explicit)} sexually explicit title(s), e.g. {xml_explicit[0]!r} -> run: python scripts/generate_rss.py --clips")
+    xml_urls = {i.find("enclosure").attrib["url"] for i in clip_feed_items if i.find("enclosure") is not None}
     missing, extra = cat_urls - xml_urls, xml_urls - cat_urls
     if missing or extra:
         fail(
-            f"clips.xml out of sync with catalog: {len(missing)} catalog clip(s) not in feed, "
-            f"{len(extra)} feed item(s) not in catalog -> run: python scripts/generate_rss.py --clips"
+            f"clips.xml out of sync with YouTube-safe catalog: {len(missing)} safe clip(s) not in feed, "
+            f"{len(extra)} unexpected feed item(s) -> run: python scripts/generate_rss.py --clips"
         )
-    else:
-        ok(f"clips_catalog.json ({len(clips)}) == clips.xml ({len(xml_urls)})")
+    elif not xml_explicit:
+        ok(
+            f"clips_catalog.json ({len(clips)} total, {filtered_explicit_count} explicit filtered) "
+            f"== clips.xml ({len(xml_urls)} YouTube-safe)"
+        )
     if (ROOT / "clips.xml").read_bytes() != (ROOT / "public/clips.xml").read_bytes():
         fail("clips.xml and public/clips.xml differ")
     legacy = (ROOT / "best_saved_clips/clips_catalog.json")

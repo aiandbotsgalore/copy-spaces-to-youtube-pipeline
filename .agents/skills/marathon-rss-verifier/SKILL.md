@@ -24,9 +24,13 @@ SpacePipe serves three distinct RSS feeds that must never have cross-feed contam
 
 | Feed | Path | Contents | Exclusions |
 | :--- | :--- | :--- | :--- |
-| **YouTube Podcasts** | `podcast.xml` | Approved episodes $\le$ 11h 58m, chunked marathon parts `(Part X)` | Raw marathon files (> 11h 58m), highlight clips |
+| **YouTube Podcasts** | `podcast.xml` | Approved episodes $\le$ 11h 58m, chunked marathon parts `(Part X)`, YouTube-safe titles | Raw marathon files (> 11h 58m), highlight clips, sexually explicit titles |
 | **Complete Archive** | `podcast_archive.xml` | Complete unconstrained historical archive, uncut marathons | None |
-| **Highlights / Clips** | `clips.xml` | Short clips from `public/clips/clips_catalog.json` | Full episodes, multipart marathon chunks |
+| **Highlights / Clips** | `clips.xml` | YouTube-safe short clips from `public/clips/clips_catalog.json` | Full episodes, multipart marathon chunks, sexually explicit titles |
+
+### 3. YouTube Explicit-Title Content Filter
+- `scripts/youtube_content_filter.py` must hold back any episode or highlight clip whose title is sexually explicit from both `podcast.xml` and `clips.xml` (while keeping `podcast_archive.xml` and `public/clips/clips_catalog.json` intact).
+- Verify with `python scripts/verify_data.py` and `python -m pytest tests/test_youtube_content_filter.py`.
 
 ## Verification Procedures
 

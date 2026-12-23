@@ -13,6 +13,7 @@ on:
       - 'public/**'
       - 'voice_profiles.json'
       - 'scripts/generate_rss.py'
+      - 'scripts/youtube_content_filter.py'
       - 'scripts/sync_clips_catalog.py'
       - 'scripts/sync_clips_to_r2.py'
       - 'scripts/sync_transcripts_to_r2.py'
@@ -107,7 +108,11 @@ jobs:
         run: |
           python3 - << 'PYEOF'
           import re, sys
+          import xml.etree.ElementTree as ET
           from pathlib import Path
+
+          sys.path.insert(0, str(Path("scripts").resolve()))
+          from youtube_content_filter import is_explicit_youtube_title
 
           clip_re = re.compile(r'^(?:(\d+)h)?(\d+)m(\d+)s_|^clip_', re.I)
           for feed in ["podcast.xml", "podcast_archive.xml", "clips.xml"]:
@@ -131,7 +136,16 @@ jobs:
                       if sec > 11*3600 + 58*60:
                           print(f"Error: {feed} has item exceeding YouTube 11h58m cap: {dur}")
                           sys.exit(1)
-              print(f"Valid RSS & isolation OK: {feed} ({len(enclosures)} items)")
+                  root = ET.fromstring(txt)
+                  explicit_leaks = [
+                      (it.findtext("title") or "")
+                      for it in root.findall(".//item")
+                      if is_explicit_youtube_title(it.findtext("title") or "")
+                  ]
+                  if explicit_leaks:
+                      print(f"Error: {feed} contains {len(explicit_leaks)} sexually explicit title(s): {explicit_leaks[:3]}")
+                      sys.exit(1)
+              print(f"Valid RSS, isolation & YouTube content filter OK: {feed} ({len(enclosures)} items)")
           PYEOF
 
       - name: Install Dependencies & Build Web App

@@ -230,6 +230,11 @@ def fetch_all_releases(repo: str, token: str) -> list:
 
 def generate_podcast_rss():
     print("\n[🎙️] GENERATING PODCAST EPISODE RSS FEEDS...")
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from youtube_content_filter import match_explicit_title_terms
+
     d = get_repo_details()
     releases = fetch_all_releases(d["repo"], d["token"])
 
@@ -239,6 +244,7 @@ def generate_podcast_rss():
     archive_items = []
     unlisted_episodes = []
     over_limit_episodes = []
+    explicit_filtered_episodes = []
 
     for rel in sorted_releases:
         recorded_dt = extract_recorded_datetime(rel)
@@ -339,10 +345,14 @@ def generate_podcast_rss():
             archive_items.append(item_xml)
 
             # Check if this item qualifies for YouTube Podcasts:
-            # Must be approved, must NOT be an uncut monolith alongside split parts,
+            # Must be approved, must NOT have a sexually explicit title,
+            # must NOT be an uncut monolith alongside split parts,
             # and must NOT exceed YouTube's maximum duration (11h 58m buffer).
+            explicit_hits = match_explicit_title_terms(rel.get("name") or "") or match_explicit_title_terms(item_title)
             if archive_only_monolith:
                 over_limit_episodes.append((f"{rel['name']} (uncut monolith excluded — split parts present)", duration))
+            elif explicit_hits:
+                explicit_filtered_episodes.append((item_title, ", ".join(explicit_hits)))
             elif not is_yt_approved:
                 unlisted_episodes.append((rel["name"], yt_status))
             elif not is_multi and dur_seconds > MAX_YOUTUBE_DURATION_SECONDS:
@@ -382,6 +392,9 @@ def generate_podcast_rss():
     print(f"[✓] Generated podcast_archive.xml: {len(archive_items)} total episodes")
     print(f"    Held back (Unlisted / Pending): {len(unlisted_episodes)}")
     print(f"    Excluded (> 11h 58m marathon):  {len(over_limit_episodes)}")
+    print(f"    Blocked (Explicit YT title):    {len(explicit_filtered_episodes)}")
+    for blocked_title, blocked_reason in explicit_filtered_episodes:
+        print(f"      - [FILTERED] {blocked_title} ({blocked_reason})")
 
 
 def generate_clips_rss():
@@ -393,6 +406,10 @@ def generate_clips_rss():
         is_excluded_clip_episode,
         normalize_clip_timestamps,
         sort_clips_canonical,
+    )
+    from youtube_content_filter import (
+        is_explicit_youtube_title,
+        match_explicit_title_terms,
     )
 
     d = get_repo_details()
@@ -438,6 +455,7 @@ def generate_clips_rss():
     ordered_clips = sort_clips_canonical([dict(c) for c in clips if isinstance(c, dict)])
     items = []
     skipped_invalid = 0
+    skipped_explicit = 0
     for c in ordered_clips:
         if is_excluded_clip_episode(str(c.get("release_tag") or ""), str(c.get("episode") or "")):
             skipped_invalid += 1
@@ -456,6 +474,9 @@ def generate_clips_rss():
             continue
 
         raw_title = str(c.get("title") or "Highlight Clip").strip()
+        if match_explicit_title_terms(raw_title):
+            skipped_explicit += 1
+            continue
         category = str(c.get("category") or "Highlights").strip()
         minutes = int(duration_sec // 60)
         seconds = int(duration_sec % 60)
@@ -507,7 +528,7 @@ def generate_clips_rss():
             desc_parts.append(f"\nHighlight Note:\n{reason}")
         if snippet:
             desc_parts.append(f"\nTranscript Quote:\n\"{snippet}\"")
-        if ep_title:
+        if ep_title and not is_explicit_youtube_title(ep_title):
             desc_parts.append(f"\nOriginal Space: {ep_title}")
         desc_parts.append(f"\nDirect Audio: {url}")
 
@@ -563,7 +584,10 @@ def generate_clips_rss():
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
             f.write(rss_content)
-    print(f"[✓] Generated clips.xml: {len(items)} curated highlight items (skipped {skipped_invalid} invalid/excluded)")
+    print(
+        f"[✓] Generated clips.xml: {len(items)} curated highlight items "
+        f"(skipped {skipped_invalid} invalid/excluded, {skipped_explicit} sexually explicit titles)"
+    )
 
     if os.path.exists("site"):
         with open("site/clips.xml", "w", encoding="utf-8") as f:
