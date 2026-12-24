@@ -1,16 +1,25 @@
 {
-  "last_updated": "2026-12-23T08:33:33.243992+00:00",
-  "total_episodes_with_audio": 1076,
+  "last_updated": "2026-12-24T11:13:26.650109+00:00",
+  "total_episodes_with_audio": 1077,
   "transcribed_count": 1076,
-  "untranscribed_count": 0,
+  "untranscribed_count": 1,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 0,
-  "focus_mode": "backlog",
+  "recent_untranscribed_count": 1,
+  "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 100.0,
-  "auto_chain_active": false,
-  "is_queue_complete": true,
+  "percent_complete": 99.9,
+  "auto_chain_active": true,
+  "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": []
+  "next_in_queue": [
+    {
+      "tag": "20261223_1lgRmenPJNYEzN",
+      "name": "Boot 2 2026-12-23 23:38",
+      "date": "Dec 23, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 311058135
+    }
+  ]
 }
