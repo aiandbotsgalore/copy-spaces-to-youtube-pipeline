@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-24T11:13:26.650109+00:00",
-  "total_episodes_with_audio": 1077,
-  "transcribed_count": 1076,
+  "last_updated": "2026-12-24T13:57:53.313050+00:00",
+  "total_episodes_with_audio": 1078,
+  "transcribed_count": 1077,
   "untranscribed_count": 1,
   "excluded_music_loops_count": 1,
   "recent_untranscribed_count": 1,
@@ -14,12 +14,12 @@
   "failed_episodes": {},
   "next_in_queue": [
     {
-      "tag": "20261223_1lgRmenPJNYEzN",
-      "name": "Boot 2 2026-12-23 23:38",
-      "date": "Dec 23, 2026",
+      "tag": "20261224_1XyWQnVkRWVWNB",
+      "name": "Man to man w/@tupacabra 2026-12-24 07:50",
+      "date": "Dec 24, 2026",
       "is_recent": true,
       "mp3_count": 1,
-      "total_audio_bytes": 311058135
+      "total_audio_bytes": 311503371
     }
   ]
 }
