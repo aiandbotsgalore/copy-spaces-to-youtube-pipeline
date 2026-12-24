@@ -19695,25 +19695,28 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02h16m08s_The_Ultimate_Cyber_Truck_Bus_Idea_ab7051.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261124_1AMjRXmVnqlaZV::487000_ab5440b0",
-    "release_tag": "20261124_1AMjRXmVnqlaZV",
-    "episode": "We_Build_Grow_Each_Other_Forward_Together",
-    "episode_date": "2026-11-24",
     "title": "I have the high ground",
     "category": "Wild Stories",
-    "start_seconds": 487.0,
-    "end_seconds": 547.0,
-    "duration": 60.0,
+    "start_seconds": 487.6,
+    "end_seconds": 541.8,
     "speakers": [
-      "Speaker"
+      "Speaker 1"
     ],
     "viral_score": 5.6,
     "reason": "Speaker 1 goes on an absurd, unprompted tangent about dying at age seven, losing their ego, and comparing the morning's drama to Star Wars and Obi-Wan Kenobi.",
     "transcript_snippet": "Speaker 1: i don't think i've had an ego since i was seven years old and it's not because i like did any cool meditation thing or anything um i i think i died when i was seven and then i came back and then then i learned meditation and then i learned other things um i think a lot of what happened this morning is just people that want to uh i don't know i mean it's like um i don't know star trek star wars  obi-wan like i have the high ground or something i don't know if people think that they just like need or want the high ground  i'm not sure sigma and again mornings like like people's regulatory like nervous systems operate different in the morning than they do in the evening and stuff right so it's  est yeah i don't know things are different and different the moon's doing something too",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/08m07s_I_have_the_high_ground_53730b.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261124_1AMjRXmVnqlaZV::487600_ff3ad9a3",
+    "release_tag": "20261124_1AMjRXmVnqlaZV",
+    "episode": "We_Build_Grow_Each_Other_Forward_Together",
+    "episode_date": "2026-11-24",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 486.1,
+    "clip_end_seconds": 542.6,
+    "duration": 56.5,
+    "source_duration_sec": 7317.82,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m07s_I_have_the_high_ground_53730b.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m07s_I_have_the_high_ground_53730b.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -19721,28 +19724,33 @@
       "audio_energy_0_3": 1.1,
       "works_standalone": 0.43,
       "not_filler": 0.95
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/08m07s_I_have_the_high_ground_53730b.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m07s_I_have_the_high_ground_53730b.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261124_1AMjRXmVnqlaZV::2268000_30c00364",
-    "release_tag": "20261124_1AMjRXmVnqlaZV",
-    "episode": "We_Build_Grow_Each_Other_Forward_Together",
-    "episode_date": "2026-11-24",
     "title": "Buying leftovers from a rotten apple",
     "category": "Passionate Rants",
-    "start_seconds": 2268.0,
-    "end_seconds": 2328.0,
-    "duration": 60.0,
+    "start_seconds": 2268.2,
+    "end_seconds": 2313.6,
     "speakers": [
-      "Speaker"
+      "Speaker 13"
     ],
     "viral_score": 6.5,
     "reason": "Crow goes on a furious rant against big tech, calling user interfaces 'garbage water trash' and mocking people for buying overpriced phones with a rotten apple logo.",
     "transcript_snippet": "Speaker 13: Yeah, because caption on X really, really, really, really, really, really, really sucks. I don't know why y'all think these developers are any good at anything. Because it's... 90% of y'all's software is like garbage water trash. Hardware, too. you were gonna use it like i don't know y'all are paying for a nice camera and a logo hola como te llamas and a piece and the rest of that is a piece of shit they're selling y'all a logo of a rotten apple and y'all are buying it and falling for it like it's in the logo and y'all are falling for it you're buying somebody's leftover trash apple with a bite in it that's not leftovers and trash i don't know what is",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/37m48s_Buying_leftovers_from_a_rotten_apple_7b85ca.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261124_1AMjRXmVnqlaZV::2268200_0f0462d6",
+    "release_tag": "20261124_1AMjRXmVnqlaZV",
+    "episode": "We_Build_Grow_Each_Other_Forward_Together",
+    "episode_date": "2026-11-24",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 2266.7,
+    "clip_end_seconds": 2314.4,
+    "duration": 47.7,
+    "source_duration_sec": 7317.82,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/37m48s_Buying_leftovers_from_a_rotten_apple_7b85ca.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/37m48s_Buying_leftovers_from_a_rotten_apple_7b85ca.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -19750,28 +19758,34 @@
       "audio_energy_0_3": 2.01,
       "works_standalone": 0.87,
       "not_filler": 0.95
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/37m48s_Buying_leftovers_from_a_rotten_apple_7b85ca.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/37m48s_Buying_leftovers_from_a_rotten_apple_7b85ca.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261124_1AMjRXmVnqlaZV::2422000_740b363a",
-    "release_tag": "20261124_1AMjRXmVnqlaZV",
-    "episode": "We_Build_Grow_Each_Other_Forward_Together",
-    "episode_date": "2026-11-24",
     "title": "You still have your butthole",
     "category": "Humor & Banter",
-    "start_seconds": 2422.0,
-    "end_seconds": 2482.0,
-    "duration": 60.0,
+    "start_seconds": 2422.5,
+    "end_seconds": 2452.0,
     "speakers": [
-      "Speaker"
+      "Speaker 13",
+      "Speaker 1"
     ],
     "viral_score": 7.2,
     "reason": "A hilarious and completely unhinged exchange where Speaker 1 complains about having everything taken away, prompting Crow to reassure him that he still has his butthole.",
     "transcript_snippet": "Speaker 1: I have had my passport taken away from me, I've had everything taken away from me. Again, this is proof of concept. You still have your butthole, right? Yeah, I do. But you know what? Again, I am holding the door open for all of you. You are all making money because I am holding open the door. Do you understand that? I was going to ask two questions. Go ahead. Your first one was okay. You still have your butthole and you still have your life. You're fine. No, I don't. You know what, Crow? I have my butthole. I don't have my life.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/40m22s_You_still_have_your_butthole_357a0c.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261124_1AMjRXmVnqlaZV::2422500_9669a399",
+    "release_tag": "20261124_1AMjRXmVnqlaZV",
+    "episode": "We_Build_Grow_Each_Other_Forward_Together",
+    "episode_date": "2026-11-24",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 2421.0,
+    "clip_end_seconds": 2452.8,
+    "duration": 31.8,
+    "source_duration_sec": 7317.82,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/40m22s_You_still_have_your_butthole_357a0c.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/40m22s_You_still_have_your_butthole_357a0c.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -19779,28 +19793,34 @@
       "audio_energy_0_3": 2.05,
       "works_standalone": 0.57,
       "not_filler": 0.97
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/40m22s_You_still_have_your_butthole_357a0c.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/40m22s_You_still_have_your_butthole_357a0c.mp3"
   },
   {
+    "title": "Squabbling over word puzzles",
+    "category": "Humor & Banter",
+    "start_seconds": 5262.0,
+    "end_seconds": 5309.9,
+    "speakers": [
+      "Speaker 13",
+      "Speaker 17"
+    ],
+    "viral_score": 4.8,
+    "reason": "A hilarious argument breaks out in the middle of Amanda explaining her word game app, with Crow aggressively psychoanalyzing the rules while insulting everyone's intelligence.",
+    "transcript_snippet": "Speaker 13: um type it in adding is adding a letter counts as changing a letter per line is that what you're saying correct if you want to read how to play it's above okay first we're going to add a random letter that we need so the l is getting put in immediately you're not going to be put in a random letter you use the letters no not a random letter i'm putting in the l that's needed first right that's the first way you change from pole to pole i get it And then you just, then at that point it doesn't fucking matter as long as you change it to the letter you need. You just keep going. Right? Right. Keep going. For that small example.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
     "id": "20261124_1AMjRXmVnqlaZV::5262000_6f7e78ba",
     "release_tag": "20261124_1AMjRXmVnqlaZV",
     "episode": "We_Build_Grow_Each_Other_Forward_Together",
     "episode_date": "2026-11-24",
-    "title": "Squabbling over word puzzles",
-    "category": "Humor & Banter",
-    "start_seconds": 5262.0,
-    "end_seconds": 5322.0,
-    "duration": 60.0,
-    "speakers": [
-      "Speaker"
-    ],
-    "viral_score": 4.8,
-    "reason": "A hilarious argument breaks out in the middle of Amanda explaining her word game app, with Crow aggressively psychoanalyzing the rules while insulting everyone's intelligence.",
-    "transcript_snippet": "Speaker 13: um type it in adding is adding a letter counts as changing a letter per line is that what you're saying correct if you want to read how to play it's above okay first we're going to add a random letter that we need so the l is getting put in immediately you're not going to be put in a random letter you use the letters no not a random letter i'm putting in the l that's needed first right that's the first way you change from pole to pole i get it And then you just, then at that point it doesn't fucking matter as long as you change it to the letter you need. You just keep going. Right? Right. Keep going. For that small example.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/01h27m42s_Squabbling_over_word_puzzles_afac51.mp3",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 5260.5,
+    "clip_end_seconds": 5310.7,
+    "duration": 50.2,
+    "source_duration_sec": 7317.82,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h27m42s_Squabbling_over_word_puzzles_afac51.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h27m42s_Squabbling_over_word_puzzles_afac51.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -19808,28 +19828,34 @@
       "audio_energy_0_3": 1.58,
       "works_standalone": 0.56,
       "not_filler": 0.89
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/01h27m42s_Squabbling_over_word_puzzles_afac51.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h27m42s_Squabbling_over_word_puzzles_afac51.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20261124_1AMjRXmVnqlaZV::6931000_e9da712c",
-    "release_tag": "20261124_1AMjRXmVnqlaZV",
-    "episode": "We_Build_Grow_Each_Other_Forward_Together",
-    "episode_date": "2026-11-24",
     "title": "Squatting in an 18th-century shack",
     "category": "Wild Stories",
-    "start_seconds": 6931.0,
-    "end_seconds": 6991.0,
-    "duration": 60.0,
+    "start_seconds": 6931.4,
+    "end_seconds": 6996.7,
     "speakers": [
-      "Speaker"
+      "Speaker 13",
+      "Speaker 25"
     ],
     "viral_score": 6.2,
     "reason": "Crow casually drops a wild personal anecdote about squatting for free in an abandoned 18th-century house without power or water, sparking a hilarious debate over property laws.",
     "transcript_snippet": "Speaker 13: i have a uh 1800s condo just no power water or wi-fi it's free though how do you have condos without that how do you have condos without utilities it's usually in the midst of it's not fluffing it up with words dude chill okay well words mean something it's a two-story it's a two-story house it's a piece of shit but like you know it's nice actually it's not that bad for for being free i got a freely mattress and a couch it's like a bedroom living room downstairs and upstairs completely yeah also missing some walls why it's empty well if you pay mortgage you pay utilities or you pay anything i don't pay anything i'm squatting on state-owned land next to some power line State-owned land, so you don't own the land. Nope, but nobody can touch me. Not even, like, I'm squatting. The government can't even touch me. I'm not breaking the law.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/01h55m31s_Squatting_in_an_18th-century_shack_045b5f.mp3",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261124_1AMjRXmVnqlaZV::6931400_aff1f682",
+    "release_tag": "20261124_1AMjRXmVnqlaZV",
+    "episode": "We_Build_Grow_Each_Other_Forward_Together",
+    "episode_date": "2026-11-24",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 6929.9,
+    "clip_end_seconds": 6997.5,
+    "duration": 67.6,
+    "source_duration_sec": 7317.82,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h55m31s_Squatting_in_an_18th-century_shack_045b5f.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h55m31s_Squatting_in_an_18th-century_shack_045b5f.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -19837,7 +19863,9 @@
       "audio_energy_0_3": 1.66,
       "works_standalone": 0.84,
       "not_filler": 0.95
-    }
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261124_1AMjRXmVnqlaZV/01h55m31s_Squatting_in_an_18th-century_shack_045b5f.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h55m31s_Squatting_in_an_18th-century_shack_045b5f.mp3"
   },
   {
     "title": "Unhinged Rent Begging And Zombie Games",
