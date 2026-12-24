@@ -1,8 +1,8 @@
 # SpacePipe Pipeline Health — DEGRADED
-_Updated: 2026-12-23 22:37:40 UTC_
+_Updated: 2026-12-24 04:58:55 UTC_
 
 ## What Broke and Why
-- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (425.5h). — _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._
+- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (431.9h). — _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._
 - **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) split into >20 generic Speaker labels. — _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._
 - **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout — _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._
 
