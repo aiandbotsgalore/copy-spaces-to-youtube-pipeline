@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-24T13:18:47.023465+00:00",
+  "timestamp": "2026-12-24T22:31:34.080107+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 15,
@@ -7,10 +7,10 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 1054,
-    "indexed_transcripts": 1053,
-    "expected_releases_live": 1125,
-    "gap_estimate": 71
+    "on_disk_transcripts": 1056,
+    "indexed_transcripts": 1056,
+    "expected_releases_live": 1126,
+    "gap_estimate": 70
   },
   "transcript_quality": {
     "cached_audited_total": 0,
@@ -32,16 +32,14 @@
       "20261223_1OdyZyJrRZlpAV",
       "20261222_1nQbmnjoALARLO",
       "20261222_1YRrpvEaAqqllz",
-      "20261221_1qVaOmbjqOoZop",
-      "20261221_1RebXYYdLjjWeB"
+      "20261221_1qVaOmbjqOoZop"
     ],
     "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
       "20261223_1OdyZyJrRZlpAV",
       "20261222_1nQbmnjoALARLO",
       "20261222_1YRrpvEaAqqllz",
-      "20261221_1qVaOmbjqOoZop",
-      "20261221_1RebXYYdLjjWeB"
+      "20261221_1qVaOmbjqOoZop"
     ],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
@@ -51,7 +49,7 @@
       }
     ],
     "recent_automated_label_changes": 4612,
-    "recent_human_labels_protected": 8
+    "recent_human_labels_protected": 12
   },
   "four_areas": {
     "tracking": {
@@ -66,44 +64,25 @@
     },
     "transcribing": {
       "status": "warning",
-      "what_broke": "The latest single-episode transcription job failed. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (440.2h).",
-      "why": "Cloud GPU worker timed out or hit a transient error. A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
+      "what_broke": "1 recent episode(s) are still waiting for a transcript. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (449.4h).",
+      "why": "Episodes downloaded cleanly and are waiting for the next free GPU batch slot. A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
     },
     "speaker_labels": {
       "status": "warning",
       "what_broke": "1 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (4 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
   "stuck_release_locks": [
     {
       "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 440.21,
+      "age_hours": 449.42,
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
     }
   ],
-  "recent_failures_count": 6,
-  "triaged_failures": [
-    {
-      "run_id": 51573141706,
-      "name": "Clips missing (10 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51573141706",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
-    },
-    {
-      "run_id": 51514254119,
-      "name": "Transcribe 20261223_1lgRmenPJNYEzN via zerogpu",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51514254119",
-      "root_cause": "Transient ZeroGPU Quota Exhausted",
-      "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
-      "is_transient": true,
-      "action": "auto_retried"
-    }
-  ],
-  "auto_retried_count": 2,
+  "recent_failures_count": 8,
+  "triaged_failures": [],
+  "auto_retried_count": 0,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-24 13:18:47 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** The latest single-episode transcription job failed. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (440.2h). \u2014 _Cloud GPU worker timed out or hit a transient error. A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (5 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Clips missing (10 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Transcribe 20261223_1lgRmenPJNYEzN via zerogpu):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 4612 automated turn change(s) logged, 8 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-24 22:31:34 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 recent episode(s) are still waiting for a transcript. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (449.4h). \u2014 _Episodes downloaded cleanly and are waiting for the next free GPU batch slot. A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (4 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 4612 automated turn change(s) logged, 12 human-corrected turn(s) protected from overwrite.\n"
 }
