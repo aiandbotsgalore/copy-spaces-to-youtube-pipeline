@@ -6422,8 +6422,8 @@
     "start_seconds": 494.1,
     "end_seconds": 540.4,
     "speakers": [
-      "Paul Vidal",
-      "Speaker 1"
+      "Speaker 1",
+      "Speaker 3"
     ],
     "viral_score": 5.2,
     "reason": "Hilariously absurd attempt to retell ancient mythology involving sandstone phalluses and birth.",
@@ -6457,7 +6457,7 @@
     "start_seconds": 3812.7,
     "end_seconds": 3856.9,
     "speakers": [
-      "Paul Vidal",
+      "Speaker 3",
       "Speaker 2",
       "Speaker 1"
     ],
@@ -6493,7 +6493,7 @@
     "start_seconds": 3856.9,
     "end_seconds": 3923.8,
     "speakers": [
-      "Paul Vidal",
+      "Speaker 3",
       "Speaker 1",
       "Speaker 4"
     ],
@@ -6529,7 +6529,7 @@
     "start_seconds": 6436.5,
     "end_seconds": 6498.9,
     "speakers": [
-      "Paul Vidal",
+      "Speaker 3",
       "Speaker 5"
     ],
     "viral_score": 5.7,
@@ -6564,8 +6564,8 @@
     "start_seconds": 10275.5,
     "end_seconds": 10334.2,
     "speakers": [
-      "Paul Vidal",
-      "Speaker 7"
+      "Speaker 7",
+      "Speaker 3"
     ],
     "viral_score": 5.5,
     "reason": "Intense hot take on AI video generation completely destroying the Hollywood entertainment industry.",
@@ -6776,7 +6776,7 @@
     "start_seconds": 11824.2,
     "end_seconds": 11891.0,
     "speakers": [
-      "Conscious Culprit",
+      "Speaker 2",
       "Speaker 8"
     ],
     "viral_score": 7.4,
@@ -9244,7 +9244,7 @@
     "start_seconds": 5936.5,
     "end_seconds": 6012.5,
     "speakers": [
-      "Conscious Culprit",
+      "Speaker 13",
       "Speaker 3",
       "Speaker 6"
     ],
@@ -12567,7 +12567,7 @@
     "start_seconds": 1933.0,
     "end_seconds": 2002.8,
     "speakers": [
-      "Conscious Culprit",
+      "Speaker 3",
       "Speaker 9"
     ],
     "viral_score": 6.1,
@@ -12636,7 +12636,7 @@
     "start_seconds": 3682.8,
     "end_seconds": 3765.9,
     "speakers": [
-      "Conscious Culprit"
+      "Speaker 3"
     ],
     "viral_score": 6.1,
     "reason": "Speaker 3 shares a wild conspiracy theory that microchips aren't human inventions at all, but reverse-engineered tech from the 1947 Roswell crash housed in Taiwan.",
@@ -12909,8 +12909,8 @@
     "start_seconds": 11689.2,
     "end_seconds": 11718.4,
     "speakers": [
-      "Conscious Culprit",
       "Speaker 23",
+      "Speaker 14",
       "Speaker 2"
     ],
     "viral_score": 6.6,
@@ -12945,9 +12945,10 @@
     "start_seconds": 15134.9,
     "end_seconds": 15202.5,
     "speakers": [
-      "Conscious Culprit",
       "Speaker 28",
-      "Speaker 23"
+      "Speaker 23",
+      "Speaker 14",
+      "Speaker 30"
     ],
     "viral_score": 6.8,
     "reason": "Hilarious banter about the bizarre side effects of Kambo frog medicine, complete with accidental mishearing jokes about legs and intense swelling.",
@@ -13365,8 +13366,8 @@
     "start_seconds": 218.0,
     "end_seconds": 248.0,
     "speakers": [
-      "Conscious Culprit",
-      "Speaker 2"
+      "Speaker 2",
+      "Speaker 3"
     ],
     "viral_score": 6.5,
     "reason": "Absurd and hilarious banter about someone posting their private photos in the group chat and deleting it before anyone noticed.",
@@ -14395,7 +14396,7 @@
     "start_seconds": 34.9,
     "end_seconds": 78.2,
     "speakers": [
-      "Conscious Culprit",
+      "Speaker 1",
       "Speaker 2"
     ],
     "viral_score": 6.6,
@@ -15036,9 +15037,11 @@
     "start_seconds": 5718.2,
     "end_seconds": 5768.6,
     "speakers": [
-      "Conscious Culprit",
       "Speaker 15",
-      "Speaker 13"
+      "Speaker 13",
+      "Speaker 17",
+      "Speaker 2",
+      "Speaker 11"
     ],
     "viral_score": 7.1,
     "reason": "Absurd, escalating comedic banter about bizarre methods for summoning UFO orbs, culminating in a hilarious punchline.",
@@ -15072,8 +15075,8 @@
     "start_seconds": 8400.6,
     "end_seconds": 8448.2,
     "speakers": [
-      "Conscious Culprit",
       "Speaker 22",
+      "Speaker 2",
       "Speaker 13"
     ],
     "viral_score": 6.3,
@@ -15221,8 +15224,8 @@
     "start_seconds": 30013.1,
     "end_seconds": 30053.2,
     "speakers": [
-      "Conscious Culprit",
       "Speaker 38",
+      "Speaker 67",
       "Speaker 68"
     ],
     "viral_score": 6.4,
@@ -23493,7 +23496,7 @@
     "start_seconds": 246.6,
     "end_seconds": 322.1,
     "speakers": [
-      "Conscious Culprit"
+      "Speaker 3"
     ],
     "viral_score": 7.5,
     "reason": "Hilarious personal anecdote about taking six grams of mushrooms, freaking out because he couldn't pee, Googling it to find Google telling him he has acute urinary failure and needs to call 911, and ending up at the hospital blind without his glasses or phone.",
@@ -24811,7 +24814,7 @@
     "start_seconds": 4263.8,
     "end_seconds": 4315.3,
     "speakers": [
-      "Conscious Culprit",
+      "Speaker 4",
       "Speaker 11"
     ],
     "viral_score": 6,
