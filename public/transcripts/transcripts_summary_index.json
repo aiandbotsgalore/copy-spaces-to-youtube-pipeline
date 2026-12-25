@@ -1,5 +1,23 @@
 [
   {
+    "release_id": 497071064,
+    "release_tag": "20261225_1OdyMOaVoMQrBV",
+    "title": "Cool Christmas 🎄 2026-12-25 07:38",
+    "published_at": "2026-12-25T07:42:35Z",
+    "episode_date": "2026-12-25",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261225_1OdyMOaVoMQrBV/20261225_1OdyMOaVoMQrBV_Cool_Christmas_2026-12-25_07_38.m4a",
+    "segment_count": 16,
+    "body": "- **Space Title:** Cool Christmas 🎄 2026-12-25 07:38\n- **Duration:** 00:01:43\n- **Processed:** 20261225_1OdyMOaVoMQrBV\n- **Source ID:** 1OdyMOaVoMQrBV\n\n---\nMETADATA::DURATION::00:01:43\nMETADATA::SOURCE_ID::1OdyMOaVoMQrBV\nMETADATA::EPISODE_DATE::20261225\nMETADATA::HOST::delta_waverider\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 103,
+    "host_handle": "delta_waverider",
+    "speakers": [
+      "Speaker 1",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4"
+    ]
+  },
+  {
     "release_id": 496963084,
     "release_tag": "20261225_1ybqkRPQBOnEKq",
     "title": "Mistletoe_Mayhem_Hot_Cocoa_Vibes_2026-12-25_03_50",
