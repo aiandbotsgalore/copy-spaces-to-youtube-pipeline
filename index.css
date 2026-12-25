@@ -64,3 +64,76 @@ textarea,
   background: #2e354f;
   border-radius: 4px;
 }
+
+/* Semantic <progress> bar for live episode download & GPU transcription status */
+progress.sp-episode-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  display: block;
+  inline-size: 100%;
+  block-size: var(--sp-progress-height, 0.45rem);
+  --progress-bar-radius: 9999px;
+  border-radius: var(--progress-bar-radius);
+  background: var(--progress-bar-track, rgba(30, 41, 59, 0.95));
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+  container-type: inline-size;
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-animation-duration: 1.5s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.sp-episode-progress {
+    --progress-bar-indeterminate-animation-duration: 10s;
+  }
+}
+
+progress.sp-episode-progress[data-phase="downloading"] {
+  --progress-bar-fill: linear-gradient(90deg, #38bdf8 0%, #6366f1 100%);
+}
+
+progress.sp-episode-progress[data-phase="transcribing"] {
+  --progress-bar-fill: linear-gradient(90deg, #6366f1 0%, #10b981 100%);
+}
+
+progress.sp-episode-progress:indeterminate {
+  --progress-bar-animation: var(
+    --progress-bar-indeterminate-animation,
+    sp-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+  );
+}
+
+progress.sp-episode-progress:dir(rtl) {
+  --progress-bar-indeterminate-animation: sp-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+progress.sp-episode-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.sp-episode-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill, #6366f1);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: var(--progress-bar-animation, none);
+}
+
+progress.sp-episode-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill, #6366f1);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: var(--progress-bar-animation, none);
+}
+
+@keyframes sp-progress-indeterminate {
+  from, to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}

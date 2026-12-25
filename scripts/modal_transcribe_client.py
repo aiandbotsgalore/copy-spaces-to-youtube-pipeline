@@ -60,11 +60,11 @@ DEFAULT_MODAL_ENDPOINT = (os.environ.get("MODAL_TRANSCRIBE_URL") or "").strip()
 # Long audio is therefore split client-side into short, sample-accurate chunks that run in parallel,
 # each bounded by a client-side time limit with one automatic retry.
 MODAL_SPLIT_ENABLED = (os.environ.get("MODAL_CLIENT_SPLIT") or "1").strip().lower() not in ("0", "false", "no")
-MODAL_SPLIT_THRESHOLD_SEC = float(os.environ.get("MODAL_SPLIT_THRESHOLD_SEC") or 2700)  # split parts longer than 45 min
-MODAL_CHUNK_SEC = float(os.environ.get("MODAL_CHUNK_SEC") or 1800)  # 30-min chunks (~27 MB FLAC each)
-MODAL_CALL_TIMEOUT_SEC = float(os.environ.get("MODAL_CALL_TIMEOUT_SEC") or 1500)  # 25 min per call
-MODAL_UNIT_RETRIES = int(os.environ.get("MODAL_UNIT_RETRIES") or 1)
-MODAL_MAX_WORKERS = int(os.environ.get("MODAL_MAX_WORKERS") or 8)
+MODAL_SPLIT_THRESHOLD_SEC = float(os.environ.get("MODAL_SPLIT_THRESHOLD_SEC") or 900)  # split parts longer than 15 min across parallel GPUs
+MODAL_CHUNK_SEC = float(os.environ.get("MODAL_CHUNK_SEC") or 900)  # 15-min chunks (~13 MB FLAC each)
+MODAL_CALL_TIMEOUT_SEC = float(os.environ.get("MODAL_CALL_TIMEOUT_SEC") or 1200)  # 20 min per call
+MODAL_UNIT_RETRIES = int(os.environ.get("MODAL_UNIT_RETRIES") or 2)
+MODAL_MAX_WORKERS = int(os.environ.get("MODAL_MAX_WORKERS") or 24)
 
 
 class ModalCallTimeout(RuntimeError):
@@ -109,16 +109,31 @@ def _download_file(url: str, dest: Path, token: Optional[str] = None) -> Path:
 
 def _split_audio_to_flac_chunks(src: Path, out_dir: Path, chunk_sec: float) -> List[Tuple[Path, float]]:
     """
-    Decodes once to 16 kHz mono WAV, then cuts sample-exact FLAC slices (lossless, no encoder padding drift).
-    WAV input seeking is exact, so each chunk's duration is known precisely and timestamps line up across chunks.
+    Single-pass multi-threaded FFmpeg decode + segment into sample-accurate 16 kHz mono FLAC slices
+    (no giant intermediate WAV file on disk; ~3x faster). Falls back to 2-pass WAV slicing if needed.
     """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg is required to split long audio for Modal.")
     out_dir.mkdir(parents=True, exist_ok=True)
+    seg_res = subprocess.run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-threads", "0",
+            "-i", str(src), "-vn", "-ac", "1", "-ar", "16000",
+            "-f", "segment", "-segment_time", f"{chunk_sec:.3f}", "-reset_timestamps", "1",
+            "-c:a", "flac", str(out_dir / "chunk_%03d.flac"),
+        ],
+        check=False,
+    )
+    seg_files = sorted(p for p in out_dir.glob("chunk_*.flac") if p.is_file() and p.stat().st_size > 0)
+    if seg_res.returncode == 0 and seg_files:
+        return [(p, _probe_duration(str(p)) or chunk_sec) for p in seg_files]
+
+    for p in out_dir.glob("chunk_*.flac"):
+        p.unlink(missing_ok=True)
     wav = out_dir / "decoded_16k_mono.wav"
     subprocess.run(
-        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-threads", "0", "-i", str(src),
          "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
         check=True,
     )
@@ -131,7 +146,7 @@ def _split_audio_to_flac_chunks(src: Path, out_dir: Path, chunk_sec: float) -> L
             dur = min(chunk_sec, total - start)
             out = out_dir / f"chunk_{idx:03d}.flac"
             subprocess.run(
-                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-threads", "0",
                  "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(wav), "-c:a", "flac", str(out)],
                 check=True,
             )

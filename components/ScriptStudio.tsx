@@ -1730,7 +1730,17 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
     stopStream.current = streamRun(projectId, runId, ev => {
       setEvents(prev => (prev.some(p => p.seq === ev.seq) ? prev : [...prev, ev]));
       if (ev.type === 'decision' || ev.type === 'finished' || ev.type === 'status') void refreshRun(projectId, runId);
-    }, () => { void refreshRun(projectId, runId); void load(projectId); });
+    }, () => {
+      void refreshRun(projectId, runId);
+      // Never wipe unsaved edits in the editor when a background refine stream finishes or drops.
+      void scriptApi.project(projectId).then(r => {
+        setData(r);
+        if (!dirtyRef.current) {
+          setSegments(r.head ? r.head.segments : null);
+          setDirty(false);
+        }
+      }).catch(setError);
+    });
     return () => stopStream.current?.();
   }, [projectId, runId, refreshRun, load]);
 
@@ -2211,7 +2221,7 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
                   trimBasis: 'full',
                   fn: registered.fn || 'evidence',
                   rationale: `Extracted from manuscript: ${registered.speaker} (${registered.timestamp || registered.time})`,
-                  locked: false,
+                  locked: !!b.locked,
                 };
                 segmentsChanged = true;
               }
@@ -2262,8 +2272,23 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
 
   const syncClipsFromScript = syncClipsFromManuscript;
 
+  const confirmRecordingApproval = async (actionLabel: string): Promise<boolean> => {
+    if (!project || !data?.head) return false;
+    const recId = project.manuscript?.recording?.versionId;
+    if (recId && recId === data.head.id) return true;
+    const msg = recId
+      ? `The script currently open is not your Approved Recording Manuscript (you are editing a different version). Continue to ${actionLabel} with this unapproved draft anyway?`
+      : `This script has not been marked as your Approved Recording Manuscript yet (only locked passages are approved). Continue to ${actionLabel} with this working draft anyway?`;
+    return appDialog.confirm({
+      title: 'Unapproved Working Draft',
+      message: msg,
+      confirmLabel: 'Continue anyway',
+    });
+  };
+
   const sendToMontage = async () => {
     if (!data?.head) return;
+    if (!(await confirmRecordingApproval('send to Montage Studio'))) return;
     const c = compileScript(project, data.head, { clipAudioUrl: clipId => scriptApi.clipAudioUrl(project.id, clipId) });
     if (!c || !c.ok) {
       if (c?.blocked?.length) {
@@ -2279,6 +2304,7 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
 
   const finishEpisode = async () => {
     if (!data?.head) return;
+    if (!(await confirmRecordingApproval('render the finished episode'))) return;
     const c = compileScript(project, data.head, { clipAudioUrl: clipId => scriptApi.clipAudioUrl(project.id, clipId) });
     if (!c || !c.ok) {
       if (c?.blocked?.length) {
@@ -2380,7 +2406,14 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
           <span>Versions ({data?.versions.length || 0})</span>
         </button>
 
-        <button className={btnGhost} onClick={() => setShowUploadVersionModal(true)} title="Upload a script file or paste text">
+        <button
+          className={btnGhost}
+          onClick={async () => {
+            if (dirty && !(await appDialog.confirm({ title: 'Unsaved Edits', message: 'You have unsaved edits. Uploading a new script version will replace the open script and discard them. Continue?', confirmLabel: 'Discard & Upload', destructive: true }))) return;
+            setShowUploadVersionModal(true);
+          }}
+          title="Upload a script file or paste text"
+        >
           <Upload size={12} /> Upload
         </button>
 
@@ -2736,19 +2769,16 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
               {dirty && <span className="text-xs text-amber-300 font-medium px-2 py-0.5 rounded bg-amber-950/30 border border-amber-800/40">Unsaved edits</span>}
               <button
                 className={btnGhost}
-                disabled={!dirty && (!segments || segments.length === 0)}
+                disabled={!dirty}
                 onClick={async () => {
-                  if (dirty) {
-                    if (await appDialog.confirm({ title: 'Discard Edits', message: 'Discard all unsaved edits and revert to the saved version?', confirmLabel: 'Discard', destructive: true })) {
-                      setSegments(data?.head?.segments || null);
-                      setDirty(false);
-                      dirtyRef.current = false;
-                    }
-                  } else if (segments && segments.length > 0) {
-                    void handleResetScript();
+                  if (!dirty) return;
+                  if (await appDialog.confirm({ title: 'Discard Edits', message: 'Discard all unsaved edits and revert to the saved version?', confirmLabel: 'Discard', destructive: true })) {
+                    setSegments(data?.head?.segments || null);
+                    setDirty(false);
+                    dirtyRef.current = false;
                   }
                 }}
-                title={dirty ? 'Discard unsaved edits and revert' : 'Clear / Reset script'}
+                title="Discard unsaved edits and revert to the last saved version"
               >
                 <RotateCcw size={12} /> Discard
               </button>
@@ -2928,7 +2958,10 @@ export default function ScriptStudio({ onOpenMontage }: { onOpenMontage?: () => 
                 <button
                   className={takesCount.withTake === 0 ? btnPrimary : btnGhost}
                   disabled={!data?.head || dirty || !takesCount.narration}
-                  onClick={() => void preview.start()}
+                  onClick={async () => {
+                    if (!(await confirmRecordingApproval(takesCount.withTake === 0 ? 'synthesize all Vox takes' : 'preview narration audio'))) return;
+                    void preview.start();
+                  }}
                   title={takesCount.withTake === 0 ? "Synthesize all voiceover lines with Logan's Vox voice" : "Preview all narration with Vox"}
                 >
                   <Mic size={12} /> {takesCount.withTake === 0 ? 'Synthesize All Vox Takes' : 'Preview audio'}

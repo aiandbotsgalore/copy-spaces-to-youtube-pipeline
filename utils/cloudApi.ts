@@ -1,0 +1,535 @@
+/**
+ * Typed client for SpacePipe Public Cloud endpoints (`/api/auth/*` and `/api/cloud/*`)
+ * plus lightweight adapters that map Cloud Spaces/Jobs to existing Studio types.
+ */
+import type { Release, WorkflowRun } from '../types';
+
+export interface CloudUser {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string;
+  feedSlug: string;
+  podcastTitle: string;
+  podcastDescription: string;
+  podcastAuthor: string;
+  storageUsedBytes: number;
+  storageReservedBytes: number;
+  storageQuotaBytes: number;
+  lastLoginAt: string;
+}
+
+export interface CloudFeeds {
+  podcast: string;
+  archive: string;
+  clips: string;
+}
+
+export interface CloudSessionResponse {
+  configured: boolean;
+  authenticated: boolean;
+  user?: CloudUser;
+  feeds?: CloudFeeds;
+}
+
+export interface CloudSpacePart {
+  id: string;
+  partNumber: number;
+  label: string;
+  partToken: string;
+  mimeType: 'audio/mp4' | 'audio/mpeg';
+  sizeBytes: number;
+  durationSec: number;
+  startSec: number;
+  endSec: number | null;
+  isArchiveOnly: boolean;
+  mediaUrl: string;
+  downloadUrl: string;
+}
+
+export interface CloudSpace {
+  id: string;
+  sourceUrl: string | null;
+  sourceId: string | null;
+  title: string;
+  hostHandle: string;
+  description: string;
+  recordedAt: string;
+  durationSec: number;
+  status: 'queued' | 'downloading' | 'splitting' | 'transcribing' | 'ready' | 'failed' | 'deleting';
+  errorMessage: string | null;
+  youtubeStatus: 'approved' | 'unlisted';
+  ingestStage?: string | null;
+  ingestProgressPct?: number;
+  ingestStartedAt?: string | null;
+  hasTranscript: boolean;
+  transcribeStatus?: 'ready' | 'transcribing' | 'failed' | null;
+  transcribeStage?: string | null;
+  transcribeProgressPct?: number;
+  transcribeStartedAt?: string | null;
+  transcribeError?: string | null;
+  audioClearedAt: string | null;
+  totalBytes: number;
+  createdAt: string;
+  parts: CloudSpacePart[];
+}
+
+export interface CloudJob {
+  id: string;
+  spaceId: string;
+  spaceTitle: string;
+  jobType: 'url_ingest' | 'local_upload' | 'transcribe';
+  status: 'queued' | 'downloading' | 'splitting' | 'ready' | 'failed';
+  stageLabel: string;
+  progressPct: number;
+  errorMessage: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+export interface CloudClip {
+  id: string;
+  spaceId: string | null;
+  title: string;
+  startSec: number;
+  endSec: number;
+  mimeType: 'audio/mp4' | 'audio/mpeg';
+  sizeBytes: number;
+  mediaUrl: string;
+  createdAt: string;
+}
+
+export function formatStorageBytes(bytes: number): string {
+  const b = Math.max(0, Number(bytes) || 0);
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function formatDurationHms(totalSec: number): string {
+  const s = Math.max(0, Math.round(totalSec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+async function parseJsonOrThrow<T>(res: Response): Promise<T> {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    if (!res.ok) throw new Error(`Request failed (${res.status})`);
+    throw new Error('Unexpected response from server.');
+  }
+  const data = (await res.json()) as T & { ok?: boolean; error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function fetchCloudSession(): Promise<CloudSessionResponse> {
+  try {
+    const res = await fetch('/api/auth/session', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      return { configured: false, authenticated: false };
+    }
+    return (await res.json()) as CloudSessionResponse;
+  } catch {
+    return { configured: false, authenticated: false };
+  }
+}
+
+export async function logoutCloudSession(): Promise<void> {
+  await fetch('/api/auth/logout', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+  }).catch(() => {});
+}
+
+export async function listCloudSpaces(): Promise<CloudSpace[]> {
+  const res = await fetch('/api/cloud/spaces', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ spaces: CloudSpace[] }>(res);
+  return data.spaces || [];
+}
+
+export async function ingestCloudSpaceUrl(url: string): Promise<{
+  ok: boolean;
+  duplicate?: boolean;
+  spaceId?: string;
+  jobId?: string;
+  message?: string;
+}> {
+  const res = await fetch('/api/cloud/spaces/ingest', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function uploadCloudAudioDirect(input: {
+  file: File;
+  title: string;
+  description: string;
+  recordedAt: string;
+  durationSec: number;
+  onProgress?: (label: string) => void;
+}): Promise<{ spaceId: string; mediaUrl: string }> {
+  const rawType = (input.file.type || '').split(';')[0].trim().toLowerCase();
+  const inferredType = rawType
+    ? rawType
+    : input.file.name.toLowerCase().endsWith('.mp3')
+      ? 'audio/mpeg'
+      : 'audio/mp4';
+
+  input.onProgress?.('Requesting secure upload slot…');
+  const initRes = await fetch('/api/cloud/spaces/upload-url', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sizeBytes: input.file.size,
+      contentType: inferredType,
+      durationSec: input.durationSec,
+      title: input.title,
+      description: input.description,
+      recordedAt: input.recordedAt,
+    }),
+  });
+  const init = await parseJsonOrThrow<{
+    uploadId: string;
+    spaceId: string;
+    uploadUrl: string;
+    requiredHeaders: Record<string, string>;
+  }>(initRes);
+
+  input.onProgress?.('Uploading audio directly to cloud storage…');
+  const putRes = await fetch(init.uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': init.requiredHeaders['Content-Type'],
+    },
+    body: input.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Direct upload failed (HTTP ${putRes.status}).`);
+  }
+
+  input.onProgress?.('Verifying and saving to your archive…');
+  const doneRes = await fetch('/api/cloud/spaces/complete-upload', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      uploadId: init.uploadId,
+      durationSec: input.durationSec,
+      title: input.title,
+      description: input.description,
+    }),
+  });
+  const done = await parseJsonOrThrow<{ spaceId: string; mediaUrl: string }>(doneRes);
+  return done;
+}
+
+export async function updateCloudSpace(
+  spaceId: string,
+  patch: { title?: string; description?: string; youtubeStatus?: 'approved' | 'unlisted' }
+): Promise<void> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  await parseJsonOrThrow(res);
+}
+
+export async function deleteCloudSpace(spaceId: string): Promise<{ freedBytes: number }> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function listCloudJobs(): Promise<CloudJob[]> {
+  const res = await fetch('/api/cloud/jobs', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ jobs: CloudJob[] }>(res);
+  return data.jobs || [];
+}
+
+export async function listCloudClips(): Promise<CloudClip[]> {
+  const res = await fetch('/api/cloud/clips', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ clips: CloudClip[] }>(res);
+  return data.clips || [];
+}
+
+export async function deleteCloudClip(clipId: string): Promise<void> {
+  const res = await fetch(`/api/cloud/clips/${encodeURIComponent(clipId)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  await parseJsonOrThrow(res);
+}
+
+export async function updateCloudSettings(patch: {
+  podcastTitle?: string;
+  podcastDescription?: string;
+  podcastAuthor?: string;
+  feedSlug?: string;
+}): Promise<{ settings: Partial<CloudUser>; feeds: CloudFeeds }> {
+  const res = await fetch('/api/cloud/settings', {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function deleteCloudAccount(): Promise<void> {
+  const res = await fetch('/api/cloud/account', {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  await parseJsonOrThrow(res);
+}
+
+export interface CloudWatcher {
+  id: string;
+  listId: string;
+  listUrl: string;
+  label: string;
+  filterHandles: string[];
+  enabled: boolean;
+  lastCheckedAt: string | null;
+  lastDispatchedAt: string | null;
+  lastError: string | null;
+  spacesQueuedCount: number;
+  createdAt: string;
+}
+
+export async function listCloudWatchers(): Promise<{ watchers: CloudWatcher[]; maxWatchers: number }> {
+  const res = await fetch('/api/cloud/watchers', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function createCloudWatcher(input: {
+  listUrl: string;
+  label?: string;
+  filterHandles?: string;
+}): Promise<{ watcher: CloudWatcher; discoveredOnCheck: number }> {
+  const res = await fetch('/api/cloud/watchers', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function updateCloudWatcher(
+  watcherId: string,
+  patch: { enabled?: boolean; label?: string; filterHandles?: string }
+): Promise<void> {
+  const res = await fetch(`/api/cloud/watchers/${encodeURIComponent(watcherId)}`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  await parseJsonOrThrow(res);
+}
+
+export async function deleteCloudWatcher(watcherId: string): Promise<void> {
+  const res = await fetch(`/api/cloud/watchers/${encodeURIComponent(watcherId)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  await parseJsonOrThrow(res);
+}
+
+export async function scanCloudWatchersNow(): Promise<{
+  watchersChecked: number;
+  listsFetched: number;
+  spacesDiscovered: number;
+  spacesQueued: number;
+}> {
+  const res = await fetch('/api/cloud/watchers/scan', {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function triggerCloudTranscribe(spaceId: string): Promise<{
+  ok: boolean;
+  jobId?: string;
+  alreadyTranscribed?: boolean;
+  message: string;
+}> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/transcribe`, {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function fetchCloudTranscriptText(spaceId: string): Promise<string | null> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/transcript`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Could not load transcript (HTTP ${res.status})`);
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html')) return null;
+  const text = await res.text();
+  if (/^\s*<!doctype\s+html/i.test(text) || /^\s*<html[\s>]/i.test(text)) return null;
+  return text;
+}
+
+export async function updateCloudTranscriptSpeakers(
+  spaceId: string,
+  payload: {
+    action: 'relabel' | 'undo' | 'reset_all';
+    scope?: 'cluster' | 'segment';
+    rawSpeaker?: string;
+    resolvedName?: string;
+    startSec?: number;
+    endSec?: number;
+  }
+): Promise<{ ok: boolean; updatedCount: number }> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/transcript`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export function extractCloudSpaceIdFromRelease(release: Pick<Release, 'body' | 'tag_name'>): string | null {
+  const m = release.body?.match(/METADATA::CLOUD_ID::([^\s]+)/);
+  if (m && m[1]) return m[1];
+  if (release.tag_name?.startsWith('cloud-')) return release.tag_name.slice(6);
+  return null;
+}
+
+/**
+ * Deterministic numeric ID derived from a UUID so existing `Release` components
+ * (which use numeric React keys and player IDs) work cleanly with Cloud Spaces.
+ */
+function stableNumericId(uuid: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < uuid.length; i++) {
+    h ^= uuid.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) || 1;
+}
+
+export function cloudSpaceToRelease(space: CloudSpace): Release {
+  const durationLabel = formatDurationHms(space.durationSec);
+  const activeStartedAt =
+    space.status === 'queued' || space.status === 'downloading' || space.status === 'splitting'
+      ? space.ingestStartedAt || space.createdAt
+      : space.transcribeStatus === 'transcribing'
+        ? space.transcribeStartedAt || space.createdAt
+        : null;
+  const metaLines = [
+    `METADATA::DURATION::${durationLabel}`,
+    space.sourceId ? `METADATA::SOURCE_ID::${space.sourceId}` : '',
+    `METADATA::CLOUD_ID::${space.id}`,
+    `METADATA::CLOUD_STATUS::${space.status}`,
+    space.ingestStage ? `METADATA::INGEST_STAGE::${space.ingestStage.replace(/[\r\n]+/g, ' ')}` : '',
+    typeof space.ingestProgressPct === 'number'
+      ? `METADATA::INGEST_PCT::${Math.round(space.ingestProgressPct)}`
+      : '',
+    space.transcribeStatus ? `METADATA::TRANSCRIBE_STATUS::${space.transcribeStatus}` : '',
+    space.transcribeStage ? `METADATA::TRANSCRIBE_STAGE::${space.transcribeStage.replace(/[\r\n]+/g, ' ')}` : '',
+    typeof space.transcribeProgressPct === 'number'
+      ? `METADATA::TRANSCRIBE_PCT::${Math.round(space.transcribeProgressPct)}`
+      : '',
+    activeStartedAt ? `METADATA::ACTIVE_STARTED_AT::${activeStartedAt}` : '',
+    space.transcribeError ? `METADATA::TRANSCRIBE_ERROR::${space.transcribeError.replace(/[\r\n]+/g, ' ')}` : '',
+    space.audioClearedAt ? 'METADATA::AUDIO_CLEARED::1' : '',
+    space.description || '',
+  ].filter(Boolean);
+
+  const mediaAssets: Release['assets'] = (space.parts || []).map(p => ({
+    id: stableNumericId(p.id),
+    name: `${space.parts.length > 1 ? `part-${p.partNumber}-` : ''}${space.id}${p.mimeType === 'audio/mpeg' ? '.mp3' : '.m4a'}`,
+    browser_download_url: p.mediaUrl,
+    size: p.sizeBytes,
+    content_type: p.mimeType,
+  }));
+  if (space.hasTranscript) {
+    mediaAssets.push({
+      id: stableNumericId(`tr-${space.id}`),
+      name: `${space.id}.json`,
+      browser_download_url: `/api/cloud/spaces/${encodeURIComponent(space.id)}/transcript`,
+      size: 1,
+      content_type: 'application/json',
+    });
+  }
+
+  return {
+    id: stableNumericId(space.id),
+    tag_name: `cloud-${space.id}`,
+    name: space.title,
+    body: metaLines.join('\n'),
+    published_at: space.recordedAt || space.createdAt,
+    episode_date: space.recordedAt || space.createdAt,
+    html_url: space.sourceUrl || '',
+    draft: false,
+    prerelease: false,
+    assets: mediaAssets,
+  };
+}
+
+export function cloudJobToWorkflowRun(job: CloudJob): WorkflowRun {
+  const active = job.status === 'queued' || job.status === 'downloading' || job.status === 'splitting';
+  const label =
+    job.jobType === 'transcribe'
+      ? 'Transcribe'
+      : job.jobType === 'local_upload'
+        ? 'Upload'
+        : 'Ingest';
+  return {
+    id: stableNumericId(job.id),
+    name: `Cloud ${label}`,
+    display_title: `${job.spaceTitle} — ${job.stageLabel}`,
+    event: job.jobType,
+    status: active ? (job.status === 'queued' ? 'queued' : 'in_progress') : 'completed',
+    conclusion: active ? null : job.status === 'ready' ? 'success' : 'failure',
+    created_at: job.createdAt,
+    updated_at: job.finishedAt || job.startedAt || job.createdAt,
+    html_url: '',
+    path: 'cloud-ingest',
+    head_commit: job.errorMessage ? { message: job.errorMessage } : null,
+    progress_pct: job.progressPct,
+    stage_label: job.stageLabel,
+    space_id: job.spaceId,
+    job_type: job.jobType,
+  };
+}

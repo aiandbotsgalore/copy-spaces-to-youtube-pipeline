@@ -92,7 +92,72 @@ def get_metadata(fld_name: str, file_name: str):
         return "research_dossier", "derivative_material", "editorial_note"
     return "research_dossier", "derivative_material", "editorial_note"
 
+def _normalize_x_dm_speaker(raw_spk: str) -> str:
+    low = raw_spk.lower()
+    if 'logan' in low:
+        return 'Logan'
+    if 'angela' in low:
+        return 'Angela Maggard'
+    return re.sub(r'\s*\(@[^)]+\)\s*$', '', raw_spk).strip() or raw_spk
+
+
+def parse_x_dm_history(raw_text: str):
+    """Parse structured X Direct Message History exports (`[YYYY-MM-DD HH:MM:SS PT] Speaker (@handle): text`)."""
+    lines = raw_text.splitlines()
+    if not lines or not lines[0].startswith('X Direct Message History:'):
+        return None
+    msg_re = re.compile(r'^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+[A-Z]+)\]\s+([^:]+?):\s*(.*)$')
+    turns = []
+    curr = None
+    for idx, line in enumerate(lines, start=1):
+        m = msg_re.match(line)
+        if m:
+            if curr and curr['lines']:
+                turns.append(curr)
+            ts, raw_spk, body = m.group(1), m.group(2).strip(), m.group(3).strip()
+            # Skip standalone reaction echo lines (reactions are already attached inline on target messages)
+            if body.startswith('[reacted ') and 'to ' in body:
+                curr = None
+                continue
+            curr = {
+                'speaker': _normalize_x_dm_speaker(raw_spk),
+                'timestamp': ts,
+                'lines': [body] if body else [],
+                'line_start': idx,
+                'line_end': idx,
+            }
+        elif curr is not None:
+            if line.startswith('=== ') or line.startswith('===='):
+                turns.append(curr)
+                curr = None
+            elif line.startswith('    '):
+                sub = line.strip()
+                if sub and not sub.startswith('[reaction:'):
+                    curr['lines'].append(sub)
+                curr['line_end'] = idx
+            elif not line.strip():
+                curr['line_end'] = idx
+    if curr and curr['lines']:
+        turns.append(curr)
+    out = []
+    for t in turns:
+        txt = '\n'.join(t['lines']).strip()
+        if txt:
+            out.append({
+                'speaker': t['speaker'],
+                'timestamp': t['timestamp'],
+                'text': txt,
+                'line_start': t['line_start'],
+                'line_end': t['line_end'],
+            })
+    return out
+
+
 def parse_dialogue_text(raw_text: str, file_path: str):
+    x_dm_turns = parse_x_dm_history(raw_text)
+    if x_dm_turns is not None:
+        return x_dm_turns
+
     lines = raw_text.splitlines()
     turns = []
     
@@ -216,10 +281,11 @@ def parse_text_file(path: str, tag: str, title: str, meta: dict):
         t_chunks = chunk_text(turn['text'])
         for part_idx, (c_text, c_len) in enumerate(t_chunks):
             cid = stable_chunk_id(tag, chunk_idx)
+            ts_prefix = f"X DM [{turn['timestamp']}] " if turn.get('timestamp') else ""
             if len(t_chunks) > 1:
-                disp = f"Lines {turn['line_start']}-{turn['line_end']} Part {part_idx+1} ({spk})"
+                disp = f"{ts_prefix}Lines {turn['line_start']}-{turn['line_end']} Part {part_idx+1} ({spk})"
             else:
-                disp = f"Lines {turn['line_start']}-{turn['line_end']} ({spk})"
+                disp = f"{ts_prefix}Lines {turn['line_start']}-{turn['line_end']} ({spk})"
             chunks.append({
                 'index': chunk_idx,
                 'speaker': spk,

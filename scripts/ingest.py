@@ -45,7 +45,7 @@ CLEANABLE_WORK_EXTS = AUDIO_EXTS + THUMB_EXTS + (".part", ".ytdl", ".tmp", ".tem
 
 DEFAULT_AUDIO_BITRATE = "160k"
 DEFAULT_LAME_QUALITY = "5"         # LAME -compression_level (0=slowest, 9=fastest)
-DEFAULT_CONCURRENT_FRAGMENTS = 24  # Safe high-speed concurrency for X/HLS CDNs
+DEFAULT_CONCURRENT_FRAGMENTS = 64  # High-speed parallel HLS/CDN fragment concurrency
 DEFAULT_MAX_DURATION_SECS = 36000  # 10 hours (YouTube compliance: split >10h into <=10h parts)
 DEFAULT_CHUNK_SECS = 36000         # 10 hours per split part
 DEFAULT_MAX_LIVE_RECORD_SECS = 18900  # 5h 15m (leaves 45m before 6h GitHub runner limit)

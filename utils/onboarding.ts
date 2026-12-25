@@ -31,6 +31,7 @@ export interface OnboardingOptions {
   deployedInfo?: DeployedInfo | null;
   hasExistingEpisodes?: boolean;
   demoMode?: boolean;
+  cloudUser?: { displayName?: string; email?: string; feedSlug?: string } | null;
 }
 
 export function isRepoMarkedDeployed(
@@ -75,6 +76,20 @@ export function getOnboardingStatus(
   const token = (config.githubToken || '').trim();
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
+
+  if (options?.cloudUser) {
+    return {
+      step1Done: true,
+      step2Done: true,
+      step3Done: true,
+      isSetupComplete: true,
+      currentStep: 4,
+      completedSetupSteps: 3,
+      nextPanel: 'dashboard',
+      username: options.cloudUser.displayName || options.cloudUser.email || '',
+      repoSlug: options.cloudUser.feedSlug ? `cloud/${options.cloudUser.feedSlug}` : 'cloud',
+    };
+  }
 
   const step1Done = Boolean(token || githubUser);
   const step2Done = step1Done && Boolean(owner && repo);

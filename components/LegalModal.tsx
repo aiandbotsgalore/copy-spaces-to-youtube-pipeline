@@ -105,15 +105,15 @@ export const LegalModal: React.FC<LegalModalProps> = ({
           {tab === 'privacy' && (
             <>
               <div>
-                <h3 className="text-sm font-semibold text-white mb-1">1. Local-First Browser Storage</h3>
+                <h3 className="text-sm font-semibold text-white mb-1">1. Cloud Accounts (Google Sign-In)</h3>
                 <p>
-                  Your repository configuration and GitHub access tokens are stored locally in your own web browser (`localStorage`). SpacePipe does not maintain a user database or store your tokens on our servers.
+                  When you sign in with Google on spacepipe.app, we store only your verified email address, display name, profile avatar, and the Spaces or audio clips you choose to save. Your audio stays saved as long as you sign in at least once every 60 days; after 60 days of inactivity, raw audio files are cleared automatically while text transcripts stay saved forever. You can delete any Space or permanently wipe your entire account and all stored files in one click from your account settings.
                 </p>
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-white mb-1">2. GitHub Sign-In &amp; Scoped Access</h3>
+                <h3 className="text-sm font-semibold text-white mb-1">2. Optional Self-Hosted GitHub Mode</h3>
                 <p>
-                  When signing in via the SpacePipe GitHub App, temporary OAuth state verification runs on Cloudflare edge functions solely to complete the GitHub handshake and return your scoped token to your browser. You can revoke access anytime in your GitHub Account Settings or by clicking Disconnect.
+                  If you opt into Advanced GitHub self-hosting, your repository configuration and GitHub access tokens stay in your own browser (`localStorage`), and recordings run inside your own GitHub account.
                 </p>
               </div>
               <div>

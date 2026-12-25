@@ -3,6 +3,7 @@ import { Rss, Copy, Check, Play, ExternalLink, Music, RefreshCw, CheckCircle, Al
 import { EnhancedConfig } from '../types';
 import { fetchRssXml } from '../utils/github';
 import { usePlayerControls } from '../contexts/PlayerContext';
+import { useCloudAuth } from '../contexts/AuthContext';
 
 interface Props {
   config: EnhancedConfig;
@@ -99,6 +100,7 @@ const PAGE_SIZE = 20;
 
 const RSSPreview: React.FC<Props> = ({ config }) => {
   const { play } = usePlayerControls();
+  const { cloudFeeds } = useCloudAuth();
   const [selectedFeed, setSelectedFeed] = useState<FeedKey>('podcast.xml');
   const [copied, setCopied] = useState(false);
   const [liveEpisodes, setLiveEpisodes] = useState<LiveEpisode[]>([]);
@@ -107,6 +109,14 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   const [fetchError, setFetchError] = useState('');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
+  const cloudFeedUrl =
+    cloudFeeds
+      ? selectedFeed === 'clips.xml'
+        ? cloudFeeds.clips
+        : selectedFeed === 'podcast_archive.xml'
+          ? cloudFeeds.archive
+          : cloudFeeds.podcast
+      : '';
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
   const demoFeedUrl =
@@ -115,7 +125,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
         ? new URL(`./${selectedFeed}`, window.location.href).toString()
         : `./${selectedFeed}`
       : '';
-  const rssUrl = owner && repo ? `https://${owner}.github.io/${repo}/${selectedFeed}` : demoFeedUrl;
+  const rssUrl = cloudFeedUrl || (owner && repo ? `https://${owner}.github.io/${repo}/${selectedFeed}` : demoFeedUrl);
   const activeFeedOption = FEED_OPTIONS.find(f => f.file === selectedFeed) || FEED_OPTIONS[0];
 
   const copyRss = () => {
@@ -127,13 +137,14 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
 
   const validateLiveFeed = useCallback(async () => {
     const targetUrl =
-      owner && repo
+      cloudFeedUrl ||
+      (owner && repo
         ? `https://${owner}.github.io/${repo}/${selectedFeed}`
         : __PUBLIC_BUILD__
           ? `./${selectedFeed}`
-          : '';
+          : '');
     if (!targetUrl) {
-      setFetchError('Enter your GitHub username and repository name in Configuration first.');
+      setFetchError('Sign in with Google or configure a GitHub repository first.');
       setFetchState('error');
       return;
     }
@@ -160,14 +171,14 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
       setLiveMeta(null);
       setFetchState('error');
     }
-  }, [owner, repo, selectedFeed]);
+  }, [cloudFeedUrl, owner, repo, selectedFeed]);
 
   // Auto-load the live RSS feed whenever the repo or selected feed changes
   useEffect(() => {
-    if ((owner && repo) || __PUBLIC_BUILD__) {
+    if (cloudFeedUrl || (owner && repo) || __PUBLIC_BUILD__) {
       void validateLiveFeed();
     }
-  }, [owner, repo, selectedFeed, validateLiveFeed]);
+  }, [cloudFeedUrl, owner, repo, selectedFeed, validateLiveFeed]);
 
   const isLiveMode = fetchState === 'ok';
   const allEpisodes = isLiveMode ? liveEpisodes : SAMPLE_EPISODES;

@@ -119,6 +119,7 @@ jobs:
       - name: Run Ingest Script
         id: process
         env:
+          CONCURRENT_FRAGMENTS: "64"
           MANUAL_URL: \${{ inputs.space_url }}
           MANUAL_RELEASE_TAG: \${{ inputs.release_tag }}
           RECORD_LIVE: \${{ inputs.record_live || 'false' }}
@@ -245,6 +246,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   process-batch-queue:
@@ -529,14 +531,16 @@ DOWNLOAD_LOG=$(mktemp)
 set +e
 yt-dlp \\
     "\${COOKIE_ARGS[@]}" \\
+    --concurrent-fragments "\${CONCURRENT_FRAGMENTS:-64}" \\
+    --buffer-size 16M \\
     --retries 5 \\
-    --fragment-retries 5 \\
+    --fragment-retries 8 \\
     --no-playlist \\
     --restrict-filenames \\
     --extract-audio \\
     --audio-format m4a \\
     --audio-quality 0 \\
-    --postprocessor-args "ExtractAudio:-movflags +faststart" \\
+    --postprocessor-args "ExtractAudio:-threads 0 -movflags +faststart" \\
     --embed-metadata \\
     --embed-thumbnail \\
     --output "$WORK_DIR/%(release_date,upload_date)s_%(id)s_%(title)s.%(ext)s" \\
@@ -732,6 +736,9 @@ export const generateQueueFile = (config: EnhancedConfig): string => {
 export const generateTestAudioYaml = (_config: EnhancedConfig): string => normalizeLineEndings(`name: Test Audio Tools
 
 on: [workflow_dispatch]
+
+permissions:
+  contents: read
 
 jobs:
   test-env:

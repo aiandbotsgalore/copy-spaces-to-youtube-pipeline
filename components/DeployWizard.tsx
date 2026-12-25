@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react';
 import {
   Rocket, CheckCircle, XCircle, Loader, Github, ExternalLink,
-  AlertCircle, RefreshCw, SkipForward, Settings, ArrowRight, ChevronDown, List, Radio
+  AlertCircle, RefreshCw, SkipForward, Settings, ArrowRight, ChevronDown, List, Radio,
+  Copy, Check, Rss, Play,
 } from 'lucide-react';
 import { EnhancedConfig, DeployStep, GitHubUser } from '../types';
 import SetupProgressBar from './SetupProgressBar';
@@ -14,6 +15,7 @@ import {
   readDefaultBranchTextFile,
   isGitHubAppToken,
   inspectGitHubAppRepoAccess,
+  dispatchWorkflow,
 } from '../utils/github';
 import { markDeployed } from '../utils/storage';
 import {
@@ -88,6 +90,43 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
   const [repoUrl, setRepoUrl] = useState('');
   const [permissionFixUrl, setPermissionFixUrl] = useState('');
   const [permissionFixReason, setPermissionFixReason] = useState('');
+  const [rssCopied, setRssCopied] = useState(false);
+  const [showRssGuide, setShowRssGuide] = useState(false);
+  const [showOptionalExtras, setShowOptionalExtras] = useState(false);
+  const [testState, setTestState] = useState<'idle' | 'running' | 'dispatched' | 'error'>('idle');
+  const [testError, setTestError] = useState('');
+
+  const rssUrl =
+    config.ownerName.trim() && config.repoName.trim()
+      ? `https://${config.ownerName.trim()}.github.io/${config.repoName.trim()}/podcast.xml`
+      : '';
+
+  const handleCopyRss = () => {
+    if (!rssUrl) return;
+    navigator.clipboard.writeText(rssUrl).then(() => {
+      setRssCopied(true);
+      setTimeout(() => setRssCopied(false), 2000);
+    }).catch(() => {});
+  };
+
+  const handleRunHealthTest = async () => {
+    if (!config.githubToken || !config.ownerName.trim() || !config.repoName.trim()) return;
+    setTestState('running');
+    setTestError('');
+    try {
+      await dispatchWorkflow(
+        config.githubToken,
+        config.ownerName.trim(),
+        config.repoName.trim(),
+        'test_audio.yml',
+        {}
+      );
+      setTestState('dispatched');
+    } catch (err) {
+      setTestState('error');
+      setTestError((err as Error).message || 'Could not start the test workflow.');
+    }
+  };
 
   const machineRef = useRef(
     createMachine<DeployState, 'START' | 'FINISH' | 'FAIL' | 'RESET'>(
@@ -586,14 +625,105 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
               </div>
 
               {onNavigate && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('dashboard')}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-colors cursor-pointer"
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('dashboard')}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-colors cursor-pointer"
+                  >
+                    <span>Go to Command Center</span>
+                    <ArrowRight size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRunHealthTest}
+                    disabled={testState === 'running'}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-200 text-sm font-semibold rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {testState === 'running' ? (
+                      <Loader size={15} className="animate-spin text-emerald-400" />
+                    ) : testState === 'dispatched' ? (
+                      <CheckCircle size={15} className="text-emerald-400" />
+                    ) : (
+                      <Play size={15} className="text-emerald-400" />
+                    )}
+                    <span>
+                      {testState === 'running'
+                        ? 'Starting Test…'
+                        : testState === 'dispatched'
+                          ? 'Health Test Running!'
+                          : 'Run 30-Second Test'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {testState === 'dispatched' && (
+                <div className="flex items-center justify-between gap-2 flex-wrap p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-200">
+                  <span>
+                    Health check started — GitHub Actions is verifying <code className="bg-slate-900/70 px-1 rounded">ffmpeg</code> and <code className="bg-slate-900/70 px-1 rounded">yt-dlp</code> in your repo now.
+                  </span>
+                  {repoUrl && (
+                    <a
+                      href={`${repoUrl}/actions`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-white hover:text-emerald-200 underline underline-offset-2 shrink-0"
+                    >
+                      <span>Watch live run</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {testState === 'error' && testError && (
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span>{testError}</span>
+                </div>
+              )}
+
+              {/* Your Podcast RSS Feed + Quick Paste Guide */}
+              {rssUrl && (
+                <div
+                  data-component="deploy-rss-card"
+                  className="p-4 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2.5"
                 >
-                  <span>Go to Command Center &amp; Archive Your First Space</span>
-                  <ArrowRight size={16} />
-                </button>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Rss size={14} className="text-amber-400 shrink-0" />
+                      <span className="text-xs font-semibold text-white">Your Podcast RSS Feed URL</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyRss}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      {rssCopied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                      <span>{rssCopied ? 'Copied!' : 'Copy RSS Link'}</span>
+                    </button>
+                  </div>
+                  <p className="text-xs font-mono text-slate-300 break-all bg-slate-900/90 border border-slate-800 rounded-lg px-3 py-2">
+                    {rssUrl}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowRssGuide(v => !v)}
+                    aria-expanded={showRssGuide}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer"
+                  >
+                    <span>How to add this feed to YouTube Podcasts or Apple Podcasts</span>
+                    <ChevronDown size={13} className={`transition-transform ${showRssGuide ? 'rotate-180' : ''}`} />
+                  </button>
+                  {showRssGuide && (
+                    <ol className="text-[11px] text-slate-300 space-y-1 list-decimal pl-4 pt-1 border-t border-slate-800/80 leading-relaxed">
+                      <li>Archive your first Space in Command Center so the feed has at least 1 episode.</li>
+                      <li>Open <strong className="text-white">YouTube Studio → Content → Podcasts → New Podcast → Submit RSS feed</strong> (or Apple Podcasts Connect).</li>
+                      <li>Paste your copied RSS link — new archived Spaces sync automatically from then on.</li>
+                    </ol>
+                  )}
+                </div>
               )}
 
               <div className="flex items-center gap-3 flex-wrap pt-1">
@@ -628,47 +758,54 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                 )}
                 <button
                   type="button"
-                  onClick={() => { machineRef.current.send('RESET'); setSteps([]); }}
+                  onClick={() => { machineRef.current.send('RESET'); setSteps([]); setTestState('idle'); setTestError(''); }}
                   className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
                 >
                   <RefreshCw size={12} /> Re-sync files
                 </button>
               </div>
 
-              {/* Optional extras collapsed cleanly so new users aren't overwhelmed */}
-              <details className="rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-300 group">
-                <summary className="flex items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer select-none font-medium text-slate-200 hover:text-white list-none">
+              {/* Optional extras collapsed cleanly via React state */}
+              <div className="rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-300 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalExtras(v => !v)}
+                  aria-expanded={showOptionalExtras}
+                  className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left cursor-pointer select-none font-medium text-slate-200 hover:text-white hover:bg-slate-900/50 transition-colors"
+                >
                   <span>Optional extras: self-hosted Auto-Watch &amp; free AI transcription</span>
-                  <ChevronDown size={14} className="text-slate-400 transition-transform group-open:rotate-180 shrink-0" />
-                </summary>
-                <div className="px-3.5 pb-3.5 pt-1 space-y-2 text-slate-400 leading-relaxed border-t border-slate-800/80">
-                  <p>
-                    You can paste public recorded X Space links or upload audio files right away with no extra setup. Add these optional keys under your repo&apos;s{' '}
-                    <strong className="text-slate-200">Settings → Secrets and variables → Actions</strong> only if you want:
-                  </p>
-                  <ul className="list-disc pl-4 space-y-1">
-                    <li>
-                      <strong className="text-slate-200">Locked accounts &amp; bot-check fallback:</strong> Public X Lists work with zero cookies, but you can optionally add{' '}
-                      <code className="bg-slate-800 px-1 rounded text-indigo-300">X_AUTH_TOKEN</code> and{' '}
-                      <code className="bg-slate-800 px-1 rounded text-indigo-300">X_CT0</code> to archive locked accounts or retry if X bot-checks anonymous datacenter IPs.
-                    </li>
-                    <li>
-                      <strong className="text-slate-200">Automated AI transcripts:</strong> add a free Hugging Face, Kaggle, or Modal API token.
-                    </li>
-                  </ul>
-                  {repoUrl && (
-                    <a
-                      href={`${repoUrl}/settings/secrets/actions`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-medium pt-1"
-                    >
-                      <span>Open Repository Secrets on GitHub</span>
-                      <ExternalLink size={12} />
-                    </a>
-                  )}
-                </div>
-              </details>
+                  <ChevronDown size={14} className={`text-slate-400 transition-transform shrink-0 ${showOptionalExtras ? 'rotate-180' : ''}`} />
+                </button>
+                {showOptionalExtras && (
+                  <div className="px-3.5 pb-3.5 pt-2 space-y-2 text-slate-400 leading-relaxed border-t border-slate-800/80">
+                    <p>
+                      You can paste public recorded X Space links or upload audio files right away with no extra setup. Add these optional keys under your repo&apos;s{' '}
+                      <strong className="text-slate-200">Settings → Secrets and variables → Actions</strong> only if you want:
+                    </p>
+                    <ul className="list-disc pl-4 space-y-1">
+                      <li>
+                        <strong className="text-slate-200">Locked accounts &amp; bot-check fallback:</strong> Public X Lists work with zero cookies, but you can optionally add{' '}
+                        <code className="bg-slate-800 px-1 rounded text-indigo-300">X_AUTH_TOKEN</code> and{' '}
+                        <code className="bg-slate-800 px-1 rounded text-indigo-300">X_CT0</code> to archive locked accounts or retry if X bot-checks anonymous datacenter IPs.
+                      </li>
+                      <li>
+                        <strong className="text-slate-200">Automated AI transcripts:</strong> add a free Kaggle (<code className="bg-slate-800 px-1 rounded text-indigo-300">KAGGLE_USERNAME</code> &amp; <code className="bg-slate-800 px-1 rounded text-indigo-300">KAGGLE_KEY</code>) or Hugging Face (<code className="bg-slate-800 px-1 rounded text-indigo-300">HF_TOKEN</code>) token.
+                      </li>
+                    </ul>
+                    {repoUrl && (
+                      <a
+                        href={`${repoUrl}/settings/secrets/actions`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-medium pt-1"
+                      >
+                        <span>Open Repository Secrets on GitHub</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

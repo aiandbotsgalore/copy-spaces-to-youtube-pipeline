@@ -15,6 +15,15 @@ import {
 import { Release, ReleaseAsset, EnhancedConfig } from '../types';
 import { getReleases, fetchReleaseAssetText, dispatchWorkflow, updateReleaseTranscriptAssets, getReleaseParts, pickFullEpisodeMp3Asset, stableEpisodeNumericId, mergeReleasesWithSummaryIndex } from '../utils/github';
 import { usePlayerControls, usePlayerTime, usePlayerTimeSelector, NowPlayingEpisode, StitchedAudioPart } from '../contexts/PlayerContext';
+import { useCloudAuth } from '../contexts/AuthContext';
+import {
+  cloudSpaceToRelease,
+  extractCloudSpaceIdFromRelease,
+  fetchCloudTranscriptText,
+  listCloudSpaces,
+  triggerCloudTranscribe,
+  updateCloudTranscriptSpeakers,
+} from '../utils/cloudApi';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import type { SlicerTurnTarget } from './AudioSlicerModal';
 import { TranscriptSearchBar, type ArchiveHostSummary } from './transcript/TranscriptSearchBar';
@@ -22,6 +31,8 @@ import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModa
 import { FixOverlapModal, type FixOverlapTarget, type MappedOverlapTurn } from './transcript/FixOverlapModal';
 import { syncSavedEpisodeTranscript } from '../utils/overlapFixApi';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { getEpisodeWorkProgress, hasAnyActiveEpisodeWork } from '../utils/episodeProgress';
+import EpisodeProgressBar from './EpisodeProgressBar';
 import { formatHostLabel, matchesHostQuery, resolveHostDisplayName } from '../utils/speakerDirectory';
 import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
 import {
@@ -767,12 +778,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   };
 
 
+  const { cloudUser } = useCloudAuth();
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
-  const hasCredentials = !!(config.githubToken && owner && repo);
-  const canFetchReleases = !!(owner && repo);
+  const hasCredentials = Boolean(cloudUser) || !!(config.githubToken && owner && repo);
+  const canFetchReleases = Boolean(cloudUser) || !!(owner && repo);
 
   const effectiveReleases = useMemo((): Release[] => {
+    if (cloudUser) {
+      return sortReleasesByRecordedDate(releases, 'desc');
+    }
     let list: Release[] = [];
     if (releases.length > 0 || (summaryIndex && summaryIndex.length > 0)) {
       const indexedTags = new Set((summaryIndex || []).map(ep => ep.release_tag));
@@ -809,7 +824,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       });
     }
     return sortReleasesByRecordedDate(list, 'desc');
-  }, [releases, summaryIndex, globalIndex, owner, repo]);
+  }, [cloudUser, releases, summaryIndex, globalIndex, owner, repo]);
 
   const summaryIndexMap = useMemo(() => {
     const map = new Map<string | number, EpisodeSummary>();
@@ -1244,6 +1259,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   }, [owner, repo]);
 
   const loadSummaryIndex = useCallback(async (force = false) => {
+    if (cloudUser) return;
     if (summaryIndex || summaryLoading) return;
     if (!force && summaryAttemptedKeyRef.current === repoIndexKey) return;
     summaryAttemptedKeyRef.current = repoIndexKey;
@@ -1259,7 +1275,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     } finally {
       setSummaryLoading(false);
     }
-  }, [summaryIndex, summaryLoading, owner, repo, repoIndexKey, releases.length, loadGlobalIndex]);
+  }, [cloudUser, summaryIndex, summaryLoading, owner, repo, repoIndexKey, releases.length, loadGlobalIndex]);
 
   useEffect(() => {
     if (summaryAttemptedKeyRef.current === repoIndexKey) return;
@@ -1296,6 +1312,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     startSec?: number;
     endSec?: number;
   }) => {
+    const cloudSpaceId = cloudUser && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
+    if (cloudSpaceId && payload.rawSpeaker) {
+      void updateCloudTranscriptSpeakers(cloudSpaceId, payload).catch(() => {
+        /* localStorage fallback still applies if offline */
+      });
+      return;
+    }
     const epTag = selectedRelease?.tag_name || (typeof selectedId === 'string' ? selectedId : '');
     if (!epTag || !payload.rawSpeaker) return;
     const endpoint = payload.action === 'undo' ? '/api/speakers/undo' : '/api/speakers/relabel';
@@ -1375,6 +1398,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       localStorage.removeItem(`spk_turn_names_${selectedId}`);
       if (selectedRelease?.tag_name) localStorage.removeItem(`spk_turn_names_${selectedRelease.tag_name}`);
     } catch {}
+    const cloudSpaceId = cloudUser && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
+    if (cloudSpaceId) {
+      void updateCloudTranscriptSpeakers(cloudSpaceId, { action: 'reset_all' })
+        .then(() => {
+          if (selectedRelease) void loadTranscript(selectedRelease);
+        })
+        .catch(() => {});
+    }
   };
 
   const setAndSaveTimeOffset = (offset: number | ((prev: number) => number)) => {
@@ -1434,31 +1465,39 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     }
     currentLoadedIdRef.current = null;
     try {
-      const data = await getReleases(config.githubToken, owner, repo);
-      setReleases(sortReleasesByRecordedDate(data));
+      if (cloudUser) {
+        const spaces = await listCloudSpaces();
+        const readyOrActive = spaces.filter(s => s.status !== 'failed' && s.status !== 'deleting');
+        setReleases(sortReleasesByRecordedDate(readyOrActive.map(cloudSpaceToRelease), 'desc'));
+      } else {
+        const data = await getReleases(config.githubToken, owner, repo);
+        setReleases(sortReleasesByRecordedDate(data));
+      }
       setLoaded(true);
       setError('');
     } catch (e) {
       // On public anonymous browsing, fall back quietly to the indexed archive on auto-load
       // instead of flashing an error banner when GitHub's anonymous API rate limit is hit.
-      if (manual || config.githubToken) {
+      if (manual || config.githubToken || cloudUser) {
         setError((e as Error).message);
       }
     } finally {
       setLoading(false);
     }
-  }, [config.githubToken, owner, repo, canFetchReleases]);
+  }, [cloudUser, config.githubToken, owner, repo, canFetchReleases]);
 
   useEffect(() => {
     if (!canFetchReleases) {
       releasesAttemptedKeyRef.current = null;
       return;
     }
-    const fetchKey = `${owner}/${repo}:${config.githubToken ? 'auth' : 'anon'}`;
+    const fetchKey = cloudUser
+      ? `cloud:${cloudUser.id}`
+      : `${owner}/${repo}:${config.githubToken ? 'auth' : 'anon'}`;
     if (releasesAttemptedKeyRef.current === fetchKey) return;
     releasesAttemptedKeyRef.current = fetchKey;
     void fetchReleases(false);
-  }, [canFetchReleases, owner, repo, config.githubToken, fetchReleases]);
+  }, [cloudUser, canFetchReleases, owner, repo, config.githubToken, fetchReleases]);
 
   const loadTranscript = useCallback(async (release: Release, targetAsset?: ReleaseAsset | null, partNum?: number) => {
     const request = ++transcriptRequest.current;
@@ -1505,6 +1544,39 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setUndoOverlap(null);
     setSaveGitHubSuccess('');
     setSaveGitHubError('');
+
+    const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
+    if (cloudSpaceId) {
+      if (!asset) {
+        setTranscriptLoading(false);
+        setTranscriptError('');
+        setTranscriptPayload(null);
+        return;
+      }
+      setTranscriptLoading(true);
+      setTranscriptError('');
+      setTranscriptPayload(null);
+      try {
+        const text = await fetchCloudTranscriptText(cloudSpaceId);
+        if (transcriptRequest.current === request) {
+          if (text) {
+            setTranscriptPayload(parseTranscriptPayload(text));
+          } else {
+            setTranscriptPayload(null);
+          }
+          setTranscriptError('');
+        }
+      } catch (e) {
+        if (transcriptRequest.current === request) {
+          setTranscriptError((e as Error).message);
+        }
+      } finally {
+        if (transcriptRequest.current === request) {
+          setTranscriptLoading(false);
+        }
+      }
+      return;
+    }
 
     const summaryEntry = summaryIndexMap.get(release.tag_name) ?? (release.id > 0 ? summaryIndexMap.get(release.id) : undefined);
     const summaryKnownMissing = Boolean(summaryIndex && !summaryEntry);
@@ -1648,7 +1720,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         return;
       }
       try {
-        const data = await getReleases(config.githubToken, owner, repo);
+        const data = cloudUser
+          ? (await listCloudSpaces())
+              .filter(s => s.status !== 'failed' && s.status !== 'deleting')
+              .map(cloudSpaceToRelease)
+          : await getReleases(config.githubToken, owner, repo);
         setReleases(sortReleasesByRecordedDate(data, 'desc'));
         const updated = data.find(r => r.id === releaseId);
         if (updated && pickTranscriptAsset(updated)) {
@@ -1658,8 +1734,45 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           setTranscribeSuccess('Transcription completed and loaded automatically.');
         }
       } catch { /* polling is best-effort */ }
-    }, 12_000);
-  }, [config.githubToken, owner, repo, loadTranscript, stopTranscriptPolling]);
+    }, cloudUser ? 8_000 : 12_000);
+  }, [cloudUser, config.githubToken, owner, repo, loadTranscript, stopTranscriptPolling]);
+
+  // Auto-poll Cloud Spaces every 3.5s whenever ANY episode in the sidebar or main view is downloading or transcribing
+  const hasActiveCloudWork = useMemo(
+    () => Boolean(cloudUser && hasAnyActiveEpisodeWork(releases)),
+    [cloudUser, releases]
+  );
+
+  useEffect(() => {
+    if (!cloudUser || !hasActiveCloudWork) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const spaces = await listCloudSpaces();
+        if (cancelled) return;
+        const mapped = sortReleasesByRecordedDate(
+          spaces.filter(s => s.status !== 'failed' && s.status !== 'deleting').map(cloudSpaceToRelease),
+          'desc'
+        );
+        setReleases(mapped);
+        if (selectedRelease && !hasLoadedTranscript) {
+          const updated = mapped.find(r => r.id === selectedRelease.id);
+          if (updated && pickTranscriptAsset(updated)) {
+            stopTranscriptPolling();
+            currentLoadedIdRef.current = updated.id;
+            await loadTranscript(updated);
+            setTranscribeSuccess('Transcription completed and loaded automatically.');
+          }
+        }
+      } catch {
+        // Best-effort background refresh
+      }
+    }, 3500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [cloudUser, hasActiveCloudWork, selectedRelease, hasLoadedTranscript, loadTranscript, stopTranscriptPolling]);
 
   const handleGenerateTranscript = async () => {
     if (!selectedRelease || !hasCredentials) return;
@@ -1667,6 +1780,20 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setTranscribeSuccess('');
     setTranscriptError('');
     try {
+      const cloudSpaceId = extractCloudSpaceIdFromRelease(selectedRelease);
+      if (cloudUser && cloudSpaceId) {
+        const res = await triggerCloudTranscribe(cloudSpaceId);
+        if (res.alreadyTranscribed) {
+          await loadTranscript(selectedRelease);
+          setTranscribeSuccess('Transcript loaded.');
+        } else {
+          setTranscribeSuccess(
+            res.message || 'GPU transcription with speaker labels started! This page will load it automatically when ready.'
+          );
+          startTranscriptPolling(selectedRelease.id);
+        }
+        return;
+      }
       await dispatchWorkflow(config.githubToken, owner, repo, 'transcribe_episode.yml', {
         release_tag: selectedRelease.tag_name,
         engine: 'kaggle',
@@ -3423,8 +3550,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       {effectiveReleases.length === 0 && !summaryLoading && !globalIndexLoading && (
         <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
           <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl mb-4"><FileText size={28} className="text-slate-400" /></div>
-          <p className="text-slate-300 text-sm font-medium">No Transcripts or Episodes Found</p>
-          <p className="text-slate-400 text-xs mt-1 max-w-sm">Connect your GitHub Personal Access Token or ensure transcripts_summary_index.json is loaded.</p>
+          <p className="text-slate-300 text-sm font-medium">
+            {cloudUser ? 'No Cloud Spaces Yet' : 'No Transcripts or Episodes Found'}
+          </p>
+          <p className="text-slate-400 text-xs mt-1 max-w-sm">
+            {cloudUser
+              ? 'Paste an X Space link or upload audio in Ingest—new Spaces automatically transcribe on parallel GPUs with speaker labels.'
+              : 'Sign in with Google to transcribe your own Spaces, or ensure transcripts_summary_index.json is loaded.'}
+          </p>
         </div>
       )}
 
@@ -3749,6 +3882,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
               const hasTxt = transcriptAvailable(release);
               const isSelected = searchScope === 'current' && selectedId === release.id;
               const isPlayingThis = current?.id === release.id && isPlaying;
+              const epProgress = getEpisodeWorkProgress(release);
               return (
                 <button key={release.tag_name || release.id} onClick={() => {
                   setSearchScope('current');
@@ -3762,8 +3896,24 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   onFocus={() => scheduleSidebarPrefetch(release)}
                   onPointerLeave={cancelSidebarPrefetch}
                   className={`sp-rail-card w-full text-left p-3.5 transition-all flex items-start gap-3 group relative cursor-pointer ${isSelected ? 'bg-indigo-600/15 border-l-4 border-l-indigo-500 text-white' : 'hover:bg-slate-900/80 text-slate-300'}`}>
-                  <div className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 ${isPlayingThis ? 'bg-indigo-500 text-white animate-pulse' : isSelected ? 'bg-indigo-500/20 text-indigo-400' : 'bg-slate-800 text-slate-400 group-hover:text-slate-300'}`}>
-                    {isPlayingThis ? <Volume2 size={13} /> : <FileText size={13} />}
+                  <div className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                    epProgress
+                      ? epProgress.phase === 'downloading'
+                        ? 'bg-sky-500/15 text-sky-400'
+                        : 'bg-emerald-500/15 text-emerald-400'
+                      : isPlayingThis
+                        ? 'bg-indigo-500 text-white animate-pulse'
+                        : isSelected
+                          ? 'bg-indigo-500/20 text-indigo-400'
+                          : 'bg-slate-800 text-slate-400 group-hover:text-slate-300'
+                  }`}>
+                    {epProgress ? (
+                      <Loader size={13} className="animate-spin" />
+                    ) : isPlayingThis ? (
+                      <Volume2 size={13} />
+                    ) : (
+                      <FileText size={13} />
+                    )}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className={`text-xs font-semibold truncate ${isSelected ? 'text-white font-bold' : 'text-slate-300'}`}>{release.name || release.tag_name}</p>
@@ -3778,10 +3928,19 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           </span>
                         ) : null;
                       })()}
-                      {hasTxt
-                        ? <span className="px-1.5 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded text-[11px] font-medium">Transcript Ready</span>
-                        : <span className="px-1.5 py-0.5 bg-slate-800 text-slate-400 rounded text-[11px]">Audio Only</span>}
+                      {!epProgress && (
+                        hasTxt
+                          ? <span className="px-1.5 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded text-[11px] font-medium">Transcript Ready</span>
+                          : <span className="px-1.5 py-0.5 bg-slate-800 text-slate-400 rounded text-[11px]">Audio Only</span>
+                      )}
                     </div>
+                    {epProgress && (
+                      <EpisodeProgressBar
+                        progress={epProgress}
+                        episodeTitle={release.name || release.tag_name}
+                        variant="compact"
+                      />
+                    )}
                   </div>
                 </button>
               );
@@ -4717,16 +4876,64 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
               </div>
             ) : (
               !selectedRelease ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
-                  <ChevronDown size={28} className="text-slate-500 mb-3 rotate-90" />
-                  <p className="text-slate-400 text-sm mb-3">Select an episode from the sidebar to view its transcript</p>
-                  <button
-                    onClick={() => { setSearchScope('all'); loadGlobalIndex(); }}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-lg cursor-pointer transition-all hover:scale-105"
-                  >
-                    <Globe size={13} /> Or Search All Transcripts
-                  </button>
-                </div>
+                hasCredentials && shownEpisodes.length === 0 && !loading ? (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center p-6 sm:p-10">
+                    <div className="max-w-lg w-full p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 text-left">
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                          Optional Level-Up · Free Cloud AI
+                        </span>
+                        <h3 className="text-base font-bold text-white">
+                          Turn on automatic searchable transcripts (2 min)
+                        </h3>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                          No episodes or transcripts are in <span className="font-mono text-slate-200">{owner}/{repo}</span> yet. Once you archive your first Space in Command Center, SpacePipe can automatically transcribe and label speakers for free using Kaggle or Hugging Face.
+                        </p>
+                      </div>
+                      <ol className="text-xs text-slate-300 space-y-1.5 list-decimal pl-4 leading-relaxed">
+                        <li>
+                          Open your repository&apos;s <strong className="text-white">Actions Secrets</strong> page on GitHub below.
+                        </li>
+                        <li>
+                          Add free <code className="bg-slate-800 px-1 rounded text-indigo-300">KAGGLE_USERNAME</code> &amp; <code className="bg-slate-800 px-1 rounded text-indigo-300">KAGGLE_KEY</code> (recommended), or <code className="bg-slate-800 px-1 rounded text-indigo-300">HF_TOKEN</code>.
+                        </li>
+                        <li>
+                          Archive any Space — its clickable, searchable transcript appears right here automatically.
+                        </li>
+                      </ol>
+                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                        <a
+                          href={`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/settings/secrets/actions/new`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
+                        >
+                          <span>Add Free AI Secret on GitHub</span>
+                          <ExternalLink size={13} />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => { setSearchScope('all'); loadGlobalIndex(); }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                        >
+                          <Globe size={13} />
+                          <span>Search All Transcripts</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
+                    <ChevronDown size={28} className="text-slate-500 mb-3 rotate-90" />
+                    <p className="text-slate-400 text-sm mb-3">Select an episode from the sidebar to view its transcript</p>
+                    <button
+                      onClick={() => { setSearchScope('all'); loadGlobalIndex(); }}
+                      className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-lg cursor-pointer transition-all hover:scale-105"
+                    >
+                      <Globe size={13} /> Or Search All Transcripts
+                    </button>
+                  </div>
+                )
               ) : (
                 <>
                   {/* Compact Mobile Episode Bar (gives phones ~80% vertical space for reading) */}
@@ -4816,7 +5023,6 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           )}
                           {utterances.length > 0 && <><span>•</span><span className="text-indigo-400 font-medium">{utterances.length} turns</span></>}
                           {speakerStats.length > 0 && <><span>•</span><span className="text-emerald-400">{speakerStats.length} speaker{speakerStats.length > 1 ? 's' : ''}</span></>}
-                          {transcriptMetadata.model && <><span>•</span><span className="text-slate-300" title="Speech-to-text model">{transcriptMetadata.model}</span></>}
                           {transcriptMetadata.language && <><span>•</span><span className="text-slate-400 uppercase">{transcriptMetadata.language}</span></>}
                         </p>
                       </div>
@@ -4834,24 +5040,28 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           }`}
                           title={
                             isCurrentAudioCached
-                              ? 'Audio cached in browser storage (0ms seek latency). Click to purge cache.'
-                              : 'Cache full MP3 into browser CacheStorage for instant offline scrubbing'
+                              ? (__PUBLIC_BUILD__
+                                  ? 'Audio saved offline in your browser for instant scrubbing. Click to clear.'
+                                  : 'Audio cached in browser storage (0ms seek latency). Click to purge cache.')
+                              : (__PUBLIC_BUILD__
+                                  ? 'Save audio in your browser for instant scrubbing and offline playback'
+                                  : 'Cache full MP3 into browser CacheStorage for instant offline scrubbing')
                           }
                         >
                           {isCachingCurrentAudio ? (
                             <>
                               <Loader size={12} className="animate-spin text-indigo-400" />
-                              <span>Caching {currentAudioCachePct}%…</span>
+                              <span>{__PUBLIC_BUILD__ ? `Saving ${currentAudioCachePct}%…` : `Caching ${currentAudioCachePct}%…`}</span>
                             </>
                           ) : isCurrentAudioCached ? (
                             <>
                               <CheckCircle2 size={12} className="text-emerald-400" />
-                              <span>Audio Cached (0ms)</span>
+                              <span>{__PUBLIC_BUILD__ ? 'Saved Offline' : 'Audio Cached (0ms)'}</span>
                             </>
                           ) : (
                             <>
                               <HardDriveDownload size={12} className="text-indigo-400" />
-                              <span>Cache Audio</span>
+                              <span>{__PUBLIC_BUILD__ ? 'Save Offline' : 'Cache Audio'}</span>
                             </>
                           )}
                         </button>
@@ -4900,7 +5110,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               </span>
                               <span className="text-[11px] text-slate-400">{savedSpeakers.length}</span>
                             </button>
-                            {utterances.length > 0 && mp3Asset && (
+                            {utterances.length > 0 && mp3Asset && !(__PUBLIC_BUILD__ && (cloudUser || !config.githubToken)) && (
                               <>
                                 <div className="border-t border-slate-800 my-1" />
                                 <button
@@ -5334,7 +5544,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     {transcriptLoading && (
                       <div className="flex flex-col items-center justify-center py-24 text-slate-400 gap-3">
                         <Loader size={26} className="animate-spin text-indigo-400" />
-                        <span className="text-xs font-medium tracking-wide">Loading diarized transcript…</span>
+                        <span className="text-xs font-medium tracking-wide">Loading transcript…</span>
                       </div>
                     )}
 
@@ -5345,22 +5555,69 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                       </div>
                     )}
 
-                    {!transcriptLoading && !transcriptError && !hasLoadedTranscript && (
-                      <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-md mx-auto py-20">
-                        <div className="w-16 h-16 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4 text-indigo-400 shadow-xl">
-                          {activePart?.mp3Asset ? <Headphones size={28} /> : <Sparkles size={28} />}
+                    {!transcriptLoading && !transcriptError && !hasLoadedTranscript && (() => {
+                      const body = selectedRelease?.body || '';
+                      const selectedProgress = getEpisodeWorkProgress(
+                        selectedRelease,
+                        (transcribing || Boolean(transcribeSuccess)) && selectedRelease
+                          ? { optimisticTranscribingIds: new Set([selectedRelease.id]) }
+                          : undefined
+                      );
+                      const isWorkingLive = Boolean(selectedProgress);
+                      const autoFailedErr = body.match(/METADATA::TRANSCRIBE_ERROR::([^\r\n]+)/)?.[1]?.trim() || '';
+                      return (
+                      <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-lg mx-auto py-16">
+                        <div className="w-14 h-14 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4 text-indigo-400 shadow-xl">
+                          {isWorkingLive ? (
+                            <Loader
+                              size={26}
+                              className={`animate-spin ${
+                                selectedProgress?.phase === 'downloading'
+                                  ? 'text-sky-400'
+                                  : 'text-emerald-400'
+                              }`}
+                            />
+                          ) : activePart?.mp3Asset ? (
+                            <Headphones size={26} />
+                          ) : (
+                            <Sparkles size={26} />
+                          )}
                         </div>
                         <h4 className="text-base font-bold text-white mb-1.5">
-                          {episodeParts.length > 1 && activePart ? `Queued for Auto-Transcription (${activePart.label})` : 'Queued for Automatic Transcription'}
+                          {selectedProgress
+                            ? selectedProgress.phase === 'downloading'
+                              ? 'Downloading Space Audio'
+                              : 'Transcribing on Parallel GPUs'
+                            : episodeParts.length > 1 && activePart
+                              ? `Queued for Auto-Transcription (${activePart.label})`
+                              : 'Queued for Automatic Transcription'}
                         </h4>
-                        <p className="text-slate-400 text-xs mb-6 leading-relaxed">
-                          {episodeParts.length > 1 && activePart
-                            ? `Audio for ${activePart.label} is available to play. It is queued in the automatic transcription pipeline (newest to oldest). You can also prioritize it right now.`
-                            : 'This episode has audio published and is queued in the automatic transcription pipeline. You can also prioritize it right now to process it immediately.'}
+                        <p className="text-slate-400 text-xs mb-5 leading-relaxed max-w-md">
+                          {selectedProgress
+                            ? selectedProgress.phase === 'downloading'
+                              ? 'Saving high-speed audio to your cloud archive now. Parallel GPU speaker transcription starts automatically right after download.'
+                              : 'This page refreshes automatically and opens your speaker-labeled transcript as soon as it finishes.'
+                            : cloudUser
+                              ? (autoFailedErr
+                                  ? `Last transcription attempt hit an issue (${autoFailedErr}). Tap below to retry immediately.`
+                                  : 'Audio is ready to play. New Spaces auto-transcribe on parallel cloud GPUs with Speaker 1 / Speaker 2 labels, or tap below to start transcribing right now.')
+                              : episodeParts.length > 1 && activePart
+                                ? `Audio for ${activePart.label} is available to play. It is queued in the automatic transcription pipeline (newest to oldest). You can also prioritize it right now.`
+                                : 'This episode has audio published and is queued in the automatic transcription pipeline. You can also prioritize it right now to process it immediately.'}
                         </p>
-                        {transcribeSuccess ? (
+
+                        {selectedProgress && (
+                          <EpisodeProgressBar
+                            progress={selectedProgress}
+                            episodeTitle={selectedRelease?.name || selectedRelease?.tag_name}
+                            variant="hero"
+                            className="mb-5"
+                          />
+                        )}
+
+                        {transcribeSuccess && !selectedProgress ? (
                           <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-300 text-xs mb-4 text-left w-full shadow-lg">
-                            <p className="font-semibold flex items-center gap-1.5"><Check size={14} /> Job Dispatched</p>
+                            <p className="font-semibold flex items-center gap-1.5"><Check size={14} /> {cloudUser ? 'Transcription Started' : 'Job Dispatched'}</p>
                             <p className="mt-1 opacity-90">{transcribeSuccess}</p>
                           </div>
                         ) : (
@@ -5368,21 +5625,26 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             {activePart?.mp3Asset && (
                               <button
                                 onClick={handlePlayEpisodeToggle}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg shadow-lg transition-all hover:scale-105 cursor-pointer"
+                                className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg shadow-lg transition-all cursor-pointer"
                               >
                                 {isCurrentEpisodePlaying ? <Pause size={14} /> : <Play size={14} />}
                                 {isCurrentEpisodePlaying ? `Pause ${activePart.label}` : `Play ${activePart.label} Audio`}
                               </button>
                             )}
-                            <button onClick={handleGenerateTranscript} disabled={transcribing}
-                              className="flex items-center gap-2 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg border border-slate-700 shadow-md transition-all hover:scale-105 cursor-pointer">
-                              {transcribing ? <Loader size={14} className="animate-spin text-amber-400" /> : <Sparkles size={14} className="text-amber-400" />}
-                              {transcribing ? 'Dispatching Kaggle GPU…' : (episodeParts.length > 1 && activePart ? `⚡ Transcribe on Kaggle GPU (${activePart.label})` : '⚡ Transcribe on Kaggle GPU')}
-                            </button>
+                            {!isWorkingLive && (
+                              <button onClick={handleGenerateTranscript} disabled={transcribing}
+                                className="flex items-center gap-2 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg border border-slate-700 shadow-md transition-all cursor-pointer">
+                                {transcribing ? <Loader size={14} className="animate-spin text-amber-400" /> : <Sparkles size={14} className="text-amber-400" />}
+                                {cloudUser
+                                  ? (transcribing ? 'Starting Transcription…' : (autoFailedErr ? 'Retry Transcription' : 'Transcribe Episode'))
+                                  : (transcribing ? 'Dispatching Kaggle GPU…' : (episodeParts.length > 1 && activePart ? `Transcribe on Kaggle GPU (${activePart.label})` : 'Transcribe on Kaggle GPU'))}
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {!transcriptLoading && !transcriptError && hasLoadedTranscript && filteredUtterances.length === 0 && (
                       <div className="flex flex-col items-center justify-center py-24 text-center text-slate-400 max-w-md mx-auto">
@@ -5567,7 +5829,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                       <span>Slice</span>
                                     </button>
 
-                                    {(mp3Asset?.browser_download_url || episodeParts.length > 0) && (
+                                    {!__PUBLIC_BUILD__ && (mp3Asset?.browser_download_url || episodeParts.length > 0) && (
                                       <button
                                         type="button"
                                         onClick={e => {
@@ -5677,7 +5939,24 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         <button className="sp-module-h" onClick={() => toggleSection('details')} aria-expanded={layout.sections.details}>Episode Details <ChevronDown size={15}/></button>
                         {layout.sections.details && <div className="sp-module-content">
                           <strong className="text-sm">{selectedRelease.name || selectedRelease.tag_name}</strong>
-                          <div className="text-emerald-400 text-xs mt-1 mb-2">{hasLoadedTranscript ? 'Transcript Ready' : 'Pending Transcription'}</div>
+                          {(() => {
+                            const inspProg = getEpisodeWorkProgress(selectedRelease);
+                            if (inspProg) {
+                              return (
+                                <EpisodeProgressBar
+                                  progress={inspProg}
+                                  episodeTitle={selectedRelease.name || selectedRelease.tag_name}
+                                  variant="compact"
+                                  className="mb-2.5"
+                                />
+                              );
+                            }
+                            return (
+                              <div className={`${hasLoadedTranscript ? 'text-emerald-400' : 'text-amber-300'} text-xs mt-1 mb-2`}>
+                                {hasLoadedTranscript ? 'Transcript Ready' : 'Pending Transcription'}
+                              </div>
+                            );
+                          })()}
                           <dl>
                             <div className="sp-meta-row"><dt>Date</dt><dd>{getEpisodeRecordedDate(selectedRelease).displayDate}</dd></div>
                             <div className="sp-meta-row"><dt>Source</dt><dd>{selectedHost?'@'+selectedHost:'Unknown'}</dd></div>
@@ -5711,7 +5990,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   )}
                   {layout.inspectorTab==='speakers' && (
                     <div className="sp-module"><div className="sp-module-content">
-                      <div className="text-xs text-slate-400 mb-2">{speakerStats.length} diarized speakers · click to rename</div>
+                      <div className="text-xs text-slate-400 mb-2">{speakerStats.length} speaker{speakerStats.length === 1 ? '' : 's'} · click any name to edit</div>
                       {[...speakerStats].sort((a,b)=>b.count-a.count).map(stat => (
                         <button className="sp-module-action" key={stat.rawSpeaker} onClick={() => openQuickRename(stat.rawSpeaker,stat.displayName)}><User size={13}/><span className="truncate flex-1">{stat.displayName}</span><span>{stat.count}</span><Pencil size={12}/></button>
                       ))}

@@ -110,8 +110,8 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
             <div className="flex items-start gap-2 p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-lg">
               <Info size={13} className="text-indigo-400 mt-0.5 flex-shrink-0" />
               <div className="space-y-1.5">
-                <p className="text-xs text-indigo-300 font-medium">Automated Pipeline Active</p>
-                <p className="text-[11px] text-slate-400">Audio is transcribed using WhisperX + PyAnnote diarization with word-level speaker turn splitting.</p>
+                <p className="text-xs text-indigo-300 font-medium">Automatic Transcription Active</p>
+                <p className="text-[11px] text-slate-400">Audio is automatically transcribed with speaker labels and word-level timestamps.</p>
               </div>
             </div>
             <div className="flex items-start gap-2 p-3 bg-slate-800/60 border border-slate-700 rounded-lg">

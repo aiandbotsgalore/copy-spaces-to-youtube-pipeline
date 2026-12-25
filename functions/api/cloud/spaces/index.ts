@@ -1,0 +1,168 @@
+/**
+ * GET /api/cloud/spaces
+ * Lists the authenticated user's Spaces chronologically by air date (`recorded_at DESC`)
+ * with joined `space_parts` and permanent `/media/{part_token}.{ext}` URLs.
+ */
+import { getAuthenticatedUser, jsonResponse } from '../../../_shared/cloudAuth';
+import type { CloudEnv, CloudSpacePartRow, CloudSpaceRow, PagesEventContext } from '../../../_shared/cloudTypes';
+import { extensionForMime } from '../../../_shared/cloudUrlPolicy';
+
+export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promise<Response> => {
+  const db = context.env.CLOUD_DB;
+  if (!db) {
+    return jsonResponse({ ok: false, error: 'Cloud storage is not configured.' }, 503);
+  }
+  const user = await getAuthenticatedUser(context.request, context.env, p => context.waitUntil(p));
+  if (!user) {
+    return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
+  }
+
+  const spacesRes = await db
+    .prepare(
+      `SELECT * FROM spaces
+        WHERE user_id = ? AND status != 'deleting'
+        ORDER BY recorded_at DESC`
+    )
+    .bind(user.id)
+    .all<CloudSpaceRow>();
+
+  const spaces = spacesRes.results || [];
+  if (spaces.length === 0) {
+    return jsonResponse({ ok: true, spaces: [] });
+  }
+
+  const [partsRes, jobsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT p.*
+           FROM space_parts p
+           JOIN spaces s ON s.id = p.space_id
+          WHERE s.user_id = ? AND s.status != 'deleting'
+          ORDER BY p.part_number ASC`
+      )
+      .bind(user.id)
+      .all<CloudSpacePartRow>(),
+    db
+      .prepare(
+        `SELECT space_id, job_type, status, stage_label, progress_pct, error_message, started_at, created_at
+           FROM ingest_jobs
+          WHERE user_id = ?
+          ORDER BY created_at DESC`
+      )
+      .bind(user.id)
+      .all<{
+        space_id: string;
+        job_type: string;
+        status: string;
+        stage_label: string;
+        progress_pct: number;
+        error_message: string | null;
+        started_at: string | null;
+        created_at: string;
+      }>(),
+  ]);
+
+  type JobSummary = {
+    status: string;
+    stage_label: string;
+    progress_pct: number;
+    error_message: string | null;
+    started_at: string | null;
+    created_at: string;
+  };
+
+  const latestIngestJobBySpace = new Map<string, JobSummary>();
+  const latestTrJobBySpace = new Map<string, JobSummary>();
+  for (const j of jobsRes.results || []) {
+    if (j.job_type === 'transcribe') {
+      if (!latestTrJobBySpace.has(j.space_id)) {
+        latestTrJobBySpace.set(j.space_id, j);
+      }
+    } else if (!latestIngestJobBySpace.has(j.space_id)) {
+      latestIngestJobBySpace.set(j.space_id, j);
+    }
+  }
+
+  const origin = new URL(context.request.url).origin;
+  const partsBySpace = new Map<string, Array<Record<string, unknown>>>();
+  for (const p of partsRes.results || []) {
+    const ext = extensionForMime(p.mime_type);
+    const list = partsBySpace.get(p.space_id) || [];
+    list.push({
+      id: p.id,
+      partNumber: p.part_number,
+      label: p.label,
+      partToken: p.part_token,
+      mimeType: p.mime_type,
+      sizeBytes: p.size_bytes,
+      durationSec: p.duration_sec,
+      startSec: p.start_sec,
+      endSec: p.end_sec,
+      isArchiveOnly: p.is_archive_only === 1,
+      mediaUrl: `${origin}/media/${encodeURIComponent(p.part_token)}${ext}`,
+      downloadUrl: `${origin}/media/${encodeURIComponent(p.part_token)}${ext}?download=1`,
+    });
+    partsBySpace.set(p.space_id, list);
+  }
+
+  return jsonResponse({
+    ok: true,
+    spaces: spaces.map(s => {
+      const hasTranscript = Boolean(s.transcript_r2_key);
+      const ingestJob = latestIngestJobBySpace.get(s.id);
+      const isIngestActive =
+        s.status === 'queued' || s.status === 'downloading' || s.status === 'splitting';
+      const defaultIngestStage =
+        s.status === 'queued'
+          ? 'Queued for cloud download…'
+          : s.status === 'splitting'
+            ? 'Optimizing & saving audio…'
+            : 'Downloading Space audio…';
+      const defaultIngestPct = s.status === 'queued' ? 6 : s.status === 'splitting' ? 72 : 18;
+      const ingestPct = isIngestActive
+        ? Math.min(99, Math.max(5, Math.round(ingestJob?.progress_pct || defaultIngestPct)))
+        : 100;
+
+      const trJob = latestTrJobBySpace.get(s.id);
+      const trActive =
+        !hasTranscript &&
+        Boolean(
+          s.status === 'transcribing' ||
+            (trJob && (trJob.status === 'queued' || trJob.status === 'downloading' || trJob.status === 'splitting'))
+        );
+      const trFailed = !hasTranscript && trJob?.status === 'failed';
+      return {
+        id: s.id,
+        sourceUrl: s.source_url,
+        sourceId: s.source_id,
+        title: s.title,
+        hostHandle: s.host_handle,
+        description: s.description,
+        recordedAt: s.recorded_at,
+        durationSec: s.duration_sec,
+        status: s.status,
+        errorMessage: s.error_message,
+        youtubeStatus: s.youtube_status,
+        ingestStage: isIngestActive ? (ingestJob?.stage_label || defaultIngestStage) : null,
+        ingestProgressPct: ingestPct,
+        ingestStartedAt: isIngestActive
+          ? (ingestJob?.started_at || ingestJob?.created_at || s.created_at)
+          : null,
+        hasTranscript,
+        transcribeStatus: hasTranscript ? 'ready' : trActive ? 'transcribing' : trFailed ? 'failed' : null,
+        transcribeStage: trActive ? (trJob?.stage_label || 'Transcribing on parallel cloud GPUs…') : null,
+        transcribeProgressPct: hasTranscript
+          ? 100
+          : trActive
+            ? Math.min(99, Math.max(5, Math.round(trJob?.progress_pct || 8)))
+            : 0,
+        transcribeStartedAt: trActive ? (trJob?.started_at || trJob?.created_at || s.created_at) : null,
+        transcribeError: trFailed && trJob ? trJob.error_message : null,
+        audioClearedAt: s.audio_cleared_at,
+        totalBytes: s.total_bytes,
+        createdAt: s.created_at,
+        parts: s.audio_cleared_at ? [] : (partsBySpace.get(s.id) || []),
+      };
+    }),
+  });
+};

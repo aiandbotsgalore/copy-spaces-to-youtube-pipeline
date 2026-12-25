@@ -158,6 +158,8 @@ export interface ReviewRun {
   drafts: DraftRecord[]; currentHash: string; bestHash: string;
   rounds: RoundRecord[];
   structureAsked: Record<string, number>;
+  /** Persisted source-check issues waiting for a source_fix pass across pause/restart/resume. */
+  pendingSourceIssues?: string;
   result?: { file: string; hash: string; label: string; versionId?: string; importError?: string; scores?: Partial<Record<ReviewerId, number>> };
 }
 
@@ -674,9 +676,29 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
   /* Intro lock ------------------------------------------------------------------------------------ */
   const lockFile = (projectId: string) => path.join(dir(projectId), 'intro-lock.json');
   function getIntroLock(projectId: string): IntroLock | null { return readJson<IntroLock>(lockFile(projectId)); }
-  function setIntroLock(projectId: string, text: string, bodyStartLine: string, sourceFile: string, reference?: { file: string; text: string }): IntroLock {
+  function setIntroLock(
+    projectId: string,
+    text: string,
+    bodyStartLine: string,
+    sourceFile: string,
+    reference?: { file: string; text: string },
+    opts?: { force?: boolean },
+  ): IntroLock {
     const lock = makeIntroLock(text, bodyStartLine, sourceFile, now());
-    if (reference) lock.reference = { file: reference.file, ...compareReference(lock.text, reference.text) };
+    if (reference) {
+      lock.reference = { file: reference.file, ...compareReference(lock.text, reference.text) };
+      if (lock.reference.missing.length > 0 && !opts?.force) {
+        throw new Error(
+          `Locked intro does not match ${reference.file}: ${lock.reference.missing.length} of ${lock.reference.paragraphs} reference passage(s) missing (${lock.reference.missing.slice(0, 2).join(' / ')}). Fix the intro or explicitly confirm override.`,
+        );
+      }
+    }
+    const existing = getIntroLock(projectId);
+    if (existing && existing.sha256 !== lock.sha256 && !opts?.force) {
+      throw new Error(
+        `A locked intro is already set for this project (${existing.sourceFile} before "${existing.bodyStartLine}"). Confirm replacement to change the locked intro.`,
+      );
+    }
     writeAtomic(lockFile(projectId), JSON.stringify(lock, null, 2));
     return lock;
   }
@@ -774,7 +796,7 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
         const r = await call(run, budget, run.config.reviewers[id], id === 'chatgpt' ? 'judge' : 'critic', p, `${id} review (draft ${draftHash.slice(0, 8)})${rejected ? ' retry' : ''}`, signal);
         if (!r.ok) {
           last = { ok: false, reviewer: id, code: r.code, message: r.message };
-          if (PAUSE_CODES.has(r.code)) break;
+          if (PAUSE_CODES.has(r.code) || r.code === 'TIMEOUT') break;
           continue;
         }
         const parsed = parseReview(r.json, id, { provider: r.provider, model: r.model }, draftHash, intro, body);
@@ -981,7 +1003,7 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
     save(run);
     try {
       if (!lock || lock.sha256 !== run.intro.sha256) throw new Stop('failed', 'intro_changed', 'The intro lock changed since this run started.');
-      let pendingSourceIssues = '';
+      let pendingSourceIssues = run.pendingSourceIssues || '';
       let rejectedLastRound = '';
       for (;;) {
         if (ctl.signal.aborted) throw new Stop('cancelled', 'cancelled', 'Cancelled.');
@@ -1037,6 +1059,8 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
             }
             if (fc.issues.every(i => i.startsWith(CHECK_DOWN))) throw new Stop('unfinished', 'source_check_unavailable', `Passed both reviews, but the source check could not run. ${fc.issues.join(' ')}`);
             pendingSourceIssues = fc.issues.filter(i => !i.startsWith(CHECK_DOWN)).map(i => `- ${i}`).join('\n');
+            run.pendingSourceIssues = pendingSourceIssues || undefined;
+            save(run);
           }
         }
 
@@ -1084,8 +1108,15 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
           });
           revision.excerptChars = excerpts.reduce((a, e) => a + e.text.length, 0);
           const t = await call(run, budget, run.config.targetedReviser, 'reviser', tp, `targeted fix (round ${round.n})`, ctl.signal);
+          const sameReviserProvider = run.config.targetedReviser.split(':')[0] === run.config.reviser.split(':')[0];
           if (t.ok) { rev = t; revision.mode = 'targeted'; revision.by = run.config.targetedReviser; }
-          else revision.note = `Targeted fix unavailable (${t.code}); used a full rewrite instead.`;
+          else if (PAUSE_CODES.has(t.code) && sameReviserProvider) {
+            revision.error = `${t.code}: ${t.message}`;
+            save(run);
+            throw new Stop('unfinished', `provider_${t.code.toLowerCase()}`, `The targeted fix paused: ${t.message}`);
+          } else {
+            revision.note = `Targeted fix unavailable (${t.code}); used a full rewrite instead.`;
+          }
         }
         if (!rev) {
           // A full rewrite is usually major, so it needs room for its blind comparison too. Stop before paying for one that couldn't be judged.
@@ -1153,7 +1184,10 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
         const rec = addDraft(run, assembled.text, pendingSourceIssues ? 'source_fix' : 'revision', run.currentHash);
         revision.newHash = rec.hash;
         // Any edit after a pass invalidates that pass: the new draft goes back through both reviews.
-        if (rec.hash !== run.currentHash) pendingSourceIssues = '';
+        if (rec.hash !== run.currentHash) {
+          pendingSourceIssues = '';
+          run.pendingSourceIssues = undefined;
+        }
         run.currentHash = rec.hash;
         run.round++;
         save(run);
@@ -1187,6 +1221,14 @@ export function createReviewLoop(deps: ReviewLoopDeps) {
       if (limits.maxUsd !== undefined) run.config.maxUsd = Math.max(run.config.maxUsd, Number(limits.maxUsd) || 0);
       if (limits.maxCalls !== undefined) run.config.maxCalls = Math.max(run.config.maxCalls, Math.floor(Number(limits.maxCalls) || 0));
       if (limits.maxRounds !== undefined) run.config.maxRounds = Math.max(run.config.maxRounds, Math.floor(Number(limits.maxRounds) || 0));
+      // Resume from the strongest reviewed draft instead of a weaker regressed currentHash.
+      const best = strongestDraft(run.rounds, run.bestHash);
+      if (best && best !== run.currentHash) {
+        run.currentHash = best;
+        run.bestHash = best;
+        const lastRound = run.rounds[run.rounds.length - 1];
+        if (!lastRound || lastRound.draftHash !== best) run.pendingSourceIssues = undefined;
+      }
       run.status = 'running';
       run.result = undefined;
       save(run);

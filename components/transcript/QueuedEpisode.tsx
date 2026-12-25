@@ -6,8 +6,8 @@ export type QueueStage = 'fetch' | 'transcribe' | 'diarize' | 'index';
 const STAGES: Array<{ key: QueueStage; label: string }> = [
   { key: 'fetch', label: 'Fetch' },
   { key: 'transcribe', label: 'Transcribe' },
-  { key: 'diarize', label: 'Diarize' },
-  { key: 'index', label: 'Index' },
+  { key: 'diarize', label: 'Speakers' },
+  { key: 'index', label: 'Ready' },
 ];
 
 export interface QueuedEpisodeProps {
@@ -76,7 +76,7 @@ export const QueuedEpisode: React.FC<QueuedEpisodeProps> = (p) => {
           )}
           <button onClick={p.onPrioritize} disabled={p.transcribing} className="flex items-center gap-2 px-4 py-2 bg-card hover:brightness-125 disabled:opacity-50 text-white text-xs font-semibold rounded-lg border border-line cursor-pointer">
             {p.transcribing ? <Loader size={14} className="animate-spin" /> : <Sparkles size={14} className="text-amber" />}
-            {p.transcribing ? 'Dispatching…' : 'Prioritize'}
+            {p.transcribing ? 'Starting…' : 'Transcribe Now'}
           </button>
         </div>
       )}

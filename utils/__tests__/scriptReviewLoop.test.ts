@@ -777,3 +777,90 @@ describe('narrative focus directive', () => {
   });
 });
 
+describe('intro lock guardrails and resume fidelity', () => {
+  it('refuses overwriting an existing intro lock or locking a mismatched reference without force', () => {
+    const loop = makeLoop(() => ({}));
+    // Missing reference paragraph fails without force
+    expect(() => loop.setIntroLock(PID, SCRIPT, BODY_START, 'master.md', { file: 'REF.txt', text: 'A paragraph that does not exist anywhere in the intro.' }))
+      .toThrow(/Locked intro does not match REF\.txt/);
+
+    // Matching reference succeeds
+    loop.setIntroLock(PID, SCRIPT, BODY_START, 'master.md', { file: 'REF.txt', text: 'This is the paper trail.' });
+
+    // Replacing existing lock with changed intro fails without force, succeeds with force
+    const altered = SCRIPT.replace('This is the paper trail.', 'This is a different intro.');
+    expect(() => loop.setIntroLock(PID, altered, BODY_START, 'master.md')).toThrow(/already set/);
+    const forced = loop.setIntroLock(PID, altered, BODY_START, 'master.md', undefined, { force: true });
+    expect(forced.text).toContain('This is a different intro.');
+  });
+
+  it('resumes from the strongest reviewed draft instead of a weaker currentHash', async () => {
+    let n = 0;
+    const loop = makeLoop((_spec, req) => {
+      if (req.schemaName === 'script_review') {
+        if (req.user.includes('REV1') && !req.user.includes('REV2')) return review(88); // strongest
+        if (req.user.includes('REV2')) return review(60);                              // regression
+        return review(70);
+      }
+      if (req.schemaName === 'body_revision') {
+        n++;
+        return { edits: [edit('points back to the opening question.', `points back to the opening question. REV${n}`)], resolutions: [], summary: '' };
+      }
+      return {};
+    });
+    // 2 calls (round 1 review) + 1 (REV1) + 2 (round 2 review, score 88) + 1 (REV2) + 2 (round 3 review, score 60) = 8 calls
+    const run = startRun(loop, { maxCalls: 8 });
+    await loop.runToEnd(run);
+    const paused = loop.getRun(PID, run.id)!;
+    expect(paused.status).toBe('unfinished');
+    // Current draft had regressed to REV2, while bestHash stayed on REV1
+    expect(loop.draftText(paused, paused.currentHash)).toContain('REV2');
+    expect(loop.draftText(paused, paused.bestHash)).toContain('REV1');
+    expect(loop.draftText(paused, paused.bestHash)).not.toContain('REV2');
+
+    // Resuming rewinds currentHash to bestHash (REV1)
+    const resumed = loop.resume(PID, run.id, { maxCalls: 20 });
+    expect(resumed.currentHash).toBe(paused.bestHash);
+    expect(loop.draftText(resumed, resumed.currentHash)).toContain('REV1');
+    expect(loop.draftText(resumed, resumed.currentHash)).not.toContain('REV2');
+  });
+});
+
+describe('mid-run failure edge cases', () => {
+  it('does not burn a second timeout retrying a timed-out reviewer within the same round', async () => {
+    let codexCalls = 0;
+    const loop = makeLoop((spec, req) => {
+      if (req.schemaName === 'script_review' && spec === 'codex_cli') {
+        codexCalls++;
+        return { ok: false, code: 'TIMEOUT', message: 'timed out', rawOutput: '', durationMs: 1, provider: 'codex_cli', model: spec };
+      }
+      if (req.schemaName === 'script_review') return review(85);
+      if (req.schemaName === 'body_revision') return { edits: [edit('sets things up for the listener today.', 'sets things up for the listener today. REV1')], resolutions: [], summary: '' };
+      return {};
+    });
+    const run = startRun(loop, { maxCalls: 10, maxRounds: 1 });
+    await loop.runToEnd(run);
+    const done = loop.getRun(PID, run.id)!;
+    expect(codexCalls).toBe(1);
+    expect(done.rounds[0].reviews.chatgpt).toMatchObject({ ok: false, code: 'TIMEOUT' });
+  });
+
+  it('pauses cleanly instead of spilling into a full rewrite when targetedReviser and reviser share a rate-limited provider', async () => {
+    let revisionCalls = 0;
+    const loop = makeLoop((spec, req) => {
+      if (req.schemaName === 'script_review') return review(80);
+      if (req.schemaName === 'body_revision') {
+        revisionCalls++;
+        return { ok: false, code: 'RATE_LIMIT', message: '429 rate limited', rawOutput: '', durationMs: 1, provider: 'claude_cli', model: spec };
+      }
+      return {};
+    });
+    const run = startRun(loop, { targetedReviser: 'claude_cli:sonnet', reviser: 'claude_cli:sonnet', maxCalls: 10 });
+    await loop.runToEnd(run);
+    const done = loop.getRun(PID, run.id)!;
+    expect(done.status).toBe('unfinished');
+    expect(done.stopReason).toBe('provider_rate_limit');
+    expect(revisionCalls).toBe(1);
+  });
+});
+

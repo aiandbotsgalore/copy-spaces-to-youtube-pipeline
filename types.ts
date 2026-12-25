@@ -71,6 +71,10 @@ export interface WorkflowRun {
   html_url: string;
   path: string;
   head_commit: { message: string } | null;
+  progress_pct?: number;
+  stage_label?: string;
+  space_id?: string;
+  job_type?: string;
 }
 
 export interface ReleaseAsset {

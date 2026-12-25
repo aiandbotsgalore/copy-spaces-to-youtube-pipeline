@@ -8,9 +8,25 @@ import { Release, EnhancedConfig } from '../types';
 import { getReleases, dispatchWorkflow, deleteRelease, getReleaseParts, pickFullEpisodeMp3Asset, mergeReleasesWithSummaryIndex } from '../utils/github';
 import { fetchSummaryIndex } from '../utils/transcriptData';
 import { usePlayerControls } from '../contexts/PlayerContext';
+import { useCloudAuth } from '../contexts/AuthContext';
+import {
+  cloudSpaceToRelease,
+  deleteCloudSpace,
+  extractCloudSpaceIdFromRelease,
+  ingestCloudSpaceUrl,
+  listCloudSpaces,
+  triggerCloudTranscribe,
+} from '../utils/cloudApi';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import { createMachine } from '../utils/stateMachine';
 import { fetchJsonCandidates } from '../utils/safeFetch';
+import { useWorkflowRuns, isActiveRun } from '../hooks/useWorkflowRuns';
+import {
+  getEpisodeWorkProgress,
+  getRunWorkProgress,
+  hasAnyActiveEpisodeWork,
+} from '../utils/episodeProgress';
+import EpisodeProgressBar from './EpisodeProgressBar';
 
 export type LibraryStatus = 'idle' | 'loading' | 'success' | 'error';
 type LibraryEvent = 'FETCH_START' | 'FETCH_SUCCESS' | 'FETCH_ERROR';
@@ -45,6 +61,32 @@ function parseSourceId(body: string | null): string {
   return m ? m[1] : '';
 }
 
+function parseCloudTranscribeState(body: string | null): {
+  status: 'ready' | 'transcribing' | 'failed' | null;
+  stage: string;
+  pct: number;
+  error: string;
+  cloudStatus: string;
+} {
+  if (!body) return { status: null, stage: '', pct: 0, error: '', cloudStatus: '' };
+  const st = body.match(/METADATA::TRANSCRIBE_STATUS::(\S+)/)?.[1] as
+    | 'ready'
+    | 'transcribing'
+    | 'failed'
+    | undefined;
+  const stage = body.match(/METADATA::TRANSCRIBE_STAGE::([^\r\n]+)/)?.[1]?.trim() || '';
+  const pct = Number(body.match(/METADATA::TRANSCRIBE_PCT::(\d+)/)?.[1] || 0);
+  const error = body.match(/METADATA::TRANSCRIBE_ERROR::([^\r\n]+)/)?.[1]?.trim() || '';
+  const cloudStatus = body.match(/METADATA::CLOUD_STATUS::(\S+)/)?.[1] || '';
+  return {
+    status: st || null,
+    stage,
+    pct: Number.isFinite(pct) ? pct : 0,
+    error,
+    cloudStatus,
+  };
+}
+
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 }
@@ -76,9 +118,12 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [dispatching, setDispatching] = useState<number | null>(null);
-  const [dispatchMsg, setDispatchMsg] = useState<Record<number, string>>({});
+  const [dispatchMsg, setDispatchMsg] = useState<Record<number, { text: string; isError?: boolean }>>({});
+  const [activeCloudJobs, setActiveCloudJobs] = useState<Set<number>>(new Set());
+  const [activeDownloadJobs, setActiveDownloadJobs] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState('');
   const [confirmRerun, setConfirmRerun] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const machineRef = useRef(
     createMachine<LibraryStatus, LibraryEvent>(
@@ -107,18 +152,29 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const [deleteError, setDeleteError] = useState('');
 
   const { play, current, isPlaying } = usePlayerControls();
+  const { cloudUser, refreshSession } = useCloudAuth();
 
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
   const hasCredentials = !!(owner && repo);
-  const canLoadDemo = __PUBLIC_BUILD__ && !hasCredentials;
+  const canLoadDemo = __PUBLIC_BUILD__ && !hasCredentials && !cloudUser;
+  const { runs: workflowRuns } = useWorkflowRuns(config, !cloudUser && hasCredentials, null);
+  const activeWorkflowRuns = useMemo(
+    () => (cloudUser ? [] : workflowRuns.filter(isActiveRun)),
+    [cloudUser, workflowRuns]
+  );
 
   const fetchLibrary = useCallback(async () => {
-    if (!hasCredentials && !canLoadDemo) return;
+    if (!cloudUser && !hasCredentials && !canLoadDemo) return;
     machineRef.current.send('FETCH_START');
     setError('');
     try {
-      if (canLoadDemo) {
+      if (cloudUser) {
+        const cloudSpaces = await listCloudSpaces();
+        const visibleSpaces = cloudSpaces.filter(s => !(s.status === 'failed' && (!s.parts || s.parts.length === 0)));
+        const mapped = sortReleasesByRecordedDate(visibleSpaces.map(cloudSpaceToRelease), 'desc');
+        setReleases(mapped);
+      } else if (canLoadDemo) {
         const summaryIndex = await fetchSummaryIndex('', '').catch(() => []);
         const merged = mergeReleasesWithSummaryIndex([], summaryIndex, '', '');
         setReleases(merged);
@@ -139,15 +195,125 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       setError(msg);
       machineRef.current.send('FETCH_ERROR');
     }
-  }, [config.githubToken, owner, repo, hasCredentials, canLoadDemo]);
+  }, [cloudUser, config.githubToken, owner, repo, hasCredentials, canLoadDemo]);
 
   const loading = status === 'loading';
+  const prevCloudUserIdRef = useRef<string | null>(cloudUser?.id ?? null);
 
   useEffect(() => {
-    if ((hasCredentials || canLoadDemo) && !loaded && status === 'idle') {
+    const nextId = cloudUser?.id ?? null;
+    if (prevCloudUserIdRef.current !== nextId) {
+      prevCloudUserIdRef.current = nextId;
       fetchLibrary();
     }
-  }, [hasCredentials, canLoadDemo, loaded, status, fetchLibrary]);
+  }, [cloudUser?.id, fetchLibrary]);
+
+  useEffect(() => {
+    if ((cloudUser || hasCredentials || canLoadDemo) && !loaded && status === 'idle') {
+      fetchLibrary();
+    }
+  }, [cloudUser, hasCredentials, canLoadDemo, loaded, status, fetchLibrary]);
+
+  const progressOptions = useMemo(
+    () => ({
+      optimisticTranscribingIds: activeCloudJobs,
+      optimisticDownloadingIds: activeDownloadJobs,
+      activeRuns: activeWorkflowRuns,
+    }),
+    [activeCloudJobs, activeDownloadJobs, activeWorkflowRuns]
+  );
+
+  const activeWorkCount = useMemo(
+    () => releases.filter(r => getEpisodeWorkProgress(r, progressOptions) !== null).length,
+    [releases, progressOptions]
+  );
+
+  const unmatchedIngestRuns = useMemo(() => {
+    if (cloudUser || activeWorkflowRuns.length === 0) return [];
+    return activeWorkflowRuns.filter(run => {
+      const wfLower = `${run.name || ''} ${run.path || ''}`.toLowerCase();
+      if (wfLower.includes('transcribe') || wfLower.includes('diarize') || wfLower.includes('kaggle')) {
+        return false;
+      }
+      if (!wfLower.includes('ingest') && !wfLower.includes('space')) return false;
+      const hay = `${run.name || ''} ${run.display_title || ''} ${run.head_commit?.message || ''}`.toLowerCase();
+      return !releases.some(rel => {
+        const tag = (rel.tag_name || '').trim().toLowerCase();
+        const sid = parseSourceId(rel.body).replace(/^xspace:/i, '').trim().toLowerCase();
+        return (tag && tag.length >= 4 && hay.includes(tag)) || (sid && sid.length >= 6 && hay.includes(sid));
+      });
+    });
+  }, [cloudUser, activeWorkflowRuns, releases]);
+
+  const hasInFlightCloudWork = useMemo(() => {
+    if (!cloudUser) return false;
+    if (activeCloudJobs.size > 0 || activeDownloadJobs.size > 0) return true;
+    return hasAnyActiveEpisodeWork(releases, progressOptions);
+  }, [cloudUser, activeCloudJobs, activeDownloadJobs, releases, progressOptions]);
+
+  // Auto-refresh GitHub library when active GitHub Actions runs finish
+  const prevActiveRunCountRef = useRef(activeWorkflowRuns.length);
+  useEffect(() => {
+    if (cloudUser) return;
+    const prev = prevActiveRunCountRef.current;
+    prevActiveRunCountRef.current = activeWorkflowRuns.length;
+    if (prev > 0 && activeWorkflowRuns.length < prev) {
+      void fetchLibrary();
+    }
+  }, [cloudUser, activeWorkflowRuns.length, fetchLibrary]);
+
+  // Silently refresh Cloud library every 3s while any cloud download or auto-transcription job is in flight
+  useEffect(() => {
+    if (!cloudUser || !hasInFlightCloudWork) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const cloudSpaces = await listCloudSpaces();
+        if (cancelled) return;
+        const visibleSpaces = cloudSpaces.filter(s => !(s.status === 'failed' && (!s.parts || s.parts.length === 0)));
+        const mapped = sortReleasesByRecordedDate(visibleSpaces.map(cloudSpaceToRelease), 'desc');
+        setReleases(mapped);
+        const completedTrIds = new Set<number>();
+        const completedDlIds = new Set<number>();
+        for (const r of mapped) {
+          if (activeCloudJobs.has(r.id) && r.assets.some(a => a.name.endsWith('.json') || a.name.endsWith('.txt'))) {
+            completedTrIds.add(r.id);
+          }
+          const st = parseCloudTranscribeState(r.body).cloudStatus;
+          if (activeDownloadJobs.has(r.id) && st === 'ready') {
+            completedDlIds.add(r.id);
+          }
+        }
+        if (completedDlIds.size > 0) {
+          setActiveDownloadJobs(prev => {
+            const next = new Set(prev);
+            completedDlIds.forEach(id => next.delete(id));
+            return next;
+          });
+        }
+        if (completedTrIds.size > 0) {
+          setActiveCloudJobs(prev => {
+            const next = new Set(prev);
+            completedTrIds.forEach(id => next.delete(id));
+            return next;
+          });
+          setDispatchMsg(prev => {
+            const next = { ...prev };
+            completedTrIds.forEach(id => {
+              next[id] = { text: 'Transcript ready!' };
+            });
+            return next;
+          });
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [cloudUser, hasInFlightCloudWork, activeCloudJobs, activeDownloadJobs]);
 
   const enterDupMode = () => {
     const groups = findDuplicates(releases);
@@ -193,7 +359,14 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     const errors: string[] = [];
       for (const id of ids) {
         try {
-          await deleteRelease(config.githubToken, owner, repo, id);
+          if (cloudUser) {
+            const rel = releases.find(r => r.id === id);
+            const cloudIdMatch = rel?.body?.match(/METADATA::CLOUD_ID::([^\s]+)/);
+            if (!cloudIdMatch) throw new Error('Missing cloud Space ID.');
+            await deleteCloudSpace(cloudIdMatch[1]);
+          } else {
+            await deleteRelease(config.githubToken, owner, repo, id);
+          }
           done++;
         setDeleteProgress({ done, total: ids.length });
       } catch (e) {
@@ -205,44 +378,73 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       setDeleteError(`${errors.length} deletion(s) failed: ${errors[0]}`);
     }
     await fetchLibrary();
+    if (cloudUser) {
+      void refreshSession();
+    }
   };
 
   const handleRerun = async (release: Release) => {
-    const mp3Asset = pickFullEpisodeMp3Asset(release.assets);
-    if (!mp3Asset) {
-      setDispatchMsg(m => ({ ...m, [release.id]: 'No audio asset found to re-run.' }));
-      return;
-    }
     const body = release.body || '';
-    const explicitSpaceUrl = body.match(/https?:\/\/(?:x\.com|twitter\.com)\/i\/spaces\/[A-Za-z0-9]+/i)?.[0];
-    const sourceId = parseSourceId(body);
+    const explicitSpaceUrl =
+      (release.html_url && /https?:\/\/(?:x\.com|twitter\.com)\/i\/spaces\/[A-Za-z0-9]+/i.test(release.html_url)
+        ? release.html_url
+        : '') ||
+      body.match(/https?:\/\/(?:x\.com|twitter\.com)\/i\/spaces\/[A-Za-z0-9]+/i)?.[0];
+    const rawSourceId = parseSourceId(body);
+    const cleanSourceId = rawSourceId.replace(/^xspace:/i, '');
     const spaceUrl =
       explicitSpaceUrl ||
-      (sourceId && !sourceId.startsWith('local_') ? `https://x.com/i/spaces/${sourceId}` : '');
+      (cleanSourceId && !cleanSourceId.startsWith('local_') ? `https://x.com/i/spaces/${cleanSourceId}` : '');
 
     if (!spaceUrl) {
       setConfirmRerun(null);
       setDispatchMsg(m => ({
         ...m,
-        [release.id]: 'No original X Space URL/ID in release metadata (cannot re-ingest from GitHub Release URL).',
+        [release.id]: {
+          text: 'No original X Space URL/ID found in metadata (cannot re-ingest).',
+          isError: true,
+        },
       }));
       return;
     }
 
     setConfirmRerun(null);
     setDispatching(release.id);
-    setDispatchMsg(m => ({ ...m, [release.id]: '' }));
+    setDispatchMsg(m => {
+      const next = { ...m };
+      delete next[release.id];
+      return next;
+    });
     try {
-      await dispatchWorkflow(
-        config.githubToken,
-        config.ownerName,
-        config.repoName,
-        'ingest.yml',
-        { space_url: spaceUrl }
-      );
-      setDispatchMsg(m => ({ ...m, [release.id]: 'Workflow dispatched — check Run History.' }));
+      if (cloudUser) {
+        const res = await ingestCloudSpaceUrl(spaceUrl);
+        setActiveDownloadJobs(prev => {
+          const next = new Set(prev);
+          next.add(release.id);
+          return next;
+        });
+        setDispatchMsg(m => ({
+          ...m,
+          [release.id]: { text: res.message || 'Space queued for cloud download.' },
+        }));
+        void fetchLibrary();
+      } else {
+        const mp3Asset = pickFullEpisodeMp3Asset(release.assets);
+        if (!mp3Asset) {
+          setDispatchMsg(m => ({ ...m, [release.id]: { text: 'No audio asset found to re-run.', isError: true } }));
+          return;
+        }
+        await dispatchWorkflow(
+          config.githubToken,
+          config.ownerName,
+          config.repoName,
+          'ingest.yml',
+          { space_url: spaceUrl }
+        );
+        setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Workflow dispatched — check Run History.' } }));
+      }
     } catch (e) {
-      setDispatchMsg(m => ({ ...m, [release.id]: (e as Error).message }));
+      setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
       setDispatching(null);
     }
@@ -250,18 +452,66 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
 
   const handleTranscribe = async (release: Release) => {
     setDispatching(release.id);
-    setDispatchMsg(m => ({ ...m, [release.id]: '' }));
+    setDispatchMsg(m => {
+      const next = { ...m };
+      delete next[release.id];
+      return next;
+    });
     try {
-      await dispatchWorkflow(
-        config.githubToken,
-        config.ownerName,
-        config.repoName,
-        'transcribe_episode.yml',
-        { release_tag: release.tag_name, engine: 'kaggle' }
-      );
-      setDispatchMsg(m => ({ ...m, [release.id]: 'Transcription dispatched!' }));
+      if (cloudUser) {
+        const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
+        if (!cloudSpaceId) {
+          throw new Error('Could not identify this cloud Space.');
+        }
+        const res = await triggerCloudTranscribe(cloudSpaceId);
+        setDispatchMsg(m => ({
+          ...m,
+          [release.id]: {
+            text: res.message || 'Transcription started (usually takes 1–3 minutes).',
+          },
+        }));
+        if (res.alreadyTranscribed) {
+          void fetchLibrary();
+        } else {
+          setActiveCloudJobs(prev => {
+            const next = new Set(prev);
+            next.add(release.id);
+            return next;
+          });
+        }
+      } else {
+        await dispatchWorkflow(
+          config.githubToken,
+          config.ownerName,
+          config.repoName,
+          'transcribe_episode.yml',
+          { release_tag: release.tag_name, engine: 'kaggle' }
+        );
+        setActiveCloudJobs(prev => {
+          const next = new Set(prev);
+          next.add(release.id);
+          return next;
+        });
+        setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Transcription started!' } }));
+      }
     } catch (e) {
-      setDispatchMsg(m => ({ ...m, [release.id]: (e as Error).message }));
+      setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
+    } finally {
+      setDispatching(null);
+    }
+  };
+
+  const handleDeleteCloudRelease = async (release: Release) => {
+    const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
+    if (!cloudSpaceId) return;
+    setConfirmDeleteId(null);
+    setDispatching(release.id);
+    try {
+      await deleteCloudSpace(cloudSpaceId);
+      setReleases(prev => prev.filter(r => r.id !== release.id));
+      void refreshSession();
+    } catch (e) {
+      setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
       setDispatching(null);
     }
@@ -271,6 +521,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const scrollParentRef = useRef<HTMLDivElement>(null);
 
   const loadStatusManifest = useCallback(async (signal?: AbortSignal) => {
+    if (cloudUser) return;
     try {
       const candidates = [
         ...(owner && repo ? [`https://raw.githubusercontent.com/${owner}/${repo}/master/public/transcripts/transcription_status.json`] : []),
@@ -286,7 +537,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         // Manifest optional
       }
     }
-  }, [owner, repo]);
+  }, [cloudUser, owner, repo]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -355,8 +606,16 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         <div className="min-w-0">
           <h2 className="text-xl sm:text-2xl font-bold text-white mb-1.5 sm:mb-2">Episode Library</h2>
           <p className="text-slate-400 text-xs sm:text-sm break-words">
-            All archived episodes from{' '}
-            <code className="text-slate-300 bg-slate-800 px-1 rounded text-xs">{config.ownerName}/{config.repoName}</code>
+            {cloudUser ? (
+              'Your private SpacePipe Cloud library'
+            ) : canLoadDemo ? (
+              'Built-in Demo Spaces archive'
+            ) : (
+              <>
+                All archived episodes from{' '}
+                <code className="text-slate-300 bg-slate-800 px-1 rounded text-xs">{config.ownerName}/{config.repoName}</code>
+              </>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
@@ -380,7 +639,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           )}
           <button
             onClick={fetchLibrary}
-            disabled={loading || (!hasCredentials && !canLoadDemo) || deleting}
+            disabled={loading || (!cloudUser && !hasCredentials && !canLoadDemo) || deleting}
             className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
@@ -389,7 +648,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         </div>
       </div>
 
-      {!hasCredentials && !canLoadDemo && (
+      {!cloudUser && !hasCredentials && !canLoadDemo && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="p-4 bg-slate-800 rounded-xl mb-4"><AlertCircle size={28} className="text-slate-400" /></div>
           <p className="text-slate-400 text-sm font-medium">GitHub connection required</p>
@@ -399,18 +658,18 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
 
       {canLoadDemo && (
         <div className="flex items-center justify-between gap-3 p-3.5 mb-5 bg-indigo-500/10 border border-indigo-500/25 rounded-xl text-xs text-indigo-200">
-          <span>Browsing built-in Demo Spaces. Connect your GitHub repository anytime in Setup &amp; Settings to load your own archive.</span>
+          <span>Browsing built-in Demo Spaces. Sign in free with Google anytime to save your own Spaces and get a personal podcast feed.</span>
         </div>
       )}
 
-      {hasCredentials && !loaded && loading && (
+      {(cloudUser || hasCredentials) && !loaded && loading && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <Loader size={28} className="text-slate-400 animate-spin mb-4" />
-          <p className="text-slate-400 text-sm">Fetching releases…</p>
+          <p className="text-slate-400 text-sm">{cloudUser ? 'Loading your cloud library…' : 'Fetching releases…'}</p>
         </div>
       )}
 
-      {hasCredentials && !loaded && !loading && (
+      {(cloudUser || hasCredentials) && !loaded && !loading && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="p-4 bg-slate-800 rounded-xl mb-4"><Library size={28} className="text-slate-400" /></div>
           <p className="text-slate-400 text-sm font-medium">Click "Load Library" to fetch your episodes</p>
@@ -424,11 +683,32 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         </div>
       )}
 
-      {loaded && releases.length === 0 && !error && (
+      {loaded && releases.length === 0 && unmatchedIngestRuns.length === 0 && !error && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="p-4 bg-slate-800 rounded-xl mb-4"><Music size={28} className="text-slate-400" /></div>
           <p className="text-slate-400 text-sm font-medium">No episodes yet</p>
           <p className="text-slate-500 text-xs mt-1">Episodes appear here after your first successful ingest run.</p>
+        </div>
+      )}
+
+      {loaded && releases.length === 0 && unmatchedIngestRuns.length > 0 && !error && (
+        <div className="space-y-3 mb-4">
+          {unmatchedIngestRuns.map(run => {
+            const runProg = getRunWorkProgress(run);
+            return (
+              <div key={run.id} className="p-4 bg-slate-900 border border-sky-500/30 rounded-xl">
+                <p className="text-sm font-semibold text-white truncate">
+                  {run.display_title || run.name}
+                </p>
+                {runProg && (
+                  <EpisodeProgressBar
+                    progress={runProg}
+                    episodeTitle={run.display_title || run.name}
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -576,14 +856,22 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                   <span className={`relative inline-flex rounded-full h-3 w-3 ${untranscribedCount > 0 ? 'bg-emerald-500' : 'bg-indigo-400'}`}></span>
                 </span>
                 <div>
-                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
                     Transcription Pipeline
                     <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                      ON-DEMAND &amp; NEW SPACES
+                      {cloudUser ? 'AUTO-TRANSCRIPTION · PARALLEL GPU' : 'ON-DEMAND & NEW SPACES'}
                     </span>
+                    {(activeWorkCount + unmatchedIngestRuns.length) > 0 && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        <Loader size={10} className="animate-spin text-emerald-400" />
+                        {activeWorkCount + unmatchedIngestRuns.length} active right now
+                      </span>
+                    )}
                   </h4>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    New spaces are transcribed automatically upon ingestion. Archive backlog episodes remain preserved and can be transcribed individually on demand to protect your API budget.
+                    {cloudUser
+                      ? 'New Spaces are transcribed automatically on parallel cloud GPUs with speaker labels — no daily caps. Click Transcribe Now on any episode anytime.'
+                      : 'New spaces are transcribed automatically upon ingestion. Archive backlog episodes remain preserved and can be transcribed individually on demand.'}
                   </p>
                 </div>
               </div>
@@ -676,6 +964,27 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
             </div>
           </div>
 
+          {unmatchedIngestRuns.length > 0 && (
+            <div className="space-y-2">
+              {unmatchedIngestRuns.map(run => {
+                const runProg = getRunWorkProgress(run);
+                return (
+                  <div key={run.id} className="p-4 bg-slate-900 border border-sky-500/30 rounded-xl">
+                    <p className="text-sm font-semibold text-white truncate">
+                      {run.display_title || run.name}
+                    </p>
+                    {runProg && (
+                      <EpisodeProgressBar
+                        progress={runProg}
+                        episodeTitle={run.display_title || run.name}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           <div
             style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }}
           >
@@ -688,6 +997,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
               const duration = parseDuration(release.body);
               const sourceId = parseSourceId(release.body);
               const epDate = episodeDateDisplay(release);
+              const workProgress = getEpisodeWorkProgress(release, progressOptions);
 
               const isCurrent = current?.id === release.id;
               return (
@@ -704,17 +1014,35 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                     paddingBottom: '8px',
                   }}
                 >
-                <div className="p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl transition-all">
+                <div
+                  className={`p-4 bg-slate-900 border rounded-xl transition-all ${
+                    workProgress
+                      ? workProgress.phase === 'downloading'
+                        ? 'border-sky-500/35 hover:border-sky-400/50'
+                        : 'border-emerald-500/35 hover:border-emerald-400/50'
+                      : 'border-slate-800 hover:border-slate-700'
+                  }`}
+                >
                   <div className="flex items-start gap-3">
                     <button
                       onClick={() => mp3 && play({ id: release.id, title: isMultiPart ? `${release.name || release.tag_name} (Part 1)` : (release.name || release.tag_name), audioUrl: mp3.browser_download_url })}
                       disabled={!mp3}
                       className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-full mt-0.5 transition-colors cursor-pointer"
-                      title={mp3 ? (isMultiPart ? 'Play Part 1' : 'Play episode') : 'No audio file on this release'}
+                      title={
+                        mp3
+                          ? (isMultiPart ? 'Play Part 1' : 'Play episode')
+                          : workProgress?.phase === 'downloading'
+                            ? 'Downloading audio…'
+                            : 'No audio file on this release'
+                      }
                     >
-                      {isCurrent && isPlaying
-                        ? <Music size={14} className="text-indigo-400 animate-pulse" />
-                        : <Play size={14} className="text-indigo-400 translate-x-0.5" />}
+                      {!mp3 && workProgress?.phase === 'downloading' ? (
+                        <Loader size={14} className="text-sky-400 animate-spin" />
+                      ) : isCurrent && isPlaying ? (
+                        <Music size={14} className="text-indigo-400 animate-pulse" />
+                      ) : (
+                        <Play size={14} className="text-indigo-400 translate-x-0.5" />
+                      )}
                     </button>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
@@ -754,7 +1082,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                               ) : null;
                             })()}
                           </div>
-                          {sourceId && (
+                          {!cloudUser && sourceId && (
                             <p className="text-[11px] text-slate-500 mt-0.5 font-mono truncate">ID: {sourceId}</p>
                           )}
                           {isMultiPart && (
@@ -800,15 +1128,17 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 flex-shrink-0">
-                          <a
-                            href={release.html_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="p-1.5 text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
-                            title="View release on GitHub"
-                          >
-                            <ExternalLink size={13} />
-                          </a>
+                          {release.html_url && (
+                            <a
+                              href={release.html_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-1.5 text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
+                              title={cloudUser ? 'Open original Space link' : 'View release on GitHub'}
+                            >
+                              <ExternalLink size={13} />
+                            </a>
+                          )}
                           {mp3 && (
                             <a
                               href={mp3.browser_download_url}
@@ -818,13 +1148,47 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                               <Download size={13} />
                             </a>
                           )}
+                          {cloudUser && (
+                            confirmDeleteId === release.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => handleDeleteCloudRelease(release)}
+                                  className="px-2 py-1 text-[11px] font-medium bg-rose-600 hover:bg-rose-500 text-white rounded-md cursor-pointer"
+                                >
+                                  Delete
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-1 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setConfirmDeleteId(release.id)}
+                                disabled={dispatching === release.id}
+                                className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                                title="Delete this Space from your cloud storage"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )
+                          )}
                         </div>
                       </div>
+
+                      {workProgress && (
+                        <EpisodeProgressBar
+                          progress={workProgress}
+                          episodeTitle={release.name || release.tag_name}
+                        />
+                      )}
 
                       <div className="mt-2 flex items-center gap-2 flex-wrap">
                         {confirmRerun === release.id ? (
                           <>
-                            <span className="text-xs text-amber-400">Re-ingest this episode?</span>
+                            <span className="text-xs text-amber-400">{cloudUser ? 'Re-download this episode?' : 'Re-ingest this episode?'}</span>
                             <button
                               onClick={() => handleRerun(release)}
                               className="px-2 py-0.5 text-xs bg-amber-500/20 text-amber-400 rounded hover:bg-amber-500/30 transition-colors"
@@ -838,42 +1202,54 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                               Cancel
                             </button>
                           </>
-                        ) : (
+                        ) : !workProgress ? (
                           <button
                             onClick={() => setConfirmRerun(release.id)}
                             disabled={dispatching === release.id}
-                            className="flex items-center gap-1 px-2 py-0.5 text-[11px] text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded transition-colors disabled:opacity-50"
+                            className="flex items-center gap-1 px-2 py-0.5 text-[11px] text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded transition-colors disabled:opacity-50 cursor-pointer"
                           >
                             {dispatching === release.id
                               ? <Loader size={9} className="animate-spin" />
                               : <RotateCcw size={9} />}
-                            Re-ingest
+                            {cloudUser ? 'Re-download' : 'Re-ingest'}
                           </button>
-                        )}
-                        {!txt && mp3 && (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[11px] text-amber-400/90 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded font-medium">
-                              Queued for Auto-Transcription
-                            </span>
-                            <button
-                              onClick={() => handleTranscribe(release)}
-                              disabled={dispatching === release.id}
-                              className="flex items-center gap-1 px-2 py-0.5 text-[11px] text-indigo-300 hover:text-white bg-indigo-600/30 hover:bg-indigo-600 border border-indigo-500/30 rounded transition-colors disabled:opacity-50 cursor-pointer"
-                              title="Prioritize this episode immediately out of order"
-                            >
-                              {dispatching === release.id
-                                ? <Loader size={9} className="animate-spin" />
-                                : <Sparkles size={9} className="text-amber-400" />}
-                              Prioritize Now
-                            </button>
-                          </div>
-                        )}
-                        {dispatchMsg[release.id] && (
-                          <span className={`text-[11px] ${dispatchMsg[release.id].includes('dispatched') ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {dispatchMsg[release.id].includes('dispatched')
+                        ) : null}
+                        {!txt && mp3 && !workProgress && (() => {
+                          const cloudTr = parseCloudTranscribeState(release.body);
+                          return (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {!cloudUser && (
+                                <span className="text-[11px] text-amber-400/90 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded font-medium">
+                                  Queued for Auto-Transcription
+                                </span>
+                              )}
+                              <button
+                                onClick={() => handleTranscribe(release)}
+                                disabled={dispatching === release.id}
+                                className="flex items-center gap-1 px-2.5 py-1 text-[11px] text-indigo-200 hover:text-white bg-indigo-600/40 hover:bg-indigo-600 border border-indigo-500/40 rounded transition-colors disabled:opacity-60 cursor-pointer"
+                                title={cloudUser ? 'Generate a searchable transcript with speaker labels' : 'Prioritize this episode immediately out of order'}
+                              >
+                                {dispatching === release.id
+                                  ? <Loader size={10} className="animate-spin" />
+                                  : <Sparkles size={10} className="text-amber-400" />}
+                                {cloudUser
+                                  ? (cloudTr.status === 'failed' ? 'Retry Transcribe' : 'Transcribe Now')
+                                  : 'Prioritize Now'}
+                              </button>
+                              {cloudUser && cloudTr.status === 'failed' && cloudTr.error && !dispatchMsg[release.id] && (
+                                <span className="text-[11px] text-rose-400">
+                                  {cloudTr.error}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                        {dispatchMsg[release.id] && !workProgress && (
+                          <span className={`text-[11px] ${dispatchMsg[release.id].isError ? 'text-rose-400' : 'text-emerald-400'}`}>
+                            {!dispatchMsg[release.id].isError
                               ? <CheckCircle size={9} className="inline mr-1" />
                               : null}
-                            {dispatchMsg[release.id]}
+                            {dispatchMsg[release.id].text}
                           </span>
                         )}
                       </div>

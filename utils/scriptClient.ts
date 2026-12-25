@@ -166,7 +166,7 @@ export const scriptApi = {
   designateManuscript: (args: { projectId: string; role: 'working' | 'recording'; versionId?: string; confirm?: boolean; clear?: boolean }) => call<{ project: ScriptProject; manuscriptFile?: string }>('POST', '/manuscript/designate', args),
   review: (projectId: string) => call<{ threshold: number; defaults: ReviewLoopConfig; lock: (Omit<IntroLock, 'text'> & { preview: string }) | null; runs: ReviewRunSummary[] }>('GET', `/review?projectId=${encodeURIComponent(projectId)}`),
   reviewBoundaries: (file: string) => call<{ file: string; candidates: { line: string; lineNumber: number; introChars: number }[] }>('GET', `/review/boundaries?file=${encodeURIComponent(file)}`),
-  reviewSetIntro: (args: { projectId: string; file: string; bodyStartLine: string; referenceFile?: string }) => call<{ lock: Omit<IntroLock, 'text'> & { preview: string } }>('POST', '/review/intro', args),
+  reviewSetIntro: (args: { projectId: string; file: string; bodyStartLine: string; referenceFile?: string; force?: boolean }) => call<{ lock: Omit<IntroLock, 'text'> & { preview: string } }>('POST', '/review/intro', args),
   reviewStart: (args: { projectId: string; file?: string; fromRunId?: string; maxUsd?: number; maxCalls?: number; maxRounds?: number }) => call<{ run: ReviewRun }>('POST', '/review/start', args),
   reviewRun: (projectId: string, runId: string) => call<{ run: ReviewRun; active: boolean }>('GET', `/review/run?projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(runId)}`),
   reviewTextUrl: (projectId: string, runId: string, hash?: string) => `/api/script/review/text?projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(runId)}${hash ? `&hash=${encodeURIComponent(hash)}` : ''}`,

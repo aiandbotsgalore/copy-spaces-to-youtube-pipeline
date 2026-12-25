@@ -891,7 +891,7 @@ def _decode_audio_16k_mono(audio_path: Path) -> Tuple[Optional[Any], Optional[Pa
     tmp_dir = Path(tempfile.mkdtemp(prefix="sp_wav_"))
     wav_path = tmp_dir / "cond_16k.wav"
     conv = subprocess.run(
-        [FFMPEG_EXE, "-y", "-i", str(audio_path), "-ac", "1", "-ar", "16000", str(wav_path)],
+        [FFMPEG_EXE, "-y", "-threads", "0", "-i", str(audio_path), "-ac", "1", "-ar", "16000", str(wav_path)],
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -967,7 +967,10 @@ def _diarize_segments_speechbrain(
             return segments
 
         pending_chunks.sort(key=lambda item: len(item[1]))
-        batch_sz = 24 if device.startswith("cuda") else 16
+        if torch.cuda.is_available():
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+        batch_sz = 64 if device.startswith("cuda") else 16
         vec_by_seg: Dict[int, np.ndarray] = {}
         with torch.inference_mode():
             for b_start in range(0, len(pending_chunks), batch_sz):
@@ -1095,14 +1098,21 @@ def _diarize_segments_speechbrain(
 
 
 def _run_batched_or_seq_whisper(model: Any, transcribe_input: Any, device: str, beam_size: int):
-    """Runs BatchedInferencePipeline on GPU (batch_size 12 -> 8 -> 4 on OOM) or sequential fallback."""
-    vad_params = {"max_speech_duration_s": 10, "min_silence_duration_ms": 350, "speech_pad_ms": 200}
+    """Runs BatchedInferencePipeline on GPU (batch_size 24 -> 16 -> 12 -> 8 -> 4 on OOM) or sequential fallback."""
+    vad_params = {"max_speech_duration_s": 12, "min_silence_duration_ms": 350, "speech_pad_ms": 200}
     _clear_speechbrain_encoders()
+    if device == "cuda":
+        try:
+            import torch
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+        except Exception:
+            pass
     if device == "cuda" or os.environ.get("USE_BATCHED_WHISPER") == "1":
         try:
             from faster_whisper import BatchedInferencePipeline
             batched = BatchedInferencePipeline(model=model)
-            for bs in (12, 8, 4):
+            for bs in (24, 16, 12, 8, 4):
                 try:
                     seg_iter, info = batched.transcribe(
                         transcribe_input,
@@ -1164,7 +1174,7 @@ def transcribe_pcm_array_whisper(
 
     compute_type = os.environ.get("WHISPER_COMPUTE_TYPE") or ("int8_float16" if device == "cuda" else "int8")
     model_size = os.environ.get("WHISPER_MODEL") or ("large-v3-turbo" if device == "cuda" else "base")
-    beam_size = int(os.environ.get("WHISPER_BEAM_SIZE", "1" if device == "cpu" else "5"))
+    beam_size = int(os.environ.get("WHISPER_BEAM_SIZE", "1"))
 
     if cached_model is not None:
         model = cached_model

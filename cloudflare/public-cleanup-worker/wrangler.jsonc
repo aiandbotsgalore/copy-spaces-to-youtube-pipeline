@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "spacepipe-public-cleanup",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "triggers": {
+    "crons": ["0 4 * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "CLOUD_DB",
+      "database_name": "spacepipe-public-db",
+      "database_id": "23bee341-fb03-4086-8d36-7322b4be9f3a"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "CLOUD_R2",
+      "bucket_name": "spacepipe-public-spaces"
+    }
+  ]
+}

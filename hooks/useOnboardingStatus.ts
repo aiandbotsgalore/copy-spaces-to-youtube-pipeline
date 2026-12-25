@@ -6,7 +6,8 @@ import { getOnboardingStatus, OnboardingStatus } from '../utils/onboarding';
 export function useOnboardingStatus(
   config: Pick<EnhancedConfig, 'githubToken' | 'ownerName' | 'repoName'>,
   githubUser?: GitHubUser | null,
-  hasExistingEpisodes?: boolean
+  hasExistingEpisodes?: boolean,
+  cloudUser?: { displayName?: string; email?: string; feedSlug?: string } | null
 ): OnboardingStatus {
   const [deployedInfo, setDeployedInfo] = useState(() => loadDeployedInfo());
 
@@ -25,7 +26,8 @@ export function useOnboardingStatus(
       getOnboardingStatus(config, githubUser, {
         deployedInfo,
         hasExistingEpisodes,
+        cloudUser,
       }),
-    [config.githubToken, config.ownerName, config.repoName, githubUser, deployedInfo, hasExistingEpisodes]
+    [config.githubToken, config.ownerName, config.repoName, githubUser, deployedInfo, hasExistingEpisodes, cloudUser]
   );
 }

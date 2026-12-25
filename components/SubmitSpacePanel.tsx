@@ -22,7 +22,10 @@ import {
 } from 'lucide-react';
 import { EnhancedConfig, GitHubUser } from '../types';
 import { useConfig } from '../contexts/ConfigContext';
+import { useCloudAuth } from '../contexts/AuthContext';
+import { ingestCloudSpaceUrl, uploadCloudAudioDirect } from '../utils/cloudApi';
 import TrackedProfilesPanel from './TrackedProfilesPanel';
+import { CloudWatchersPanel } from './CloudWatchersPanel';
 import { SetupNeededBanner } from './SetupProgressBar';
 import { SetupPanelTarget } from '../utils/onboarding';
 import { useTrackedProfiles } from '../hooks/useTrackedProfiles';
@@ -98,6 +101,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
   onUpdateWatchedHosts,
 }) => {
   const { updateConfig } = useConfig();
+  const { cloudUser, refreshSession } = useCloudAuth();
   const [mode, setMode] = useState<IngestMode>('url');
 
   const tracked = useTrackedProfiles(
@@ -199,6 +203,32 @@ const SubmitSpacePanel: React.FC<Props> = ({
 
   const submitUrl = async (action: Action) => {
     const trimmedUrl = url.trim();
+    if (cloudUser) {
+      if (!trimmedUrl) {
+        setNotice({ kind: 'error', message: 'Please paste a Space or audio link.', action });
+        return;
+      }
+      setActiveAction(action);
+      setNotice(null);
+      try {
+        const res = await ingestCloudSpaceUrl(trimmedUrl);
+        setNotice({
+          kind: 'success',
+          message: res.duplicate
+            ? 'This Space is already in your cloud archive.'
+            : 'Download started in SpacePipe Cloud! Check Run History or Library in a moment.',
+          action,
+        });
+        setUrl('');
+        setRecordLive(false);
+        void refreshSession();
+      } catch (error) {
+        setNotice({ kind: 'error', message: (error as Error).message, action });
+      } finally {
+        setActiveAction(null);
+      }
+      return;
+    }
     const validationError = validateSubmission(trimmedUrl, config);
     if (validationError) {
       setNotice({ kind: 'error', message: validationError, action });
@@ -248,6 +278,61 @@ const SubmitSpacePanel: React.FC<Props> = ({
   };
 
   const submitLocalUpload = async () => {
+    if (cloudUser) {
+      if (!selectedFile) {
+        setNotice({ kind: 'error', message: 'Select an .mp3 or .m4a audio file first.', action: 'upload' });
+        return;
+      }
+      const lowerName = selectedFile.name.toLowerCase();
+      const rawMime = (selectedFile.type || '').split(';')[0].trim().toLowerCase();
+      const isSupported =
+        rawMime === 'audio/mpeg' ||
+        rawMime === 'audio/mp4' ||
+        rawMime === 'audio/x-m4a' ||
+        (!rawMime && (lowerName.endsWith('.mp3') || lowerName.endsWith('.m4a')));
+      if (!isSupported) {
+        setNotice({
+          kind: 'error',
+          message: 'Only .mp3 and .m4a audio files are supported for cloud podcast feeds.',
+          action: 'upload',
+        });
+        return;
+      }
+      setActiveAction('upload');
+      setNotice(null);
+      try {
+        const durParts = (meta.durationFormatted || '00:00:00').split(':').map(Number);
+        const durationSec =
+          durParts.length === 3 ? durParts[0] * 3600 + durParts[1] * 60 + durParts[2] : 0;
+        await uploadCloudAudioDirect({
+          file: selectedFile,
+          title: meta.title.trim() || cleanTitleFromFilename(selectedFile.name),
+          description: meta.description.trim(),
+          recordedAt: meta.recordedDate || formatTodayIso(),
+          durationSec: Number.isFinite(durationSec) ? durationSec : 0,
+          onProgress: label => setUploadStepText(label),
+        });
+        setNotice({
+          kind: 'success',
+          message: 'Uploaded directly to your cloud archive and added to your podcast RSS feed.',
+          action: 'upload',
+        });
+        handleClearFile();
+        setMeta(prev => ({
+          ...prev,
+          title: '',
+          description: '',
+          durationFormatted: '00:00:00',
+        }));
+        void refreshSession();
+      } catch (error) {
+        setNotice({ kind: 'error', message: (error as Error).message, action: 'upload' });
+      } finally {
+        setActiveAction(null);
+        setUploadStepText('');
+      }
+      return;
+    }
     const validationError = validateLocalUpload(selectedFile, meta, config);
     if (validationError || !selectedFile) {
       setNotice({ kind: 'error', message: validationError || 'Select an audio file first.', action: 'upload' });
@@ -701,6 +786,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
             </div>
           </>
         ) : mode === 'track' ? (
+          cloudUser ? (
+            <CloudWatchersPanel onSpacesQueued={() => { void refreshSession(); }} />
+          ) : (
           <>
             <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-5">
               <div className="space-y-2">
@@ -841,6 +929,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
               </button>
             </section>
           </>
+          )
         ) : (
           <>
             {/* Local Audio File Selection */}

@@ -30,6 +30,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   const state = generateRandomHex(32);
   const redirectUri = `${reqUrl.origin}/api/auth/github/callback`;
   const isHttps = reqUrl.protocol === 'https:';
+  const isSignup = reqUrl.searchParams.get('signup') === '1';
 
   // GitHub Apps do not request broad `repo` OAuth scopes; permissions are scoped per-repo on installation.
   const authorizeUrl = new URL('https://github.com/login/oauth/authorize');
@@ -37,19 +38,29 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   authorizeUrl.searchParams.set('redirect_uri', redirectUri);
   authorizeUrl.searchParams.set('state', state);
 
+  // For brand-new GitHub users, route straight to GitHub's signup page with a return_to
+  // pointing back to our authorize URL so GitHub carries them right back into SpacePipe after email verification.
+  const targetUrl = isSignup
+    ? (() => {
+        const signupUrl = new URL('https://github.com/signup');
+        signupUrl.searchParams.set('return_to', `${authorizeUrl.pathname}${authorizeUrl.search}`);
+        return signupUrl;
+      })()
+    : authorizeUrl;
+
   const cookieParts = [
     `sp_gh_oauth_state=${state}`,
     'HttpOnly',
     'SameSite=Lax',
     'Path=/api/auth/github',
-    'Max-Age=600',
+    `Max-Age=${isSignup ? 1800 : 600}`,
   ];
   if (isHttps) cookieParts.push('Secure');
 
   return new Response(null, {
     status: 302,
     headers: {
-      Location: authorizeUrl.toString(),
+      Location: targetUrl.toString(),
       'Set-Cookie': cookieParts.join('; '),
       'Cache-Control': 'no-store',
     },

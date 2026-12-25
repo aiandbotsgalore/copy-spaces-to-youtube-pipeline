@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Compass,
   ExternalLink,
   FileSearch,
@@ -21,6 +22,8 @@ import { EnhancedConfig, GitHubUser } from '../types';
 import { useTooltipSettings } from './GlobalTooltipLayer';
 import { isPublicDemoMode } from '../utils/demoMode';
 import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
+import { useGitHubOAuthStatus } from '../hooks/useGitHubOAuthStatus';
+import { useCloudAuth } from '../contexts/AuthContext';
 
 export const WELCOME_DISMISSED_KEY = 'spacepipe:welcome:dismissed:v1';
 
@@ -44,10 +47,18 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<'overview' | 'setup'>('overview');
-  const onboarding = useOnboardingStatus(config, githubUser);
+  const [showNewToGitHub, setShowNewToGitHub] = useState(false);
+  const demoMode = isPublicDemoMode();
+  const {
+    cloudUser,
+    cloudAuthConfigured,
+    openAuthModal,
+    setAdvancedGitHubEnabled,
+  } = useCloudAuth();
+  const onboarding = useOnboardingStatus(config, githubUser, undefined, cloudUser);
   const [dontShowAgain, setDontShowAgain] = useState(onboarding.isSetupComplete);
   const { hintsEnabled, toggleHints } = useTooltipSettings();
-  const demoMode = isPublicDemoMode();
+  const oauthStatus = useGitHubOAuthStatus(isOpen && !demoMode && !onboarding.step1Done);
 
   if (!isOpen) return null;
 
@@ -61,6 +72,40 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
     onNavigate(panel);
     onClose(persistDismissal && dontShowAgain);
   };
+
+  /**
+   * Primary 1-click setup CTA: skip redundant middle screens and take the user
+   * straight into GitHub OAuth sign-in (when configured) or the exact next step.
+   */
+  const handleStartSetup = () => {
+    if (!step1Done) {
+      if (oauthStatus.configured) {
+        window.location.href = '/api/auth/github/login';
+        return;
+      }
+      jumpAndClose('github', false);
+      return;
+    }
+    if (!step2Done) {
+      jumpAndClose('github', false);
+      return;
+    }
+    if (!step3Done) {
+      jumpAndClose('deploy', false);
+      return;
+    }
+    jumpAndClose('dashboard', true);
+  };
+
+  const primarySetupLabel = !step1Done
+    ? oauthStatus.configured || (!oauthStatus.checked && (demoMode || __PUBLIC_BUILD__))
+      ? 'Sign in with GitHub'
+      : 'Connect GitHub & Start'
+    : !step2Done
+      ? 'Pick Your Archive Repo'
+      : !step3Done
+        ? 'Install Pipeline (1 Click)'
+        : 'Open Command Center';
 
   return (
     <div
@@ -100,6 +145,7 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
         </div>
 
         {/* Mode Switcher */}
+        {!demoMode && (
         <div className="flex items-center gap-1.5 px-4 sm:px-5 pt-2.5 pb-0 border-b border-slate-800/80 bg-[#0a1222] overflow-x-auto">
           <button
             type="button"
@@ -129,6 +175,7 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
             </span>
           </button>
         </div>
+        )}
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4">
@@ -204,39 +251,180 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                 </div>
 
                 {/* Path 2: Set Up Your Own */}
-                <div className="rounded-xl bg-indigo-950/25 border border-indigo-500/30 p-4 flex flex-col justify-between gap-4">
+                {demoMode ? (
+                  <div className="rounded-xl bg-indigo-950/25 border border-indigo-500/30 p-4 sm:p-5 flex flex-col justify-between gap-4">
+                    <div>
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                        Option B · Free · No GitHub Needed
+                      </span>
+                      <h3 className="text-base font-bold text-white mt-1">
+                        {cloudUser ? 'Your Cloud Archive Is Ready' : 'Save Your Own Spaces'}
+                      </h3>
+                      <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                        {cloudUser
+                          ? `Signed in as ${cloudUser.displayName || cloudUser.email}. Paste any Space link to download it and publish your podcast RSS feed.`
+                          : 'Sign in with Google in seconds. Paste X Space links, download audio, and get your own YouTube-ready podcast RSS feed—everything stays saved for next time.'}
+                      </p>
+                      <ul className="mt-3 space-y-1.5 text-xs text-slate-300">
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                          <span>Unlimited cloud audio storage &amp; GPU transcription</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                          <span>Automatic YouTube 12-hour safe splitting</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                          <span>Transcripts stay saved forever</span>
+                        </li>
+                      </ul>
+                    </div>
+                    <div className="space-y-2 pt-1">
+                      {cloudUser ? (
+                        <button
+                          type="button"
+                          onClick={() => jumpAndClose('submit-space', false)}
+                          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white text-sm sm:text-base font-bold shadow-lg cursor-pointer transition-all"
+                        >
+                          <PlusCircle size={18} className="shrink-0" />
+                          <span>Add Your First Space</span>
+                          <ArrowRight size={17} className="shrink-0" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose(false);
+                            if (cloudAuthConfigured) {
+                              window.location.href = '/api/auth/google/login';
+                            } else {
+                              openAuthModal();
+                            }
+                          }}
+                          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white text-sm sm:text-base font-bold shadow-lg shadow-indigo-600/25 cursor-pointer transition-all"
+                        >
+                          <span>Sign in Free with Google</span>
+                          <ArrowRight size={17} className="shrink-0" />
+                        </button>
+                      )}
+                      {!cloudUser && (
+                        <div className="flex items-center justify-center pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdvancedGitHubEnabled(true);
+                              jumpAndClose('github', false);
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-indigo-300 transition-colors cursor-pointer py-0.5"
+                          >
+                            <Github size={11} />
+                            <span>Advanced: Self-host on GitHub</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                <div className="rounded-xl bg-indigo-950/25 border border-indigo-500/30 p-4 sm:p-5 flex flex-col justify-between gap-4">
                   <div>
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
                       Option B · Free on GitHub
                     </span>
-                    <h3 className="text-sm font-bold text-white mt-1">Set Up Your Own SpacePipe</h3>
+                    <h3 className="text-base font-bold text-white mt-1">Set Up Your Own SpacePipe</h3>
                     <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                      Connect your GitHub account to launch your own automated Space archiver, transcriber, and YouTube Podcast RSS feed in 3 quick steps.
+                      Launch your own automated Space archiver, transcriber, and YouTube Podcast RSS feed in 3 quick steps—no coding required.
                     </p>
                     <ul className="mt-3 space-y-1.5 text-xs text-slate-300">
                       <li className="flex items-center gap-2">
                         <CheckCircle2 size={13} className={step1Done ? 'text-emerald-400 shrink-0' : 'text-slate-600 shrink-0'} />
-                        <span>1. Connect GitHub token</span>
+                        <span>1. Sign in with GitHub (1 click)</span>
                       </li>
                       <li className="flex items-center gap-2">
                         <CheckCircle2 size={13} className={step2Done ? 'text-emerald-400 shrink-0' : 'text-slate-600 shrink-0'} />
-                        <span>2. Name your repo &amp; podcast</span>
+                        <span>2. Pick or name your archive repo</span>
                       </li>
                       <li className="flex items-center gap-2">
                         <CheckCircle2 size={13} className={step3Done ? 'text-emerald-400 shrink-0' : 'text-slate-600 shrink-0'} />
-                        <span>3. Push pipeline files in 1 click</span>
+                        <span>3. Install pipeline files in 1 click</span>
                       </li>
                     </ul>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setTab('setup')}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer transition-colors"
-                  >
-                    <span>Start 3-Step Setup</span>
-                    <ArrowRight size={14} />
-                  </button>
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleStartSetup}
+                      className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white text-sm sm:text-base font-bold shadow-lg shadow-indigo-600/25 cursor-pointer transition-all"
+                    >
+                      {!step1Done && <Github size={18} className="shrink-0" />}
+                      <span>{primarySetupLabel}</span>
+                      <ArrowRight size={17} className="shrink-0" />
+                    </button>
+                    {!step1Done && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-center gap-3 flex-wrap pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowNewToGitHub(v => !v)}
+                            aria-expanded={showNewToGitHub}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer py-0.5"
+                          >
+                            <span>New to GitHub? Create free account (60s)</span>
+                            <ChevronDown
+                              size={12}
+                              className={`transition-transform ${showNewToGitHub ? 'rotate-180' : ''}`}
+                            />
+                          </button>
+                          {oauthStatus.configured && (
+                            <button
+                              type="button"
+                              onClick={() => jumpAndClose('github', false)}
+                              className="text-[11px] text-slate-400 hover:text-indigo-300 transition-colors cursor-pointer py-0.5"
+                            >
+                              Use Token
+                            </button>
+                          )}
+                        </div>
+
+                        {showNewToGitHub && (
+                          <div className="p-3 rounded-lg bg-slate-950/80 border border-emerald-500/25 space-y-2.5 text-left">
+                            <p className="text-[11px] font-semibold text-emerald-300">
+                              Quick 60-second GitHub signup (100% free, no credit card):
+                            </p>
+                            <ol className="space-y-1 text-[11px] text-slate-300 list-decimal pl-4 leading-relaxed">
+                              <li>Enter your email, pick a password &amp; username.</li>
+                              <li>Type the verification code GitHub emails you <span className="text-slate-400">(skip any survey prompts)</span>.</li>
+                              <li>Click <strong className="text-white">Authorize SpacePipe</strong> — you&apos;ll land right back here automatically!</li>
+                            </ol>
+                            {oauthStatus.configured ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  window.location.href = '/api/auth/github/login?signup=1';
+                                }}
+                                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+                              >
+                                <span>Create Free GitHub Account</span>
+                                <ArrowRight size={13} />
+                              </button>
+                            ) : (
+                              <a
+                                href="https://github.com/signup"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+                              >
+                                <span>Create Free GitHub Account</span>
+                                <ExternalLink size={12} />
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
+                )}
               </div>
 
               {/* Navigation & Hover Hints Helper Strip (Desktop only — phones don't hover or use Ctrl+K) */}
@@ -312,29 +500,54 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                      {!step1Done && (
-                        <a
-                          href={
-                            __PUBLIC_BUILD__
-                              ? 'https://github.com/settings/personal-access-tokens/new'
-                              : 'https://github.com/settings/tokens/new?scopes=repo,workflow&description=SpacePipe%20Studio'
-                          }
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                    {!step1Done && oauthStatus.configured ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.location.href = '/api/auth/github/login';
+                          }}
+                          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm cursor-pointer transition-colors"
                         >
-                          <span>{__PUBLIC_BUILD__ ? 'Fine-Grained Token' : 'Create Token'}</span>
-                          <ExternalLink size={12} />
-                        </a>
-                      )}
-                    <button
-                      type="button"
-                      onClick={() => jumpAndClose('github', false)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer transition-colors"
-                    >
-                      <Github size={13} />
-                      <span>{step1Done ? 'Manage Connection' : 'Connect GitHub'}</span>
-                    </button>
+                          <Github size={14} />
+                          <span>Sign in with GitHub</span>
+                          <ArrowRight size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => jumpAndClose('github', false)}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer transition-colors"
+                        >
+                          <span>Use Token</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {!step1Done && (
+                          <a
+                            href={
+                              __PUBLIC_BUILD__
+                                ? 'https://github.com/settings/personal-access-tokens/new'
+                                : 'https://github.com/settings/tokens/new?scopes=repo,workflow&description=SpacePipe%20Studio'
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                          >
+                            <span>{__PUBLIC_BUILD__ ? 'Fine-Grained Token' : 'Create Token'}</span>
+                            <ExternalLink size={12} />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => jumpAndClose('github', false)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer transition-colors"
+                        >
+                          <Github size={13} />
+                          <span>{step1Done ? 'Manage Connection' : 'Connect GitHub'}</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

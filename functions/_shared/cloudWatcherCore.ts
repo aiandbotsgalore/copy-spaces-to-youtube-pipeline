@@ -1,0 +1,485 @@
+/**
+ * Shared Zero-Cookie Public X List Watcher Core.
+ * Used by both `/api/cloud/watchers/scan` (user-triggered) and
+ * `cloudflare/public-watcher-worker` (every 10 minutes).
+ *
+ * ZERO X cookies required:
+ *   - Discovers Spaces via `syndication.twitter.com/srv/timeline-list/list-id/{listId}`
+ *   - Probes replay status & participant handles via guest-token `AudioSpaceById`
+ *   - Enforces full per-user (500 MB) and global (9.5 GB) atomic quota reservations
+ *     and Modal HMAC dispatch, recording finished replays only so runners never hang.
+ */
+import { signHmacSha256 } from './cloudCrypto';
+import {
+  DEFAULT_INGEST_RESERVATION_BYTES,
+  releaseReservedQuotaAtomic,
+  reserveQuotaAtomic,
+} from './cloudQuota';
+import type { CloudEnv, CloudWatcherRow, D1DatabaseLike } from './cloudTypes';
+
+const SPACE_URL_RE =
+  /(?:https?:\/\/(?:www\.)?(?:twitter\.com|x\.com)\/i\/)?spaces\/(1[a-zA-Z0-9]{12,16})(?![a-zA-Z0-9])/gi;
+const X_WEB_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const X_PUBLIC_BEARER =
+  'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
+const AUDIOSPACE_BY_ID_HASH = 'zm3JmUpYWDXIUsf_33-ZrA';
+
+const REPLAY_EXPIRY_MS = 32 * 24 * 60 * 60 * 1000;
+
+let cachedGuestToken: string | null = null;
+let cachedGuestTokenAt = 0;
+
+export function extractPublicListId(raw: string): string | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const fromUrl = s.match(/\/lists\/(\d{6,24})(?:[/?#]|$)/i);
+  if (fromUrl) return fromUrl[1];
+  if (/^\d{6,24}$/.test(s)) return s;
+  return null;
+}
+
+export function normalizeFilterHandles(raw: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[\s,;]+/)) {
+    const cleaned = part
+      .trim()
+      .replace(/^https?:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\//i, '')
+      .replace(/^@+/, '')
+      .replace(/[/?#].*$/, '')
+      .toLowerCase();
+    if (/^[a-z0-9_]{1,15}$/.test(cleaned) && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+  }
+  return out.slice(0, 500);
+}
+
+export interface DiscoveredListSpace {
+  spaceId: string;
+  url: string;
+  tweetText: string;
+  foundVia: string;
+}
+
+export interface ListFetchResult {
+  ok: boolean;
+  status: number;
+  error?: string;
+  entryCount: number;
+  spaces: DiscoveredListSpace[];
+}
+
+export async function fetchSpacesFromPublicList(listId: string): Promise<ListFetchResult> {
+  const url = `https://syndication.twitter.com/srv/timeline-list/list-id/${encodeURIComponent(listId)}`;
+  let res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
+  if (res.status === 429) {
+    res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error:
+        res.status === 404
+          ? 'Public X List not found. Make sure the List is set to Public.'
+          : `X syndication returned HTTP ${res.status}`,
+      entryCount: 0,
+      spaces: [],
+    };
+  }
+
+  const html = await res.text();
+  const match = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!match) {
+    return {
+      ok: false,
+      status: res.status,
+      error: 'Could not read this X List. Make sure it is a Public List.',
+      entryCount: 0,
+      spaces: [],
+    };
+  }
+
+  let entries: any[] = [];
+  try {
+    entries = JSON.parse(match[1])?.props?.pageProps?.timeline?.entries || [];
+  } catch {
+    return { ok: false, status: res.status, error: 'Malformed X List timeline payload.', entryCount: 0, spaces: [] };
+  }
+
+  const byId = new Map<string, DiscoveredListSpace>();
+  const record = (spaceId: string, tweet: any) => {
+    if (!spaceId || byId.has(spaceId)) return;
+    byId.set(spaceId, {
+      spaceId,
+      url: `https://x.com/i/spaces/${spaceId}`,
+      tweetText: String(tweet?.full_text || tweet?.text || ''),
+      foundVia: String(tweet?.user?.screen_name || '').replace(/^@/, '').toLowerCase(),
+    });
+  };
+
+  for (const entry of entries) {
+    const t = entry?.content?.tweet;
+    if (!t || typeof t !== 'object') continue;
+    for (const node of [t, t.retweeted_status, t.quoted_status].filter(Boolean)) {
+      const cardId = node?.card?.name?.includes('audiospace')
+        ? node?.card?.binding_values?.id?.string_value
+        : '';
+      if (cardId) record(String(cardId), t);
+      for (const u of node?.entities?.urls || []) {
+        const expanded = String(u?.expanded_url || u?.url || '');
+        if (!expanded) continue;
+        SPACE_URL_RE.lastIndex = 0;
+        for (const m of expanded.matchAll(SPACE_URL_RE)) {
+          record(m[1], t);
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    status: res.status,
+    entryCount: entries.length,
+    spaces: Array.from(byId.values()),
+  };
+}
+
+async function getXGuestToken(forceRefresh = false): Promise<string> {
+  const now = Date.now();
+  if (!forceRefresh && cachedGuestToken && now - cachedGuestTokenAt < 10 * 60 * 1000) {
+    return cachedGuestToken;
+  }
+  const res = await fetch('https://api.x.com/1.1/guest/activate.json', {
+    method: 'POST',
+    headers: { authorization: X_PUBLIC_BEARER, 'user-agent': X_WEB_UA },
+    body: '',
+  });
+  if (!res.ok) throw new Error(`guest/activate HTTP ${res.status}`);
+  const data = (await res.json()) as { guest_token?: string };
+  if (!data?.guest_token) throw new Error('guest_token missing');
+  cachedGuestToken = data.guest_token;
+  cachedGuestTokenAt = now;
+  return cachedGuestToken;
+}
+
+export interface ProbedSpaceMeta {
+  ok: boolean;
+  liveStatus?: 'is_live' | 'was_live' | 'post_live' | 'is_upcoming' | 'canceled' | 'unknown';
+  isReplayAvailable?: boolean;
+  endedAt?: number | null;
+  title?: string;
+  uploaderId?: string;
+  participantHandles?: string[];
+  error?: string;
+}
+
+function mapState(state: string): ProbedSpaceMeta['liveStatus'] {
+  const s = String(state || '').toLowerCase();
+  if (s === 'running') return 'is_live';
+  if (s === 'ended') return 'was_live';
+  if (s === 'timedout') return 'post_live';
+  if (s === 'notstarted') return 'is_upcoming';
+  if (s === 'canceled' || s === 'cancelled') return 'canceled';
+  return 'unknown';
+}
+
+export async function probeSpaceZeroCookie(spaceId: string): Promise<ProbedSpaceMeta> {
+  const call = async (token: string) => {
+    const vars = encodeURIComponent(
+      JSON.stringify({ id: spaceId, isMetatagsQuery: false, withReplays: true, withListeners: true })
+    );
+    const feats = encodeURIComponent(
+      JSON.stringify({
+        spaces_2022_h2_spaces_communities: true,
+        spaces_2022_h2_clipping: true,
+        responsive_web_edit_tweet_api_enabled: true,
+      })
+    );
+    return fetch(
+      `https://x.com/i/api/graphql/${AUDIOSPACE_BY_ID_HASH}/AudioSpaceById?variables=${vars}&features=${feats}`,
+      { headers: { authorization: X_PUBLIC_BEARER, 'x-guest-token': token, 'user-agent': X_WEB_UA } }
+    );
+  };
+
+  try {
+    let token = await getXGuestToken(false);
+    let res = await call(token);
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      token = await getXGuestToken(true);
+      res = await call(token);
+    }
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const json = (await res.json()) as any;
+    const as = json?.data?.audioSpace;
+    const m = as?.metadata;
+    if (!m) return { ok: false, error: 'metadata missing' };
+
+    const creator = m.creator_results?.result || {};
+    const uploaderId = String(creator.core?.screen_name || creator.legacy?.screen_name || '')
+      .replace(/^@/, '')
+      .toLowerCase();
+
+    const p = as?.participants || {};
+    const handles = new Set<string>();
+    if (uploaderId) handles.add(uploaderId);
+    for (const bucket of [p.admins || [], p.speakers || []]) {
+      for (const item of bucket) {
+        const h = String(item?.twitter_screen_name || '').replace(/^@/, '').toLowerCase();
+        if (h) handles.add(h);
+      }
+    }
+
+    return {
+      ok: true,
+      liveStatus: mapState(m.state || ''),
+      isReplayAvailable: Boolean(m.is_space_available_for_replay),
+      endedAt: m.ended_at ? Number(m.ended_at) : null,
+      title: String(m.title || '').trim(),
+      uploaderId,
+      participantHandles: Array.from(handles),
+    };
+  } catch (err) {
+    return { ok: false, error: (err as Error)?.message || String(err) };
+  }
+}
+
+export function spaceMatchesFilterHandles(
+  filterHandles: string[],
+  space: DiscoveredListSpace,
+  probe: ProbedSpaceMeta
+): boolean {
+  if (filterHandles.length === 0) return true;
+  const set = new Set(filterHandles.map(h => h.toLowerCase()));
+  if (space.foundVia && set.has(space.foundVia.toLowerCase())) return true;
+  if (probe.uploaderId && set.has(probe.uploaderId.toLowerCase())) return true;
+  for (const h of probe.participantHandles || []) {
+    if (set.has(h.toLowerCase())) return true;
+  }
+  return false;
+}
+
+export function isEligibleRecordedReplay(probe: ProbedSpaceMeta, nowMs = Date.now()): boolean {
+  if (!probe.ok) return false;
+  if (probe.liveStatus !== 'was_live' && probe.liveStatus !== 'post_live') return false;
+  if (probe.isReplayAvailable !== true) return false;
+  if (probe.endedAt && Number.isFinite(probe.endedAt) && nowMs - probe.endedAt > REPLAY_EXPIRY_MS) {
+    return false;
+  }
+  return true;
+}
+
+export async function queueDiscoveredSpaceForUser(params: {
+  db: D1DatabaseLike;
+  workerUrl: string;
+  workerSecret: string;
+  callbackOrigin: string;
+  userId: string;
+  space: DiscoveredListSpace;
+  probe: ProbedSpaceMeta;
+}): Promise<{ queued: boolean; reason: string }> {
+  const { db, workerUrl, workerSecret, callbackOrigin, userId, space, probe } = params;
+  const sourceId = `xspace:${space.spaceId}`;
+
+  const existing = await db
+    .prepare(
+      `SELECT id FROM spaces
+        WHERE user_id = ? AND source_id = ? AND status NOT IN ('failed', 'deleting')
+        LIMIT 1`
+    )
+    .bind(userId, sourceId)
+    .first();
+  if (existing) {
+    return { queued: false, reason: 'already_exists' };
+  }
+
+  const reserve = await reserveQuotaAtomic(db, userId, DEFAULT_INGEST_RESERVATION_BYTES);
+  if (!reserve.ok) {
+    return { queued: false, reason: reserve.reason };
+  }
+
+  const maxAllowedBytes =
+    Math.min(reserve.userRemainingBytes, reserve.globalRemainingBytes) +
+    DEFAULT_INGEST_RESERVATION_BYTES;
+
+  const spaceRowId = crypto.randomUUID();
+  const jobId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const title = (probe.title || `X Space ${space.spaceId}`).slice(0, 160);
+  const hostHandle = (probe.uploaderId || space.foundVia || '').slice(0, 60);
+  const recordedAt =
+    probe.endedAt && Number.isFinite(probe.endedAt)
+      ? new Date(probe.endedAt).toISOString()
+      : nowIso;
+
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO spaces (
+             id, user_id, source_url, source_id, title, host_handle, description,
+             recorded_at, duration_sec, status, youtube_status, total_bytes, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, 'queued', 'approved', 0, ?, ?)`
+        )
+        .bind(spaceRowId, userId, space.url, sourceId, title, hostHandle, recordedAt, nowIso, nowIso),
+      db
+        .prepare(
+          `INSERT INTO ingest_jobs (
+             id, user_id, space_id, job_type, status, stage_label, progress_pct,
+             reserved_bytes, attempts, created_at
+           ) VALUES (?, ?, ?, 'url_ingest', 'queued', 'Auto-Watched (Queued)', 5, ?, 1, ?)`
+        )
+        .bind(jobId, userId, spaceRowId, DEFAULT_INGEST_RESERVATION_BYTES, nowIso),
+    ]);
+  } catch {
+    await releaseReservedQuotaAtomic(db, userId, DEFAULT_INGEST_RESERVATION_BYTES).catch(() => {});
+    return { queued: false, reason: 'insert_conflict' };
+  }
+
+  const payload = {
+    job_id: jobId,
+    space_id: spaceRowId,
+    user_id: userId,
+    source_url: space.url,
+    max_allowed_bytes: maxAllowedBytes,
+    callback_url: `${callbackOrigin}/api/cloud/internal/job-callback`,
+  };
+  const rawPayload = JSON.stringify(payload);
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sig = await signHmacSha256(workerSecret, ts, rawPayload);
+
+  try {
+    const res = await fetch(workerUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SpacePipe-Timestamp': ts,
+        'X-SpacePipe-Signature': `sha256=${sig}`,
+      },
+      body: rawPayload,
+    });
+    if (!res.ok && res.status !== 202) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return { queued: true, reason: 'dispatched' };
+  } catch {
+    await releaseReservedQuotaAtomic(db, userId, DEFAULT_INGEST_RESERVATION_BYTES).catch(() => {});
+    const failIso = new Date().toISOString();
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE ingest_jobs
+              SET status = 'failed', stage_label = 'Failed', reserved_bytes = 0,
+                  error_message = 'Auto-watcher could not reach cloud downloader.', finished_at = ?
+            WHERE id = ?`
+        )
+        .bind(failIso, jobId),
+      db
+        .prepare(
+          `UPDATE spaces
+              SET status = 'failed', error_message = 'Auto-watcher could not reach cloud downloader.', updated_at = ?
+            WHERE id = ?`
+        )
+        .bind(failIso, spaceRowId),
+    ]);
+    return { queued: false, reason: 'worker_error' };
+  }
+}
+
+export interface WatcherScanSummary {
+  watchersChecked: number;
+  listsFetched: number;
+  spacesDiscovered: number;
+  spacesQueued: number;
+}
+
+/**
+ * Scans a set of enabled watchers deduplicating both X List fetches and
+ * AudioSpaceById probes across all users.
+ */
+export async function scanWatchersBatch(
+  env: CloudEnv,
+  watchers: CloudWatcherRow[],
+  callbackOrigin: string
+): Promise<WatcherScanSummary> {
+  const db = env.CLOUD_DB;
+  const workerUrl = env.INGEST_WORKER_URL?.trim();
+  const workerSecret = env.INGEST_WORKER_SECRET?.trim();
+  if (!db || !workerUrl || !workerSecret || watchers.length === 0) {
+    return { watchersChecked: 0, listsFetched: 0, spacesDiscovered: 0, spacesQueued: 0 };
+  }
+
+  const nowIso = new Date().toISOString();
+  const listCache = new Map<string, ListFetchResult>();
+  const probeCache = new Map<string, ProbedSpaceMeta>();
+
+  let spacesQueued = 0;
+
+  for (const w of watchers) {
+    let listRes = listCache.get(w.list_id);
+    if (!listRes) {
+      listRes = await fetchSpacesFromPublicList(w.list_id);
+      listCache.set(w.list_id, listRes);
+    }
+
+    if (!listRes.ok) {
+      await db
+        .prepare('UPDATE cloud_watchers SET last_checked_at = ?, last_error = ? WHERE id = ?')
+        .bind(nowIso, (listRes.error || 'List fetch failed').slice(0, 200), w.id)
+        .run();
+      continue;
+    }
+
+    const filterHandles = normalizeFilterHandles(w.filter_handles);
+    let queuedForWatcher = 0;
+
+    for (const space of listRes.spaces) {
+      let probe = probeCache.get(space.spaceId);
+      if (!probe) {
+        probe = await probeSpaceZeroCookie(space.spaceId);
+        probeCache.set(space.spaceId, probe);
+      }
+      if (!isEligibleRecordedReplay(probe)) continue;
+      if (!spaceMatchesFilterHandles(filterHandles, space, probe)) continue;
+
+      const result = await queueDiscoveredSpaceForUser({
+        db,
+        workerUrl,
+        workerSecret,
+        callbackOrigin,
+        userId: w.user_id,
+        space,
+        probe,
+      });
+      if (result.queued) {
+        queuedForWatcher++;
+        spacesQueued++;
+      } else if (result.reason === 'max_active_jobs' || result.reason === 'daily_limit' || result.reason === 'user_quota' || result.reason === 'global_quota') {
+        break;
+      }
+    }
+
+    await db
+      .prepare(
+        `UPDATE cloud_watchers
+            SET last_checked_at = ?,
+                last_error = NULL,
+                last_dispatched_at = CASE WHEN ? > 0 THEN ? ELSE last_dispatched_at END,
+                spaces_queued_count = spaces_queued_count + ?
+          WHERE id = ?`
+      )
+      .bind(nowIso, queuedForWatcher, nowIso, queuedForWatcher, w.id)
+      .run();
+  }
+
+  return {
+    watchersChecked: watchers.length,
+    listsFetched: listCache.size,
+    spacesDiscovered: probeCache.size,
+    spacesQueued,
+  };
+}

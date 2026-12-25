@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { WorkflowRun, EnhancedConfig } from '../types';
 import { getWorkflowRuns } from '../utils/github';
+import { cloudJobToWorkflowRun, listCloudJobs } from '../utils/cloudApi';
 import { createMachine } from '../utils/stateMachine';
 
 // 15s while a run is active, matching the Active Operations Tracker decision.
@@ -35,7 +36,11 @@ interface UseWorkflowRunsResult {
  * Polling starts automatically whenever any run is active and stops once
  * everything settles, backed by an explicit state machine with Agent Bridge support.
  */
-export function useWorkflowRuns(config: EnhancedConfig, autoLoad = true): UseWorkflowRunsResult {
+export function useWorkflowRuns(
+  config: EnhancedConfig,
+  autoLoad = true,
+  cloudUserId?: string | null
+): UseWorkflowRunsResult {
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [status, setStatus] = useState<WorkflowRunsStatus>('idle');
   const [error, setError] = useState('');
@@ -77,15 +82,18 @@ export function useWorkflowRuns(config: EnhancedConfig, autoLoad = true): UseWor
   );
 
   const hasRepo = !!(config.ownerName?.trim() && config.repoName?.trim());
+  const canFetch = Boolean(cloudUserId) || hasRepo;
 
   const fetchRuns = useCallback(async (silent = false) => {
-    if (!hasRepo) return undefined;
+    if (!canFetch) return undefined;
     if (!silent) {
       machineRef.current.send('START_FETCH');
     }
     setError('');
     try {
-      const data = await getWorkflowRuns(config.githubToken || '', config.ownerName.trim(), config.repoName.trim());
+      const data = cloudUserId
+        ? (await listCloudJobs()).map(cloudJobToWorkflowRun)
+        : await getWorkflowRuns(config.githubToken || '', config.ownerName.trim(), config.repoName.trim());
       setRuns(data);
       setLoaded(true);
       const hasActive = data.some(isActiveRun);
@@ -103,18 +111,19 @@ export function useWorkflowRuns(config: EnhancedConfig, autoLoad = true): UseWor
       }
       return undefined;
     }
-  }, [config.githubToken, config.ownerName, config.repoName, hasRepo]);
+  }, [config.githubToken, config.ownerName, config.repoName, canFetch, cloudUserId]);
 
   useEffect(() => {
-    if (autoLoad && hasRepo && !loaded && status === 'idle') {
+    if (autoLoad && canFetch && !loaded && status === 'idle') {
       fetchRuns();
     }
-  }, [autoLoad, hasRepo, loaded, status, fetchRuns]);
+  }, [autoLoad, canFetch, loaded, status, fetchRuns]);
 
   // Auto-poll while any run is active; stop as soon as everything settles.
   useEffect(() => {
     if (!loaded) return;
     const hasActive = runs.some(isActiveRun);
+    const pollMs = cloudUserId ? 3500 : RUN_POLL_INTERVAL_MS;
 
     if (hasActive && !pollRef.current) {
       machineRef.current.send('START_POLL');
@@ -125,7 +134,7 @@ export function useWorkflowRuns(config: EnhancedConfig, autoLoad = true): UseWor
           pollRef.current = null;
           machineRef.current.send('STOP_POLL');
         }
-      }, RUN_POLL_INTERVAL_MS);
+      }, pollMs);
     } else if (!hasActive && pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
@@ -138,7 +147,7 @@ export function useWorkflowRuns(config: EnhancedConfig, autoLoad = true): UseWor
         pollRef.current = null;
       }
     };
-  }, [loaded, runs, fetchRuns]);
+  }, [loaded, runs, fetchRuns, cloudUserId]);
 
   const loading = status === 'loading';
   const isLive = status === 'polling';

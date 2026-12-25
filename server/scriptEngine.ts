@@ -10,7 +10,7 @@ import type {
 } from '../utils/scriptTypes';
 import { NARRATIVE_FUNCTIONS } from '../utils/scriptTypes';
 import {
-  allBlocks, anonymousScene, applyPatch, boundaryLines, changedBlockIds, codeGates, episodeOutlineView, findScene, judgeConsensus,
+  allBlocks, anonymousScene, applyPatch, boundaryLines, changedBlockIds, codeGates, episodeOutlineView, findScene, isLockedScene, judgeConsensus,
   localTextChecks, materializeBlocks, mostConsequential, reorderScenes, verifyVerbatim, type PatchBlock, type TrimFn,
 } from '../utils/scriptGates';
 import { formatChecks } from '../utils/scriptFormats';
@@ -643,6 +643,12 @@ export function createEngine(deps: EngineDeps) {
       const returnedScenes: any[] = (r.json as any)?.scenes || [];
       const returnedBySceneId = new Map(returnedScenes.map(s => [String(s.sceneId), s.blocks || []]));
 
+      // Verify all scenes in this act are present (no silent empty-scene truncation)
+      const missing = seg.scenes.filter(sc => !returnedBySceneId.has(sc.id));
+      if (missing.length > 0) {
+        throw new StepError('INCOMPLETE_DRAFT', `Draft of Act "${seg.title}" was incomplete or truncated: missing scenes ${missing.map(m => m.id).join(', ')}.`, JSON.stringify(r.json));
+      }
+
       const segScenes = [];
       for (const sc of seg.scenes) {
         const blocksJson = returnedBySceneId.get(sc.id) || [];
@@ -651,6 +657,8 @@ export function createEngine(deps: EngineDeps) {
         const existing = new Map(sc.blocks.map(b => [b.id, b]));
         const mat = await materializeBlocks(conv.patch, existing, { clipsById, trim, newId: () => newId('b'), onBadTrim: 'flag' });
         if (mat.ok === false) throw new StepError('MATERIALIZE_FAILED', `Scene "${sc.title}": ${mat.reason}`);
+        const missingLocks = sc.blocks.filter(b => b.locked && !mat.blocks.some(x => x.id === b.id));
+        if (missingLocks.length) throw new StepError('LOCK_DROPPED', `Scene "${sc.title}" dropped locked block ${missingLocks[0].id}.`);
         segScenes.push({ ...sc, blocks: mat.blocks });
       }
       newSegments.push({ ...seg, scenes: segScenes });
@@ -1016,7 +1024,7 @@ export function createEngine(deps: EngineDeps) {
           const storyContext = spoken ? undefined : JSON.stringify(linkedStoryContext(best.segments, targetIds));
           for (let si = 0; si < best.segments.length; si++) {
             const seg = best.segments[si];
-            const scenes = seg.scenes.filter(sc => targetIds.has(sc.id));
+            const scenes = seg.scenes.filter(sc => targetIds.has(sc.id) && !isLockedScene(sc));
             if (!scenes.length) continue;
             const view = spoken
               ? { segmentId: seg.id, title: seg.title, scenes: scenes.map(sc => spokenSceneView(sc, clipsById)) }

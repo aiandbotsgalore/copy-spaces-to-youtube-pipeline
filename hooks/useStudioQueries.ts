@@ -4,18 +4,24 @@ import { getReleases, mergeReleasesWithSummaryIndex } from '../utils/github';
 import { fetchSummaryIndex } from '../utils/transcriptData';
 import { fetchJsonCandidates } from '../utils/safeFetch';
 import { sortReleasesByRecordedDate } from '../utils/dates';
+import { cloudSpaceToRelease, listCloudSpaces } from '../utils/cloudApi';
+import { hasAnyActiveEpisodeWork } from '../utils/episodeProgress';
 
-export function useReleasesQuery(config: EnhancedConfig) {
+export function useReleasesQuery(config: EnhancedConfig, cloudUserId?: string | null) {
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
   const token = (config.githubToken || '').trim();
   const hasRepo = !!(owner && repo);
-  const enabled = hasRepo || __PUBLIC_BUILD__;
+  const enabled = Boolean(cloudUserId) || hasRepo || __PUBLIC_BUILD__;
 
   return useQuery<Release[]>({
-    queryKey: ['releases', owner, repo, Boolean(token)],
+    queryKey: ['releases', cloudUserId ? `cloud:${cloudUserId}` : owner, repo, Boolean(token)],
     enabled,
     queryFn: async () => {
+      if (cloudUserId) {
+        const spaces = await listCloudSpaces();
+        return sortReleasesByRecordedDate(spaces.map(cloudSpaceToRelease), 'desc');
+      }
       if (!hasRepo) {
         const summaryIndex = await fetchSummaryIndex('', '').catch(() => []);
         return mergeReleasesWithSummaryIndex([], summaryIndex, '', '');
@@ -33,6 +39,8 @@ export function useReleasesQuery(config: EnhancedConfig) {
     },
     staleTime: 1000 * 60 * 3,
     gcTime: 1000 * 60 * 30,
+    refetchInterval: query =>
+      hasAnyActiveEpisodeWork(query.state.data) ? 3500 : false,
   });
 }
 

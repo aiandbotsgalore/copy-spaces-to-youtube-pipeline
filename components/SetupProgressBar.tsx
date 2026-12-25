@@ -1,8 +1,10 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, FolderGit2, Github, Rocket, Zap } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Cloud, FolderGit2, Github, Rocket, Zap } from 'lucide-react';
 import { EnhancedConfig, GitHubUser } from '../types';
 import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
 import { SetupPanelTarget } from '../utils/onboarding';
+import { useCloudAuth } from '../contexts/AuthContext';
+import { isPublicDemoMode } from '../utils/demoMode';
 
 interface SetupProgressBarProps {
   config: EnhancedConfig;
@@ -31,9 +33,13 @@ export const SetupProgressBar: React.FC<SetupProgressBarProps> = ({
   hasExistingEpisodes,
   className = 'mb-6',
 }) => {
-  const status = useOnboardingStatus(config, githubUser, hasExistingEpisodes);
+  const { cloudUser, advancedGitHubEnabled } = useCloudAuth();
+  const demoMode = isPublicDemoMode();
+  const status = useOnboardingStatus(config, githubUser, hasExistingEpisodes, cloudUser);
 
-  if (status.isSetupComplete) {
+  // On spacepipe.app public Cloud mode, never show the 3-step GitHub setup progress bar
+  // unless the user explicitly opted into Advanced GitHub self-hosting.
+  if (status.isSetupComplete || (demoMode && !advancedGitHubEnabled && !githubUser)) {
     return null;
   }
 
@@ -228,10 +234,51 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
   featureLabel = 'Quick Ingest',
   className = 'mb-6',
 }) => {
-  const status = useOnboardingStatus(config, githubUser, hasExistingEpisodes);
+  const { cloudUser, cloudAuthConfigured, openAuthModal, advancedGitHubEnabled } = useCloudAuth();
+  const demoMode = isPublicDemoMode();
+  const status = useOnboardingStatus(config, githubUser, hasExistingEpisodes, cloudUser);
 
   if (status.isSetupComplete) {
     return null;
+  }
+
+  // On spacepipe.app public Cloud mode, show 1-click Google Sign-In instead of GitHub steps.
+  if (demoMode && !advancedGitHubEnabled && !githubUser) {
+    return (
+      <div
+        data-component="setup-needed-banner"
+        data-step="cloud-auth"
+        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:p-5 border rounded-xl bg-indigo-500/10 border-indigo-500/30 ${className}`}
+      >
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="mt-0.5">
+            <Cloud size={18} className="text-indigo-300 shrink-0" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-semibold text-white leading-snug">
+              Sign in with Google to unlock {featureLabel}.
+            </p>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              No GitHub account required — get free cloud storage, fast parallel GPU transcription, your own YouTube podcast RSS feed, and zero-cookie auto-watchers.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (cloudAuthConfigured) {
+              window.location.href = '/api/auth/google/login';
+            } else {
+              openAuthModal();
+            }
+          }}
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 shadow-sm"
+        >
+          <span>Sign in Free with Google</span>
+          <ArrowRight size={14} />
+        </button>
+      </div>
+    );
   }
 
   let icon: React.ReactNode;
@@ -298,12 +345,18 @@ interface FirstSpaceNudgeProps {
   onFocusQuickIngest?: () => void;
   hasPublicList?: boolean;
   onSetupAutoWatch?: () => void;
+  onRunHealthTest?: () => void;
+  healthTestState?: 'idle' | 'running' | 'dispatched' | 'error';
+  repoActionsUrl?: string;
 }
 
 export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
   onFocusQuickIngest,
   hasPublicList = false,
   onSetupAutoWatch,
+  onRunHealthTest,
+  healthTestState = 'idle',
+  repoActionsUrl,
 }) => (
   <div
     data-component="first-space-nudge"
@@ -315,7 +368,7 @@ export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
     <div className="space-y-1 max-w-md">
       <p className="text-sm font-semibold text-white">You&apos;re all set!</p>
       <p className="text-xs text-slate-400 leading-relaxed">
-        Paste any X Space link into Quick Ingest above to archive your first episode and build your podcast feed.
+        Paste any X Space link into Quick Ingest above to archive your first episode—or run a quick 30-second test to verify your repo is ready.
       </p>
     </div>
     <div className="flex flex-wrap items-center justify-center gap-2.5 pt-0.5">
@@ -329,16 +382,42 @@ export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
           <ArrowRight size={13} />
         </button>
       )}
+      {onRunHealthTest && (
+        <button
+          type="button"
+          onClick={onRunHealthTest}
+          disabled={healthTestState === 'running'}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+        >
+          <span>
+            {healthTestState === 'running'
+              ? 'Starting Test…'
+              : healthTestState === 'dispatched'
+                ? 'Test Running on GitHub!'
+                : 'Run 30-Second Test'}
+          </span>
+        </button>
+      )}
       {!hasPublicList && onSetupAutoWatch && (
         <button
           type="button"
           onClick={onSetupAutoWatch}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
         >
-          <span>Or set up hands-free Auto-Watch (Zero cookies)</span>
+          <span>Set up Auto-Watch (Zero cookies)</span>
         </button>
       )}
     </div>
+    {healthTestState === 'dispatched' && repoActionsUrl && (
+      <a
+        href={repoActionsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-xs text-emerald-300 hover:text-emerald-200 underline underline-offset-2 font-medium"
+      >
+        Watch your 30-second pipeline test in GitHub Actions →
+      </a>
+    )}
     {hasPublicList && (
       <p className="text-[11px] text-emerald-400 font-medium">
         Hands-free Auto-Watch is also monitoring your Public X List automatically.

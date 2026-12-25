@@ -1,5 +1,5 @@
 name: Batch Transcribe Queue (Kaggle GPU T4 x2)
-run-name: Kaggle GPU T4 x2 Batch (${{ inputs.tags || format('{0} episodes', inputs.limit || '22') }})
+run-name: Kaggle GPU T4 x2 Batch (${{ inputs.tags || (inputs.limit && inputs.limit != '0' && format('{0} episodes', inputs.limit)) || 'All Queued' }})
 
 on:
   schedule:
@@ -8,14 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Total max episodes across both T4 GPUs (default 22 total = ~11 per GPU)'
+        description: 'Total max episodes across both T4 GPUs (0 = unlimited drain within max_hours)'
         required: false
-        default: '22'
+        default: '0'
         type: string
       max_hours:
-        description: 'Graceful wall-clock cutoff in hours before stopping cleanly (default 5.0, under GitHub 6h job limit)'
+        description: 'Graceful wall-clock cutoff in hours before stopping cleanly (default 5.4, under GitHub 6h job limit)'
         required: false
-        default: '5.0'
+        default: '5.4'
         type: string
       tags:
         description: 'Optional comma-separated release tags (e.g. 20261125_1gqMbdPonlbpYV for But_why canary)'
@@ -90,7 +90,7 @@ jobs:
           INPUT_TAGS: ${{ inputs.tags }}
           INPUT_REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
           INPUT_INCLUDE_MUSIC_LOOPS: ${{ inputs.include_music_loops }}
-          INPUT_LIMIT: ${{ inputs.limit || '22' }}
+          INPUT_LIMIT: ${{ inputs.limit || '0' }}
         run: |
           if [ -n "$INPUT_TAGS" ]; then
             if [ "$INPUT_REDIARIZE_ONLY" = "true" ]; then
@@ -132,8 +132,8 @@ jobs:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           RELEASE_UPLOAD_PAT: ${{ secrets.RELEASE_UPLOAD_PAT }}
           TARGET_REPO: ${{ github.repository }}
-          BATCH_LIMIT: ${{ inputs.limit || '22' }}
-          MAX_HOURS: ${{ inputs.max_hours || '5.0' }}
+          BATCH_LIMIT: ${{ inputs.limit || '0' }}
+          MAX_HOURS: ${{ inputs.max_hours || '5.4' }}
           TARGET_TAGS: ${{ inputs.tags != '' && steps.check_queue.outputs.remaining_tags || '' }}
           INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}
           REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
@@ -205,11 +205,11 @@ jobs:
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           HAS_STARTED=false
           QUEUED_POLLS=0
-          MAX_QUEUED_POLLS=20  # 10 minutes max waiting in QUEUED before escalating to Modal / ZeroGPU
+          MAX_QUEUED_POLLS=12  # 3 minutes max (12 * 15s) waiting in QUEUED before escalating immediately to Modal Multi-GPU
           echo "kaggle_ran=false" >> "$GITHUB_OUTPUT"
           echo "queued_timeout=false" >> "$GITHUB_OUTPUT"
 
-          for i in $(seq 1 1200); do
+          for i in $(seq 1 2400); do
             STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
             echo "[$i] $STATUS"
             if [[ "$STATUS" == *"RUNNING"* ]]; then
@@ -238,14 +238,14 @@ jobs:
               QUEUED_POLLS=$((QUEUED_POLLS + 1))
               if [ "$QUEUED_POLLS" -ge "$MAX_QUEUED_POLLS" ]; then
                 echo "queued_timeout=true" >> "$GITHUB_OUTPUT"
-                echo "::error::Kaggle GPU kernel stayed QUEUED for 10+ minutes (cluster busy or weekly free GPU quota exhausted). Dispatching smart Modal/ZeroGPU fallback and failing loudly so Health Sentinel reports the stall."
+                echo "::error::Kaggle GPU kernel stayed QUEUED for 3+ minutes (cluster busy or weekly free GPU quota exhausted). Escalating immediately to Modal Multi-GPU!"
                 exit 1
               fi
             fi
-            sleep 30
+            sleep 15
           done
 
-      - name: Dispatch Smart Fallback (Modal for Marathons / ZeroGPU for Short) on Kaggle Rejection or Queue Stall
+      - name: Dispatch Smart Fallback (Modal Multi-GPU) on Kaggle Rejection or Queue Stall
         if: failure() && inputs.fetch_last_logs_only != true && inputs.rediarize_only != true && steps.check_queue.outputs.has_items == 'true' && (steps.push_kernel.outputs.push_rejected == 'true' || steps.monitor_kernel.outputs.queued_timeout == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -260,11 +260,11 @@ jobs:
             HAS_MODAL=true
           fi
 
-          FALLBACK_TAGS=$(echo "$TARGET_TAGS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | head -n 2 || true)
+          FALLBACK_TAGS=$(echo "$TARGET_TAGS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true)
 
           for ftag in $FALLBACK_TAGS; do
-            if [ "$HAS_MODAL" = "true" ] && [[ ",$MODAL_PREFERRED_TAGS," == *",$ftag,"* ]]; then
-              echo "[*] Auto-fallback (Modal L4 GPU): Kaggle stalled/rejected on marathon episode $ftag — escalating to fast Modal GPU..."
+            if [ "$HAS_MODAL" = "true" ]; then
+              echo "[*] Auto-fallback (Modal Multi-GPU): Kaggle stalled/rejected on $ftag — escalating directly to parallel Modal GPUs..."
               gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="modal" -f force=false || true
             else
               echo "[*] Auto-fallback (one-way, no Kaggle bounce): dispatching untranscribed episode $ftag to free ZeroGPU..."

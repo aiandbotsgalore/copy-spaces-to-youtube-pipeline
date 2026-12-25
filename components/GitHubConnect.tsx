@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Github,
   CheckCircle,
@@ -12,6 +12,8 @@ import {
   RefreshCw,
   ArrowRight,
   FolderGit2,
+  ChevronDown,
+  Rocket,
 } from 'lucide-react';
 import { EnhancedConfig, GitHubUser } from '../types';
 import { validateToken, isGitHubAppToken } from '../utils/github';
@@ -19,6 +21,7 @@ import { saveToken, hasStoredToken, logoutGitHubSession } from '../utils/storage
 import { isPublicDemoMode } from '../utils/demoMode';
 import { clearAccessibleReposCache, useAccessibleRepos } from '../hooks/useAccessibleRepos';
 import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
+import { useGitHubOAuthStatus } from '../hooks/useGitHubOAuthStatus';
 import SetupProgressBar from './SetupProgressBar';
 
 interface Props {
@@ -29,12 +32,6 @@ interface Props {
   onUserChange: (user: GitHubUser | null) => void;
   onUpdateConfig: (partial: Partial<EnhancedConfig>) => void;
   onNavigate?: (panel: string) => void;
-}
-
-interface OAuthStatus {
-  checked: boolean;
-  configured: boolean;
-  appSlug: string;
 }
 
 const CUSTOM_REPO_OPTION = '__custom__';
@@ -52,12 +49,12 @@ const GitHubConnect: React.FC<Props> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [useCustomRepo, setUseCustomRepo] = useState(false);
-  const [oauthStatus, setOauthStatus] = useState<OAuthStatus>({
-    checked: false,
-    configured: false,
-    appSlug: 'spacepipe',
-  });
+  const [showChecklist, setShowChecklist] = useState(false);
+  const [showNewToGitHub, setShowNewToGitHub] = useState(false);
+  const [showTokenSection, setShowTokenSection] = useState(() => Boolean(token));
+  const lastAutoRefreshRef = useRef(0);
   const demoMode = isPublicDemoMode();
+  const oauthStatus = useGitHubOAuthStatus(true);
   const status = useOnboardingStatus(config, user);
 
   const {
@@ -67,6 +64,32 @@ const GitHubConnect: React.FC<Props> = ({
     error: reposError,
     refresh: refreshRepos,
   } = useAccessibleRepos(user ? token : '');
+
+  useEffect(() => {
+    if (oauthStatus.checked && !oauthStatus.configured) {
+      setShowTokenSection(true);
+    }
+  }, [oauthStatus.checked, oauthStatus.configured]);
+
+  // Auto-detect newly created or newly approved repositories the moment the user tabs back from GitHub
+  useEffect(() => {
+    if (!user || !reposLoaded || repos.length > 0) return;
+
+    const triggerAutoRefresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastAutoRefreshRef.current < 2500) return;
+      lastAutoRefreshRef.current = now;
+      refreshRepos();
+    };
+
+    window.addEventListener('focus', triggerAutoRefresh);
+    document.addEventListener('visibilitychange', triggerAutoRefresh);
+    return () => {
+      window.removeEventListener('focus', triggerAutoRefresh);
+      document.removeEventListener('visibilitychange', triggerAutoRefresh);
+    };
+  }, [user, reposLoaded, repos.length, refreshRepos]);
 
   useEffect(() => {
     setInput(token);
@@ -80,32 +103,6 @@ const GitHubConnect: React.FC<Props> = ({
         sessionStorage.removeItem('spacepipe_oauth_error');
       }
     } catch {}
-
-    let cancelled = false;
-    fetch('/api/auth/github/status', { cache: 'no-store' })
-      .then(async res => {
-        if (!res.ok) return null;
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return null;
-        return res.json();
-      })
-      .then((data: { configured?: boolean; appSlug?: string } | null) => {
-        if (cancelled) return;
-        setOauthStatus({
-          checked: true,
-          configured: Boolean(data?.configured),
-          appSlug: data?.appSlug || 'spacepipe',
-        });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setOauthStatus(prev => ({ ...prev, checked: true, configured: false }));
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   // Auto-select the repository if the user has exactly 1 accessible repo and none is set yet
@@ -138,9 +135,9 @@ const GitHubConnect: React.FC<Props> = ({
     }
   };
 
-  const handleOAuthSignIn = () => {
+  const handleOAuthSignIn = (signup = false) => {
     setError('');
-    window.location.href = '/api/auth/github/login';
+    window.location.href = signup ? '/api/auth/github/login?signup=1' : '/api/auth/github/login';
   };
 
   const handleDisconnect = () => {
@@ -253,6 +250,32 @@ const GitHubConnect: React.FC<Props> = ({
             </button>
           </div>
 
+          {/* Fast-Track Install Banner (when a repo is already detected/selected and not yet installed) */}
+          {canProceedToDeploy && !status.isSetupComplete && onNavigate && (
+            <div
+              data-component="step2-fast-track-install"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:p-5 bg-indigo-950/35 border border-indigo-500/40 rounded-xl"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-sm font-bold text-white">
+                  Ready to install into <span className="font-mono text-indigo-300">{config.ownerName.trim()}/{config.repoName.trim()}</span>
+                </p>
+                <p className="text-xs text-slate-300">
+                  We detected your archive repository. Jump straight into 1-click install, or change repos below.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('deploy')}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold rounded-xl shadow-lg shadow-indigo-600/25 transition-colors cursor-pointer shrink-0"
+              >
+                <Rocket size={15} />
+                <span>Install Now</span>
+                <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+
           {/* Step 2: Pick Your Archive Repo (Right Here in Flow) */}
           <section
             data-component="step2-repo-picker"
@@ -312,10 +335,7 @@ const GitHubConnect: React.FC<Props> = ({
                     <strong className="text-white">Need a fresh archive folder?</strong> Tap <strong>Create Blank Repo</strong> below (we pre-fill <code className="bg-slate-800 px-1 rounded text-indigo-300">my-spaces-archive</code> for you — just tap <em>Create repository</em> on GitHub).
                   </li>
                   <li>
-                    <strong className="text-white">Approve SpacePipe:</strong> Tap <strong>Approve Repo on GitHub</strong>, choose that repository (or an existing one), and save.
-                  </li>
-                  <li>
-                    Come back here and tap <strong>Refresh Repo List</strong> — your approved repo will appear automatically.
+                    <strong className="text-white">Approve SpacePipe:</strong> Tap <strong>Approve Repo on GitHub</strong>, choose that repository (or an existing one), and save. As soon as you switch back to this tab, SpacePipe automatically detects it and unlocks Step 3!
                   </li>
                 </ol>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -343,12 +363,16 @@ const GitHubConnect: React.FC<Props> = ({
                     type="button"
                     onClick={refreshRepos}
                     disabled={reposLoading}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                    title="SpacePipe checks automatically when you return to this tab — click here anytime to check manually"
                   >
-                    <RefreshCw size={13} className={reposLoading ? 'animate-spin' : ''} />
-                    <span>3. Refresh Repo List</span>
+                    <RefreshCw size={13} className={reposLoading ? 'animate-spin text-emerald-400' : 'text-emerald-400'} />
+                    <span>{reposLoading ? 'Checking…' : 'Check Now'}</span>
                   </button>
                 </div>
+                <p className="text-[11px] text-emerald-300/80">
+                  Auto-detect is on — just switch back to this tab after approving on GitHub.
+                </p>
               </div>
             )}
 
@@ -501,46 +525,10 @@ const GitHubConnect: React.FC<Props> = ({
           </section>
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* Before You Begin Checklist (Prepares users ahead of time for Steps 1–3) */}
-          <section
-            data-component="pre-setup-checklist"
-            className="p-4 sm:p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-3"
-          >
-            <div>
-              <h3 className="text-sm font-semibold text-white">Before You Begin — 2-Minute Checklist</h3>
-              <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
-                Here is everything you&apos;ll need and what to expect during setup — no coding required:
-              </p>
-            </div>
-            <ol className="space-y-2.5 text-xs text-slate-300 leading-relaxed">
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">1</span>
-                <span>
-                  <strong className="text-white">A free GitHub account (required):</strong>{' '}
-                  GitHub hosts your audio archive, transcripts, and podcast RSS feed for free. After signing in, you&apos;ll review and approve an archive repository (either an existing one or a fresh starter repo).
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">2</span>
-                <span>
-                  <strong className="text-white">Optional: A Public X List for hands-free Auto-Watch (~30 sec):</strong>{' '}
-                  If you want SpacePipe to automatically spot and record new Spaces from your favorite hosts <em>without</em> X login cookies, create a Public List on X ahead of time: open X → <strong>Lists</strong> → <strong>New List</strong> → leave <strong>Private OFF</strong> → add the accounts you follow → copy the link for Step 3. <em>(You can skip this and paste individual Space links manually anytime.)</em>
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">3</span>
-                <span>
-                  <strong className="text-white">1-Click Install:</strong>{' '}
-                  In Step 3, SpacePipe copies the automated downloader and podcast feed straight into your approved repo — then you&apos;re ready to archive your first Space!
-                </span>
-              </li>
-            </ol>
-          </section>
-
-          {/* Option 1: 1-Click Scoped GitHub App Sign-In */}
+        <div className="space-y-5">
+          {/* Option 1: 1-Click Scoped GitHub App Sign-In (Front and Center, Above the Fold) */}
           {(demoMode || __PUBLIC_BUILD__ || oauthStatus.configured) && (
-            <div className="p-5 bg-indigo-950/25 border border-indigo-500/30 rounded-xl space-y-3.5">
+            <div className="p-5 sm:p-6 bg-indigo-950/30 border border-indigo-500/40 rounded-xl space-y-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <ShieldCheck size={15} className="text-emerald-400" />
@@ -548,90 +536,220 @@ const GitHubConnect: React.FC<Props> = ({
                     Recommended · Easiest Way
                   </span>
                 </div>
-                <h3 className="text-base font-semibold text-white">1-Click Sign in with GitHub</h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Sign in with the SpacePipe GitHub App. You choose the exact repository SpacePipe can access, and you&apos;ll return right here automatically to pick it.
+                <h3 className="text-lg font-bold text-white">1-Click Sign in with GitHub</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Approve the SpacePipe GitHub App for one repository and you&apos;ll land right back here automatically for Step 2.
                 </p>
               </div>
 
+              {error && oauthStatus.configured && (
+                <div className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
               <button
                 type="button"
-                onClick={handleOAuthSignIn}
+                onClick={() => handleOAuthSignIn(false)}
                 disabled={!oauthStatus.configured}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-slate-700 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+                className="w-full min-h-[52px] flex items-center justify-center gap-2.5 px-5 py-3.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-slate-700 disabled:cursor-not-allowed text-white text-base font-bold rounded-xl shadow-lg shadow-indigo-600/25 transition-all cursor-pointer"
               >
-                <Github size={16} />
+                <Github size={19} />
                 <span>
                   {oauthStatus.configured
                     ? 'Sign in with GitHub'
                     : oauthStatus.checked
-                      ? '1-Click Sign-In Pending GitHub App Credentials (Use Token Below)'
-                      : 'Checking GitHub App Sign-In…'}
+                      ? '1-Click Sign-In Unavailable Here (Use Token Below)'
+                      : 'Checking GitHub Sign-In…'}
                 </span>
+                {oauthStatus.configured && <ArrowRight size={17} />}
               </button>
+
+              {/* Dedicated Guided Signup Path for Brand-New GitHub Users */}
+              <div className="pt-1 border-t border-indigo-500/20 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowNewToGitHub(v => !v)}
+                  aria-expanded={showNewToGitHub}
+                  className="w-full flex items-center justify-between gap-2 text-xs font-medium text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer py-1"
+                >
+                  <span>New to GitHub? Create a free account in 60 seconds</span>
+                  <ChevronDown
+                    size={15}
+                    className={`shrink-0 transition-transform ${showNewToGitHub ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {showNewToGitHub && (
+                  <div className="p-3.5 rounded-lg bg-slate-950/75 border border-emerald-500/25 space-y-3">
+                    <p className="text-xs font-semibold text-white">
+                      Here&apos;s what GitHub will ask for (100% free, no credit card):
+                    </p>
+                    <ol className="space-y-1.5 text-xs text-slate-300 list-decimal pl-4 leading-relaxed">
+                      <li>
+                        Enter your <strong className="text-white">email</strong>, pick a <strong className="text-white">password</strong>, and choose a <strong className="text-white">username</strong>.
+                      </li>
+                      <li>
+                        Enter the <strong className="text-white">verification code</strong> GitHub emails you <span className="text-slate-400">(click &ldquo;Skip&rdquo; on any survey questions)</span>.
+                      </li>
+                      <li>
+                        Click <strong className="text-white">Authorize SpacePipe</strong> — GitHub brings you right back here automatically for Step 2!
+                      </li>
+                    </ol>
+                    {oauthStatus.configured ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOAuthSignIn(true)}
+                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+                      >
+                        <Github size={16} />
+                        <span>Create Free GitHub Account</span>
+                        <ArrowRight size={15} />
+                      </button>
+                    ) : (
+                      <a
+                        href="https://github.com/signup"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors"
+                      >
+                        <Github size={16} />
+                        <span>Create Free GitHub Account on GitHub</span>
+                        <ExternalLink size={14} />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {/* Option 2: Fine-Grained Personal Access Token */}
-          <div className="p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-300">
-                {demoMode || __PUBLIC_BUILD__
-                  ? 'Or Connect With a GitHub Personal Access Token'
-                  : 'Personal Access Token'}
-              </label>
-              <input
-                type="password"
-                value={input}
-                onChange={e => setInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleConnect()}
-                placeholder="github_pat_xxxxxxxxxxxxxxxxxxxx"
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
-              />
-              {error && (
-                <div className="flex items-center gap-2 text-rose-400 text-xs">
-                  <AlertCircle size={13} />
-                  <span>{error}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 p-2.5 bg-indigo-500/10 border border-indigo-500/20 rounded-lg">
-              <KeyRound size={13} className="text-indigo-400 flex-shrink-0" />
-              <p className="text-xs text-indigo-300">
-                Tokens stay in your browser&apos;s local storage and talk directly to GitHub—never saved on our servers.
-              </p>
-            </div>
-
+          {/* Compact Collapsible Pre-Setup Checklist (Never pushes Sign-In below the fold) */}
+          <section
+            data-component="pre-setup-checklist"
+            className="bg-slate-900/80 border border-slate-800 rounded-xl overflow-hidden"
+          >
             <button
               type="button"
-              onClick={handleConnect}
-              disabled={!input.trim() || loading}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
+              onClick={() => setShowChecklist(v => !v)}
+              aria-expanded={showChecklist}
+              className="w-full flex items-center justify-between gap-3 p-4 text-left hover:bg-slate-800/40 transition-colors cursor-pointer"
             >
-              {loading ? <Loader size={16} className="animate-spin" /> : <Github size={16} />}
-              {loading ? 'Connecting…' : 'Connect With Token'}
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-white">What you&apos;ll need (2 min, no coding)</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Just a free GitHub account—plus an optional Public X List if you want zero-cookie Auto-Watch.
+                </p>
+              </div>
+              <ChevronDown
+                size={16}
+                className={`text-slate-400 shrink-0 transition-transform ${showChecklist ? 'rotate-180' : ''}`}
+              />
             </button>
-          </div>
+            {showChecklist && (
+              <ol className="px-4 pb-4 pt-1 space-y-2.5 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80">
+                <li className="flex items-start gap-2.5 pt-2">
+                  <span className="w-5 h-5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">1</span>
+                  <span>
+                    <strong className="text-white">A free GitHub account (required):</strong>{' '}
+                    GitHub hosts your audio archive, transcripts, and podcast RSS feed for free. After signing in, you&apos;ll approve one archive repository.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">2</span>
+                  <span>
+                    <strong className="text-white">Optional — Public X List for hands-free Auto-Watch (~30 sec):</strong>{' '}
+                    On X, go to <strong>Lists → New List → leave Private OFF</strong>, add your favorite hosts, and paste the link in Step 3 for zero-cookie Auto-Watch. <em>(Or skip and paste Space links manually anytime.)</em>
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-5 h-5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">3</span>
+                  <span>
+                    <strong className="text-white">1-Click Install:</strong>{' '}
+                    Step 3 copies the automated downloader and podcast feed straight into your approved repo—then you&apos;re ready to archive your first Space.
+                  </span>
+                </li>
+              </ol>
+            )}
+          </section>
 
-          <div className="p-4 bg-slate-900/50 border border-slate-800 rounded-xl space-y-3">
-            <p className="text-sm font-medium text-slate-300">Need a token? Create a single-repo token in 4 quick steps:</p>
-            <ol className="text-xs text-slate-400 space-y-2 list-none">
-              <li className="flex gap-3"><span className="text-indigo-400 font-bold">1.</span> Open GitHub Fine-Grained Personal Access Tokens</li>
-              <li className="flex gap-3"><span className="text-indigo-400 font-bold">2.</span> Under Repository access, pick <strong className="text-slate-200">Only select repositories</strong> and choose your archive repo</li>
-              <li className="flex gap-3"><span className="text-indigo-400 font-bold">3.</span> Enable Repository permissions: <code className="bg-slate-800 px-1 rounded text-slate-300">Actions</code>, <code className="bg-slate-800 px-1 rounded text-slate-300">Contents</code>, <code className="bg-slate-800 px-1 rounded text-slate-300">Pages</code>, <code className="bg-slate-800 px-1 rounded text-slate-300">Workflows</code> (Read &amp; Write)</li>
-              <li className="flex gap-3"><span className="text-indigo-400 font-bold">4.</span> Copy and paste the token above</li>
-            </ol>
-            <a
-              href="https://github.com/settings/personal-access-tokens/new"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 transition-colors mt-2"
+          {/* Option 2: Fine-Grained Personal Access Token (Collapsed when 1-Click OAuth is active) */}
+          <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowTokenSection(v => !v)}
+              aria-expanded={showTokenSection}
+              className="w-full flex items-center justify-between gap-3 p-4 sm:p-5 text-left hover:bg-slate-800/40 transition-colors cursor-pointer"
             >
-              <ExternalLink size={12} />
-              Create a Fine-Grained Token on GitHub
-            </a>
-          </div>
+              <div className="flex items-center gap-2 min-w-0">
+                <KeyRound size={15} className="text-slate-400 shrink-0" />
+                <span className="text-sm font-semibold text-slate-200">
+                  {demoMode || __PUBLIC_BUILD__
+                    ? 'Or Connect With a Personal Access Token (Advanced)'
+                    : 'Connect With a Personal Access Token'}
+                </span>
+              </div>
+              <ChevronDown
+                size={16}
+                className={`text-slate-400 shrink-0 transition-transform ${showTokenSection ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showTokenSection && (
+              <div className="px-4 sm:px-5 pb-5 pt-1 space-y-4 border-t border-slate-800/80">
+                <div className="space-y-2 pt-3">
+                  <input
+                    type="password"
+                    value={input}
+                    onChange={e => setInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleConnect()}
+                    placeholder="github_pat_xxxxxxxxxxxxxxxxxxxx"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                  {error && !oauthStatus.configured && (
+                    <div className="flex items-center gap-2 text-rose-400 text-xs">
+                      <AlertCircle size={13} />
+                      <span>{error}</span>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-xs text-slate-400">
+                  Tokens stay in your browser&apos;s local storage and talk directly to GitHub—never saved on our servers.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleConnect}
+                  disabled={!input.trim() || loading}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
+                >
+                  {loading ? <Loader size={16} className="animate-spin" /> : <Github size={16} />}
+                  {loading ? 'Connecting…' : 'Connect With Token'}
+                </button>
+
+                <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                  <p className="text-xs font-medium text-slate-300">Need a single-repo token? 4 quick steps:</p>
+                  <ol className="text-xs text-slate-400 space-y-1.5 list-none">
+                    <li className="flex gap-2.5"><span className="text-indigo-400 font-bold">1.</span> Open GitHub Fine-Grained Personal Access Tokens</li>
+                    <li className="flex gap-2.5"><span className="text-indigo-400 font-bold">2.</span> Under Repository access, pick <strong className="text-slate-200">Only select repositories</strong> and choose your archive repo</li>
+                    <li className="flex gap-2.5"><span className="text-indigo-400 font-bold">3.</span> Enable Repository permissions: <code className="bg-slate-800 px-1 rounded text-slate-300">Actions</code>, <code className="bg-slate-800 px-1 rounded text-slate-300">Contents</code>, <code className="bg-slate-800 px-1 rounded text-slate-300">Pages</code>, <code className="bg-slate-800 px-1 rounded text-slate-300">Workflows</code> (Read &amp; Write)</li>
+                    <li className="flex gap-2.5"><span className="text-indigo-400 font-bold">4.</span> Copy and paste the token above</li>
+                  </ol>
+                  <a
+                    href="https://github.com/settings/personal-access-tokens/new"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 transition-colors pt-1"
+                  >
+                    <ExternalLink size={12} />
+                    Create a Fine-Grained Token on GitHub
+                  </a>
+                </div>
+              </div>
+            )}
+          </section>
         </div>
       )}
     </div>

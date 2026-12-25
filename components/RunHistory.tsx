@@ -3,7 +3,10 @@ import { RefreshCw, ExternalLink, CheckCircle, XCircle, Clock, Loader, AlertCirc
 import { WorkflowRun, EnhancedConfig } from '../types';
 import { useWorkflowRuns, isActiveRun, RUN_POLL_INTERVAL_MS } from '../hooks/useWorkflowRuns';
 import { useCopilot } from '../contexts/CopilotContext';
+import { useCloudAuth } from '../contexts/AuthContext';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { getRunWorkProgress } from '../utils/episodeProgress';
+import EpisodeProgressBar from './EpisodeProgressBar';
 
 interface Props {
   config: EnhancedConfig;
@@ -104,11 +107,13 @@ function timeAgo(dateStr: string): string {
 
 const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
   const { sendMessage, activePanelNavHandler } = useCopilot();
+  const { cloudUser, cloudAuthConfigured, openAuthModal, advancedGitHubEnabled } = useCloudAuth();
   const demoMode = useMemo(() => isPublicDemoMode(), []);
+  const isCloudFirstPublic = demoMode && !advancedGitHubEnabled && !cloudUser;
   const [filter, setFilter] = useState<string>('all');
-  const { runs, status, loading, error, loaded, isLive, refresh: fetchRuns } = useWorkflowRuns(config, true);
+  const { runs, status, loading, error, loaded, isLive, refresh: fetchRuns } = useWorkflowRuns(config, true, cloudUser?.id);
 
-  const hasRepo = !!(config.ownerName?.trim() && config.repoName?.trim());
+  const hasRepo = Boolean(cloudUser) || !!(config.ownerName?.trim() && config.repoName?.trim());
   const hasToken = !!config.githubToken?.trim();
 
   const repoUrl = `https://github.com/${config.ownerName}/${config.repoName}`;
@@ -170,16 +175,35 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
       {!hasRepo && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="p-4 bg-slate-800 rounded-xl mb-4"><AlertCircle size={28} className="text-slate-400" /></div>
-          <p className="text-slate-300 text-sm font-medium">Repository not configured</p>
-          <p className="text-slate-500 text-xs mt-1">Enter your GitHub username and repository name in Configuration to view workflow runs.</p>
-          {onNavigate && (
-            <button
-              type="button"
-              onClick={() => onNavigate('config')}
-              className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-            >
-              Open Configuration
-            </button>
+          {isCloudFirstPublic ? (
+            <>
+              <p className="text-slate-300 text-sm font-medium">Sign in to view your downloads</p>
+              <p className="text-slate-500 text-xs mt-1">Sign in free with Google to track your Space downloads and auto-watcher jobs.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (cloudAuthConfigured) window.location.href = '/api/auth/google/login';
+                  else openAuthModal();
+                }}
+                className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                Sign in Free with Google
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="text-slate-300 text-sm font-medium">Repository not configured</p>
+              <p className="text-slate-500 text-xs mt-1">Enter your GitHub username and repository name in Configuration to view workflow runs.</p>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('config')}
+                  className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                >
+                  Open Configuration
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -240,54 +264,71 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
           </div>
 
           <div className="space-y-2">
-            {filteredRuns.map(run => (
-              <a
+            {filteredRuns.map(run => {
+              const active = isActiveRun(run);
+              const runProgress = active ? getRunWorkProgress(run) : null;
+              const Wrapper: any = run.html_url ? 'a' : 'div';
+              const wrapperProps = run.html_url
+                ? { href: run.html_url, target: '_blank', rel: 'noopener noreferrer' }
+                : {};
+              return (
+              <Wrapper
                 key={run.id}
-                href={run.html_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`flex items-center gap-4 p-4 border rounded-xl transition-all group ${
-                  isActiveRun(run)
-                    ? 'bg-amber-500/5 border-amber-500/20 hover:border-amber-500/40'
+                {...wrapperProps}
+                className={`block p-4 border rounded-xl transition-all group ${
+                  active
+                    ? 'bg-slate-900 border-indigo-500/35 hover:border-indigo-400/50'
                     : 'bg-slate-900 border-slate-800 hover:border-slate-700'
                 }`}
               >
-                <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center">
-                  {run.conclusion === 'success' && <CheckCircle size={20} className="text-emerald-400" />}
-                  {run.conclusion === 'failure' && <XCircle size={20} className="text-rose-400" />}
-                  {(run.conclusion === 'cancelled' || run.conclusion === 'skipped') && <XCircle size={20} className="text-slate-400" />}
-                  {(!run.conclusion || isActiveRun(run)) && <Loader size={20} className="text-amber-400 animate-spin" />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                    <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${workflowBadgeColor(run.name)}`}>
-                      {workflowShortName(run.name)}
-                    </span>
-                    <span className="text-sm font-semibold text-white group-hover:text-indigo-300 transition-colors truncate">
-                      {run.display_title || run.head_commit?.message?.split('\n')[0] || run.name}
-                    </span>
-                    <StatusBadge status={run.status} conclusion={run.conclusion} />
-                    {!demoMode && run.conclusion === 'failure' && (
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          sendMessage(`Diagnose pipeline failure for GitHub Action run #${run.id} (${run.name}). Head commit: "${run.head_commit?.message?.split('\n')[0] || 'unknown'}". What caused the failure and what workflow changes are recommended?`);
-                          activePanelNavHandler?.('ai-copilot');
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
-                        title="Ask SpacePipe Copilot to diagnose this workflow failure"
-                      >
-                        <Bot size={11} className="text-rose-400" />
-                        <span>Ask Copilot to Diagnose</span>
-                      </button>
-                    )}
+                <div className="flex items-center gap-4">
+                  <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center">
+                    {run.conclusion === 'success' && <CheckCircle size={20} className="text-emerald-400" />}
+                    {run.conclusion === 'failure' && <XCircle size={20} className="text-rose-400" />}
+                    {(run.conclusion === 'cancelled' || run.conclusion === 'skipped') && <XCircle size={20} className="text-slate-400" />}
+                    {(!run.conclusion || active) && <Loader size={20} className="text-amber-400 animate-spin" />}
                   </div>
-                  <p className="text-xs text-slate-400">{timeAgo(run.created_at)}</p>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-0.5 flex-wrap">
+                      <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${workflowBadgeColor(run.name)}`}>
+                        {workflowShortName(run.name)}
+                      </span>
+                      <span className="text-sm font-semibold text-white group-hover:text-indigo-300 transition-colors truncate">
+                        {run.display_title || run.head_commit?.message?.split('\n')[0] || run.name}
+                      </span>
+                      <StatusBadge status={run.status} conclusion={run.conclusion} />
+                      {!demoMode && run.conclusion === 'failure' && (
+                        <button
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            sendMessage(`Diagnose pipeline failure for GitHub Action run #${run.id} (${run.name}). Head commit: "${run.head_commit?.message?.split('\n')[0] || 'unknown'}". What caused the failure and what workflow changes are recommended?`);
+                            activePanelNavHandler?.('ai-copilot');
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
+                          title="Ask SpacePipe Copilot to diagnose this workflow failure"
+                        >
+                          <Bot size={11} className="text-rose-400" />
+                          <span>Ask Copilot to Diagnose</span>
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-400">{timeAgo(run.created_at)}</p>
+                  </div>
+                  {run.html_url && (
+                    <ExternalLink size={14} className="flex-shrink-0 text-slate-500 group-hover:text-slate-400 transition-colors" />
+                  )}
                 </div>
-                <ExternalLink size={14} className="flex-shrink-0 text-slate-500 group-hover:text-slate-400 transition-colors" />
-              </a>
-            ))}
+                {runProgress && (
+                  <EpisodeProgressBar
+                    progress={runProgress}
+                    episodeTitle={run.display_title || run.name}
+                    showSteps={false}
+                  />
+                )}
+              </Wrapper>
+              );
+            })}
           </div>
         </div>
       )}

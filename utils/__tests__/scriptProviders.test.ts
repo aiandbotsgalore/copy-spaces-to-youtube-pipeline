@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  classifyCliFailure, claudeArgs, codexArgs, CODEX_MODEL, createCheaperInferenceAdapter, createClaudeCliAdapter, createCodexCliAdapter,
+  classifyCliFailure, classifyHttpFailure, claudeArgs, codexArgs, CODEX_MODEL, createAgyCliAdapter, createCheaperInferenceAdapter, createClaudeCliAdapter, createCodexCliAdapter,
   createGroqAdapter, createOpenAiCompatibleAdapter,
-  ensureEmptySandbox, parseCmdShim, resolveCliBinary, subscriptionEnv, verifyCrossFamily, parseRoleSpec, DEFAULT_ROLE_MAP, FALLBACK_ROLE_MAP,
-  type ProcessRunner, type RunOutcome,
+  ensureEmptySandbox, parseCmdShim, releaseBudget, reserveBudget, resolveCliBinary, subscriptionEnv, verifyCrossFamily, parseRoleSpec, DEFAULT_ROLE_MAP, FALLBACK_ROLE_MAP,
+  type Budget, type ProcessRunner, type RunOutcome,
 } from '../../server/scriptProviders';
 import { makeFakeCli, type CliCall } from './helpers/fakeCli';
 
@@ -238,5 +238,62 @@ describe('Fallback rules audit', () => {
     expect(allowedTransientCodes.has('BAD_OUTPUT')).toBe(false);
     expect(allowedTransientCodes.has('NOT_SIGNED_IN')).toBe(false);
     expect(allowedTransientCodes.has('NO_KEY')).toBe(false);
+  });
+});
+
+describe('Resilience & budget edge-case hardening', () => {
+  it('classifies HTTP 402 and credit-exhaustion bodies as USAGE_LIMIT so runs pause immediately', () => {
+    expect(classifyHttpFailure(402, '{"error":"Payment required"}', 'Inception').code).toBe('USAGE_LIMIT');
+    expect(classifyHttpFailure(429, '{"error":"insufficient credits remaining"}', 'Cohere').code).toBe('USAGE_LIMIT');
+    expect(classifyHttpFailure(429, '{"error":"Rate limit exceeded, retry in 10s"}', 'Groq').code).toBe('RATE_LIMIT');
+    expect(classifyHttpFailure(401, 'Unauthorized', 'Groq').code).toBe('NOT_SIGNED_IN');
+    expect(classifyHttpFailure(400, 'Bad schema', 'Groq').code).toBe('BAD_REQUEST');
+    expect(classifyHttpFailure(503, 'Service unavailable', 'Groq').code).toBe('UPSTREAM');
+  });
+
+  it('prevents concurrent paid calls from overshooting the dollar cap via in-flight reservations', async () => {
+    const budget: Budget = { maxUsd: 0.002, spentUsd: 0 };
+    expect(reserveBudget(budget, 0.0015)).toBe(true);
+    expect(reserveBudget(budget, 0.001)).toBe(false);
+    releaseBudget(budget, 0.0015);
+    expect(budget.reservedUsd).toBe(0);
+
+    let sent = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>(r => { releaseFirst = r; });
+    const fetchImpl = (async () => {
+      sent++;
+      await firstGate;
+      return new Response(JSON.stringify({
+        model: 'claude-haiku-5.5',
+        choices: [{ message: { content: '{"winner":"A","reasons":[]}' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 50 },
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const ad = createCheaperInferenceAdapter('claude-haiku-5.5', {
+      fetchImpl,
+      env: () => ({ CHEAPER_INFERENCE_API_KEY: 'k' }),
+      budget: { maxUsd: 0.00025, spentUsd: 0 },
+    });
+    const p1 = ad.complete(req({ role: 'critic', maxTokens: 500 }));
+    const p2 = ad.complete(req({ role: 'critic', maxTokens: 500 }));
+    releaseFirst();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(sent).toBe(1);
+    expect(r1.ok).toBe(true);
+    expect(r2).toMatchObject({ ok: false, code: 'BUDGET_EXCEEDED' });
+  });
+
+  it('attaches resetHint on agy_cli quota failures', async () => {
+    const ad = createAgyCliAdapter('gemini-3-pro-high', {
+      dirs: tmpDirs(),
+      env: () => ({}),
+      resolve: async () => ({ ok: true as const, file: 'agy', prefixArgs: [], via: 'path' as const, found: 'agy' }),
+      runner: async () => out({ code: 1, stderr: 'Usage limit reached. Try again at 5:30 PM.' }),
+    });
+    const r = await ad.complete(req());
+    expect(r).toMatchObject({ ok: false, code: 'USAGE_LIMIT' });
+    if (!r.ok) expect(r.resetHint).toMatch(/5:30 PM/);
   });
 });

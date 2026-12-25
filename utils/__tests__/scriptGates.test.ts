@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   applyPatch, attributionFailure, blockSeconds, checkNarrationTapeOverlapAdvisory, codeGates,
-  detectConsecutiveWordOverlap, diffVersions, estimateRuntime, hasRawDiarizationLabel,
-  judgeConsensus, localTextChecks, locksIntact, mostConsequential, runtimeWithin,
+  detectConsecutiveWordOverlap, diffVersions, estimateRuntime, hasRawDiarizationLabel, isLockedScene,
+  judgeConsensus, localTextChecks, locksIntact, mostConsequential, reorderScenes, runtimeWithin,
   sameSpeakerRuns, verifyVerbatim, type TranscriptSeg,
 } from '../scriptGates';
 import type { Critique, ScriptVersion, StudioClip } from '../scriptTypes';
@@ -122,6 +122,52 @@ describe('code gates', () => {
     const v = base();
     v.segments[0].scenes[0].blocks = [];
     expect(locksIntact(base().segments, v.segments)).toEqual(['Locked block b1 was dropped.']);
+  });
+
+  it('locksIntact rejects reordering or splitting adjacent locked blocks, and protects locked prologue scenes', async () => {
+    const introScene = {
+      id: 'sc_intro',
+      title: 'Prologue',
+      purpose: 'Locked opening',
+      blocks: [
+        { id: 'note0', kind: 'cue' as const, type: 'CUE' as const, cueType: 'production_note' as const, text: 'NON-SPOKEN', note: 'NON-SPOKEN', sec: 0 },
+        { id: 'l1', kind: 'narration' as const, text: 'Angela: Opening line one.', mode: 'polished' as const, claims: [], locked: true },
+        { id: 'l2', kind: 'narration' as const, text: 'Logan: Opening line two.', mode: 'polished' as const, claims: [], locked: true },
+      ],
+    };
+    const bodyScene = {
+      id: 'sc_body',
+      title: 'Act 1',
+      purpose: 'Body',
+      blocks: [{ id: 'u1', kind: 'narration' as const, text: 'Body narration.', mode: 'live' as const, claims: [] }],
+    };
+    const baseline: ScriptVersion = {
+      id: 'v1', parentId: null, projectId: 'p', createdAt: 1, author: 'logan',
+      segments: [{ id: 'seg1', title: 'Doc', scenes: [introScene, bodyScene] }],
+    };
+    expect(isLockedScene(introScene)).toBe(true);
+    expect(isLockedScene(bodyScene)).toBe(false);
+
+    // 1. Reordering locked blocks fails both applyPatch and locksIntact
+    const swapped = await applyPatch(baseline, 'sc_intro', [
+      { kind: 'keep', id: 'note0' }, { kind: 'keep', id: 'l2' }, { kind: 'keep', id: 'l1' },
+    ], opts());
+    expect(swapped.ok).toBe(false);
+    if (!swapped.ok) expect(swapped.reason).toMatch(/reordered/);
+
+    // 2. Inserting new narration between adjacent locked blocks fails
+    const split = await applyPatch(baseline, 'sc_intro', [
+      { kind: 'keep', id: 'note0' }, { kind: 'keep', id: 'l1' }, { kind: 'narration', text: 'Sneaky bridge.' }, { kind: 'keep', id: 'l2' },
+    ], opts());
+    expect(split.ok).toBe(false);
+    if (!split.ok) expect(split.reason).toMatch(/inserted/);
+
+    // 3. Moving the locked Prologue scene out of opening slot fails reorderScenes and locksIntact
+    const moved = reorderScenes(baseline.segments, [{ segmentId: 'seg1', sceneIds: ['sc_body', 'sc_intro'] }]);
+    expect(moved.ok).toBe(false);
+    if (!moved.ok) expect(moved.reason).toMatch(/moves locked scene/);
+    const manualMoved = [{ ...baseline.segments[0], scenes: [bodyScene, introScene] }];
+    expect(locksIntact(baseline.segments, manualMoved).some(f => f.includes('Locked scene "Prologue"'))).toBe(true);
   });
 
   describe('raw diarization label detection and scope', () => {

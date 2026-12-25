@@ -46,7 +46,7 @@ export const STUDIO_REGISTRY: StudioPlugin[] = [
     label: 'Transcripts',
     tier: 'studio',
     icon: <FileSearch size={15} />,
-    description: 'Speaker diarized interactive transcripts & quote extraction',
+    description: 'Searchable speaker-labeled transcripts & quote clips',
   },
   {
     id: 'logan',

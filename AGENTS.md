@@ -124,15 +124,25 @@ Do not interpret this directive as permission to rewrite locked material, implem
 
 <!-- END VERBATIM DIRECTIVE -->
 
-**Google Carbon, when continuing its interrupted November 12 editorial review:** First read `CARBON_CONTINUITY_20261112.md` at the repository root. The complete prior session was preserved under `C:\Users\Logan\.codex-carbon\sessions\2026\11\12\`; it already read the full manuscript, architecture, source context, and major Script Studio modules. **Do not repeat that scan.** Give the three high-impact recommendations requested in the existing task, distinguishing features already built from proposed changes. Read-only until expressly approved to implement.
+Editorial goal: investigate allegations that Angela Maggard has exploited confidences and sensitive personal disclosures when relationships break down. Maintain exact speaker attributions, chronological accuracy, strong first-person storytelling, compelling archival audio, and fair handling of contradictory context. Be especially careful with known reversals in Sav/Angela message speaker labels. Logan and Shane organized the eviction fundraiser; do not turn Angela's messages about it into an unsupported claim of financial help. Logan never called 911 or instructed anyone else to call 911 regarding Sav.
 
-Editorial goal: investigate allegations that Angela Maggard has exploited confidences and sensitive personal disclosures when relationships break down. Maintain exact speaker attributions, chronological accuracy, strong first-person storytelling, compelling archival audio, and fair handling of contradictory context. Be especially careful with known reversals in Sav/Angela message speaker labels. Logan and Shane organized the eviction fundraiser; do not turn Angela's messages about it into an unsupported claim of financial help.
-
-Minimize paid model activity: focused searches only, no subagents or other paid models without approval, no exhaustive rechecks, no unnecessary refactoring. Favor using existing capabilities to improve the script immediately.
+## Cost & Scope Guardrails
+- Minimize paid model activity: focused searches only, no subagents or other paid models without Logan's approval, no exhaustive rechecks, and no unnecessary refactoring.
+- Favor using existing capabilities and surgical edits over large rewrites.
+- **Data-First Proof:** Always back conclusions with verified evidence (reading files, checking logs, or probing live endpoints) before claiming root causes or facts—never guess.
+- **Default to Action:** Use practical common sense on safe, reversible, and routine steps (verifying facts/dates in local files, running builds/tests, picking sensible UI defaults, applying matching skills) without stopping to ask permission. Only pause to ask Logan for: (1) editing locked/approved documentary passages, (2) ambiguous factual or legal attributions, (3) spending paid credits/audio generation or launching multiple paid subagents, or (4) irreversible/public actions (deleting files, pushing live, publishing feeds).
 
 ## Communication Style & Preferences (Added 2026-12-06)
 - Always explain things in plain, everyday, layman-friendly language. Skip unnecessary technical jargon unless Logan specifically asks for the technical details.
-- Whenever an API key needs to be updated (in GitHub Actions secrets and/or local `.env` files), update it automatically for Logan instead of asking him to do it manually. (Added 2026-12-07)
+- Whenever an API key needs to be updated (in GitHub Actions secrets and/or local `.env` files), update it automatically for Logan instead of asking him to do it manually. Never echo raw keys or secrets into chat logs, screenshots, or tracked git files. (Added 2026-12-07)
+
+## SpacePipe Pipeline, RSS & Public Build Guardrails
+- **YouTube Privacy & 12-Hour Limit:** Uploads to YouTube must always be **Unlisted** (never Public). Any episode longer than 10 hours (36,000 seconds) must be chunked sequentially as `(Part 1)`, `(Part 2)`, etc., so no upload exceeds YouTube's 12-hour maximum.
+- **Tri-Feed RSS Separation:** Keep feeds strictly isolated — `podcast.xml` (standard/chunked YouTube-safe episodes; never monolithic >11h 58m files), `podcast_archive.xml` (monolithic long archives), and `clips.xml` + `public/clips/clips_catalog.json` (highlight clips starting with timestamp patterns or `clip_`).
+- **Approved Cloud Transcription & Storage Stack:** Never use or recommend **AssemblyAI**, **Deepgram**, or the **paid X API**. Default to free cloud GPU transcription and diarization (**Kaggle** primary; **Modal** fallback when Kaggle is slow/busy and free Modal quota remains), and always run speaker diarization + voice-profile labeling on new episodes. Stream short clips from **Cloudflare R2** (48 kbps fast-start `.m4a` preferred) and keep processing in the cloud instead of downloading full multi-hour Spaces locally.
+- **Live Recording & Private Watchlist:** Keep live recording manual by default (wait for Spaces to finish so runners don't hang), with explicit private-studio exceptions: record any Space `@sweetnsavvvy` joins (activating live recording if the host isn't recording) and any Space `@YOIMSTEVE_` joins. Keep Logan's private local watchlist (`@studentomystery`, `@delorescannoned`, `@delta_waverider`, `@highearthorbit`, `@nofairuse`, etc.) strictly local.
+- **Public Build (`spacepipe.app`) vs. Local Studio Isolation:** The public site (`spacepipe.app` on Cloudflare) must stay completely dissociated from Logan's personal GitHub username, repo name (`aiandbotsgalore/copy-spaces-to-youtube-pipeline`), and contact info. Never expose Script Studio, Vox Studio, Avatar Studio, personal watched X handles, private documentary tools/content, or tokens in `__PUBLIC_BUILD__` / `isPublicDemoMode()`.
+- **Local Dev Server, Git Branch & Default UI Sorting:** Use **`master`** (not `main`) as the single main branch (`aiandbotsgalore/copy-spaces-to-youtube-pipeline:master`). Always run the local dev server on **`http://localhost:5000`**—check if it's already running and shut down stray port `5001` instances instead of launching duplicates. Default episode lists in the app to **chronological order by air date**.
 
 ## Speaker Name & Transcription Corrections (Added 2026-12-10, updated 2026-12-11)
 - **Full Cast & Speaker Directory:** Always consult [docs/CHARACTER_REFERENCE_SHEET.md](docs/CHARACTER_REFERENCE_SHEET.md) for verified names, aliases, Twitter handles, genders, Whisper mishearings, and relationships before attributing speakers or summarizing transcripts.
@@ -148,9 +158,26 @@ Minimize paid model activity: focused searches only, no subagents or other paid 
 - **Cambian**: A YouTube UFO debunker who **never appears as a speaker in Twitter Spaces** (only rarely referenced in conversation). Any Twitter Space speaker labeled "Cambian" is a mislabel/mishearing (check if it's Kimball or someone else).
 
 ## GUI Design & Visual Verification Protocol
-1. **Pre-Code Design System Pass:** Before writing UI markup or CSS, run the `ui-ux-pro-max` skill workflow to lock in domain-appropriate color tokens, typography scale, and spacing rules. Never fall back to generic default Tailwind palettes.
+1. **Pre-Code Design System Pass:** Before building new UI components, pages, or layout redesigns, run the `ui-ux-pro-max` skill workflow to lock in domain-appropriate color tokens, typography scale, and spacing rules (skip full design-system generation for trivial copy or single-line bug fixes). Never fall back to generic default Tailwind palettes.
 2. **Zero AI-Slop & Minimalist Hierarchy:** Avoid unnecessary secondary labels, helper descriptions, decorative pill badges, and redundant wrapper cards. Let layout, alignment, contrast, and typography do the explaining.
-3. **Closed-Loop Browser Verification (Mandatory):** No frontend or GUI task is complete until you:
-   - Start or verify the local dev server.
+3. **Closed-Loop Build & Browser Verification (Mandatory):** No frontend or GUI task is complete until you:
+   - Run TypeScript/build checks (`npm run build` and relevant tests).
+   - Start or verify the local dev server (`http://localhost:5000`).
    - Use `/browser` or `chrome-devtools` MCP to load the rendered UI at both desktop (`1440x900`) and mobile (`390x844`) viewports.
    - Inspect console errors, layout clipping, overflow, and contrast, and patch any visual defects before finishing.
+
+## Automatic Spell (Skill) Check (Always On)
+- At the start of every new task, scan the available project skills in both `.agents/skills/` and `.agent/skills/` before starting work.
+- If a saved skill matches the user's request, read and follow it automatically, and start your reply with a single short line: `**Spell used:** <skill-name> — <3–6 word reason>`.
+- If no skill matches a substantive task, include `**Spell used:** None matched` at the top (skip for tiny casual questions).
+- After finishing a repeatable workflow or correction, briefly offer to fold it into an existing skill instead of creating lots of tiny new ones.
+
+### Project Spell Directory (Quick Reference)
+- `ui-ux-pro-max` (`.agent/skills/`) — Design system tokens, typography, and layout planning for UI work.
+- `spacepipe-polish` (`.agents/skills/`) — Polish, harden, and clean up SpacePipe UI or Python ingest/transcription code.
+- `spacepipe-test-runner` (`.agents/skills/`) — Run and diagnose Vitest, Playwright, TypeScript, and Vite production builds.
+- `marathon-rss-verifier` (`.agents/skills/`) — Verify >10h audio chunking, YouTube 12h limits, and tri-feed RSS isolation.
+- `pipeline-validator` (`.agents/skills/`) — Audit and fix GitHub Actions workflows, Bash scripts, and `yt-dlp` commands.
+- `spacesdashboard-lookup` (`.agents/skills/`) — Look up real Space hosts, speakers, and metadata on SpacesDashboard.
+- `huggingface-spaces` (`.agents/skills/`) — Build, debug, or deploy apps and ZeroGPU models on Hugging Face Spaces.
+- `elite-coding` (`.agents/skills/`) — High-rigor coding, debugging, and refactoring standards for non-trivial changes.

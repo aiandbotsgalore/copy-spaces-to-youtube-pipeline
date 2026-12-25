@@ -67,6 +67,7 @@
  * Loopback only unless DIRECTOR_ALLOW_REMOTE=1. Nothing here publishes anything; the only outside call
  * besides the model CLIs is Vox synthesis on Logan's own Hugging Face Space.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractDirective } from './scriptReviewPrompts';
@@ -192,25 +193,57 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
 
   /* Manuscript states and the PaperTrail bridge ------------------------------------------------- */
 
-  const manuscriptDir = path.join(store.base, 'manuscript');
-  const manuscriptFile = (role: ManuscriptRole) => path.join(manuscriptDir, role === 'working' ? 'working-master.md' : 'recording-manuscript.md');
-  // The bridge reads the designated working master, so research tools, writers and reviewers all see the same text.
+  const legacyManuscriptDir = path.join(store.base, 'manuscript');
+  const activeManuscriptPointer = path.join(legacyManuscriptDir, 'active.json');
+  const projectManuscriptDir = (projectId: string) => path.join(store.projectDir(projectId), 'manuscript');
+  const manuscriptFile = (projectId: string, role: ManuscriptRole) =>
+    path.join(projectManuscriptDir(projectId), role === 'working' ? 'working-master.md' : 'recording-manuscript.md');
+
+  function activeWorkingManuscriptFile(): string | undefined {
+    const ptr = store.readJson<{ projectId?: string; workingFile?: string }>(activeManuscriptPointer);
+    if (ptr?.workingFile && fs.existsSync(ptr.workingFile)) return ptr.workingFile;
+    const legacy = path.join(legacyManuscriptDir, 'working-master.md');
+    return fs.existsSync(legacy) ? legacy : undefined;
+  }
+
+  function writeTextAtomic(file: string, text: string) {
+    const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(tmp, text, 'utf8');
+      try {
+        fs.renameSync(tmp, file);
+      } catch (err: any) {
+        if (err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EEXIST') {
+          fs.copyFileSync(tmp, file);
+          try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+          return;
+        }
+        throw err;
+      }
+    } catch (e: any) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+      throw new StoreError(file, e?.message || String(e));
+    }
+  }
+
+  // The bridge reads the active project's designated working master, so research tools, writers and reviewers see the same text.
   const bridge: PaperTrailBridge = opts.paperTrailBridge ?? createPaperTrailBridge({
-    manuscriptPath: () => (fs.existsSync(manuscriptFile('working')) ? manuscriptFile('working') : undefined),
+    manuscriptPath: activeWorkingManuscriptFile,
   });
 
-  /** Writes a designated version as plain manuscript text (status-headed, locked passages marked). */
+  /** Writes a designated version as plain manuscript text (status-headed, locked passages marked), scoped per project. */
   function writeManuscriptFile(p: ScriptProject, role: ManuscriptRole): string {
     const d = role === 'working' ? p.manuscript?.working : p.manuscript?.recording;
     if (!d) throw new StepError('BAD_REQUEST', `No ${role === 'working' ? 'working master' : 'recording manuscript'} is designated.`);
     const v = getVersion(p, d.versionId);
-    const file = manuscriptFile(role);
-    fs.mkdirSync(manuscriptDir, { recursive: true });
+    const file = manuscriptFile(p.id, role);
     const text = renderManuscript(v.segments, { title: p.title, role, versionId: v.id, designatedAt: d.designatedAt, source: role === 'working' ? p.manuscript?.working?.source : undefined });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, file);
-    fs.writeFileSync(path.join(manuscriptDir, 'designation.json'), JSON.stringify({ projectId: p.id, ...p.manuscript }, null, 2), 'utf8');
+    writeTextAtomic(file, text);
+    store.writeJson(path.join(projectManuscriptDir(p.id), 'designation.json'), { projectId: p.id, ...p.manuscript });
+    if (role === 'working') {
+      store.writeJson(activeManuscriptPointer, { projectId: p.id, workingFile: file, updatedAt: now() });
+    }
     return file;
   }
 
@@ -294,12 +327,26 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
       const memory = store.getMemory();
       return { brief: withCharter(p, memory.styleRules.map(x => `- ${x.rule}`).join('\n')), supporting: p ? reviewSupporting(p) : '', directive: narrativeDirective() };
     },
-    // The result is saved as a version for Logan to read and edit; it does not move the head or the working master.
+    // The result is saved as a version for Logan to read and edit; it re-locks the intro from intro-lock.json
+    // (and any verbatim reference file), stamps author='loop', and never moves head or mutates project.json.
     saveResult: (projectId, text, label) => {
-      const head = store.getProject(projectId)?.headVersionId ?? null;
-      const { p, v } = importScriptText({ projectId, scriptText: text, label });
-      p.headVersionId = head;
-      touch(p);
+      const lock = reviewLoop.getIntroLock(projectId);
+      let refText: string | null = null;
+      if (lock?.reference?.file) {
+        try { refText = rootTextFile(lock.reference.file).text; } catch { refText = null; }
+      }
+      const lockTransform = lock
+        ? (segs: Segment[]) => {
+            let out = lockVerbatimPassages(segs, lock.text).segments;
+            if (refText) out = lockVerbatimPassages(out, refText).segments;
+            return out;
+          }
+        : undefined;
+      const { v } = importScriptText(
+        { projectId, scriptText: text, label },
+        lockTransform,
+        { author: 'loop', moveHead: false, mutateProject: false },
+      );
       return v.id;
     },
     appendLog: (runId, e) => store.appendLog(runId, e),
@@ -489,7 +536,14 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
    * script upload does. `transform` may adjust the parsed segments before they are saved (for example to lock
    * verbatim passages). Returns the project, the saved version and whether the project is new.
    */
-  function importScriptText(body: any, transform?: (segments: Segment[]) => Segment[]): { p: ScriptProject; v: ScriptVersion; segments: Segment[]; isNew: boolean } {
+  function importScriptText(
+    body: any,
+    transform?: (segments: Segment[]) => Segment[],
+    importOpts?: { author?: ScriptVersion['author']; moveHead?: boolean; mutateProject?: boolean },
+  ): { p: ScriptProject; v: ScriptVersion; segments: Segment[]; isNew: boolean } {
+    const moveHead = importOpts?.moveHead !== false;
+    const mutateProject = importOpts?.mutateProject !== false;
+    const author: ScriptVersion['author'] = importOpts?.author ?? 'logan';
     const scriptText = String(body?.scriptText || '').trim();
     if (!scriptText) throw new StepError('BAD_REQUEST', 'scriptText is required.');
 
@@ -570,12 +624,13 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
     // Auto-adjust targetRuntimeSec if not explicitly specified and estimated runtime exceeds default by >100% (>1800s / 30m)
     const estSec = estimateRuntime(parsed).sec;
     const explicitTarget = Number(body?.targetRuntimeSec);
-    if (!explicitTarget && estSec > (p.targetRuntimeSec || 900) * 2) {
+    if (mutateProject && !explicitTarget && estSec > (p.targetRuntimeSec || 900) * 2) {
       p.targetRuntimeSec = Math.round(estSec / 60) * 60;
     }
 
     // Automatically register any archival clips found in the parsed script into the project's Clip Bin (p.clips)
-    const existingClips = new Map(p.clips.map(c => [c.clipId, c]));
+    const validationProject: ScriptProject = mutateProject ? p : { ...p, clips: [...p.clips] };
+    const existingClips = new Map(validationProject.clips.map(c => [c.clipId, c]));
     for (const seg of parsed) {
       for (const sc of seg.scenes) {
         for (const b of sc.blocks) {
@@ -593,7 +648,7 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
                 fn: 'evidence',
                 fnRationale: 'Parsed from uploaded script',
               };
-              p.clips.push(newClip);
+              validationProject.clips.push(newClip);
               existingClips.set(b.clipId, newClip);
             }
           }
@@ -601,19 +656,23 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
       }
     }
 
-    const segments = withTakes(validateSegments(transform ? transform(parsed) : parsed, p));
+    const segments = withTakes(validateSegments(transform ? transform(parsed) : parsed, validationProject));
     const v: ScriptVersion = {
       id: newId('v'),
       parentId: p.headVersionId,
       projectId: p.id,
       createdAt: now(),
-      author: 'logan',
+      author,
       label: String(body?.label || (body?.filename ? `Uploaded: ${body.filename}` : 'Uploaded script')).slice(0, 80),
       segments,
     };
     store.saveVersion(v);
-    p.headVersionId = v.id;
-    touch(p);
+    if (moveHead) {
+      p.headVersionId = v.id;
+      touch(p);
+    } else if (isNew || mutateProject) {
+      touch(p);
+    }
     return { p, v, segments, isNew };
   }
 
@@ -1283,7 +1342,7 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
     }
 
     if (route === '/papertrail/status' && method === 'GET') {
-      return send(res, 200, { ok: true, bridge: bridge.status(), manuscript: fs.existsSync(manuscriptFile('working')) ? manuscriptFile('working') : null });
+      return send(res, 200, { ok: true, bridge: bridge.status(), manuscript: activeWorkingManuscriptFile() ?? null });
     }
 
     if (route === '/manuscript' && method === 'GET') {
@@ -1294,8 +1353,10 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
         const blocks = v ? v.segments.flatMap(s => s.scenes.flatMap(sc => sc.blocks)) : [];
         return { ...d, label: v?.label || null, missing: !v, blocks: blocks.length, lockedBlocks: blocks.filter(b => b.locked).length };
       };
+      const workingPath = manuscriptFile(p.id, 'working');
+      const recordingPath = manuscriptFile(p.id, 'recording');
       return send(res, 200, { ok: true, working: describe(p.manuscript?.working), recording: describe(p.manuscript?.recording), headVersionId: p.headVersionId,
-        files: { working: fs.existsSync(manuscriptFile('working')) ? manuscriptFile('working') : null, recording: fs.existsSync(manuscriptFile('recording')) ? manuscriptFile('recording') : null } });
+        files: { working: fs.existsSync(workingPath) ? workingPath : null, recording: fs.existsSync(recordingPath) ? recordingPath : null } });
     }
 
     if (route === '/manuscript/import' && method === 'POST') {
@@ -1310,11 +1371,10 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
         { ...body, scriptText: file.text, filename: file.name, label: String(body?.label || `Working master: ${file.name}`) },
         lockRef ? segs => { const r = lockVerbatimPassages(segs, lockRef.text); lock = r.report; return r.segments; } : undefined,
       );
-      const hadFile = fs.existsSync(manuscriptFile('working'));
       p.manuscript = { ...p.manuscript, working: { versionId: v.id, designatedAt: now(), source: file.name } };
       touch(p);
       const written = writeManuscriptFile(p, 'working');
-      if (!hadFile) bridge.restart(); // so the bridge starts reading the working master instead of its old default
+      bridge.restart(); // reload the bridge whenever the working master is imported/updated
       return send(res, isNew ? 201 : 200, { ok: true, project: p, version: v, lock, manuscriptFile: written });
     }
 
@@ -1325,17 +1385,17 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
       if (body?.clear === true) {
         if (role === 'working') throw new StepError('BAD_REQUEST', 'The working master can be replaced, not cleared.');
         if (p.manuscript?.recording) { const { recording: _r, ...rest } = p.manuscript; p.manuscript = rest; }
-        try { fs.rmSync(manuscriptFile('recording'), { force: true }); } catch { /* already gone */ }
+        try { fs.rmSync(manuscriptFile(p.id, 'recording'), { force: true }); } catch { /* already gone */ }
+        store.writeJson(path.join(projectManuscriptDir(p.id), 'designation.json'), { projectId: p.id, ...p.manuscript });
         touch(p);
         return send(res, 200, { ok: true, project: p });
       }
       const v = getVersion(p, body?.versionId);
       if (role === 'recording' && body?.confirm !== true) throw new StepError('BAD_REQUEST', 'Approving the whole manuscript for recording needs explicit confirmation.');
-      const hadFile = fs.existsSync(manuscriptFile('working'));
       p.manuscript = { ...p.manuscript, [role]: { versionId: v.id, designatedAt: now() } };
       touch(p);
       const written = writeManuscriptFile(p, role);
-      if (role === 'working' && !hadFile) bridge.restart();
+      if (role === 'working') bridge.restart();
       return send(res, 200, { ok: true, project: p, manuscriptFile: written });
     }
 
@@ -1356,7 +1416,14 @@ export function createScriptStudioMiddleware(opts: ScriptStudioOptions) {
       const file = rootTextFile(body?.file);
       const ref = body?.referenceFile ? rootTextFile(body.referenceFile) : undefined;
       try {
-        const lock = reviewLoop.setIntroLock(p.id, file.text, String(body?.bodyStartLine || ''), file.name, ref ? { file: ref.name, text: ref.text } : undefined);
+        const lock = reviewLoop.setIntroLock(
+          p.id,
+          file.text,
+          String(body?.bodyStartLine || ''),
+          file.name,
+          ref ? { file: ref.name, text: ref.text } : undefined,
+          { force: body?.force === true },
+        );
         return send(res, 200, { ok: true, lock: { ...lock, text: undefined, preview: lock.text.slice(-400) } });
       } catch (e: any) { throw new StepError('BAD_REQUEST', e?.message || String(e)); }
     }

@@ -4,6 +4,9 @@ import {
 } from 'lucide-react';
 import { GitHubUser } from '../types';
 import { useConfig } from '../contexts/ConfigContext';
+import { useCloudAuth } from '../contexts/AuthContext';
+import { deleteCloudAccount, updateCloudSettings } from '../utils/cloudApi';
+import { AccountStorageBar } from './AccountStorageBar';
 import { isPublicDemoMode } from '../utils/demoMode';
 import { useAccessibleRepos } from '../hooks/useAccessibleRepos';
 import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
@@ -36,8 +39,18 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
   } = useConfig();
 
   const [newProfileName, setNewProfileName] = useState('');
+  const [cloudSlug, setCloudSlug] = useState('');
+  const [cloudMsg, setCloudMsg] = useState('');
   const demoMode = useMemo(() => isPublicDemoMode(), []);
-  const onboarding = useOnboardingStatus(config, githubUser);
+  const {
+    cloudUser,
+    cloudFeeds,
+    refreshSession,
+    logoutCloud,
+    advancedGitHubEnabled,
+    setAdvancedGitHubEnabled,
+  } = useCloudAuth();
+  const onboarding = useOnboardingStatus(config, githubUser, undefined, cloudUser);
   const {
     repos,
     loading: reposLoading,
@@ -65,6 +78,72 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
         activePage="config"
         onNavigate={onNavigate}
       />
+
+      {demoMode && (
+        <div className="mb-6 space-y-3">
+          {cloudUser && (
+            <>
+              <AccountStorageBar
+                user={cloudUser}
+                feeds={cloudFeeds}
+                onLogout={() => { void logoutCloud(); }}
+                onDeleteAccount={async () => {
+                  await deleteCloudAccount();
+                  await refreshSession();
+                }}
+              />
+              <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-white">Cloud Podcast Feed Settings</h3>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={cloudSlug || cloudUser.feedSlug}
+                    onChange={e => setCloudSlug(e.target.value)}
+                    placeholder="my-spaces-slug"
+                    className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setCloudMsg('');
+                      try {
+                        await updateCloudSettings({
+                          podcastTitle: config.podcastTitle,
+                          podcastDescription: config.podcastDescription,
+                          podcastAuthor: config.authorName,
+                          feedSlug: (cloudSlug || cloudUser.feedSlug).trim().toLowerCase(),
+                        });
+                        await refreshSession();
+                        setCloudMsg('Saved! Existing episode audio links keep working even if you rename your feed slug.');
+                      } catch (e) {
+                        setCloudMsg((e as Error).message);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Save Feed Settings
+                  </button>
+                </div>
+                {cloudMsg && <p className="text-xs text-slate-300">{cloudMsg}</p>}
+              </div>
+            </>
+          )}
+          <label className="flex items-center justify-between gap-3 rounded-xl bg-slate-900/60 border border-slate-800 px-4 py-3 cursor-pointer">
+            <div>
+              <p className="text-xs font-semibold text-white">Advanced: Self-Host on GitHub</p>
+              <p className="text-[11px] text-slate-400">
+                Optional for power users who want to store Spaces in their own GitHub repository instead of SpacePipe Cloud.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={advancedGitHubEnabled}
+              onChange={e => setAdvancedGitHubEnabled(e.target.checked)}
+              className="w-4 h-4 accent-indigo-500 cursor-pointer shrink-0"
+            />
+          </label>
+        </div>
+      )}
 
       <div className="mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>

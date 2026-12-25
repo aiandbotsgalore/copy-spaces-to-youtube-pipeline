@@ -88,7 +88,7 @@ jobs:
         id: process
         env:
           PYTHONUNBUFFERED: "1"
-          CONCURRENT_FRAGMENTS: "24"
+          CONCURRENT_FRAGMENTS: "64"
           AUDIO_BITRATE: "128k"
           LAME_QUALITY: "5"
           MANUAL_URL: ${{ inputs.space_url || github.event.client_payload.space_url }}
@@ -372,7 +372,7 @@ jobs:
           pip install --quiet boto3
           python3 scripts/sync_clips_to_r2.py || echo "[!] Notice: R2 clips sync completed with warnings"
 
-      - name: Trigger Immediate Free ZeroGPU Transcription
+      - name: Trigger Immediate Dual-T4 Kaggle / Multi-GPU Modal Transcription
         if: success() && steps.process.outputs.already_exists != 'true' && steps.process.outputs.deferred != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -380,9 +380,9 @@ jobs:
           PART_COUNT: ${{ steps.process.outputs.part_count || '1' }}
         run: |
           if [ -n "$REL_TAG" ]; then
-            echo "[*] Space $REL_TAG ($PART_COUNT part(s)) ingested cleanly — dispatching immediate ZeroGPU transcription (with CPU fallback)..."
-            gh workflow run transcribe_episode.yml --ref master -f release_tag="$REL_TAG" -f engine="zerogpu" \
-              || echo "::warning::Immediate ZeroGPU dispatch failed; scheduled batch queue will pick up $REL_TAG automatically."
+            echo "[*] Space $REL_TAG ($PART_COUNT part(s)) ingested cleanly — dispatching immediate Kaggle Dual-T4 GPU transcription (with automatic Modal Multi-GPU escalation)..."
+            gh workflow run transcribe_episode.yml --ref master -f release_tag="$REL_TAG" -f engine="kaggle" \
+              || echo "::warning::Immediate Kaggle GPU dispatch failed; scheduled batch queue will pick up $REL_TAG automatically."
           fi
 
 

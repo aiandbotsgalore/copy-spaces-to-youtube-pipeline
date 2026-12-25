@@ -7,6 +7,7 @@ import { CheckCircle2, CircleDashed, ExternalLink, Lock, Play, RefreshCw, Square
 import type { ScriptProject } from '../utils/scriptTypes';
 import { scriptApi, type ReviewRunSummary } from '../utils/scriptClient';
 import type { ReviewRun, RoundRecord } from '../server/scriptReviewLoop';
+import { appDialog } from '../contexts/DialogContext';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 const SERVICE_NAME: Record<string, string> = { claude_cli: 'Claude', codex_cli: 'ChatGPT', agy_cli: 'Gemini', inception: 'Mercury' };
@@ -111,7 +112,18 @@ export function ReviewLoopPanel({ project, act }: { project: ScriptProject; act:
             <div className="flex justify-end gap-1">
               <button className={btnGhost} onClick={() => setLockOpen(false)}>Cancel</button>
               <button className={btnPrimary} disabled={!bodyStart} onClick={() => void act('Locking the intro', async () => {
-                await scriptApi.reviewSetIntro({ projectId: project.id, file: file.trim(), bodyStartLine: bodyStart, referenceFile: refFile.trim() || undefined });
+                let force = false;
+                if (lock) {
+                  const ok = await appDialog.confirm({
+                    title: 'Replace Locked Intro',
+                    message: 'A locked intro is already set for this project. Replace it with this new boundary? Only do this if you intentionally changed the intro.',
+                    confirmLabel: 'Replace Lock',
+                    destructive: true,
+                  });
+                  if (!ok) return;
+                  force = true;
+                }
+                await scriptApi.reviewSetIntro({ projectId: project.id, file: file.trim(), bodyStartLine: bodyStart, referenceFile: refFile.trim() || undefined, force });
                 setLockOpen(false);
                 refresh();
               })}>Lock everything before this line</button>

@@ -283,15 +283,15 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
                 bs = kwargs.get("batch_size")
                 calls.append(bs)
                 def _gen():
-                    if bs == 12:
+                    if bs == 24:
                         raise RuntimeError("CUDA failed with error out of memory")
                     yield types.SimpleNamespace(start=0.0, end=1.5, text="Hello world", words=[])
                 return _gen(), {"lang": "en"}
 
         fake_fw = types.SimpleNamespace(BatchedInferencePipeline=FakeBatched)
         with patch.dict(sys.modules, {"faster_whisper": fake_fw}):
-            segs, info = diar_mod._run_batched_or_seq_whisper(object(), np.zeros(1600, dtype=np.float32), "cuda", 5)
-        self.assertEqual(calls, [12, 8])
+            segs, info = diar_mod._run_batched_or_seq_whisper(object(), np.zeros(1600, dtype=np.float32), "cuda", 1)
+        self.assertEqual(calls, [24, 16])
         self.assertEqual(len(segs), 1)
         self.assertEqual(segs[0].text, "Hello world")
 
@@ -1279,12 +1279,12 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         wheel_yaml = yaml.safe_load(wheel_wf_text)
         self.assertIn("sync_wheels", wheel_yaml["jobs"])
 
-        # Queue check runs BEFORE pip install kaggle, and MAX_QUEUED_POLLS is 20 (10 min)
+        # Queue check runs BEFORE pip install kaggle, and MAX_QUEUED_POLLS is 12 (3 min fast Modal escalation)
         self.assertLess(
             kaggle_text.index("name: Check Remaining Queue"),
             kaggle_text.index("name: Install Light Coordinator Dependencies"),
         )
-        self.assertIn("MAX_QUEUED_POLLS=20", kaggle_text)
+        self.assertIn("MAX_QUEUED_POLLS=12", kaggle_text)
         self.assertIn("spacepipe-gpu-wheels", kaggle_text)
         # transcribe_episode.yml uses lightweight Modal deps and --no-clips
         self.assertIn("pip install --quiet modal requests numpy scipy", transcribe_text)

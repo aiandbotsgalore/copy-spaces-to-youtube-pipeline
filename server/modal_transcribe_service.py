@@ -51,7 +51,13 @@ transcribe_image = (
         "pydantic>=2.0.0",
         "huggingface_hub>=0.24.0"
     )
-    .run_commands("pip uninstall -y onnxruntime || true && pip install --no-cache-dir --force-reinstall onnxruntime-gpu>=1.19.0")
+    .run_commands(
+        "pip uninstall -y onnxruntime || true && pip install --no-cache-dir --force-reinstall onnxruntime-gpu>=1.19.0",
+        "python -c \"from faster_whisper.utils import download_model; from huggingface_hub import snapshot_download; "
+        "download_model('large-v3-turbo', output_dir='/opt/baked_models/whisper-large-v3-turbo'); "
+        "snapshot_download('speechbrain/spkrec-ecapa-voxceleb', local_dir='/opt/baked_models/spkrec-ecapa-voxceleb'); "
+        "print('Baked Whisper large-v3-turbo + SpeechBrain ECAPA into Studio image')\"",
+    )
     .add_local_file(str(Path(__file__).resolve().parents[1] / "spaces/zerogpu-transcriber/spacepipe_transcribe_core.py"),
                     "/root/spacepipe_transcribe_core.py")
     .add_local_file(str(Path(__file__).resolve().parents[1] / "scripts/evidence_enhancement.py"),
@@ -59,6 +65,8 @@ transcribe_image = (
     .add_local_file(str(Path(__file__).resolve().parents[1] / "config/pipeline_models.json"),
                     "/root/config/pipeline_models.json")
 )
+
+_STUDIO_GPU_CACHE: Dict[str, Any] = {}
 
 CACHE_DIR = "/models/cache"
 HF_CACHE = "/models/cache/huggingface"
@@ -93,9 +101,9 @@ def get_audio_duration(file_path: Path) -> float:
 
 
 def condition_audio_to_wav(input_path: Path, output_wav: Path) -> None:
-    """Converts audio to 16kHz mono 16-bit PCM WAV for optimal Whisper/PyAnnote processing."""
+    """Converts audio to 16kHz mono 16-bit PCM WAV across all CPU threads for optimal Whisper/PyAnnote processing."""
     cmd = [
-        "ffmpeg", "-y", "-i", str(input_path),
+        "ffmpeg", "-y", "-threads", "0", "-i", str(input_path),
         "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
         str(output_wav)
     ]
@@ -219,7 +227,7 @@ def extract_turn_embeddings_batch(
     sample_rate: int = 16000,
     min_dur: float = 1.8,
     max_dur: float = 12.0,
-    batch_size: int = 24,
+    batch_size: int = 64,
 ) -> Dict[int, Any]:
     """Extracts L2-normalized SpeechBrain ECAPA embeddings for all turns >= min_dur."""
     import numpy as np
@@ -356,6 +364,9 @@ def _run_gpu_pipeline_on_chunks(
     from speechbrain.inference.speaker import EncoderClassifier
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
     sb_device = "cuda:0" if device == "cuda" else "cpu"
     compute_type = "float16" if device == "cuda" else "int8"
     os.environ["HF_HOME"] = HF_CACHE
@@ -371,31 +382,51 @@ def _run_gpu_pipeline_on_chunks(
     chunks = [(st, et, Path(p)) for st, et, p in chunk_manifest]
     print(f"[*] Processing in {len(chunks)} chunk(s)...")
 
-    # 1. Load Whisper Model
+    # 1. Load Whisper Model (preferring baked NVMe weights + in-VRAM warm container cache)
     whisper_dir = Path("/models/whisper")
     whisper_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[*] Loading WhisperX model ({whisper_model_name}, language={language})...")
-    model = whisperx.load_model(
-        whisper_model_name,
-        device=device,
-        compute_type=compute_type,
-        download_root=str(whisper_dir),
-        vad_options={"vad_onset": vad_onset},
-        language=language
+    baked_w_dir = Path("/opt/baked_models/whisper-large-v3-turbo")
+    effective_w_name = (
+        str(baked_w_dir)
+        if whisper_model_name == "large-v3-turbo" and baked_w_dir.is_dir()
+        else whisper_model_name
     )
+    w_cache_key = f"whisper::{effective_w_name}::{compute_type}::{language}::{vad_onset}"
+    model = _STUDIO_GPU_CACHE.get(w_cache_key)
+    if model is None:
+        print(f"[*] Loading WhisperX model ({effective_w_name}, language={language})...")
+        model = whisperx.load_model(
+            effective_w_name,
+            device=device,
+            compute_type=compute_type,
+            download_root=str(whisper_dir),
+            vad_options={"vad_onset": vad_onset},
+            language=language
+        )
+        _STUDIO_GPU_CACHE[w_cache_key] = model
 
     # 2. Load Alignment Model
-    align_model, align_metadata = whisperx.load_align_model(language_code="en", device=device)
+    align_cached = _STUDIO_GPU_CACHE.get("align_en")
+    if align_cached is None:
+        align_cached = whisperx.load_align_model(language_code="en", device=device)
+        _STUDIO_GPU_CACHE["align_en"] = align_cached
+    align_model, align_metadata = align_cached
 
     # 3. Load Diarization Pipeline (PyAnnote Community-1 via pyannote.audio 4.x with 3.1 fallback)
     active_hf_token = hf_token or os.environ.get("HF_TOKEN") or ""
-    diarize_pipeline = None
     diar_model_id = os.environ.get("SPACEPIPE_DIARIZATION_MODEL", "pyannote/speaker-diarization-community-1")
-    if active_hf_token:
+    diarize_pipeline = _STUDIO_GPU_CACHE.get(f"diar::{diar_model_id}")
+    if diarize_pipeline is None and active_hf_token:
         try:
             print(f"[*] Initializing PyAnnote neural diarization pipeline ({diar_model_id})...")
             from pyannote.audio import Pipeline as PyannotePipeline
             diarize_pipeline = PyannotePipeline.from_pretrained(diar_model_id, token=active_hf_token).to(torch.device(device))
+            for _attr in ("segmentation_batch_size", "embedding_batch_size"):
+                try:
+                    setattr(diarize_pipeline, _attr, 32)
+                except Exception:
+                    pass
+            _STUDIO_GPU_CACHE[f"diar::{diar_model_id}"] = diarize_pipeline
         except Exception as e:
             print(f"[!] Warning: PyAnnote {diar_model_id} init error ({e}); falling back to WhisperX DiarizationPipeline...")
             try:
@@ -404,20 +435,27 @@ def _run_gpu_pipeline_on_chunks(
                     diarize_pipeline = DiarizationPipeline(token=active_hf_token, device=device)
                 except TypeError:
                     diarize_pipeline = DiarizationPipeline(use_auth_token=active_hf_token, device=device)
+                _STUDIO_GPU_CACHE[f"diar::{diar_model_id}"] = diarize_pipeline
             except Exception as e2:
                 print(f"[!] Warning: PyAnnote fallback initialization error: {e2}")
-    else:
+    elif not active_hf_token:
         print("[!] Warning: No HF_TOKEN provided; skipping PyAnnote diarization.")
 
     # 4. Load SpeechBrain ECAPA-TDNN Classifier
-    sb_dir = Path("/models/speechbrain_cache")
-    sb_dir.mkdir(parents=True, exist_ok=True)
-    print("[*] Initializing SpeechBrain ECAPA-TDNN speaker encoder...")
-    sb_classifier = EncoderClassifier.from_hparams(
-        source="speechbrain/spkrec-ecapa-voxceleb",
-        savedir=str(sb_dir),
-        run_opts={"device": sb_device}
-    )
+    sb_classifier = _STUDIO_GPU_CACHE.get("ecapa")
+    if sb_classifier is None:
+        baked_sb_dir = Path("/opt/baked_models/spkrec-ecapa-voxceleb")
+        sb_dir = Path("/models/speechbrain_cache")
+        sb_dir.mkdir(parents=True, exist_ok=True)
+        sb_src = str(baked_sb_dir) if baked_sb_dir.is_dir() else "speechbrain/spkrec-ecapa-voxceleb"
+        sb_save = str(baked_sb_dir) if baked_sb_dir.is_dir() else str(sb_dir)
+        print("[*] Initializing SpeechBrain ECAPA-TDNN speaker encoder...")
+        sb_classifier = EncoderClassifier.from_hparams(
+            source=sb_src,
+            savedir=sb_save,
+            run_opts={"device": sb_device}
+        )
+        _STUDIO_GPU_CACHE["ecapa"] = sb_classifier
 
     # Persist downloaded model weights across cold starts so GPU never re-downloads them
     cache_marker = Path(f"/models/.cached_{whisper_model_name.replace('/', '_')}")
@@ -445,19 +483,22 @@ def _run_gpu_pipeline_on_chunks(
         print(f"\n--- Processing Chunk {c_idx}/{len(chunks)} ({offset_sec:.1f}s - {end_sec:.1f}s) ---")
         audio_arr = whisperx.load_audio(str(chunk_path))
 
-        # Transcribe (batch_size=8 preserves VRAM across marathon spaces; auto-recovers to 4 if VRAM spikes)
-        try:
-            tx_res = model.transcribe(audio_arr, batch_size=8, language=language)
-        except (torch.cuda.OutOfMemoryError, RuntimeError) as oom_err:
-            if "out of memory" in str(oom_err).lower():
-                print(f"[!] Warning: CUDA VRAM pressure detected. Reclaiming cache and retrying chunk with batch_size=4...")
-                import gc
-                gc.collect()
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-                tx_res = model.transcribe(audio_arr, batch_size=4, language=language)
-            else:
+        # High-throughput GPU batching (24 -> 16 -> 8 -> 4 on VRAM pressure)
+        tx_res = None
+        for _bs in (24, 16, 8, 4):
+            try:
+                tx_res = model.transcribe(audio_arr, batch_size=_bs, language=language)
+                break
+            except (torch.cuda.OutOfMemoryError, RuntimeError) as oom_err:
+                if "out of memory" in str(oom_err).lower() and _bs > 4:
+                    print(f"[!] Warning: CUDA VRAM pressure at batch_size={_bs}. Reclaiming cache and stepping down...")
+                    import gc
+                    gc.collect()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    continue
                 raise
+        assert tx_res is not None
 
         detected_lang = tx_res.get("language") or language or "en"
 
@@ -708,7 +749,10 @@ def _dispatch_cpu_then_gpu(
 # -----------------------------------------------------------------------------
 @app.function(
     image=transcribe_image,
-    gpu=["L4", "T4"],
+    gpu=["L4", "A10G", "T4"],
+    cpu=4.0,
+    memory=16384,
+    max_containers=32,
     timeout=3600,
     scaledown_window=20,
     volumes={"/models": models_vol, "/jobs": jobs_vol},
@@ -750,7 +794,9 @@ def _transcribe_chunks_gpu(
 
 @app.function(
     image=transcribe_image,
-    cpu=2.0,
+    cpu=8.0,
+    memory=8192,
+    max_containers=32,
     timeout=3600,
     scaledown_window=20,
     volumes={"/jobs": jobs_vol},
@@ -784,7 +830,9 @@ def transcribe_job(
 
 @app.function(
     image=transcribe_image,
-    cpu=2.0,
+    cpu=8.0,
+    memory=8192,
+    max_containers=32,
     timeout=3600,
     scaledown_window=20,
     volumes={"/jobs": jobs_vol},

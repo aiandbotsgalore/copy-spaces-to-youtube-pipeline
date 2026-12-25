@@ -21,6 +21,7 @@ import os
 import re
 import gc
 import sys
+import math
 import json
 import time
 import shutil
@@ -109,7 +110,7 @@ def _prefetch_and_decode_part(
         with requests.get(url, headers=headers, stream=True, timeout=300) as resp:
             resp.raise_for_status()
             with open(mp3_path, "wb") as f_out:
-                for chunk in resp.iter_content(chunk_size=1048576):
+                for chunk in resp.iter_content(chunk_size=4194304):
                     if cancel_event and cancel_event.is_set():
                         raise RuntimeError(f"Prefetch cancelled during download for part {part_idx}")
                     if chunk:
@@ -650,17 +651,27 @@ def process_episode_gpu(
                             flush=True,
                         )
 
-                    # Process in bounded intra-part windows (default 30 min) so long 10h parts checkpoint incrementally
-                    win_size = max(300.0, intra_window_secs)
-                    if exact_sec <= win_size * 1.25 and resume_local_sec <= 0.0:
-                        window_bounds = [(0.0, exact_sec)]
-                    else:
+                    # Process in bounded intra-part windows; in Dual-GPU mode always split >= 2m episodes across both GPUs so GPU 1 never sits idle!
+                    num_par_gpus = len(parallel_gpu_ids) if parallel_gpu_ids else 1
+                    if num_par_gpus >= 2 and exact_sec >= 120.0:
+                        win_size = min(900.0, max(120.0, math.ceil((exact_sec - resume_local_sec) / num_par_gpus)))
                         window_bounds = []
                         cur_w = resume_local_sec
                         while cur_w < exact_sec - 0.5:
                             nxt_w = min(exact_sec, cur_w + win_size)
                             window_bounds.append((cur_w, nxt_w))
                             cur_w = nxt_w
+                    else:
+                        win_size = max(300.0, intra_window_secs)
+                        if exact_sec <= win_size * 1.25 and resume_local_sec <= 0.0:
+                            window_bounds = [(0.0, exact_sec)]
+                        else:
+                            window_bounds = []
+                            cur_w = resume_local_sec
+                            while cur_w < exact_sec - 0.5:
+                                nxt_w = min(exact_sec, cur_w + win_size)
+                                window_bounds.append((cur_w, nxt_w))
+                                cur_w = nxt_w
 
                     part_interrupted = False
                     if parallel_gpu_ids and len(window_bounds) >= 1:
@@ -867,7 +878,7 @@ def main():
     run_started = time.monotonic()
     parser = argparse.ArgumentParser(description="SpacePipe Unified Cloud GPU Batch Worker (Kaggle T4 x2 / Colab T4)")
     parser.add_argument("--repo", type=str, default="aiandbotsgalore/copy-spaces-to-youtube-pipeline")
-    parser.add_argument("--limit", type=int, default=10, help="Total max episodes across active run (0 for all)")
+    parser.add_argument("--limit", type=int, default=0, help="Total max episodes across active run (0 for all)")
     parser.add_argument("--tags", type=str, default="", help="Comma-separated release tags (e.g. canary)")
     parser.add_argument("--since", type=str, default="2026-10-27")
     parser.add_argument("--include-music-loops", action="store_true")

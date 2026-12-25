@@ -1,20 +1,25 @@
 import React, { useState, useMemo, useRef } from 'react';
 import {
   Zap, Play, ListPlus, Loader, CheckCircle, XCircle, AlertCircle,
-  Copy, Check, Github, ExternalLink, Library, FileText, ChevronRight, Radio,
+  Copy, Check, Github, ExternalLink, Library, FileText, ChevronRight, Radio, Cloud,
 } from 'lucide-react';
 import { Release, EnhancedConfig, GitHubUser } from '../types';
 import { dispatchWorkflow, appendLineToRepositoryTextFile, pickFullEpisodeMp3Asset } from '../utils/github';
 import { validateSubmission, friendlyGitHubError } from '../utils/submitSpace';
 import { useActiveOperations } from '../hooks/useActiveOperations';
+import { useWorkflowRuns, isActiveRun } from '../hooks/useWorkflowRuns';
 import { useReleasesQuery } from '../hooks/useStudioQueries';
 import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
 import { extractPublicListId } from '../utils/templates';
 import { usePlayerControls } from '../contexts/PlayerContext';
+import { useCloudAuth } from '../contexts/AuthContext';
+import { formatStorageBytes, ingestCloudSpaceUrl, scanCloudWatchersNow } from '../utils/cloudApi';
 import { getEpisodeRecordedDate } from '../utils/dates';
 import PipelineHealthWidget from './PipelineHealthWidget';
 import SetupProgressBar, { FirstSpaceNudge, SetupNeededBanner } from './SetupProgressBar';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { getEpisodeWorkProgress, getRunWorkProgress } from '../utils/episodeProgress';
+import EpisodeProgressBar from './EpisodeProgressBar';
 
 interface Props {
   config: EnhancedConfig;
@@ -55,28 +60,38 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
 
   const [copied, setCopied] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [healthTestState, setHealthTestState] = useState<'idle' | 'running' | 'dispatched' | 'error'>('idle');
   const demoMode = useMemo(() => isPublicDemoMode(), []);
 
   const { play } = usePlayerControls();
+  const { cloudUser, cloudFeeds, cloudAuthConfigured, openAuthModal, advancedGitHubEnabled } = useCloudAuth();
+  const isCloudFirstPublic = demoMode && !advancedGitHubEnabled && !githubUser;
   const { operations, trackDispatch, dismissOperation } = useActiveOperations(config);
+  const { runs: cloudJobs, refresh: refreshCloudJobs } = useWorkflowRuns(
+    config,
+    Boolean(cloudUser) || !!(config.ownerName?.trim() && config.repoName?.trim()),
+    cloudUser?.id
+  );
+  const recentCloudJobs = useMemo(() => (cloudUser ? cloudJobs.slice(0, 3) : []), [cloudUser, cloudJobs]);
+  const activeRunsForCards = useMemo(() => cloudJobs.filter(isActiveRun), [cloudJobs]);
 
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
-  const hasCredentials = !!(config.githubToken && owner && repo);
-  const hasRepo = !!(owner && repo);
-  const rssUrl = owner && repo ? `https://${owner}.github.io/${repo}/podcast.xml` : '';
+  const hasCredentials = Boolean(cloudUser) || !!(config.githubToken && owner && repo);
+  const hasRepo = Boolean(cloudUser) || !!(owner && repo);
+  const rssUrl = cloudFeeds?.podcast || (owner && repo ? `https://${owner}.github.io/${repo}/podcast.xml` : '');
 
   const {
     data: releases = [],
     isLoading: releasesLoading,
     error: releasesQueryError,
     refetch: loadReleases,
-  } = useReleasesQuery(config);
+  } = useReleasesQuery(config, cloudUser?.id);
   const releasesError = releasesQueryError ? (releasesQueryError as Error).message : '';
 
   const recent: Release[] = useMemo(() => releases.slice(0, 4), [releases]);
   const hasUserEpisodes = hasCredentials && releases.length > 0;
-  const onboarding = useOnboardingStatus(config, githubUser, hasUserEpisodes);
+  const onboarding = useOnboardingStatus(config, githubUser, hasUserEpisodes, cloudUser);
 
   const handlePlay = (rel: Release) => {
     const mp3 = pickFullEpisodeMp3Asset(rel.assets);
@@ -98,6 +113,15 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
 
   const handlePresubmit = () => {
     const trimmed = url.trim();
+    if (cloudUser) {
+      if (!trimmed) {
+        setNotice({ kind: 'error', message: 'Paste a Space link first.' });
+        return;
+      }
+      setNotice(null);
+      setConfirming(true);
+      return;
+    }
     const err = validateSubmission(trimmed, config);
     if (err) {
       setNotice({ kind: 'error', message: err });
@@ -112,6 +136,21 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
     setSubmitting(action);
     setNotice(null);
     try {
+      if (cloudUser) {
+        const res = await ingestCloudSpaceUrl(trimmed);
+        setNotice({
+          kind: 'success',
+          message: res.duplicate
+            ? 'This Space is already in your archive.'
+            : 'Download started in the cloud. It will appear in your Library automatically.',
+        });
+        setUrl('');
+        setConfirming(false);
+        setRecordLive(false);
+        void loadReleases();
+        void refreshCloudJobs(true);
+        return;
+      }
       if (action === 'run') {
         await dispatchWorkflow(
           config.githubToken,
@@ -151,6 +190,24 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
     if (!hasCredentials) return;
     setScanning(true);
     setNotice(null);
+    if (cloudUser) {
+      try {
+        const res = await scanCloudWatchersNow();
+        setNotice({
+          kind: 'success',
+          message:
+            res.spacesQueued > 0
+              ? `Queued ${res.spacesQueued} new Space${res.spacesQueued === 1 ? '' : 's'} from your Public X Lists!`
+              : `Scanned ${res.listsFetched} Public X List${res.listsFetched === 1 ? '' : 's'} with zero cookies — no new finished replays found yet.`,
+        });
+        if (res.spacesQueued > 0) void loadReleases();
+      } catch (err) {
+        setNotice({ kind: 'error', message: (err as Error).message });
+      } finally {
+        setScanning(false);
+      }
+      return;
+    }
     const targetHandle = config.authorName?.replace(/^@/, '').trim() || (__PUBLIC_BUILD__ ? owner : 'LoganBlack');
     const watched = (config.watchedHosts && config.watchedHosts.length > 0)
       ? config.watchedHosts
@@ -186,6 +243,26 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
     }
   };
 
+  const handleRunHealthTest = async () => {
+    if (!hasCredentials) return;
+    setHealthTestState('running');
+    setNotice(null);
+    try {
+      await dispatchWorkflow(config.githubToken, owner, repo, 'test_audio.yml', {});
+      setHealthTestState('dispatched');
+      setNotice({
+        kind: 'success',
+        message: '30-second pipeline test started in GitHub Actions! Checking ffmpeg & yt-dlp in your repo.',
+      });
+    } catch (err) {
+      setHealthTestState('error');
+      setNotice({
+        kind: 'error',
+        message: friendlyGitHubError(err, 'running the pipeline health test'),
+      });
+    }
+  };
+
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 max-w-5xl mx-auto w-full pb-28">
       <SetupProgressBar
@@ -197,10 +274,60 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         className="mb-6"
       />
 
-      <div className="mb-6">
-        <h2 className="text-2xl font-bold text-white mb-1">Command Center</h2>
-        <p className="text-slate-400 text-sm">Ingest a new Space, keep an eye on what's running, and jump back into recent episodes.</p>
-      </div>
+      {isCloudFirstPublic && !cloudUser ? (
+        <section className="p-6 md:p-8 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 border border-indigo-500/30 rounded-2xl mb-6 shadow-xl">
+          <div className="max-w-2xl">
+            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mb-2.5">
+              Turn X Spaces into Searchable Podcasts
+            </h2>
+            <p className="text-slate-300 text-sm sm:text-base leading-relaxed mb-5">
+              Paste any X Space link or watch a public X List. SpacePipe automatically saves the audio in your private cloud, transcribes every speaker, and gives you a permanent podcast feed for YouTube and Apple Podcasts.
+            </p>
+            <div className="flex flex-wrap items-center gap-3 mb-5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (cloudAuthConfigured) window.location.href = '/api/auth/google/login';
+                  else openAuthModal();
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-indigo-500/20 transition-colors cursor-pointer"
+              >
+                <Cloud size={16} /> Sign in free with Google
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('transcripts')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-medium rounded-xl transition-colors cursor-pointer"
+              >
+                Explore Demo Transcripts <ChevronRight size={14} />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4 border-t border-slate-800/80 text-xs text-slate-300">
+              <div className="flex items-center gap-2">
+                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
+                <span>22 hours of free cloud storage</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
+                <span>Automatic speaker transcripts</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
+                <span>No X login or coding required</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div className="mb-6">
+          <h2 className="text-2xl font-bold text-white mb-1">{isCloudFirstPublic ? 'Home' : 'Command Center'}</h2>
+          <p className="text-slate-400 text-sm">
+            {isCloudFirstPublic
+              ? 'Save a new Space, check active downloads, and jump back into your recent episodes.'
+              : "Ingest a new Space, keep an eye on what's running, and jump back into recent episodes."}
+          </p>
+        </div>
+      )}
 
       {/* Automated Pipeline Health & Telemetry Monitor (Local Studio Only) */}
       {!demoMode && (
@@ -225,7 +352,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
       <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl mb-6">
         <div className="flex items-center gap-2 mb-4">
           <Zap size={16} className="text-indigo-400" />
-          <h3 className="text-sm font-semibold text-slate-100">Quick ingest</h3>
+          <h3 className="text-sm font-semibold text-slate-100">{isCloudFirstPublic ? 'Save a Space' : 'Quick ingest'}</h3>
         </div>
 
         {!confirming ? (
@@ -236,7 +363,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               value={url}
               onChange={e => { setUrl(e.target.value); if (notice) setNotice(null); }}
               onKeyDown={e => { if (e.key === 'Enter') handlePresubmit(); }}
-              placeholder="https://x.com/i/spaces/..."
+              placeholder="Paste an X Space, YouTube, or SoundCloud link…"
               disabled={!hasCredentials}
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50 transition-colors mb-3"
             />
@@ -245,48 +372,50 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               disabled={!hasCredentials || !url.trim()}
               className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
             >
-              <Play size={15} /> Continue
+              <Play size={15} /> {isCloudFirstPublic ? 'Save Space' : 'Continue'}
             </button>
           </>
         ) : (
           <div className="space-y-4">
             <div className="p-4 bg-slate-950 border border-slate-800 rounded-lg">
-              <p className="text-[11px] text-slate-400 uppercase tracking-wide mb-1">Confirm submission</p>
+              <p className="text-[11px] text-slate-400 uppercase tracking-wide mb-1">Confirm link</p>
               <p className="text-sm text-white font-mono break-all">{url.trim()}</p>
             </div>
 
-            <div className={`p-3 rounded-lg border transition-all ${
-              recordLive
-                ? 'bg-rose-500/10 border-rose-500/30 ring-1 ring-rose-500/20'
-                : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'
-            }`}>
-              <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={recordLive}
-                  onChange={e => setRecordLive(e.target.checked)}
-                  disabled={submitting !== null}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-rose-500 focus:ring-rose-500/20 focus:ring-offset-0 cursor-pointer"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <Radio size={13} className={recordLive ? "text-rose-400 animate-pulse" : "text-slate-400"} />
-                    <span className={`text-xs font-semibold ${recordLive ? 'text-rose-300' : 'text-slate-300'}`}>
-                      Record live broadcast (Space is currently in progress)
-                    </span>
+            {!cloudUser && (
+              <div className={`p-3 rounded-lg border transition-all ${
+                recordLive
+                  ? 'bg-rose-500/10 border-rose-500/30 ring-1 ring-rose-500/20'
+                  : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'
+              }`}>
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={recordLive}
+                    onChange={e => setRecordLive(e.target.checked)}
+                    disabled={submitting !== null}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-rose-500 focus:ring-rose-500/20 focus:ring-offset-0 cursor-pointer"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Radio size={13} className={recordLive ? "text-rose-400 animate-pulse" : "text-slate-400"} />
+                      <span className={`text-xs font-semibold ${recordLive ? 'text-rose-300' : 'text-slate-300'}`}>
+                        Record live broadcast (Space is currently in progress)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                      Automated pipelines ignore live streams to prevent runner hangs. Check this only to manually record an ongoing live stream.
+                    </p>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-                    Automated pipelines ignore live streams to prevent runner hangs. Check this only to manually record an ongoing live stream.
-                  </p>
-                </div>
-              </label>
-            </div>
+                </label>
+              </div>
+            )}
 
-            <div className="grid sm:grid-cols-2 gap-3">
+            <div className={cloudUser ? 'flex items-center gap-3' : 'grid sm:grid-cols-2 gap-3'}>
               <button
                 onClick={() => handleConfirm('run')}
                 disabled={submitting !== null}
-                className={`flex items-center justify-center gap-2 px-4 py-2.5 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 ${
+                className={`flex items-center justify-center gap-2 px-5 py-2.5 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 cursor-pointer ${
                   recordLive ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
                 }`}
               >
@@ -299,16 +428,18 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                 )}
                 {submitting === 'run'
                   ? (recordLive ? 'Connecting to Stream…' : 'Starting…')
-                  : (recordLive ? 'Record Live Now' : 'Run Now')}
+                  : (cloudUser ? 'Save & Transcribe Now' : (recordLive ? 'Record Live Now' : 'Run Now'))}
               </button>
-              <button
-                onClick={() => handleConfirm('queue')}
-                disabled={submitting !== null || recordLive}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 text-sm font-medium rounded-lg transition-colors"
-              >
-                {submitting === 'queue' ? <Loader size={15} className="animate-spin" /> : <ListPlus size={15} />}
-                {submitting === 'queue' ? 'Adding…' : 'Add to Queue'}
-              </button>
+              {!cloudUser && (
+                <button
+                  onClick={() => handleConfirm('queue')}
+                  disabled={submitting !== null || recordLive}
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 text-sm font-medium rounded-lg transition-colors"
+                >
+                  {submitting === 'queue' ? <Loader size={15} className="animate-spin" /> : <ListPlus size={15} />}
+                  {submitting === 'queue' ? 'Adding…' : 'Add to Queue'}
+                </button>
+              )}
             </div>
             {recordLive && (
               <p className="text-[11px] text-amber-400/90 text-center">
@@ -341,24 +472,26 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs text-slate-400">
-                {demoMode || __PUBLIC_BUILD__
-                  ? 'Auto-Detect monitors your configured X handles automatically'
-                  : `Auto-Detect active (scans @AngelaMaggard3, @txrrxstrxxl, @${config.authorName?.replace(/^@/, '').trim() || 'LoganBlack'})`}
+                {cloudUser
+                  ? 'Auto-Watch checks your Public X Lists every 10 minutes'
+                  : demoMode || __PUBLIC_BUILD__
+                    ? 'Auto-Watch saves new Spaces from your watched X Lists automatically'
+                    : `Auto-Detect active (scans @AngelaMaggard3, @txrrxstrxxl, @${config.authorName?.replace(/^@/, '').trim() || 'LoganBlack'})`}
               </span>
             </div>
 
             <div className="flex items-center gap-3">
               <button
-                onClick={() => onNavigate('live-queue')}
-                className="text-xs text-slate-400 hover:text-slate-300 transition-colors flex items-center gap-0.5"
+                onClick={() => onNavigate(cloudUser ? 'submit-space' : 'live-queue')}
+                className="text-xs text-slate-400 hover:text-slate-300 transition-colors flex items-center gap-0.5 cursor-pointer"
               >
-                View queue <ChevronRight size={11} />
+                {cloudUser ? 'Manage watchers' : 'View queue'} <ChevronRight size={11} />
               </button>
               <button
                 onClick={handleScanXSpaces}
                 disabled={!hasCredentials || scanning}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors"
-                title="Scan X timeline for new Space broadcasts right now"
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                title="Scan your Public X Lists for new Space broadcasts right now"
               >
                 {scanning ? <Loader size={12} className="animate-spin text-indigo-400" /> : <Radio size={12} className="text-indigo-400" />}
                 {scanning ? 'Scanning…' : 'Scan X Now'}
@@ -368,8 +501,64 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         )}
       </section>
 
-      {/* Active Operations Tracker */}
-      {operations.length > 0 && (
+      {/* Active Operations Tracker (Cloud Jobs for Cloud users; GitHub Actions for GitHub mode) */}
+      {cloudUser ? (
+        recentCloudJobs.length > 0 && (
+          <section className="mb-6 space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <Radio size={13} className="text-indigo-400" />
+                <h3 className="text-sm font-semibold text-slate-200">Recent cloud downloads</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('run-history')}
+                className="text-xs text-slate-400 hover:text-slate-300 transition-colors cursor-pointer"
+              >
+                View all
+              </button>
+            </div>
+            {recentCloudJobs.map(job => {
+              const active = isActiveRun(job);
+              const runProgress = active ? getRunWorkProgress(job) : null;
+              return (
+                <div key={job.id} className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl">
+                  <div className="flex items-center gap-3">
+                    <div className="flex-shrink-0 w-7 h-7 flex items-center justify-center">
+                      {active ? (
+                        <Loader size={18} className="text-amber-400 animate-spin" />
+                      ) : job.conclusion === 'success' ? (
+                        <CheckCircle size={18} className="text-emerald-400" />
+                      ) : (
+                        <XCircle size={18} className="text-rose-400" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-white truncate">{job.display_title || job.name}</p>
+                      {!runProgress && (
+                        <p className="text-xs text-slate-400 truncate">
+                          {active
+                            ? 'Processing in SpacePipe Cloud…'
+                            : job.conclusion === 'success'
+                              ? 'Saved to your Library and podcast RSS feed'
+                              : job.head_commit?.message || 'Job failed — try again'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {runProgress && (
+                    <EpisodeProgressBar
+                      progress={runProgress}
+                      episodeTitle={job.display_title || job.name}
+                      showSteps={false}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        )
+      ) : operations.length > 0 && (
         <section className="mb-6 space-y-2">
           <div className="flex items-center gap-2 px-1">
             <Radio size={13} className="text-amber-400" />
@@ -419,13 +608,42 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
 
       {/* Pipeline Health & Quick Stats */}
       <section className="grid sm:grid-cols-3 gap-3 mb-6">
-        <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
-          <div className="flex items-center gap-2 mb-2">
-            <Github size={13} className="text-slate-400" />
-            <p className="text-[11px] text-slate-400 uppercase tracking-wide">Repository</p>
+        {isCloudFirstPublic ? (
+          cloudUser ? (
+            <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="flex items-center gap-2 mb-2">
+                <Cloud size={13} className="text-indigo-400" />
+                <p className="text-[11px] text-slate-400 uppercase tracking-wide">Cloud Storage</p>
+              </div>
+              <p className="text-sm font-semibold text-white truncate">
+                {formatStorageBytes(cloudUser.storageUsedBytes)} / {formatStorageBytes(cloudUser.storageQuotaBytes)}
+              </p>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (cloudAuthConfigured) window.location.href = '/api/auth/google/login';
+                else openAuthModal();
+              }}
+              className="p-4 bg-slate-900 border border-indigo-500/30 hover:border-indigo-400/60 rounded-xl text-left transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2 mb-2">
+                <Cloud size={13} className="text-indigo-400" />
+                <p className="text-[11px] text-indigo-300 uppercase tracking-wide">SpacePipe Cloud</p>
+              </div>
+              <p className="text-sm font-semibold text-white truncate">Sign in with Google</p>
+            </button>
+          )
+        ) : (
+          <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+            <div className="flex items-center gap-2 mb-2">
+              <Github size={13} className="text-slate-400" />
+              <p className="text-[11px] text-slate-400 uppercase tracking-wide">Repository</p>
+            </div>
+            <p className="text-sm font-semibold text-white truncate">{config.ownerName || '—'}/{config.repoName || '—'}</p>
           </div>
-          <p className="text-sm font-semibold text-white truncate">{config.ownerName || '—'}/{config.repoName || '—'}</p>
-        </div>
+        )}
         <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
           <div className="flex items-center gap-2 mb-2">
             <Library size={13} className="text-slate-400" />
@@ -467,8 +685,11 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         {!releasesLoading && !releasesError && recent.length === 0 && hasCredentials && (
           onboarding.isSetupComplete ? (
             <FirstSpaceNudge
-              hasPublicList={Boolean(extractPublicListId(config.publicListId))}
-              onSetupAutoWatch={() => onNavigate('features')}
+              hasPublicList={cloudUser ? false : Boolean(extractPublicListId(config.publicListId))}
+              onSetupAutoWatch={() => onNavigate(cloudUser ? 'submit-space' : 'features')}
+              onRunHealthTest={cloudUser ? undefined : handleRunHealthTest}
+              healthTestState={healthTestState}
+              repoActionsUrl={cloudUser ? undefined : `https://github.com/${owner}/${repo}/actions`}
               onFocusQuickIngest={() => {
                 quickIngestInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 quickIngestInputRef.current?.focus();
@@ -488,27 +709,49 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               const mp3 = pickFullEpisodeMp3Asset(release.assets);
               const txt = release.assets.find(a => a.name.endsWith('.txt') || a.name.endsWith('.json'));
               const duration = parseDuration(release.body);
+              const workProgress = getEpisodeWorkProgress(release, { activeRuns: activeRunsForCards });
               return (
-                <div key={release.id} className="flex items-center gap-3 p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl transition-all">
-                  <button
-                    onClick={() => handlePlay(release)}
-                    disabled={!mp3}
-                    className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 rounded-full transition-colors"
-                  >
-                    <Play size={14} className="text-indigo-400 translate-x-0.5" />
-                  </button>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-white truncate">{release.name || release.tag_name}</p>
-                    <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                      <span className="text-xs text-slate-400">{getEpisodeRecordedDate(release).displayDate}</span>
-                      {duration && <span className="text-xs text-slate-400">· {duration}</span>}
-                      {txt && (
-                        <button
-                          onClick={() => (onOpenTranscript ? onOpenTranscript(release.id) : onNavigate('transcripts'))}
-                          className="flex items-center gap-1 text-[11px] px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded-md font-medium hover:bg-slate-700 transition-colors cursor-pointer"
-                        >
-                          <FileText size={9} /> Transcript
-                        </button>
+                <div
+                  key={release.id}
+                  className={`p-4 bg-slate-900 border rounded-xl transition-all ${
+                    workProgress
+                      ? workProgress.phase === 'downloading'
+                        ? 'border-sky-500/35 hover:border-sky-400/50'
+                        : 'border-emerald-500/35 hover:border-emerald-400/50'
+                      : 'border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <button
+                      onClick={() => handlePlay(release)}
+                      disabled={!mp3}
+                      className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 rounded-full mt-0.5 transition-colors cursor-pointer"
+                    >
+                      {!mp3 && workProgress?.phase === 'downloading' ? (
+                        <Loader size={14} className="text-sky-400 animate-spin" />
+                      ) : (
+                        <Play size={14} className="text-indigo-400 translate-x-0.5" />
+                      )}
+                    </button>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">{release.name || release.tag_name}</p>
+                      <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                        <span className="text-xs text-slate-400">{getEpisodeRecordedDate(release).displayDate}</span>
+                        {duration && <span className="text-xs text-slate-400">· {duration}</span>}
+                        {txt && (
+                          <button
+                            onClick={() => (onOpenTranscript ? onOpenTranscript(release.id) : onNavigate('transcripts'))}
+                            className="flex items-center gap-1 text-[11px] px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded-md font-medium hover:bg-slate-700 transition-colors cursor-pointer"
+                          >
+                            <FileText size={9} /> Transcript
+                          </button>
+                        )}
+                      </div>
+                      {workProgress && (
+                        <EpisodeProgressBar
+                          progress={workProgress}
+                          episodeTitle={release.name || release.tag_name}
+                        />
                       )}
                     </div>
                   </div>

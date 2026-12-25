@@ -12,11 +12,14 @@ import { PlayerProvider } from './contexts/PlayerContext';
 import { MontageProvider } from './contexts/MontageContext';
 import { CopilotProvider, useCopilot } from './contexts/CopilotContext';
 import { ConfigProvider, useConfig, DEFAULT_CONFIG } from './contexts/ConfigContext';
+import { AuthProvider, useCloudAuth } from './contexts/AuthContext';
 import { DialogProvider, useDialog } from './contexts/DialogContext';
 import { OverlayErrorBoundary } from './components/OverlayErrorBoundary';
 import { CopilotCommandPalette } from './components/copilot/CopilotCommandPalette';
 import { GlobalTooltipProvider, useTooltipSettings } from './components/GlobalTooltipLayer';
 import { WelcomeSetupModal, WELCOME_DISMISSED_KEY } from './components/WelcomeSetupModal';
+import { CloudAuthModal } from './components/CloudAuthModal';
+import { AccountStorageBar } from './components/AccountStorageBar';
 import { LegalModal, type LegalTab } from './components/LegalModal';
 import { PAGE_TOOLTIPS, RichTooltipInfo } from './utils/tooltipCatalog';
 import { isPublicDemoMode, isPanelVisibleInCurrentMode } from './utils/demoMode';
@@ -374,6 +377,20 @@ function AppContent() {
     return () => window.clearTimeout(timerId);
   }, []);
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
+  const {
+    cloudUser,
+    cloudFeeds,
+    cloudAuthConfigured,
+    cloudAuthError,
+    clearCloudAuthError,
+    authModalOpen,
+    openAuthModal,
+    closeAuthModal,
+    advancedGitHubEnabled,
+    setAdvancedGitHubEnabled,
+    logoutCloud,
+  } = useCloudAuth();
+  const showAdvancedGitHub = !demoMode || advancedGitHubEnabled || Boolean(githubUser);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [legalModalState, setLegalModalState] = useState<{ open: boolean; tab: LegalTab }>({ open: false, tab: 'terms' });
   const { hintsEnabled, toggleHints } = useTooltipSettings();
@@ -785,7 +802,7 @@ function AppContent() {
             <div className="space-y-0.5">
               <NavItem
                 icon={<PlusCircle size={15} />}
-                label="Ingest"
+                label={demoMode ? 'Save Space' : 'Ingest'}
                 active={activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue'}
                 onClick={() => setActivePanel('submit-space')}
                 collapsed={isSidebarRail}
@@ -867,15 +884,17 @@ function AppContent() {
                 </button>
                 {settingsExpanded && (
                   <div className="space-y-0.5">
-                    <NavItem
-                      icon={<Github size={15} />}
-                      label="GitHub Connection"
-                      active={activePanel === 'github'}
-                      onClick={() => setActivePanel('github')}
-                      badge={githubUser ? githubUser.login.slice(0, 10) : 'Connect'}
-                      badgeColor={githubUser ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}
-                      tooltip={PAGE_TOOLTIPS.github}
-                    />
+                    {showAdvancedGitHub && (
+                      <NavItem
+                        icon={<Github size={15} />}
+                        label="GitHub Connection"
+                        active={activePanel === 'github'}
+                        onClick={() => setActivePanel('github')}
+                        badge={githubUser ? githubUser.login.slice(0, 10) : 'Connect'}
+                        badgeColor={githubUser ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}
+                        tooltip={PAGE_TOOLTIPS.github}
+                      />
+                    )}
                     <NavItem
                       icon={<Settings size={15} />}
                       label="Configuration"
@@ -892,15 +911,17 @@ function AppContent() {
                       badgeColor="bg-indigo-500/20 text-indigo-400"
                       tooltip={PAGE_TOOLTIPS.features}
                     />
-                    <NavItem
-                      icon={<Rocket size={15} />}
-                      label="Deploy to GitHub"
-                      active={activePanel === 'deploy'}
-                      onClick={() => setActivePanel('deploy')}
-                      badge={githubUser ? 'Ready' : undefined}
-                      badgeColor="bg-emerald-500/20 text-emerald-400"
-                      tooltip={PAGE_TOOLTIPS.deploy}
-                    />
+                    {showAdvancedGitHub && (
+                      <NavItem
+                        icon={<Rocket size={15} />}
+                        label="Deploy to GitHub"
+                        active={activePanel === 'deploy'}
+                        onClick={() => setActivePanel('deploy')}
+                        badge={githubUser ? 'Ready' : undefined}
+                        badgeColor="bg-emerald-500/20 text-emerald-400"
+                        tooltip={PAGE_TOOLTIPS.deploy}
+                      />
+                    )}
                     <NavItem
                       icon={<History size={15} />}
                       label="Run History"
@@ -955,8 +976,26 @@ function AppContent() {
           </div>
         </nav>
 
-        {/* Sidebar Footer: Welcome Guide + Hover Hints Toggle */}
+        {/* Sidebar Footer: Cloud Account + Welcome Guide + Hover Hints Toggle */}
         <div className={`border-t border-slate-800/80 bg-slate-950/90 ${isSidebarRail ? 'p-1.5 flex flex-col items-center gap-1.5' : 'p-2.5 space-y-1.5'}`}>
+          {demoMode && !isSidebarRail && (
+            cloudUser ? (
+              <AccountStorageBar
+                user={cloudUser}
+                feeds={cloudFeeds}
+                onLogout={() => { void logoutCloud(); }}
+                compact
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={openAuthModal}
+                className="w-full flex items-center justify-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 transition-colors cursor-pointer"
+              >
+                <span>Sign in with Google</span>
+              </button>
+            )
+          )}
           <button
             type="button"
             onClick={() => { setShowWelcome(true); setMobileNavOpen(false); }}
@@ -1291,7 +1330,7 @@ function AppContent() {
             { id: 'clips', label: 'Clips', icon: Flame, active: activePanel === 'clips' },
             {
               id: 'submit-space',
-              label: 'Ingest',
+              label: demoMode ? 'Save' : 'Ingest',
               icon: PlusCircle,
               active: activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue',
             },
@@ -1303,7 +1342,7 @@ function AppContent() {
                 type="button"
                 onClick={() => setActivePanel(item.id)}
                 aria-current={item.active ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-1 rounded-xl transition-colors cursor-pointer min-w-[44px] min-h-[44px] ${
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer min-w-[44px] min-h-[44px] ${
                   item.active
                     ? 'text-indigo-400'
                     : 'text-slate-400 hover:text-slate-200 active:text-white'
@@ -1312,7 +1351,7 @@ function AppContent() {
                 <span className={`px-3 py-1 rounded-full transition-colors ${item.active ? 'bg-indigo-500/20' : ''}`}>
                   <Icon size={18} />
                 </span>
-                <span className={`text-[10px] leading-none truncate max-w-full px-0.5 ${item.active ? 'font-bold text-indigo-300' : 'font-medium'}`}>
+                <span className={`text-[10px] leading-tight pb-0.5 truncate max-w-full px-0.5 ${item.active ? 'font-bold text-indigo-300' : 'font-medium'}`}>
                   {item.label}
                 </span>
               </button>
@@ -1349,6 +1388,18 @@ function AppContent() {
         onOpenQuickJump={openQuickJump}
         onClose={handleCloseWelcome}
       />
+      <CloudAuthModal
+        isOpen={authModalOpen}
+        configured={cloudAuthConfigured}
+        error={cloudAuthError}
+        onClearError={clearCloudAuthError}
+        onClose={closeAuthModal}
+        onEnableAdvancedGitHub={() => {
+          setAdvancedGitHubEnabled(true);
+          setSettingsExpanded(true);
+          setActivePanel('github');
+        }}
+      />
       <LegalModal
         isOpen={legalModalState.open}
         initialTab={legalModalState.tab}
@@ -1377,9 +1428,11 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <DialogProvider>
         <ConfigProvider>
-          <GlobalTooltipProvider>
-            <AppContent />
-          </GlobalTooltipProvider>
+          <AuthProvider>
+            <GlobalTooltipProvider>
+              <AppContent />
+            </GlobalTooltipProvider>
+          </AuthProvider>
         </ConfigProvider>
       </DialogProvider>
     </QueryClientProvider>

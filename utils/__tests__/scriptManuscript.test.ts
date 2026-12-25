@@ -237,6 +237,30 @@ describe('manuscript routes', () => {
     expect((await s.call('POST', '/manuscript/import', { file: 'MASTER.json' })).status).toBe(400);
     expect((await s.call('POST', '/manuscript/import', { file: 'NOPE.md' })).status).toBe(404);
   });
+
+  it('isolates manuscript files per project and restarts the bridge whenever a working master changes', async () => {
+    const s = studio();
+    fs.writeFileSync(path.join(s.root, 'SECOND.md'), '# SECOND PROJECT\n\n## Act 1\n\n### Scene 1\n\nProject B words.\n');
+    const a = await s.call('POST', '/manuscript/import', { file: 'MASTER.md', lockFile: 'INTRO.txt', releaseTags: ['20260101_known'] });
+    const pidA = a.body.project.id;
+    const vidA = a.body.version.id;
+    await s.call('POST', '/manuscript/designate', { projectId: pidA, role: 'recording', versionId: vidA, confirm: true });
+    expect(s.restarts).toHaveLength(1);
+
+    // A second project importing and clearing its own recording manuscript must not overwrite or delete Project A's files.
+    const b = await s.call('POST', '/manuscript/import', { file: 'SECOND.md', releaseTags: ['20260202_other'] });
+    const pidB = b.body.project.id;
+    const vidB = b.body.version.id;
+    expect(s.restarts).toHaveLength(2); // restarted again for the new working master
+    await s.call('POST', '/manuscript/designate', { projectId: pidB, role: 'recording', versionId: vidB, confirm: true });
+    await s.call('POST', '/manuscript/designate', { projectId: pidB, role: 'recording', clear: true });
+
+    const manA = await s.call('GET', `/manuscript?projectId=${pidA}`);
+    expect(manA.body.files.working).toContain(pidA);
+    expect(manA.body.files.recording).toContain(pidA);
+    expect(fs.readFileSync(manA.body.files.working, 'utf8')).toContain('This is the locked intro.');
+    expect(fs.readFileSync(manA.body.files.recording, 'utf8')).toContain('FULLY APPROVED RECORDING MANUSCRIPT');
+  });
 });
 
 describe('recording search through the bridge', () => {

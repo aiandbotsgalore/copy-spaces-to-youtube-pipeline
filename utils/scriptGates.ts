@@ -267,15 +267,74 @@ const stable = (b: Block) => {
   return JSON.stringify(rest);
 };
 
+/** True when every spoken block (narration or clip) in the scene is locked (e.g., a locked Prologue). */
+export function isLockedScene(sc: Scene): boolean {
+  const spoken = sc.blocks.filter(b => b.kind === 'narration' || b.kind === 'clip');
+  return spoken.length > 0 && spoken.every(b => !!b.locked);
+}
+
 export function locksIntact(baseline: Segment[], candidate: Segment[]): string[] {
-  const cand = new Map(allBlocks(candidate).map(b => [b.id, b]));
+  const candById = new Map<string, { block: Block; sceneId: string; blockIndex: number }>();
+  const candScenes = new Map<string, { scene: Scene; segIndex: number; sceneIndex: number }>();
+  candidate.forEach((seg, segIndex) => {
+    seg.scenes.forEach((sc, sceneIndex) => {
+      candScenes.set(sc.id, { scene: sc, segIndex, sceneIndex });
+      sc.blocks.forEach((b, blockIndex) => {
+        candById.set(b.id, { block: b, sceneId: sc.id, blockIndex });
+      });
+    });
+  });
+
   const failures: string[] = [];
-  for (const b of allBlocks(baseline)) {
-    if (!b.locked) continue;
-    const c = cand.get(b.id);
-    if (!c) failures.push(`Locked block ${b.id} was dropped.`);
-    else if (stable(c) !== stable(b)) failures.push(`Locked block ${b.id} was changed.`);
-  }
+  baseline.forEach((seg, segIndex) => {
+    seg.scenes.forEach((sc, sceneIndex) => {
+      const lockedInScene = sc.blocks
+        .map((b, idx) => ({ b, idx }))
+        .filter(({ b }) => !!b.locked);
+      if (lockedInScene.length === 0) return;
+
+      const lockedScene = isLockedScene(sc);
+      const candSc = candScenes.get(sc.id);
+      if (lockedScene && candSc) {
+        if (candSc.segIndex !== segIndex || candSc.sceneIndex !== sceneIndex) {
+          failures.push(`Locked scene "${sc.title}" (${sc.id}) was moved.`);
+        }
+        const baseSpokenIds = new Set(sc.blocks.filter(b => b.kind === 'narration' || b.kind === 'clip').map(b => b.id));
+        const addedSpoken = candSc.scene.blocks.filter(b => (b.kind === 'narration' || b.kind === 'clip') && !baseSpokenIds.has(b.id));
+        if (addedSpoken.length > 0) {
+          failures.push(`Locked scene "${sc.title}" (${sc.id}) had new spoken block(s) inserted.`);
+        }
+      }
+
+      let prevCandIdx = -1;
+      let prevBaseIdx = -2;
+      let prevId = '';
+      for (const { b, idx } of lockedInScene) {
+        const hit = candById.get(b.id);
+        if (!hit) {
+          failures.push(`Locked block ${b.id} was dropped.`);
+          continue;
+        }
+        if (stable(hit.block) !== stable(b)) {
+          failures.push(`Locked block ${b.id} was changed.`);
+        }
+        if (hit.sceneId !== sc.id) {
+          failures.push(`Locked block ${b.id} was moved out of scene ${sc.id}.`);
+          continue;
+        }
+        if (prevCandIdx >= 0) {
+          if (hit.blockIndex < prevCandIdx) {
+            failures.push(`Locked block ${b.id} was reordered relative to locked block ${prevId}.`);
+          } else if (idx === prevBaseIdx + 1 && hit.blockIndex !== prevCandIdx + 1) {
+            failures.push(`Content was inserted between adjacent locked blocks ${prevId} and ${b.id}.`);
+          }
+        }
+        prevCandIdx = hit.blockIndex;
+        prevBaseIdx = idx;
+        prevId = b.id;
+      }
+    });
+  });
   return failures;
 }
 
@@ -643,7 +702,16 @@ export function reorderScenes(segments: Segment[], order: { segmentId: string; s
   if (before === after) return { ok: false, reason: 'The proposed order is the current order.' };
   const pos = (segs: Segment[]) => new Map(segs.flatMap((s, si) => s.scenes.map((sc, i) => [sc.id, `${si}.${i}`] as const)));
   const a = pos(segments); const b = pos(next);
-  return { ok: true, segments: next, moved: [...a.keys()].filter(id => a.get(id) !== b.get(id)) };
+  const moved = [...a.keys()].filter(id => a.get(id) !== b.get(id));
+  const movedLocked = moved.find(id => {
+    const sc = sceneById.get(id);
+    return sc ? isLockedScene(sc) : false;
+  });
+  if (movedLocked) {
+    const sc = sceneById.get(movedLocked)!;
+    return { ok: false, reason: `The proposed order moves locked scene "${sc.title}" (${movedLocked}).` };
+  }
+  return { ok: true, segments: next, moved };
 }
 
 /** What the episode pass and its judge see: titles, purposes, first and last lines and seconds; no ids for the judge. */

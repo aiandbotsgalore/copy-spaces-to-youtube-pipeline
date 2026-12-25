@@ -521,13 +521,13 @@ export function createAgyCliAdapter(model = AGY_DEFAULT_MODEL, deps: CliAdapterD
         }
         if (result?.status === 'ERROR' && result?.error) {
           const c = classifyCliFailure({ ...r, stderr: `${r.stderr}\n${result.error}`, code: r.code || 1 });
-          return fail(c.code, c.message, raw, started);
+          return fail(c.code, c.message, raw, started, { resetHint: resetHint(raw) });
         }
         if (r.code === 0 && !r.timedOut && !r.aborted) {
           return fail('BAD_OUTPUT', 'Gemini via Antigravity CLI returned non-structured response.', raw, started);
         }
         const c = classifyCliFailure(r);
-        return fail(c.code, c.message, raw, started);
+        return fail(c.code, c.message, raw, started, { resetHint: resetHint(raw) });
       } finally {
         rmQuiet(schemaPath);
       }
@@ -551,7 +551,47 @@ export function ciModelAllowed(model: string, role: Role): boolean {
   return model === 'claude-haiku-5.5' || model === 'gpt-6-luna';
 }
 
-export interface Budget { maxUsd: number; spentUsd: number }
+export interface Budget { maxUsd: number; spentUsd: number; reservedUsd?: number }
+
+/**
+ * Reserves worst-case call cost upfront so concurrent Promise.all calls cannot both slip past maxUsd.
+ * Returns false if adding `worst` to `spentUsd + reservedUsd` would exceed `maxUsd`.
+ */
+export function reserveBudget(budget: Budget, worst: number): boolean {
+  const committed = budget.spentUsd + (budget.reservedUsd ?? 0);
+  if (committed + worst > budget.maxUsd + 1e-12) return false;
+  budget.reservedUsd = (budget.reservedUsd ?? 0) + worst;
+  return true;
+}
+
+/** Releases an upfront reservation and records the actual spend (if the call succeeded). */
+export function releaseBudget(budget: Budget, reserved: number, actualSpent = 0): void {
+  budget.reservedUsd = Math.max(0, (budget.reservedUsd ?? 0) - reserved);
+  if (actualSpent > 0) budget.spentUsd += actualSpent;
+}
+
+/** Classifies HTTP error responses across paid/cloud adapters so 402/out-of-credit always pauses immediately. */
+export function classifyHttpFailure(status: number, bodyText: string, providerLabel: string): { code: FailCode; message: string } {
+  const parsed = parseJsonLoose(bodyText) as any;
+  const detail = String(parsed?.error?.message || parsed?.message || bodyText.slice(0, 300) || `HTTP ${status}`).trim();
+  const combined = `${detail} ${String(parsed?.error?.code || parsed?.error?.type || '')}`.toLowerCase();
+  if (status === 401 || status === 403) {
+    return { code: 'NOT_SIGNED_IN', message: `${providerLabel} API key rejected (HTTP ${status}).` };
+  }
+  if (
+    status === 402 ||
+    /insufficient[_\s-]?quota|insufficient[_\s-]?credits?|out of credits?|credit balance|billing|payment required|quota exceeded/.test(combined)
+  ) {
+    return { code: 'USAGE_LIMIT', message: `${providerLabel} out of credit or quota (HTTP ${status}): ${detail}` };
+  }
+  if (status === 429) {
+    return { code: 'RATE_LIMIT', message: `Rate limited by ${providerLabel} (HTTP 429): ${detail}` };
+  }
+  if (status === 400 || status === 422) {
+    return { code: 'BAD_REQUEST', message: `Invalid request to ${providerLabel}: ${detail}` };
+  }
+  return { code: 'UPSTREAM', message: `${providerLabel} error (${status}): ${detail}` };
+}
 
 export function costUsd(model: string, inTok: number, outTok: number): number {
   const p = CI_PRICES[model];
@@ -598,9 +638,11 @@ export function createCheaperInferenceAdapter(model: string, deps: { fetchImpl?:
       if (!key) return fail('NO_KEY', 'No CHEAPER_INFERENCE_API_KEY configured.', '', started);
       const inEst = estimateInputTokens(req);
       const worst = costUsd(model, inEst, req.maxTokens);
-      if (deps.budget.spentUsd + worst > deps.budget.maxUsd + 1e-12) {
-        return fail('BUDGET_EXCEEDED', `This call could cost up to $${worst.toFixed(4)}; the run has $${Math.max(0, deps.budget.maxUsd - deps.budget.spentUsd).toFixed(4)} left of its $${deps.budget.maxUsd.toFixed(2)} cap.`, '', started);
+      if (!reserveBudget(deps.budget, worst)) {
+        const left = Math.max(0, deps.budget.maxUsd - deps.budget.spentUsd - (deps.budget.reservedUsd ?? 0));
+        return fail('BUDGET_EXCEEDED', `This call could cost up to $${worst.toFixed(4)}; the run has $${left.toFixed(4)} left of its $${deps.budget.maxUsd.toFixed(2)} cap.`, '', started);
       }
+      let settled = false;
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), req.timeoutMs);
       const onAbort = () => ctl.abort();
@@ -618,15 +660,17 @@ export function createCheaperInferenceAdapter(model: string, deps: { fetchImpl?:
         });
         const text = await res.text();
         const raw = text.split(key).join('[key]').slice(0, 4000);
-        if (res.status === 401 || res.status === 403) return fail('NOT_SIGNED_IN', 'The gateway rejected the API key.', raw, started);
-        if (res.status === 429) return fail('RATE_LIMIT', 'Rate limited by the gateway.', raw, started);
-        if (!res.ok) return fail('UPSTREAM', `Gateway error ${res.status}.`, raw, started);
+        if (!res.ok) {
+          const c = classifyHttpFailure(res.status, text, 'CheaperInference gateway');
+          return fail(c.code, c.message, raw, started);
+        }
         const j: any = parseJsonLoose(text);
         const content = j?.choices?.[0]?.message?.content;
         const inTok = Number(j?.usage?.prompt_tokens) || 0;
         const outTok = Number(j?.usage?.completion_tokens) || 0;
         const cost = costUsd(model, inTok, outTok);
-        deps.budget.spentUsd += cost;
+        releaseBudget(deps.budget, worst, cost);
+        settled = true;
         const json = typeof content === 'string' ? parseJsonLoose(content) : null;
         if (!json || typeof json !== 'object') return fail('BAD_OUTPUT', 'The model did not return JSON.', raw, started);
         return { ok: true, json, provider: 'cheaperinference', model: String(j?.model || model), usage: { inTok, outTok, costUsd: cost }, durationMs: now() - started };
@@ -635,6 +679,7 @@ export function createCheaperInferenceAdapter(model: string, deps: { fetchImpl?:
         if (e?.name === 'AbortError') return fail('TIMEOUT', `No answer within ${Math.round(req.timeoutMs / 1000)} s.`, '', started);
         return fail('UPSTREAM', `Could not reach the gateway: ${e?.message || e}`, '', started);
       } finally {
+        if (!settled) releaseBudget(deps.budget, worst, 0);
         clearTimeout(timer);
         req.signal.removeEventListener('abort', onAbort);
       }
@@ -698,17 +743,19 @@ export function createInceptionAdapter(
       const { key, baseUrl } = cfg();
       if (!key) return fail('NO_KEY', 'No INCEPTION_API_KEY configured.', '', started);
 
-      // Budget protection (conservative worst-case token cost against budget cap)
+      // Budget protection (conservative worst-case token cost reserved upfront for parallel safety)
       const inEst = estimateInputTokens(req);
       const worst = inceptionCostUsd(model, inEst, req.maxTokens);
-      if (deps.budget.spentUsd + worst > deps.budget.maxUsd + 1e-12) {
+      if (!reserveBudget(deps.budget, worst)) {
+        const left = Math.max(0, deps.budget.maxUsd - deps.budget.spentUsd - (deps.budget.reservedUsd ?? 0));
         return fail(
           'BUDGET_EXCEEDED',
-          `This call could cost up to $${worst.toFixed(4)} (estimated ${inEst} input tokens + ${req.maxTokens} max completion tokens at catalog list rates); the run has $${Math.max(0, deps.budget.maxUsd - deps.budget.spentUsd).toFixed(4)} left of its $${deps.budget.maxUsd.toFixed(2)} cap.`,
+          `This call could cost up to $${worst.toFixed(4)} (estimated ${inEst} input tokens + ${req.maxTokens} max completion tokens at catalog list rates); the run has $${left.toFixed(4)} left of its $${deps.budget.maxUsd.toFixed(2)} cap.`,
           '',
           started
         );
       }
+      let settled = false;
 
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), req.timeoutMs);
@@ -748,21 +795,9 @@ export function createInceptionAdapter(
         const text = await res.text();
         const raw = text.split(key).join('[key]').slice(0, 4000);
 
-        if (res.status === 401 || res.status === 403) {
-          return fail('NOT_SIGNED_IN', `Inception API key rejected (HTTP ${res.status}).`, raw, started);
-        }
-        if (res.status === 429) {
-          return fail('RATE_LIMIT', `Rate limited by Inception API (HTTP 429).`, raw, started);
-        }
-        if (res.status === 400 || res.status === 422) {
-          const parsedErr = parseJsonLoose(text) as any;
-          const msg = parsedErr?.error?.message || parsedErr?.message || `HTTP ${res.status}`;
-          return fail('BAD_REQUEST', `Invalid request to Inception API: ${msg}`, raw, started);
-        }
         if (!res.ok) {
-          const parsedErr = parseJsonLoose(text) as any;
-          const msg = parsedErr?.error?.message || parsedErr?.message || `HTTP ${res.status}`;
-          return fail('UPSTREAM', `Inception API error (${res.status}): ${msg}`, raw, started);
+          const c = classifyHttpFailure(res.status, text, 'Inception API');
+          return fail(c.code, c.message, raw, started);
         }
 
         const j: any = parseJsonLoose(text);
@@ -781,7 +816,8 @@ export function createInceptionAdapter(
         // If promotional tokens (e.g. 100M free token allowance) are active, actual account
         // debit is $0.00, but listCostUsd is debited against the local budget cap for safety.
         const billedCostUsd = 0;
-        deps.budget.spentUsd += listCostUsd;
+        releaseBudget(deps.budget, worst, listCostUsd);
+        settled = true;
 
         const content = j?.choices?.[0]?.message?.content;
         if (typeof content !== 'string') {
@@ -815,6 +851,7 @@ export function createInceptionAdapter(
         }
         return fail('UPSTREAM', `Could not reach Inception API: ${e?.message || e}`, '', started);
       } finally {
+        if (!settled) releaseBudget(deps.budget, worst, 0);
         clearTimeout(timer);
         req.signal.removeEventListener('abort', onAbort);
       }
@@ -876,14 +913,16 @@ export function createCohereAdapter(
 
       const inEst = estimateInputTokens(req);
       const worst = cohereCostUsd(model, inEst, req.maxTokens);
-      if (deps.budget.spentUsd + worst > deps.budget.maxUsd + 1e-12) {
+      if (!reserveBudget(deps.budget, worst)) {
+        const left = Math.max(0, deps.budget.maxUsd - deps.budget.spentUsd - (deps.budget.reservedUsd ?? 0));
         return fail(
           'BUDGET_EXCEEDED',
-          `This call could cost up to $${worst.toFixed(4)}; the run has $${Math.max(0, deps.budget.maxUsd - deps.budget.spentUsd).toFixed(4)} left of its $${deps.budget.maxUsd.toFixed(2)} cap.`,
+          `This call could cost up to $${worst.toFixed(4)}; the run has $${left.toFixed(4)} left of its $${deps.budget.maxUsd.toFixed(2)} cap.`,
           '',
           started
         );
       }
+      let settled = false;
 
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), req.timeoutMs);
@@ -916,16 +955,18 @@ export function createCohereAdapter(
         const text = await res.text();
         const raw = text.split(key).join('[redacted]').slice(0, 4000);
 
-        if (res.status === 401 || res.status === 403) return fail('NOT_SIGNED_IN', 'Cohere API key rejected.', raw, started);
-        if (res.status === 429) return fail('RATE_LIMIT', 'Rate limited by Cohere API (HTTP 429).', raw, started);
-        if (!res.ok) return fail('UPSTREAM', `Cohere API error (${res.status}): ${text.slice(0, 300)}`, raw, started);
+        if (!res.ok) {
+          const c = classifyHttpFailure(res.status, text, 'Cohere API');
+          return fail(c.code, c.message, raw, started);
+        }
 
         const j: any = parseJsonLoose(text);
         const content = j?.message?.content?.[0]?.text;
         const inTok = Number(j?.usage?.tokens?.input_tokens) || inEst;
         const outTok = Number(j?.usage?.tokens?.output_tokens) || 0;
         const listCostUsd = cohereCostUsd(model, inTok, outTok);
-        deps.budget.spentUsd += listCostUsd;
+        releaseBudget(deps.budget, worst, listCostUsd);
+        settled = true;
 
         let cleanContent = typeof content === 'string' ? content.trim() : '';
         if (cleanContent.startsWith('```')) {
@@ -949,6 +990,7 @@ export function createCohereAdapter(
         if (e?.name === 'AbortError') return fail('TIMEOUT', `Cohere API timed out after ${Math.round(req.timeoutMs / 1000)} s.`, '', started);
         return fail('UPSTREAM', `Could not reach Cohere API: ${e?.message || e}`, '', started);
       } finally {
+        if (!settled) releaseBudget(deps.budget, worst, 0);
         clearTimeout(timer);
         req.signal.removeEventListener('abort', onAbort);
       }
@@ -1028,9 +1070,10 @@ export function createGroqAdapter(
         const text = await res.text();
         const raw = text.split(key).join('[redacted]').slice(0, 4000);
 
-        if (res.status === 401 || res.status === 403) return fail('NOT_SIGNED_IN', 'Groq API key rejected.', raw, started);
-        if (res.status === 429) return fail('RATE_LIMIT', 'Rate limited by Groq API (HTTP 429).', raw, started);
-        if (!res.ok) return fail('UPSTREAM', `Groq API error (${res.status}): ${text.slice(0, 300)}`, raw, started);
+        if (!res.ok) {
+          const c = classifyHttpFailure(res.status, text, 'Groq API');
+          return fail(c.code, c.message, raw, started);
+        }
 
         const j: any = parseJsonLoose(text);
         const content = j?.choices?.[0]?.message?.content;
@@ -1139,9 +1182,10 @@ export function createOpenAiCompatibleAdapter(
         const text = await res.text();
         const raw = text.split(key).join('[redacted]').slice(0, 4000);
 
-        if (res.status === 401 || res.status === 403) return fail('NOT_SIGNED_IN', 'OpenAI-compatible API key rejected.', raw, started);
-        if (res.status === 429) return fail('RATE_LIMIT', 'Rate limited by OpenAI-compatible API (HTTP 429).', raw, started);
-        if (!res.ok) return fail('UPSTREAM', `OpenAI-compatible API error (${res.status}): ${text.slice(0, 300)}`, raw, started);
+        if (!res.ok) {
+          const c = classifyHttpFailure(res.status, text, 'OpenAI-compatible API');
+          return fail(c.code, c.message, raw, started);
+        }
 
         const j: any = parseJsonLoose(text);
         const content = j?.choices?.[0]?.message?.content;
