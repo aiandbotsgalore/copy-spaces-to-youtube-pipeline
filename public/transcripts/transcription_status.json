@@ -1,18 +1,26 @@
 {
-  "last_updated": "2026-12-25T02:04:50.567375+00:00",
-  "total_episodes_with_audio": 1079,
+  "last_updated": "2026-12-25T03:07:47.805085+00:00",
+  "total_episodes_with_audio": 1080,
   "transcribed_count": 1078,
-  "untranscribed_count": 1,
+  "untranscribed_count": 2,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 1,
+  "recent_untranscribed_count": 2,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.9,
+  "percent_complete": 99.8,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
+    {
+      "tag": "20261225_1kEyPOmkJRpRyn",
+      "name": "The Long Goodbye 2026-12-25 01:38",
+      "date": "Dec 25, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 70099196
+    },
     {
       "tag": "20261224_1XyWQnVkRWVWNB",
       "name": "Man to man w/@tupacabra 2026-12-24 07:50",
