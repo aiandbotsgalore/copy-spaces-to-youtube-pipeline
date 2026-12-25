@@ -281,6 +281,8 @@ def _validate_binary(candidate: Optional[str]) -> Optional[str]:
             [candidate, "-version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             env=build_subprocess_env("ffmpeg"),
         )
@@ -2087,6 +2089,8 @@ def probe_audio_duration(audio_path: str) -> Optional[float]:
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=cfg.ffprobe_timeout,
             env=build_subprocess_env("ffmpeg"),
         )
@@ -2123,6 +2127,8 @@ def probe_clip_audio_health(audio_path: str, duration_sec: float) -> Tuple[bool,
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=cfg.ffprobe_timeout,
             env=build_subprocess_env("ffmpeg"),
         )
@@ -2234,6 +2240,8 @@ def slice_audio_clip(
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=cfg.ffmpeg_timeout,
             env=build_subprocess_env("ffmpeg"),
         )
@@ -2338,6 +2346,8 @@ def slice_cross_part_audio_clip(
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=cfg.ffmpeg_timeout * 2,
             env=build_subprocess_env("ffmpeg"),
         )
