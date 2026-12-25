@@ -6422,8 +6422,8 @@
     "start_seconds": 494.1,
     "end_seconds": 540.4,
     "speakers": [
-      "Speaker 1",
-      "Speaker 3"
+      "Paul Vidal",
+      "Speaker 1"
     ],
     "viral_score": 5.2,
     "reason": "Hilariously absurd attempt to retell ancient mythology involving sandstone phalluses and birth.",
@@ -6457,7 +6457,7 @@
     "start_seconds": 3812.7,
     "end_seconds": 3856.9,
     "speakers": [
-      "Speaker 3",
+      "Paul Vidal",
       "Speaker 2",
       "Speaker 1"
     ],
@@ -6493,7 +6493,7 @@
     "start_seconds": 3856.9,
     "end_seconds": 3923.8,
     "speakers": [
-      "Speaker 3",
+      "Paul Vidal",
       "Speaker 1",
       "Speaker 4"
     ],
@@ -6529,7 +6529,7 @@
     "start_seconds": 6436.5,
     "end_seconds": 6498.9,
     "speakers": [
-      "Speaker 3",
+      "Paul Vidal",
       "Speaker 5"
     ],
     "viral_score": 5.7,
@@ -6564,8 +6564,8 @@
     "start_seconds": 10275.5,
     "end_seconds": 10334.2,
     "speakers": [
-      "Speaker 7",
-      "Speaker 3"
+      "Paul Vidal",
+      "Speaker 7"
     ],
     "viral_score": 5.5,
     "reason": "Intense hot take on AI video generation completely destroying the Hollywood entertainment industry.",
@@ -6776,7 +6776,7 @@
     "start_seconds": 11824.2,
     "end_seconds": 11891.0,
     "speakers": [
-      "Speaker 2",
+      "Conscious Culprit",
       "Speaker 8"
     ],
     "viral_score": 7.4,
@@ -9244,7 +9244,7 @@
     "start_seconds": 5936.5,
     "end_seconds": 6012.5,
     "speakers": [
-      "Speaker 13",
+      "Conscious Culprit",
       "Speaker 3",
       "Speaker 6"
     ],
@@ -12567,7 +12567,7 @@
     "start_seconds": 1933.0,
     "end_seconds": 2002.8,
     "speakers": [
-      "Speaker 3",
+      "Conscious Culprit",
       "Speaker 9"
     ],
     "viral_score": 6.1,
@@ -12636,7 +12636,7 @@
     "start_seconds": 3682.8,
     "end_seconds": 3765.9,
     "speakers": [
-      "Speaker 3"
+      "Conscious Culprit"
     ],
     "viral_score": 6.1,
     "reason": "Speaker 3 shares a wild conspiracy theory that microchips aren't human inventions at all, but reverse-engineered tech from the 1947 Roswell crash housed in Taiwan.",
@@ -12909,8 +12909,8 @@
     "start_seconds": 11689.2,
     "end_seconds": 11718.4,
     "speakers": [
+      "Conscious Culprit",
       "Speaker 23",
-      "Speaker 14",
       "Speaker 2"
     ],
     "viral_score": 6.6,
@@ -12945,10 +12945,9 @@
     "start_seconds": 15134.9,
     "end_seconds": 15202.5,
     "speakers": [
+      "Conscious Culprit",
       "Speaker 28",
-      "Speaker 23",
-      "Speaker 14",
-      "Speaker 30"
+      "Speaker 23"
     ],
     "viral_score": 6.8,
     "reason": "Hilarious banter about the bizarre side effects of Kambo frog medicine, complete with accidental mishearing jokes about legs and intense swelling.",
@@ -13366,8 +13365,8 @@
     "start_seconds": 218.0,
     "end_seconds": 248.0,
     "speakers": [
-      "Speaker 2",
-      "Speaker 3"
+      "Conscious Culprit",
+      "Speaker 2"
     ],
     "viral_score": 6.5,
     "reason": "Absurd and hilarious banter about someone posting their private photos in the group chat and deleting it before anyone noticed.",
@@ -14396,7 +14395,7 @@
     "start_seconds": 34.9,
     "end_seconds": 78.2,
     "speakers": [
-      "Speaker 1",
+      "Conscious Culprit",
       "Speaker 2"
     ],
     "viral_score": 6.6,
@@ -15037,11 +15036,9 @@
     "start_seconds": 5718.2,
     "end_seconds": 5768.6,
     "speakers": [
+      "Conscious Culprit",
       "Speaker 15",
-      "Speaker 13",
-      "Speaker 17",
-      "Speaker 2",
-      "Speaker 11"
+      "Speaker 13"
     ],
     "viral_score": 7.1,
     "reason": "Absurd, escalating comedic banter about bizarre methods for summoning UFO orbs, culminating in a hilarious punchline.",
@@ -15075,8 +15072,8 @@
     "start_seconds": 8400.6,
     "end_seconds": 8448.2,
     "speakers": [
+      "Conscious Culprit",
       "Speaker 22",
-      "Speaker 2",
       "Speaker 13"
     ],
     "viral_score": 6.3,
@@ -15224,8 +15221,8 @@
     "start_seconds": 30013.1,
     "end_seconds": 30053.2,
     "speakers": [
+      "Conscious Culprit",
       "Speaker 38",
-      "Speaker 67",
       "Speaker 68"
     ],
     "viral_score": 6.4,
@@ -23496,7 +23493,7 @@
     "start_seconds": 246.6,
     "end_seconds": 322.1,
     "speakers": [
-      "Speaker 3"
+      "Conscious Culprit"
     ],
     "viral_score": 7.5,
     "reason": "Hilarious personal anecdote about taking six grams of mushrooms, freaking out because he couldn't pee, Googling it to find Google telling him he has acute urinary failure and needs to call 911, and ending up at the hospital blind without his glasses or phone.",
@@ -24814,7 +24811,7 @@
     "start_seconds": 4263.8,
     "end_seconds": 4315.3,
     "speakers": [
-      "Speaker 4",
+      "Conscious Culprit",
       "Speaker 11"
     ],
     "viral_score": 6,
@@ -39343,181 +39340,173 @@
     }
   },
   {
-    "title": "Kick Your Co-Hosts Down",
-    "category": "Passionate Rants",
-    "start_seconds": 490.0,
-    "end_seconds": 551.6,
+    "title": "Begging God for a Three Day Weekend",
+    "category": "Humor & Banter",
+    "start_seconds": 159.4,
+    "end_seconds": 222.0,
     "speakers": [
-      "Speaker A",
-      "Speaker C",
-      "Speaker E"
+      "Speaker B",
+      "Speaker A"
     ],
-    "viral_score": 7.4,
-    "reason": "An unhinged, high-energy rant on how host spaces should brutally kick down annoying co-hosts and ramblers, ending in demon summoning chants.",
-    "transcript_snippet": "I love dropping people down. I'd drop myself down right now if I could. Everybody else's spaces, they just let these morons fucking ramble. Just kick them down. It's your space. Fuck them. Kick your co-host down too. Fuck them. I'm in here trying to summon the Elaboth, dude!",
-    "provider": "gemini_api:gemini-3.6-flash",
+    "viral_score": 6.2,
+    "reason": "Hilarious unhinged rant begging God and Jesus for a three-day weekend due to minor bad weather.",
+    "transcript_snippet": "Welcome everyone. Welcome, welcome to the space. Oh, what a space this is. The feed today for news. Oh yeah, later this week me and AJ Inoda will be doing a space as I get a hold of him and he answers the fucking phone... Just please, Jesus Christ, give me the 3-day weekend, please.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
-    "id": "20260823_1YGNrbvMDlQGw::490000_7bb8c4ad",
+    "id": "20260823_1YGNrbvMDlQGw::159400_c3d4912c",
     "release_tag": "20260823_1YGNrbvMDlQGw",
     "episode": "THE_UFOSHANE_SUNDAY",
     "episode_date": "2026-08-23",
     "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 488.5,
-    "clip_end_seconds": 552.4,
-    "duration": 63.9,
+    "clip_start_seconds": 157.9,
+    "clip_end_seconds": 222.8,
+    "duration": 64.9,
     "source_duration_sec": 6309.67,
-    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m10s_Kick_Your_Co-Hosts_Down_228283.mp3",
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02m39s_Begging_God_for_a_Three_Day_Weekend_0bc60a.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
-      "entertainment_0_4": 2.54,
-      "audio_energy_0_3": 2.34,
-      "works_standalone": 0.85,
-      "not_filler": 0.91
+      "entertainment_0_4": 1.91,
+      "audio_energy_0_3": 1.81,
+      "works_standalone": 0.89,
+      "not_filler": 0.86
     },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/08m10s_Kick_Your_Co-Hosts_Down_228283.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/08m10s_Kick_Your_Co-Hosts_Down_228283.mp3"
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/02m39s_Begging_God_for_a_Three_Day_Weekend_0bc60a.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02m39s_Begging_God_for_a_Three_Day_Weekend_0bc60a.mp3"
   },
   {
-    "title": "Drafting Epic Hate Messages",
+    "title": "Drafting an Epic Twitter Hate Message",
     "category": "Humor & Banter",
-    "start_seconds": 745.0,
-    "end_seconds": 805.0,
+    "start_seconds": 754.7,
+    "end_seconds": 808.0,
     "speakers": [
       "Speaker A",
       "Speaker C",
       "Speaker B"
     ],
-    "viral_score": 7.2,
-    "reason": "Comedic monologue where Speaker A drafts an absurdly specific, bizarre insult message targeting someone's fat knees.",
-    "transcript_snippet": "I'm typing up this epic hate message. You are a bitch loser. I think you're secretly fat. Yeah, you have fat knees. No one ever attacks the knees. Your knees are disgusting. They make me want to vomit.",
-    "provider": "gemini_api:gemini-3.6-flash",
+    "viral_score": 7.4,
+    "reason": "The host live-typing a vicious and completely absurd hate message targeting someone's disgusting knees.",
+    "transcript_snippet": "Logan's like virtue signaling in my fucking DMs. I'm like, shut up, you fucking stupid bitch... You have fat knees. Yeah, yeah, yeah, yeah, no one ever attacks the knees. Your knees are disgusting. They make me want to vomit. Bleh.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
-    "id": "20260823_1YGNrbvMDlQGw::745000_30e147fe",
+    "id": "20260823_1YGNrbvMDlQGw::754700_e2f49773",
     "release_tag": "20260823_1YGNrbvMDlQGw",
     "episode": "THE_UFOSHANE_SUNDAY",
     "episode_date": "2026-08-23",
     "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 743.5,
-    "clip_end_seconds": 805.8,
-    "duration": 62.3,
+    "clip_start_seconds": 753.2,
+    "clip_end_seconds": 808.8,
+    "duration": 55.6,
     "source_duration_sec": 6309.67,
-    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/12m25s_Drafting_Epic_Hate_Messages_99f0c8.mp3",
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/12m34s_Drafting_an_Epic_Twitter_Hate_Message_947031.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
-      "entertainment_0_4": 2.38,
-      "audio_energy_0_3": 2.21,
-      "works_standalone": 0.93,
-      "not_filler": 0.96
+      "entertainment_0_4": 2.51,
+      "audio_energy_0_3": 2.32,
+      "works_standalone": 0.89,
+      "not_filler": 0.95
     },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/12m25s_Drafting_Epic_Hate_Messages_99f0c8.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/12m25s_Drafting_Epic_Hate_Messages_99f0c8.mp3"
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/12m34s_Drafting_an_Epic_Twitter_Hate_Message_947031.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/12m34s_Drafting_an_Epic_Twitter_Hate_Message_947031.mp3"
   },
   {
-    "title": "Tackling Relatives At Mom's Funeral",
+    "title": "Group Sex Phenomenon at UFO Conventions",
     "category": "Wild Stories",
-    "start_seconds": 1000.0,
-    "end_seconds": 1070.0,
-    "speakers": [
-      "Speaker A"
-    ],
-    "viral_score": 7.7,
-    "reason": "A wild and chaotic story of family members looting his deceased mom's house right after the funeral, leading to driveway tackles over a gaming PC.",
-    "transcript_snippet": "They took my gaming computer. So I was fucking having a horrible day arguing with these people. I tackled my aunt on the driveway and wrestled the computer out of her fucking hands. And then my other brothers came and tackled me and gave it back to her!",
-    "provider": "gemini_api:gemini-3.6-flash",
-    "schema_version": 2,
-    "id": "20260823_1YGNrbvMDlQGw::1000000_f7a27918",
-    "release_tag": "20260823_1YGNrbvMDlQGw",
-    "episode": "THE_UFOSHANE_SUNDAY",
-    "episode_date": "2026-08-23",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 998.5,
-    "clip_end_seconds": 1070.8,
-    "duration": 72.3,
-    "source_duration_sec": 6309.67,
-    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m40s_Tackling_Relatives_At_Moms_Funeral_e05e6e.mp3",
-    "decision_judge": "gemini-decision-1",
-    "decision_audio_judged": true,
-    "decision_breakdown": {
-      "entertainment_0_4": 2.78,
-      "audio_energy_0_3": 2.1,
-      "works_standalone": 0.91,
-      "not_filler": 0.97
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/16m40s_Tackling_Relatives_At_Moms_Funeral_e05e6e.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m40s_Tackling_Relatives_At_Moms_Funeral_e05e6e.mp3"
-  },
-  {
-    "title": "Jell-O Plasma Orbs & Eco ATM Meth",
-    "category": "Wild Stories",
-    "start_seconds": 1130.0,
-    "end_seconds": 1219.5,
+    "start_seconds": 1515.0,
+    "end_seconds": 1574.8,
     "speakers": [
       "Speaker A",
-      "Speaker E",
       "Speaker C"
+    ],
+    "viral_score": 10,
+    "reason": "Outrageous hot take revealing that UFO conventions are apparently just hotbeds for massive group sex orgies.",
+    "transcript_snippet": "We've been covering the group sex phenomenon at conventions since 2021. Wait, the what? The group sex phenomenon. So they're just like having orgies at conventions? Yes... while some short 5'3 fucking tattooed faggot's banging you in the ass.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20260823_1YGNrbvMDlQGw::1515000_244d5df6",
+    "release_tag": "20260823_1YGNrbvMDlQGw",
+    "episode": "THE_UFOSHANE_SUNDAY",
+    "episode_date": "2026-08-23",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 1513.5,
+    "clip_end_seconds": 1575.6,
+    "duration": 62.1,
+    "source_duration_sec": 6309.67,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/25m15s_Group_Sex_Phenomenon_at_UFO_Conventions_f6e28e.mp3",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/25m15s_Group_Sex_Phenomenon_at_UFO_Conventions_f6e28e.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/25m15s_Group_Sex_Phenomenon_at_UFO_Conventions_f6e28e.mp3"
+  },
+  {
+    "title": "Pascagoula Abducted by the Michelin Man",
+    "category": "Wild Stories",
+    "start_seconds": 2240.0,
+    "end_seconds": 2326.1,
+    "speakers": [
+      "Speaker A",
+      "Speaker C"
+    ],
+    "viral_score": 5.8,
+    "reason": "Hilarious summary of the classic Pascagoula alien abduction case involving guys drinking beer and getting assaulted by the Michelin man.",
+    "transcript_snippet": "And, you know, Pascagoula was just some dudes fishing after work trying to drink a 6-pack of beer, and they got raped by the Michelin Man. So it is what it is. By the Michelin Man.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20260823_1YGNrbvMDlQGw::2240000_48c582cd",
+    "release_tag": "20260823_1YGNrbvMDlQGw",
+    "episode": "THE_UFOSHANE_SUNDAY",
+    "episode_date": "2026-08-23",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 2238.5,
+    "clip_end_seconds": 2326.9,
+    "duration": 88.4,
+    "source_duration_sec": 6309.67,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/37m20s_Pascagoula_Abducted_by_the_Michelin_Man_9040bc.mp3",
+    "decision_judge": "gemini-decision-1",
+    "decision_audio_judged": true,
+    "decision_breakdown": {
+      "entertainment_0_4": 1.84,
+      "audio_energy_0_3": 1.52,
+      "works_standalone": 0.69,
+      "not_filler": 0.91
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/37m20s_Pascagoula_Abducted_by_the_Michelin_Man_9040bc.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/37m20s_Pascagoula_Abducted_by_the_Michelin_Man_9040bc.mp3"
+  },
+  {
+    "title": "Singing I Am Gay on Loop",
+    "category": "Humor & Banter",
+    "start_seconds": 4700.0,
+    "end_seconds": 4755.0,
+    "speakers": [
+      "Speaker A",
+      "Speaker B",
+      "Speaker E"
     ],
     "viral_score": 7.1,
-    "reason": "Extremely bizarre story involving a floating toy helicopter, gelatinous red plasma light orbs, and selling the proof phone to an Eco ATM for meth.",
-    "transcript_snippet": "6 red balls of gelatinous plasma light just manifest in a circle. It looked like you poured red Jell-O into it... I had pictures of the helicopter levitating and everything, but I sold that phone to an eco ATM for meth like a month later.",
-    "provider": "gemini_api:gemini-3.6-flash",
+    "reason": "Hilarious spontaneous musical number where the host and guests belt out lyrics about getting paid and being gay.",
+    "transcript_snippet": "I did write the hit album I Am Gay. The hit album brought to you by Mattel... Aliens are not real. Ghosts are not real. Only thing that's weird is I'm gay. We are singing our praises and our— I'm gay and getting paid by gay.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
-    "id": "20260823_1YGNrbvMDlQGw::1130000_abab1b0c",
+    "id": "20260823_1YGNrbvMDlQGw::4700000_51a9f2ac",
     "release_tag": "20260823_1YGNrbvMDlQGw",
     "episode": "THE_UFOSHANE_SUNDAY",
     "episode_date": "2026-08-23",
     "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 1128.5,
-    "clip_end_seconds": 1220.3,
-    "duration": 91.8,
+    "clip_start_seconds": 4698.5,
+    "clip_end_seconds": 4755.8,
+    "duration": 57.3,
     "source_duration_sec": 6309.67,
-    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/18m50s_Jell-O_Plasma_Orbs_and_Eco_ATM_Meth_5be603.mp3",
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h18m20s_Singing_I_Am_Gay_on_Loop_95658a.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
-      "entertainment_0_4": 2.53,
-      "audio_energy_0_3": 1.96,
-      "works_standalone": 0.76,
-      "not_filler": 0.97
+      "entertainment_0_4": 2.41,
+      "audio_energy_0_3": 2.29,
+      "works_standalone": 0.72,
+      "not_filler": 0.95
     },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/18m50s_Jell-O_Plasma_Orbs_and_Eco_ATM_Meth_5be603.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/18m50s_Jell-O_Plasma_Orbs_and_Eco_ATM_Meth_5be603.mp3"
-  },
-  {
-    "title": "Group Sex Phenomenon At UFO Conventions",
-    "category": "Passionate Rants",
-    "start_seconds": 1520.0,
-    "end_seconds": 1580.0,
-    "speakers": [
-      "Speaker A",
-      "Speaker C"
-    ],
-    "viral_score": 6.7,
-    "reason": "Hilarious hot take exposing secret orgies and group sex happening behind the scenes at UFO conventions.",
-    "transcript_snippet": "They're just all going to these conventions to fuck each other and have fun. We've been covering the group sex phenomenon at conventions since 2021... Everyone's like, we're going to look for aliens, but you're really just drinking mimosas in a hot tub!",
-    "provider": "gemini_api:gemini-3.6-flash",
-    "schema_version": 2,
-    "id": "20260823_1YGNrbvMDlQGw::1520000_eecb8150",
-    "release_tag": "20260823_1YGNrbvMDlQGw",
-    "episode": "THE_UFOSHANE_SUNDAY",
-    "episode_date": "2026-08-23",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 1518.5,
-    "clip_end_seconds": 1580.8,
-    "duration": 62.3,
-    "source_duration_sec": 6309.67,
-    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/25m20s_Group_Sex_Phenomenon_At_UFO_Conventions_24403e.mp3",
-    "decision_judge": "gemini-decision-1",
-    "decision_audio_judged": true,
-    "decision_breakdown": {
-      "entertainment_0_4": 2.27,
-      "audio_energy_0_3": 2.18,
-      "works_standalone": 0.62,
-      "not_filler": 0.94
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/25m20s_Group_Sex_Phenomenon_At_UFO_Conventions_24403e.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/25m20s_Group_Sex_Phenomenon_At_UFO_Conventions_24403e.mp3"
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260823_1YGNrbvMDlQGw/01h18m20s_Singing_I_Am_Gay_on_Loop_95658a.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h18m20s_Singing_I_Am_Gay_on_Loop_95658a.mp3"
   },
   {
     "title": "Logan's Honey Pot Trap for CashApp Hackers",
