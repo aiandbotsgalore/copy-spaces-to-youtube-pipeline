@@ -413,6 +413,105 @@ def test_slice_audio_clip_real_ffmpeg_preserves_full_audio_after_vbr_seek(tmp_pa
         assert healthy, f"{p.name}: {health_err}"
 
 
+def _make_latin1_tagged_mp3(ffmpeg_bin, path, source):
+    """Copies `source` and writes ID3 tags holding raw Latin-1 bytes (invalid UTF-8).
+
+    ffmpeg echoes input metadata to stderr, so decoding that output as strict UTF-8
+    raises UnicodeDecodeError, as seen in CI run 51684556265.
+    """
+    meta = path.parent / f"{path.stem}_meta.txt"
+    meta.write_bytes(b";FFMETADATA1\ntitle=caf\xe9 latin\xff bytes\ncomment=more \xe9\n")
+    gen = subprocess.run(
+        [ffmpeg_bin, "-y", "-nostdin", "-i", str(source), "-i", str(meta),
+         "-map_metadata", "1", "-c", "copy", str(path)],
+        capture_output=True,
+        timeout=30,
+    )
+    assert gen.returncode == 0, gen.stderr.decode("utf-8", "replace")
+    probe = subprocess.run(
+        [ffmpeg_bin, "-hide_banner", "-nostdin", "-i", str(path), "-f", "null", "-"],
+        capture_output=True,
+        timeout=30,
+    )
+    with pytest.raises(UnicodeDecodeError):
+        probe.stderr.decode("utf-8")
+
+
+def test_slice_audio_clip_handles_non_utf8_ffmpeg_metadata(tmp_path):
+    ffmpeg_bin = clipper.find_ffmpeg(validate=True)
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg not available")
+
+    tone = tmp_path / "tone_30s.mp3"
+    gen = subprocess.run(
+        [ffmpeg_bin, "-y", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+         "-c:a", "libmp3lame", "-b:a", "128k", str(tone)],
+        capture_output=True,
+        timeout=30,
+    )
+    assert gen.returncode == 0, gen.stderr.decode("utf-8", "replace")
+    src = tmp_path / "latin1_tagged.mp3"
+    _make_latin1_tagged_mp3(ffmpeg_bin, src, tone)
+
+    out = tmp_path / "clip_latin1.mp3"
+    ok, dur, err = clipper.slice_audio_clip(str(src), 5.0, 15.0, str(out), media_duration_sec=30.0)
+    assert ok, err
+    assert "codec can't decode" not in err
+    assert out.exists() and out.stat().st_size > 0
+    assert dur == pytest.approx(12.3, abs=0.6)
+
+    # The silence/volume health check must still read ffmpeg's stderr for such files.
+    healthy, health_err = clipper.probe_clip_audio_health(str(out), dur or 12.3)
+    assert healthy, health_err
+
+
+def test_probe_clip_audio_health_detects_silence_with_non_utf8_metadata(tmp_path):
+    ffmpeg_bin = clipper.find_ffmpeg(validate=True)
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg not available")
+
+    silent = tmp_path / "silent_10s.mp3"
+    gen = subprocess.run(
+        [ffmpeg_bin, "-y", "-nostdin", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+         "-t", "10", "-c:a", "libmp3lame", "-b:a", "128k", str(silent)],
+        capture_output=True,
+        timeout=30,
+    )
+    assert gen.returncode == 0, gen.stderr.decode("utf-8", "replace")
+    tagged = tmp_path / "silent_latin1_tagged.mp3"
+    _make_latin1_tagged_mp3(ffmpeg_bin, tagged, silent)
+
+    healthy, health_err = clipper.probe_clip_audio_health(str(tagged), 10.0)
+    assert not healthy
+    assert "silent" in health_err.lower()
+
+
+def test_slice_cross_part_audio_clip_handles_non_utf8_ffmpeg_metadata(tmp_path):
+    ffmpeg_bin = clipper.find_ffmpeg(validate=True)
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg not available")
+
+    tone = tmp_path / "tone_20s.mp3"
+    gen = subprocess.run(
+        [ffmpeg_bin, "-y", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
+         "-c:a", "libmp3lame", "-b:a", "128k", str(tone)],
+        capture_output=True,
+        timeout=30,
+    )
+    assert gen.returncode == 0, gen.stderr.decode("utf-8", "replace")
+    part1 = tmp_path / "part1_latin1.mp3"
+    part2 = tmp_path / "part2_latin1.mp3"
+    _make_latin1_tagged_mp3(ffmpeg_bin, part1, tone)
+    _make_latin1_tagged_mp3(ffmpeg_bin, part2, tone)
+
+    out = tmp_path / "cross_latin1.mp3"
+    ok, dur, err = clipper.slice_cross_part_audio_clip(
+        str(part1), 12.0, 20.0, str(part2), 6.0, str(out)
+    )
+    assert ok, err
+    assert out.exists() and out.stat().st_size > 0
+
+
 def test_probe_clip_audio_health_rejects_silent_and_trailing_silence(tmp_path, monkeypatch):
     monkeypatch.setattr(clipper, "find_ffmpeg", lambda validate=False: "ffmpeg")
 
