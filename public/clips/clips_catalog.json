@@ -365,6 +365,42 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h13m58s_Paul_and_Chase_Heated_Consciousness_Debate_72bdeb.mp3"
   },
   {
+    "title": "What Brings You Here?",
+    "category": "Humor & Banter",
+    "start_seconds": 64.8,
+    "end_seconds": 88.3,
+    "speakers": [
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 1"
+    ],
+    "viral_score": 5.3,
+    "reason": "An unexpectedly brutal and funny question about the quality of the community, followed by an honest and relatable answer.",
+    "transcript_snippet": "I've been around for over two years, though. What brings you to this shitty community? So you're not boredom, a bunch of free time, and I kind of like the topics, like kind of conspiracy theory type of stuff, too.",
+    "provider": "gemini_api:gemini-3.5-flash-lite",
+    "schema_version": 2,
+    "id": "20261225_1OdyMOaVoMQrBV::64800_0cafdd57",
+    "release_tag": "20261225_1OdyMOaVoMQrBV",
+    "episode": "Cool Christmas 🎄 2026-12-25 07:38",
+    "episode_date": "2026-12-25",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 63.3,
+    "clip_end_seconds": 89.1,
+    "duration": 25.8,
+    "source_duration_sec": 103.06,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01m04s_What_Brings_You_Here_67f13c.mp3",
+    "decision_judge": "gemini-decision-1",
+    "decision_audio_judged": true,
+    "decision_breakdown": {
+      "entertainment_0_4": 1.34,
+      "audio_energy_0_3": 1.51,
+      "works_standalone": 0.93,
+      "not_filler": 0.94
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261225_1OdyMOaVoMQrBV/01m04s_What_Brings_You_Here_67f13c.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01m04s_What_Brings_You_Here_67f13c.mp3"
+  },
+  {
     "title": "Shane Drank 16 Cayman Jacks",
     "category": "Wild Stories",
     "start_seconds": 253.8,
