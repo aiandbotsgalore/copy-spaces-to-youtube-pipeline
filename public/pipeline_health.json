@@ -1,16 +1,16 @@
 {
-  "timestamp": "2026-12-25T04:46:09.045740+00:00",
-  "overall_status": "CRITICAL",
+  "timestamp": "2026-12-25T13:07:14.008151+00:00",
+  "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 60,
     "enrolled": 60,
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 1057,
-    "indexed_transcripts": 1057,
-    "expected_releases_live": 1129,
-    "gap_estimate": 72
+    "on_disk_transcripts": 1065,
+    "indexed_transcripts": 1065,
+    "expected_releases_live": 1134,
+    "gap_estimate": 69
   },
   "transcript_quality": {
     "cached_audited_total": 0,
@@ -29,24 +29,49 @@
   "speaker_labels_audit": {
     "checked_recent_episodes": 14,
     "zero_named_episodes": [
-      "20261223_1OdyZyJrRZlpAV",
-      "20261222_1nQbmnjoALARLO",
-      "20261222_1YRrpvEaAqqllz",
-      "20261221_1qVaOmbjqOoZop"
+      "20261225_1RebeJobWvbaYq",
+      "20261225_1KoEoEQOnQaoqv",
+      "20261223_1OdyZyJrRZlpAV"
     ],
-    "zero_named_enrolled_or_failed_episodes": [
-      "20261222_1YRrpvEaAqqllz"
-    ],
+    "zero_named_enrolled_or_failed_episodes": [],
     "zero_named_unenrolled_episodes": [
-      "20261223_1OdyZyJrRZlpAV",
-      "20261222_1nQbmnjoALARLO",
-      "20261221_1qVaOmbjqOoZop"
+      "20261225_1RebeJobWvbaYq",
+      "20261225_1KoEoEQOnQaoqv",
+      "20261223_1OdyZyJrRZlpAV"
     ],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
       {
+        "episode": "20261225_1ybqkRPQBOnEKq",
+        "generic_speakers": 147
+      },
+      {
         "episode": "20261225_1onkOjdaEjaVae",
         "generic_speakers": 107
+      },
+      {
+        "episode": "20261225_1kEyPOmkJRpRyn",
+        "generic_speakers": 42
+      },
+      {
+        "episode": "20261225_1jPvoZbdOpYjdg",
+        "generic_speakers": 118
+      },
+      {
+        "episode": "20261225_1dKMmggmeWrByy",
+        "generic_speakers": 325
+      },
+      {
+        "episode": "20261225_1RebeJobWvbaYq",
+        "generic_speakers": 68
+      },
+      {
+        "episode": "20261225_1KoEoEQOnQaoqv",
+        "generic_speakers": 67
+      },
+      {
+        "episode": "20261224_1XyWQnVkRWVWNB",
+        "generic_speakers": 299
       }
     ],
     "recent_automated_label_changes": 43289,
@@ -64,45 +89,36 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "broken",
-      "what_broke": "The scheduled Kaggle transcription batch failed or stalled in queue. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (455.7h).",
-      "why": "Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered). A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
+      "status": "warning",
+      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (464.0h).",
+      "why": "A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
     },
     "speaker_labels": {
       "status": "warning",
-      "what_broke": "1 recent episode(s) have 0 named speakers where voice matching was expected; 1 recent episode(s) split into >20 generic Speaker labels.",
-      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (3 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
+      "what_broke": "8 recent episode(s) split into >20 generic Speaker labels.",
+      "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (3 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
   "stuck_release_locks": [
     {
       "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 455.67,
+      "age_hours": 464.02,
       "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
     }
   ],
-  "recent_failures_count": 7,
+  "recent_failures_count": 5,
   "triaged_failures": [
     {
-      "run_id": 51725533688,
-      "name": "Kaggle GPU T4 x2 Batch (20261225_1jPvoZbdOpYjdg)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51725533688",
+      "run_id": 51788488195,
+      "name": "Kaggle GPU T4 x2 Batch (20261225_1KoEoEQOnQaoqv)",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51788488195",
       "root_cause": "Transient ZeroGPU Quota Exhausted",
       "advice": "Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets.",
       "is_transient": true,
       "action": "auto_retried"
-    },
-    {
-      "run_id": 51702077265,
-      "name": "Transcript Workbench Validation",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51702077265",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
     }
   ],
-  "auto_retried_count": 2,
+  "auto_retried_count": 1,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-25 04:46:09 UTC_\n\n## What Broke and Why\n- **Transcribing (BROKEN):** The scheduled Kaggle transcription batch failed or stalled in queue. Also: 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (455.7h). \u2014 _Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered). A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) have 0 named speakers where voice matching was expected; 1 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (3 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (20261225_1jPvoZbdOpYjdg)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n- **Workflow failed (Transcript Workbench Validation):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 43289 automated turn change(s) logged, 20 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-25 13:07:14 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (464.0h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 8 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). (3 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (20261225_1KoEoEQOnQaoqv)):** Transient ZeroGPU Quota Exhausted \u2014 _Hugging Face ZeroGPU GPU quota was exceeded. Fallback to Kaggle/CPU queue or retry after quota resets._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 43289 automated turn change(s) logged, 20 human-corrected turn(s) protected from overwrite.\n"
 }
