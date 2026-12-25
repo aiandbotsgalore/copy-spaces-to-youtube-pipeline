@@ -305,7 +305,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4 border-t border-slate-800/80 text-xs text-slate-300">
               <div className="flex items-center gap-2">
                 <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
-                <span>22 hours of free cloud storage</span>
+                <span>Unlimited free cloud storage</span>
               </div>
               <div className="flex items-center gap-2">
                 <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
