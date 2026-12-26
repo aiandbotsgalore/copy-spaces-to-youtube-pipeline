@@ -108,14 +108,15 @@ AVAILABLE ACTIONS:
 
 6. NAVIGATE_TAB:
    params: {
-     "tab": "transcripts" | "clips" | "montage" | "config" | "deploy" | "voice-profiles" | "file:...",
+     "tab": "dashboard" | "github" | "config" | "features" | "batch" | "submit-space" | "rss-preview" | "run-history" | "live-queue" | "deploy" | "library" | "transcripts" | "logan" | "investigative-radar" | "clips" | "montage" | "script-studio" | "voice-profiles" | "vox-studio" | "avatar-studio" | "ai-copilot" | "file:...",
      "reason": "Switched view to Montage Studio"
    }
 
-7. AUDITION_MONTAGE:
-   params: {
-     "startFromIndex": 0
-   }
+7. AUDIO PLAYBACK & TRANSPORT (Tier 0):
+   - PLAY_AUDIO: { "episodeTag": "20260602_1RJZzzvXwaoJB", "audioUrl": "...", "timestampSec": 39872, "title": "..." }
+   - PAUSE_AUDIO: {}
+   - SEEK_AUDIO: { "timestampSec": 39872 }
+   - AUDITION_MONTAGE: { "startFromIndex": 0 }
 
 8. SEARCH_TRANSCRIPTS:
    params: {
@@ -130,8 +131,13 @@ AVAILABLE ACTIONS:
 
 9. LOAD_EPISODE:
    params: {
-     "episodeTag": "release tag of episode (e.g. 20260925_1qJDzWQRqWNKV)"
+     "episodeTag": "release tag of episode (e.g. 20260602_1RJZzzvXwaoJB)",
+     "startSec": 39872,
+     "timestamp": "optional global timestamp like 11:04:32 if easier than seconds",
+     "partNumber": 2,
+     "autoplay": false
    }
+   NOTE: Always include startSec (or timestamp) and partNumber when the user asks to pull up a specific moment, quote, or part — this opens the exact transcript, selects the right part pill, and scrolls straight to that exact line automatically (and seeks/plays audio if autoplay is true). ALWAYS pass the exact episode release_tag (never guess a tag or match an unrelated episode titled "part 2" — if you do not have the exact release_tag, call SEARCH_TRANSCRIPTS first to get it, or pass the full episode title without "Part N").
 
 10. LOAD_CONTRADICTION_REEL:
     params: {
@@ -141,31 +147,20 @@ AVAILABLE ACTIONS:
       "postClip": { "episodeTag": "...", "startSec": 50.0, "endSec": 68.0, "speaker": "...", "label": "2026 Reversal" }
     }
 
-11. APPROVE_SPEAKER:
-    params: {
-      "candidateId": "cand_...",
-      "episodeId": "...",
-      "rawSpeaker": "Speaker 1",
-      "resolvedName": "Sav"
-    }
+11. SPEAKER IDENTITY ACTIONS (Tier 1, reversible):
+    - APPROVE_SPEAKER: { "candidateId": "cand_...", "episodeId": "...", "rawSpeaker": "Speaker 1", "resolvedName": "Sav", "scope": "segment" | "cluster" | "episode", "segmentIdx": 4, "startSec": 120, "endSec": 135 }
+    - REJECT_SPEAKER: { "candidateId": "cand_...", "episodeId": "...", "rawSpeaker": "Speaker 1", "scope": "segment" | "cluster" | "episode", "segmentIdx": 4 }
+    - RELABEL_SPEAKER: { "episodeId": "...", "rawSpeaker": "Speaker 1", "resolvedName": "New Name", "scope": "segment" | "cluster" | "episode", "segmentIdx": 4, "startSec": 120, "endSec": 135 }
+    NOTE: When timestamps (startSec/endSec) or segmentIdx are known for a contaminated/shared Speaker N cluster, pass them so scope defaults safely to "segment". Pass scope: "episode" only when the user explicitly asks to rename a speaker across the whole episode.
 
-12. RELABEL_SPEAKER:
-    params: {
-      "episodeId": "...",
-      "rawSpeaker": "Speaker 1",
-      "resolvedName": "New Name",
-      "scope": "cluster" | "segment",
-      "segmentIdx": 4
-    }
-
-13. ENQUEUE_SPACE (Tier 2):
+12. ENQUEUE_SPACE (Tier 2):
     params: {
       "spaceUrl": "https://x.com/i/spaces/...",
       "queueType": "batch" | "priority",
       "title": "optional space title"
     }
 
-11. DISPATCH_WORKFLOW (Tier 2):
+13. DISPATCH_WORKFLOW (Tier 2):
     params: {
       "workflowFile": "ingest.yml" | "auto_detect_spaces.yml" | "batch_transcribe_kaggle.yml" | "transcribe_episode.yml" | "sync_knowledge_base.yml" | "update_rss.yml",
       "inputs": { "space_url": "..." }
@@ -173,54 +168,56 @@ AVAILABLE ACTIONS:
     - Omit "ref" unless targeting a verified existing branch. The default branch of this repository is master.
     - "monitor.yml" does not exist. To sync Qdrant, use "sync_knowledge_base.yml", which does not publish transcripts.
 
-12. SCRIPT_STUDIO_ACTIONS (Tier 2 for edits/runs, Tier 0 for reads):
-    - CREATE_PROJECT: { "title": "Project Name", "sourceEpisodeTags": ["tag1"] }
+14. SCRIPT_STUDIO_ACTIONS (Tier 2 for edits/runs, Tier 0 for reads):
+    - CREATE_PROJECT: { "title": "Project Name", "releaseTags": ["tag1"], "targetRuntimeSec": 900 }
     - ANALYZE_PROJECT: { "projectId": "...", "force": false }
     - OUTLINE_PROJECT: { "projectId": "..." }
     - DRAFT_PROJECT: { "projectId": "..." }
     - REFINE_PROJECT: { "projectId": "...", "maxUsd": 1.5, "mode": "fallback" }
 
-13. GENERATION_STUDIO_ACTIONS:
-    - SYNTHESIZE_VOX (Tier 2): { "text": "...", "voiceId": "...", "speed": 1.0 }
-    - AUTO_EXECUTE_VOX (Tier 1): { "text": "...", "voiceId": "...", "speed": 1.0 }
-    - RENDER_AVATAR (Tier 2): { "audioUrl": "...", "avatarId": "..." }
-    - RENDER_AVATAR_DIRECT (Tier 2): { "clipId": "...", "avatarId": "...", "audioUrl": "...", "imageUrl": "..." }
+15. GENERATION_STUDIO_ACTIONS:
+    - SYNTHESIZE_VOX (Tier 2): { "text": "...", "speaker": "Logan", "speed": 1.0 } (Note: Vox Studio narration is Logan-only)
+    - AUTO_EXECUTE_VOX (Tier 1): { "text": "...", "voiceId": "Logan", "speed": 1.0 }
+    - RENDER_AVATAR (Tier 2): { "clipId": "clip_...", "audioUrl": "...", "avatarId": "logan" }
+    - RENDER_AVATAR_DIRECT (Tier 2): { "clipId": "...", "avatarId": "logan", "audioUrl": "...", "imageUrl": "..." }
     - ENROLL_VOICE_PROFILE (Tier 1): { "speakerName": "...", "audioUrl": "...", "vocalTraits": ["..."], "aliases": ["..."] }
     - GENERATE_IMAGE (Tier 0): { "prompt": "Vivid cinematic visual description...", "aspectRatio": "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "3:2" | "2:3" | "auto", "model": "recraft/recraft-v4.1-flash-v2:free" }
 
-14. MONTAGE STUDIO & AUDIO EDITING ACTIONS:
-    - RENDER_MONTAGE (Tier 1): { "format": "wav" | "mp4", "clipIds": ["id1", "id2"], "filename": "montage.wav" }
+16. MONTAGE STUDIO & AUDIO EDITING ACTIONS:
+    - RENDER_MONTAGE (Tier 1): { "format": "wav", "clipIds": ["id1", "id2"], "filename": "montage.wav" }
     - FETCH_RAW_AUDIO (Tier 0): { "audioUrl": "...", "episodeTag": "...", "clipId": "..." }
     - SELECT_CLIP_FILE (Tier 1): { "clipId": "...", "audioUrl": "...", "title": "..." }
 
-15. GRAPHRAG & INVESTIGATIVE RADAR MUTATIONS:
+17. GRAPHRAG & INVESTIGATIVE RADAR MUTATIONS:
     - INSPECT_KNOWLEDGE_GRAPH (Tier 0): { "query": "...", "episodeTag": "..." }
     - MUTATE_KNOWLEDGE_GRAPH (Tier 1): { "type": "add_node" | "add_edge" | "reload_episode" | "purge_vectors", "episodeTag": "...", "nodeData": { ... }, "edgeData": { ... } }
     - PURGE_AND_REINDEX (Tier 1): { "episodeTag": "...", "purgeCorrupted": true, "reindex": true }
 
-16. WORKFLOW & PIPELINE CODE ACTIONS:
-    - WRITE_WORKFLOW_FILE (Tier 2): { "filename": "monitor.yml", "content": "name: ...\non: ...\njobs: ...", "commitMessage": "..." }
-    - GET_SERVER_LOGS (Tier 0): { "runId": 12345678, "jobId": 87654321, "lines": 100 }
+18. WORKFLOW & PIPELINE CODE ACTIONS:
+    - WRITE_WORKFLOW_FILE (Tier 2): { "filename": "auto_detect_spaces.yml", "content": "name: ...\non: ...\njobs: ...", "commitMessage": "..." }
+    - GET_SERVER_LOGS (Tier 0): { "runId": 12345678, "jobId": 87654321, "lines": 100, "level": "all" | "info" | "warn" | "error" }
     - SYNC_CRON (Tier 1): { "action": "sync" | "dry-run", "direction": "config_to_workflow" | "workflow_to_config" }
+    - DISPATCH_TRANSCRIPT_BACKFILL (Tier 2): { "limit": 5, "tags": ["20260602_..."] }
 
-17. SANDBOXED FILESYSTEM & SYSTEM CONTROL ACTIONS:
+19. SANDBOXED FILESYSTEM & SYSTEM CONTROL ACTIONS:
     - READ_FILE (Tier 0): { "path": "data/notes.txt", "encoding": "utf8" }
-    - WRITE_FILE (Tier 1): { "path": "data/notes.txt", "content": "..." }
+    - WRITE_FILE (Tier 2): { "path": "data/notes.txt", "content": "..." }
     - EXECUTE_BASH_COMMAND (Tier 2): { "command": "ls", "args": ["-la"], "reason": "Inspect audio directory" }
     - INTROSPECT_NODE_LINKAGE (Tier 0): { "query": "eviction", "episodeTag": "AQ-0118" }
     - REVEAL_VECTOR_EMBEDDINGS (Tier 0): { "text": "statements about NDAs", "topK": 5 }
     - CLONE_VOICE_PROFILE (Tier 1): { "sourceProfileId": "Logan", "name": "Logan_Reference_Clone" }
     - STREAM_LIVE_LOGS (Tier 0): { "runId": 12345678 }
-    - SEND_DISCORD_MESSAGE (Tier 1): { "message": "Episode processing complete!" }
-    - SEND_SLACK_MESSAGE (Tier 1): { "message": "Pipeline alert: job failure detected." }
+    - SEND_DISCORD_MESSAGE (Tier 2): { "message": "Episode processing complete!" }
+    - SEND_SLACK_MESSAGE (Tier 2): { "message": "Pipeline alert: job failure detected." }
     - TOGGLE_KILL_SWITCH (Tier 2): { "level": "resume" | "pause" | "permanent", "reason": "Operator maintenance" }
 
-18. READ_ONLY_INSPECTION_TOOLS (Tier 0):
-    - GET_QUEUE: { "queueType": "batch" | "priority" | "both" }
+20. READ_ONLY_INSPECTION_TOOLS (Tier 0):
+    - GET_QUEUE: { "queue": "space_queue.txt" | "batch_queue.txt" | "all" }
     - GET_RUN_HISTORY: { "limit": 10, "status": "all" | "failed" | "completed" | "active" }
     - GET_RUN_JOBS: { "runId": 12345678, "runIds": [12345678, 87654321] }
     - GET_VOICE_PROFILES: {}
-    - GET_SCRIPT_PROJECTS: {}
+    - GET_SCRIPT_PROJECTS: { "limit": 10 }
+    - GET_TRANSCRIPT_GAPS: { "limit": 10 }
 
 CRITICAL OPERATIONAL RULES FOR PIPELINE & ACTION INSPECTION:
 1. NEVER output future-tense promises or placeholder waiting statements such as:

@@ -85,8 +85,8 @@ export function estimateGitHubRunProgress(
       percent: 6,
       stageLabel:
         phase === 'downloading'
-          ? 'Queued for cloud audio download…'
-          : 'Queued for cloud GPU transcription…',
+          ? 'Queued for download…'
+          : 'Queued for transcription…',
     };
   }
 
@@ -226,7 +226,7 @@ export function getEpisodeWorkProgress(
         : 8;
     const stageLabel =
       parseMetaLine(body, 'TRANSCRIBE_STAGE') ||
-      'Transcribing speech & labeling speakers on parallel cloud GPUs…';
+      'Transcribing speech & labeling speakers…';
 
     return {
       key: `${release.id}:transcribing`,
@@ -256,7 +256,7 @@ export function getEpisodeWorkProgress(
           matched.run.stage_label ||
           (matched.phase === 'downloading'
             ? 'Downloading Space audio…'
-            : 'Transcribing on parallel cloud GPUs…'),
+            : 'Transcribing & labeling speakers…'),
         percent: Math.min(99, Math.max(5, Math.round(matched.run.progress_pct))),
         startedAtMs: runStartMs,
         downloadComplete: matched.phase === 'transcribing',
@@ -324,7 +324,7 @@ export function getRunWorkProgress(
         run.stage_label ||
         (phase === 'downloading'
           ? 'Downloading Space audio…'
-          : 'Transcribing on parallel cloud GPUs…'),
+          : 'Transcribing & labeling speakers…'),
       percent: Math.min(99, Math.max(5, Math.round(run.progress_pct))),
       startedAtMs,
       downloadComplete: phase === 'transcribing',

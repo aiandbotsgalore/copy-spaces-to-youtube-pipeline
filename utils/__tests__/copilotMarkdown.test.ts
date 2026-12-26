@@ -111,4 +111,13 @@ Section 2`;
     // Should NOT have rendered the raw MP3 URL in paragraph text
     expect(html).not.toContain('(https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261013/audio.mp3)');
   });
+
+  it('does not convert 24-hour clock times in ISO dates inside Space titles into audio seek buttons', () => {
+    const markdown = `Episode: "Boot 2 2026-12-23 23:38" — jump to [▶ 11:04:32] for the quote.`;
+    const html = renderToString(React.createElement(CopilotMarkdown, { content: markdown }));
+
+    expect(html).not.toContain('title="Play audio from 23:38"');
+    expect(html).toContain('23:38');
+    expect(html).toContain('title="Play audio from 11:04:32"');
+  });
 });

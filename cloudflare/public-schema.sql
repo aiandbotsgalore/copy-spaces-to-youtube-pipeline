@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS spaces (
   status TEXT NOT NULL DEFAULT 'queued'
     CHECK (status IN ('queued', 'downloading', 'splitting', 'transcribing', 'ready', 'failed', 'deleting')),
   error_message TEXT,
+  internal_error TEXT,
+  live_wait_until TEXT,
   youtube_status TEXT NOT NULL DEFAULT 'approved'
     CHECK (youtube_status IN ('approved', 'unlisted')),
   transcript_r2_key TEXT,
@@ -146,7 +148,11 @@ CREATE TABLE IF NOT EXISTS ingest_jobs (
   audio_duration_sec INTEGER NOT NULL DEFAULT 0,
   completion_id TEXT UNIQUE,
   attempts INTEGER NOT NULL DEFAULT 1,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  next_retry_at TEXT,
+  failure_category TEXT,
   error_message TEXT,
+  internal_error TEXT,
   started_at TEXT,
   finished_at TEXT,
   created_at TEXT NOT NULL
@@ -154,6 +160,9 @@ CREATE TABLE IF NOT EXISTS ingest_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_ingest_jobs_user_created
   ON ingest_jobs(user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ingest_jobs_retry
+  ON ingest_jobs(status, next_retry_at);
 
 CREATE TABLE IF NOT EXISTS pending_uploads (
   id TEXT PRIMARY KEY,
@@ -194,3 +203,16 @@ CREATE INDEX IF NOT EXISTS idx_cloud_watchers_user
 
 CREATE INDEX IF NOT EXISTS idx_cloud_watchers_enabled
   ON cloud_watchers(enabled, last_checked_at);
+
+CREATE TABLE IF NOT EXISTS auto_heal_events (
+  id TEXT PRIMARY KEY,
+  error_signature TEXT NOT NULL,
+  category TEXT NOT NULL,
+  action_taken TEXT NOT NULL,
+  status TEXT NOT NULL,
+  details TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auto_heal_sig_created
+  ON auto_heal_events(error_signature, created_at DESC);

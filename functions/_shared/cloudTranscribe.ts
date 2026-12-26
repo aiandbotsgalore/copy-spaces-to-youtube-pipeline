@@ -2,6 +2,7 @@
  * Shared Cloud GPU Transcription dispatcher (unlimited per-user concurrency & hours).
  */
 import { signHmacSha256 } from './cloudCrypto';
+import { sendFailureAlert } from './cloudAlerts';
 import type { CloudEnv, CloudSpacePartRow, CloudSpaceRow } from './cloudTypes';
 
 export const DAILY_TRANSCRIBE_LIMIT_SECONDS = Number.MAX_SAFE_INTEGER;
@@ -106,23 +107,34 @@ export async function enqueueCloudTranscription(params: {
       ok: true,
       jobId,
       remainingSecondsToday: DAILY_TRANSCRIBE_LIMIT_SECONDS,
-      message: 'Parallel GPU transcription with speaker labels started! It will appear in Transcripts automatically.',
+      message: 'Transcription with speaker labels started! It will appear in Transcripts automatically.',
     };
-  } catch {
-    const failIso = new Date().toISOString();
+  } catch (err) {
+    const detail = (err as Error)?.message || 'Could not reach the transcription service.';
+    const retryAtIso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
     await db
       .prepare(
         `UPDATE ingest_jobs
-            SET status = 'failed', stage_label = 'Failed',
-                error_message = 'Could not reach the transcription service. Please try again.', finished_at = ?
+            SET status = 'queued', stage_label = 'Retrying transcription automatically…',
+                failure_category = 'transient', next_retry_at = ?, internal_error = ?
           WHERE id = ?`
       )
-      .bind(failIso, jobId)
+      .bind(retryAtIso, detail.slice(0, 600), jobId)
       .run();
+    await sendFailureAlert(env, {
+      category: 'transcription',
+      severity: 'warning',
+      title: 'Transcription dispatch delayed — auto-retry scheduled',
+      message: detail,
+      spaceId: space.id,
+      jobId,
+      userId,
+    });
     return {
-      ok: false,
-      reason: 'worker_error',
-      message: 'Could not start GPU transcription right now. Please try again in a moment.',
+      ok: true,
+      jobId,
+      remainingSecondsToday: DAILY_TRANSCRIBE_LIMIT_SECONDS,
+      message: 'Transcription queued — retrying automatically in the background.',
     };
   }
 }

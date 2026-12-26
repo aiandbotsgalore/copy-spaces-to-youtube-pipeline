@@ -4,6 +4,7 @@
  * with joined `space_parts` and permanent `/media/{part_token}.{ext}` URLs.
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../_shared/cloudAuth';
+import { sanitizeUserFacingError } from '../../../_shared/cloudRetry';
 import type { CloudEnv, CloudSpacePartRow, CloudSpaceRow, PagesEventContext } from '../../../_shared/cloudTypes';
 import { extensionForMime } from '../../../_shared/cloudUrlPolicy';
 
@@ -141,7 +142,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         recordedAt: s.recorded_at,
         durationSec: s.duration_sec,
         status: s.status,
-        errorMessage: s.error_message,
+        errorMessage: s.error_message ? sanitizeUserFacingError(s.error_message, 'url_ingest') : null,
         youtubeStatus: s.youtube_status,
         ingestStage: isIngestActive ? (ingestJob?.stage_label || defaultIngestStage) : null,
         ingestProgressPct: ingestPct,
@@ -150,14 +151,15 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
           : null,
         hasTranscript,
         transcribeStatus: hasTranscript ? 'ready' : trActive ? 'transcribing' : trFailed ? 'failed' : null,
-        transcribeStage: trActive ? (trJob?.stage_label || 'Transcribing on parallel cloud GPUs…') : null,
+        transcribeStage: trActive ? (trJob?.stage_label || 'Transcribing & labeling speakers…') : null,
         transcribeProgressPct: hasTranscript
           ? 100
           : trActive
             ? Math.min(99, Math.max(5, Math.round(trJob?.progress_pct || 8)))
             : 0,
         transcribeStartedAt: trActive ? (trJob?.started_at || trJob?.created_at || s.created_at) : null,
-        transcribeError: trFailed && trJob ? trJob.error_message : null,
+        transcribeError:
+          trFailed && trJob ? sanitizeUserFacingError(trJob.error_message, 'transcribe') : null,
         audioClearedAt: s.audio_cleared_at,
         totalBytes: s.total_bytes,
         createdAt: s.created_at,

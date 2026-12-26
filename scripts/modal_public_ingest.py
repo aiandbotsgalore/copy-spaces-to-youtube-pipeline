@@ -459,119 +459,169 @@ def ingest_space(payload: dict[str, Any]) -> None:
         except Exception:
             pass
 
-    def send_failure(message: str) -> None:
-        _post_signed_callback(
-            callback_url,
-            secret,
-            {
-                "job_id": job_id,
-                "space_id": space_id,
-                "user_id": user_id,
-                "status": "failed",
-                "completion_id": completion_id,
-                "error_message": message[:300],
-            },
-        )
+    def send_failure(
+        message: str,
+        failure_category: str = "transient",
+        internal_error: str = "",
+    ) -> None:
+        payload_out: dict[str, Any] = {
+            "job_id": job_id,
+            "space_id": space_id,
+            "user_id": user_id,
+            "status": "failed",
+            "completion_id": completion_id,
+            "failure_category": failure_category,
+            "error_message": message[:300],
+        }
+        if internal_error:
+            payload_out["internal_error"] = internal_error[:800]
+        _post_signed_callback(callback_url, secret, payload_out)
 
     tmpdir = Path(tempfile.mkdtemp(prefix="sp_pub_"))
     try:
         source_url = _validate_url(str(payload["source_url"]))
-        send_progress("downloading", "Downloading audio at high speed (64 streams)…", 15)
-
         plugin_args = ["--plugin-dirs", "/app/ytdlp_plugins"] if Path("/app/ytdlp_plugins").is_dir() else []
 
-        # Single-handshake high-concurrency download with live streamed progress callbacks
-        cmd = [
-            "yt-dlp",
-            "--no-playlist",
-            "--newline",
-            "--match-filter",
-            "!is_live & live_status!=is_live",
-            "--concurrent-fragments",
-            "64",
-            "--buffer-size",
-            "16M",
-            "--retries",
-            "5",
-            "--fragment-retries",
-            "8",
-            "--write-info-json",
-            "--ies",
-            ",".join(ALLOWED_EXTRACTORS),
-            "-f",
-            "bestaudio/best",
-            "-o",
-            str(tmpdir / "raw.%(ext)s"),
-            *plugin_args,
-            source_url,
+        # 3-tier automatic download retry (steps down concurrency on X rate-limits / fragment hiccups)
+        dl_tiers = [
+            (64, "5", "8", 0),
+            (16, "8", "12", 8),
+            (4, "10", "15", 15),
         ]
-
         pct_re = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
-        out_tail: list[str] = []
-        last_dl_cb = time.monotonic()
-        last_dl_pct = 15
-        dl_deadline = time.monotonic() + 4200.0
         dl_returncode = 1
+        combined_out = ""
+        last_dl_pct = 15
 
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
-        try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                if time.monotonic() > dl_deadline:
-                    proc.kill()
-                    send_failure(
-                        "Download timed out after 70 minutes — if this Space is still live on X, wait until it finishes and submit the link again."
-                    )
-                    return
-                stripped = line.strip()
-                if stripped:
-                    m = pct_re.search(stripped)
-                    if m:
-                        raw_pct = min(100.0, max(0.0, float(m.group(1))))
-                        mapped_pct = min(58, max(last_dl_pct, 15 + int(raw_pct * 0.43)))
-                        now_m = time.monotonic()
-                        if mapped_pct > last_dl_pct and (now_m - last_dl_cb >= 2.5 or raw_pct >= 99.5):
-                            last_dl_pct = mapped_pct
-                            last_dl_cb = now_m
-                            send_progress(
-                                "downloading",
-                                f"Downloading Space audio ({int(round(raw_pct))}%)…",
-                                mapped_pct,
-                            )
-                    else:
-                        out_tail.append(stripped)
-                        if len(out_tail) > 80:
-                            out_tail.pop(0)
-            dl_returncode = proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            send_failure(
-                "Download timed out after 70 minutes — if this Space is still live on X, wait until it finishes and submit the link again."
-            )
-            return
+        for attempt_idx, (conc_frags, retries_n, frag_retries_n, backoff_s) in enumerate(dl_tiers, start=1):
+            if backoff_s > 0:
+                send_progress(
+                    "downloading",
+                    f"Connection hiccup — retrying download automatically ({attempt_idx}/{len(dl_tiers)})…",
+                    max(15, last_dl_pct),
+                )
+                time.sleep(backoff_s)
+                for stale in tmpdir.glob("raw*"):
+                    if stale.is_file():
+                        stale.unlink(missing_ok=True)
+            else:
+                send_progress("downloading", "Downloading Space audio…", 15)
 
-        combined_out = "\n".join(out_tail)
-        if "does not pass filter" in combined_out.lower() and "is_live" in combined_out.lower():
-            send_failure(
-                "This Space is still live on X. Wait until it ends and paste the link again (or add a Public X List in Auto-Watchers)."
+            cmd = [
+                "yt-dlp",
+                "--no-playlist",
+                "--newline",
+                "--match-filter",
+                "!is_live & live_status!=is_live",
+                "--concurrent-fragments",
+                str(conc_frags),
+                "--buffer-size",
+                "16M",
+                "--retries",
+                retries_n,
+                "--fragment-retries",
+                frag_retries_n,
+                "--write-info-json",
+                "--ies",
+                ",".join(ALLOWED_EXTRACTORS),
+                "-f",
+                "bestaudio/best",
+                "-o",
+                str(tmpdir / "raw.%(ext)s"),
+                *plugin_args,
+                source_url,
+            ]
+
+            out_tail: list[str] = []
+            last_dl_cb = time.monotonic()
+            dl_deadline = time.monotonic() + 4200.0
+            timed_out = False
+
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
             )
-            return
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    if time.monotonic() > dl_deadline:
+                        proc.kill()
+                        timed_out = True
+                        break
+                    stripped = line.strip()
+                    if stripped:
+                        m = pct_re.search(stripped)
+                        if m:
+                            raw_pct = min(100.0, max(0.0, float(m.group(1))))
+                            mapped_pct = min(58, max(last_dl_pct, 15 + int(raw_pct * 0.43)))
+                            now_m = time.monotonic()
+                            if mapped_pct > last_dl_pct and (now_m - last_dl_cb >= 2.5 or raw_pct >= 99.5):
+                                last_dl_pct = mapped_pct
+                                last_dl_cb = now_m
+                                send_progress(
+                                    "downloading",
+                                    f"Downloading Space audio ({int(round(raw_pct))}%)…",
+                                    mapped_pct,
+                                )
+                        else:
+                            out_tail.append(stripped)
+                            if len(out_tail) > 80:
+                                out_tail.pop(0)
+                if not timed_out:
+                    dl_returncode = proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                timed_out = True
+
+            combined_out = "\n".join(out_tail)
+            if timed_out:
+                send_failure(
+                    "Download timed out — if this Space is still live on X, we'll retry once it finishes.",
+                    failure_category="transient",
+                    internal_error=f"yt-dlp timed out on attempt {attempt_idx} (4200s deadline)",
+                )
+                return
+
+            lower_out = combined_out.lower()
+            if "does not pass filter" in lower_out and "is_live" in lower_out:
+                send_failure(
+                    "Space is live on X — waiting to auto-save when it ends…",
+                    failure_category="live_wait",
+                    internal_error=combined_out[:600],
+                )
+                return
+
+            if dl_returncode == 0:
+                break
+
+            print(
+                f"[modal_public_ingest] yt-dlp attempt {attempt_idx}/{len(dl_tiers)} failed rc={dl_returncode}: {combined_out[:600]}",
+                flush=True,
+            )
+            if "replay is disabled" in lower_out or "no longer available" in lower_out:
+                send_failure(
+                    "This Space ended with replays disabled or is no longer available on X.",
+                    failure_category="permanent",
+                    internal_error=combined_out[:600],
+                )
+                return
+            if "not found" in lower_out or "404" in lower_out:
+                send_failure(
+                    "Space not found. Double-check the link and try again.",
+                    failure_category="permanent",
+                    internal_error=combined_out[:600],
+                )
+                return
 
         if dl_returncode != 0:
-            print(f"[modal_public_ingest] yt-dlp failed rc={dl_returncode}: {combined_out[:600]}", flush=True)
-            err_text = combined_out.lower()
-            if "replay is disabled" in err_text or "no longer available" in err_text:
-                send_failure("This Space replay is disabled or no longer available on X.")
-            elif "not found" in err_text:
-                send_failure("Space not found. Double-check the link and try again.")
-            else:
-                send_failure("Could not download audio from this link. Try uploading an .mp3 or .m4a file instead.")
+            send_failure(
+                "We hit a temporary download issue and will retry automatically.",
+                failure_category="transient",
+                internal_error=f"yt-dlp failed after {len(dl_tiers)} attempts (rc={dl_returncode}): {combined_out[:500]}",
+            )
             return
 
         info_files = list(tmpdir.glob("raw*.info.json"))
@@ -584,7 +634,9 @@ def ingest_space(payload: dict[str, Any]) -> None:
 
         if meta.get("is_live") is True or str(meta.get("live_status") or "").lower() == "is_live":
             send_failure(
-                "This Space is still live on X. Wait until it ends and paste the link again (or add a Public X List in Auto-Watchers)."
+                "Space is live on X — waiting to auto-save when it ends…",
+                failure_category="live_wait",
+                internal_error="info.json reported is_live=true",
             )
             return
 
@@ -595,11 +647,15 @@ def ingest_space(payload: dict[str, Any]) -> None:
             and not p.name.endswith((".json", ".part", ".ytdl", ".jpg", ".png", ".webp"))
         ]
         if not media_candidates:
-            send_failure("Download finished but no audio file was found.")
+            send_failure(
+                "We hit a temporary download issue and will retry automatically.",
+                failure_category="transient",
+                internal_error="Download exited 0 but no media file was produced.",
+            )
             return
         raw_path = max(media_candidates, key=lambda p: p.stat().st_size)
 
-        send_progress("splitting", "Optimizing audio across 8 CPU cores…", 60)
+        send_progress("splitting", "Optimizing audio for instant playback…", 60)
         normalized_m4a = tmpdir / "normalized.m4a"
         total_duration = _transcode_to_faststart_m4a(raw_path, normalized_m4a, workers=8)
         raw_path.unlink(missing_ok=True)
@@ -607,7 +663,11 @@ def ingest_space(payload: dict[str, Any]) -> None:
 
         total_bytes = sum(p["path"].stat().st_size for p in parts)
         if max_allowed_bytes > 0 and total_bytes > max_allowed_bytes:
-            send_failure("Storage quota exceeded for this download.")
+            send_failure(
+                "Storage limit reached for this download.",
+                failure_category="quota",
+                internal_error=f"total_bytes={total_bytes} > max_allowed_bytes={max_allowed_bytes}",
+            )
             return
 
         r2_endpoint = os.environ["PUBLIC_R2_ENDPOINT"].strip()
@@ -627,7 +687,7 @@ def ingest_space(payload: dict[str, Any]) -> None:
             use_threads=True,
         )
 
-        send_progress("splitting", "Uploading to cloud archive (16 parallel streams)…", 85)
+        send_progress("splitting", "Saving audio to your cloud archive…", 85)
 
         def _upload_part(p: dict[str, Any]) -> dict[str, Any]:
             r2_key = f"u/{user_id}/spaces/{space_id}/part-{p['part_number']}.m4a"
@@ -691,7 +751,11 @@ def ingest_space(payload: dict[str, Any]) -> None:
         )
     except Exception as exc:
         try:
-            send_failure(f"Download failed unexpectedly: {exc}")
+            send_failure(
+                "We hit a temporary download issue and will retry automatically.",
+                failure_category="transient",
+                internal_error=f"{type(exc).__name__}: {str(exc)[:600]}",
+            )
         except Exception:
             pass
     finally:
@@ -977,6 +1041,66 @@ def _diarize_segments_ecapa_batched(
     return True, out_centroids
 
 
+def _decode_audio_to_float32_mono_16k(audio_path: Path, force_ffmpeg: bool = False) -> tuple[Any, int]:
+    """
+    Safely decodes an audio chunk to contiguous float32 mono 16 kHz numpy array.
+    Checks soundfile header bounds strictly (<= 1 hour / 57.6M samples) so a bad FLAC
+    STREAMINFO header can never trigger `array is too big`, and falls back seamlessly
+    to raw FFmpeg PCM pipe decoding on any mismatch or error.
+    """
+    import numpy as np
+
+    max_safe_frames = 16000 * 3600  # 1 hour hard cap per chunk
+    if not force_ffmpeg:
+        try:
+            import soundfile as sf
+
+            info = sf.info(str(audio_path))
+            if (
+                int(getattr(info, "samplerate", 0) or 0) == 16000
+                and 0 < int(getattr(info, "frames", 0) or 0) <= max_safe_frames
+            ):
+                wav_np, wav_sr = sf.read(str(audio_path), dtype="float32")
+                if getattr(wav_np, "ndim", 1) > 1:
+                    wav_np = wav_np.mean(axis=1).astype(np.float32)
+                wav_np = np.ascontiguousarray(np.nan_to_num(wav_np, nan=0.0, posinf=0.0, neginf=0.0), dtype=np.float32)
+                if wav_np.size > 0:
+                    return wav_np, int(wav_sr)
+        except Exception as sf_err:
+            print(f"[decode] soundfile skipped ({type(sf_err).__name__}: {sf_err}); falling back to ffmpeg pipe", flush=True)
+
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(audio_path),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "f32le",
+            "-acodec",
+            "pcm_f32le",
+            "pipe:1",
+        ],
+        check=True,
+        capture_output=True,
+        timeout=300,
+    )
+    if not res.stdout:
+        raise ValueError("FFmpeg decoded 0 bytes of PCM audio.")
+    wav_np = np.frombuffer(res.stdout, dtype=np.float32).copy()
+    if wav_np.size == 0:
+        raise ValueError("FFmpeg decoded 0 audio samples.")
+    wav_np = np.ascontiguousarray(np.nan_to_num(wav_np, nan=0.0, posinf=0.0, neginf=0.0), dtype=np.float32)
+    return wav_np, 16000
+
+
 @app.function(
     image=transcribe_gpu_image,
     gpu=["L4", "A10G"],
@@ -993,13 +1117,14 @@ def transcribe_chunk_gpu(
     flac_bytes: bytes,
     offset_sec: float,
     chunk_dur_sec: float,
+    safe_mode: bool = False,
 ) -> dict[str, Any]:
     """
     Runs TF32-accelerated PyAnnote 3.1 + Batched faster-whisper large-v3-turbo +
-    SpeechBrain ECAPA speaker centroid extraction on a single 15-min FLAC slice.
-    Prioritizes NVIDIA L4 Ada Lovelace Tensor Core GPUs (27% lower cost/sec, instant
-    A10G overflow), loads baked weights from local NVMe, caches models in GPU VRAM,
-    and overlaps PyAnnote + CTranslate2 Whisper execution concurrently.
+    SpeechBrain ECAPA speaker centroid extraction on a single 15-min slice.
+    Uses bounded safe decoding with automatic FFmpeg fallback, supports `safe_mode`
+    on retries, and converts all errors to plain `RuntimeError` so GPU-only
+    exception classes never break Modal RPC deserialization.
     """
     os.environ["HF_HOME"] = "/models/hf"
     os.environ["TORCH_HOME"] = "/models/torch"
@@ -1009,7 +1134,6 @@ def transcribe_chunk_gpu(
     os.makedirs("/models/speechbrain", exist_ok=True)
 
     import numpy as np
-    import soundfile as sf
     import torch
     import torchaudio
     from faster_whisper import BatchedInferencePipeline, WhisperModel
@@ -1029,12 +1153,14 @@ def transcribe_chunk_gpu(
 
     tmpdir = Path(tempfile.mkdtemp(prefix=f"sp_chk_{chunk_index}_"))
     try:
+        if safe_mode:
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
         flac_path = tmpdir / "slice.flac"
         flac_path.write_bytes(flac_bytes)
-        wav_np, wav_sr = sf.read(str(flac_path), dtype="float32")
-        if getattr(wav_np, "ndim", 1) > 1:
-            wav_np = wav_np.mean(axis=1).astype(np.float32)
-        wav_np = np.ascontiguousarray(wav_np, dtype=np.float32)
+        wav_np, wav_sr = _decode_audio_to_float32_mono_16k(flac_path, force_ffmpeg=safe_mode)
 
         whisper_model = _PUBLIC_GPU_MODELS.get("whisper_model")
         if whisper_model is None:
@@ -1127,7 +1253,8 @@ def transcribe_chunk_gpu(
             return turns_local
 
         def _run_whisper() -> tuple[list[Any], Any]:
-            for bs in (24, 16, 8):
+            batch_sizes = (8,) if safe_mode else (24, 16, 8)
+            for bs in batch_sizes:
                 try:
                     seg_iter, inf = batched.transcribe(
                         wav_np,
@@ -1228,6 +1355,9 @@ def transcribe_chunk_gpu(
             "segments": chunk_segments,
             "centroids": centroids,
         }
+    except Exception as exc:
+        # Convert to plain stdlib RuntimeError so GPU-only exception classes never break RPC deserialization
+        raise RuntimeError(f"Chunk {chunk_index} failed ({type(exc).__name__}): {str(exc)[:300]}") from None
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -1304,50 +1434,114 @@ def _unify_speakers_across_chunks(chunk_results: list[dict[str, Any]]) -> list[d
     return segs
 
 
-def _slice_audio_to_16k_flac_chunks(audio_path: Path, out_dir: Path, base_offset: float) -> list[tuple[Path, float, float]]:
+def _slice_audio_to_16k_chunks(
+    audio_path: Path,
+    out_dir: Path,
+    base_offset: float,
+    chunk_sec: int = GPU_CHUNK_DURATION_SEC,
+    workers: int = 8,
+) -> list[tuple[Path, float, float]]:
     """
-    Single-pass 8-core FFmpeg decode + segment into sample-exact 15-min 16 kHz mono FLAC chunks.
+    Slices audio into standalone 16 kHz mono FLAC files with 100% valid STREAMINFO headers.
+    Uses individual `-ss` / `-t` FFmpeg passes in parallel instead of `-f segment -c:a flac`,
+    because FFmpeg's segmented FLAC muxer writes corrupt sample-count headers that crash soundfile.
     Returns list of (chunk_flac_path, global_offset_sec, chunk_duration_sec).
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-threads",
-            "0",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(audio_path),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "segment",
-            "-segment_time",
-            str(GPU_CHUNK_DURATION_SEC),
-            "-reset_timestamps",
-            "1",
-            "-c:a",
-            "flac",
-            str(out_dir / "chunk_%04d.flac"),
-        ],
-        check=True,
-        capture_output=True,
-        timeout=900,
-    )
-    chunk_files = sorted(p for p in out_dir.glob("chunk_*.flac") if p.stat().st_size > 0)
+    total_dur = _probe_duration_sec(audio_path)
+
+    if total_dur <= 0.0:
+        out_path = out_dir / "chunk_0000.flac"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-threads",
+                "0",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(audio_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "flac",
+                str(out_path),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=900,
+        )
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            return []
+        return [(out_path, base_offset, _probe_duration_sec(out_path))]
+
+    spans: list[tuple[int, float, float]] = []
+    start = 0.0
+    idx = 0
+    while start < total_dur:
+        dur = min(float(chunk_sec), total_dur - start)
+        if dur <= 0.15 and idx > 0:
+            break
+        spans.append((idx, start, dur))
+        start += float(chunk_sec)
+        idx += 1
+
+    def _encode_slice(item: tuple[int, float, float]) -> Path | None:
+        i, s_sec, d_sec = item
+        out_p = out_dir / f"chunk_{i:04d}.flac"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{s_sec:.3f}",
+                "-t",
+                f"{d_sec:.3f}",
+                "-i",
+                str(audio_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "flac",
+                str(out_p),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=300,
+        )
+        if out_p.is_file() and out_p.stat().st_size > 0:
+            return out_p
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, max(1, len(spans)))) as pool:
+        encoded = list(pool.map(_encode_slice, spans))
+
     out: list[tuple[Path, float, float]] = []
     running_offset = base_offset
-    for cf in chunk_files:
-        dur = _probe_duration_sec(cf)
-        out.append((cf, running_offset, dur))
+    for p in encoded:
+        if p is None:
+            continue
+        dur = _probe_duration_sec(p)
+        if dur <= 0.0:
+            continue
+        out.append((p, running_offset, dur))
         running_offset += dur
     return out
+
+
+# Backwards-compatible alias for any callers referencing the old name
+_slice_audio_to_16k_flac_chunks = _slice_audio_to_16k_chunks
 
 
 @app.function(
@@ -1409,9 +1603,9 @@ def transcribe_space(payload: dict[str, Any]) -> None:
         )
         dl_cfg = TransferConfig(max_concurrency=16, use_threads=True)
 
-        send_cb({"status": "downloading", "stage_label": "Preparing audio slices for parallel GPUs…", "progress_pct": 12})
+        send_cb({"status": "downloading", "stage_label": "Preparing audio for transcription…", "progress_pct": 12})
 
-        all_chunks: list[tuple[int, bytes, float, float]] = []
+        all_chunks: list[tuple[int, Path, float, float]] = []
         running_total_dur = 0.0
         chunk_counter = 0
 
@@ -1423,56 +1617,95 @@ def transcribe_space(payload: dict[str, Any]) -> None:
             local_audio = tmpdir / f"part_{idx + 1}.audio"
             s3.download_file(r2_bucket, r2_key, str(local_audio), Config=dl_cfg)
             part_base_offset = float(p.get("start_sec") or running_total_dur)
-            part_chunks = _slice_audio_to_16k_flac_chunks(local_audio, tmpdir / f"chunks_{idx + 1}", part_base_offset)
+            part_chunks = _slice_audio_to_16k_chunks(local_audio, tmpdir / f"chunks_{idx + 1}", part_base_offset)
             local_audio.unlink(missing_ok=True)
 
+            # Keep chunk .flac files on coordinator disk (not RAM) so 20h+ Spaces retry cleanly
             for cf_path, c_off, c_dur in part_chunks:
-                all_chunks.append((chunk_counter, cf_path.read_bytes(), c_off, c_dur))
+                all_chunks.append((chunk_counter, cf_path, c_off, c_dur))
                 running_total_dur = max(running_total_dur, c_off + c_dur)
-                cf_path.unlink(missing_ok=True)
                 chunk_counter += 1
 
         if not all_chunks:
-            send_cb({"status": "failed", "completion_id": completion_id, "error_message": "Audio contained no decodable speech chunks."})
+            send_cb(
+                {
+                    "status": "failed",
+                    "completion_id": completion_id,
+                    "failure_category": "permanent",
+                    "error_message": "Audio contained no decodable speech.",
+                    "internal_error": "0 chunks produced from _slice_audio_to_16k_chunks",
+                }
+            )
             return
 
         num_chunks = len(all_chunks)
-        gpu_count = min(num_chunks, MAX_PARALLEL_GPU_CONTAINERS)
         send_cb(
             {
                 "status": "downloading",
                 "stage_label": (
-                    f"Transcribing on {gpu_count} parallel GPU{'s' if gpu_count != 1 else ''} (0/{num_chunks} chunks)…"
+                    f"Transcribing & labeling speakers (0/{num_chunks} chunks)…"
                     if num_chunks > 1
-                    else "Transcribing & labeling speakers on A10G/L4 GPU…"
+                    else "Transcribing & labeling speakers…"
                 ),
                 "progress_pct": 22,
             }
         )
 
-        # Spawn all GPU chunk containers concurrently and collect as they finish for live progress
-        handles = [
-            (c_idx, transcribe_chunk_gpu.spawn(c_idx, c_bytes, c_off, c_dur))
-            for (c_idx, c_bytes, c_off, c_dur) in all_chunks
+        # Sliding-window dispatch with per-chunk 3x auto-retry (safe_mode=True on retry)
+        max_chunk_attempts = 3
+        queue: list[tuple[int, Path, float, float, int]] = [
+            (c_idx, cf_path, c_off, c_dur, 1) for (c_idx, cf_path, c_off, c_dur) in all_chunks
         ]
-        # Free raw FLAC bytes from coordinator RAM immediately after spawning
-        all_chunks.clear()
-
+        in_flight: dict[int, tuple[Any, Path, float, float, int]] = {}
         results_by_idx: dict[int, dict[str, Any]] = {}
-        pending = dict(handles)
         highest_pct = 22
         last_heartbeat = time.monotonic()
-        while pending:
+
+        def _spawn_more() -> None:
+            while queue and len(in_flight) < MAX_PARALLEL_GPU_CONTAINERS:
+                c_idx, cf_path, c_off, c_dur, attempt = queue.pop(0)
+                use_safe = attempt >= 2
+                fc = transcribe_chunk_gpu.spawn(c_idx, cf_path.read_bytes(), c_off, c_dur, use_safe)
+                in_flight[c_idx] = (fc, cf_path, c_off, c_dur, attempt)
+
+        _spawn_more()
+
+        while in_flight or queue:
+            _spawn_more()
             done_now: list[int] = []
-            for c_idx, fc in list(pending.items()):
+            for c_idx, (fc, cf_path, c_off, c_dur, attempt) in list(in_flight.items()):
                 try:
                     res = fc.get(timeout=0.4)
                     results_by_idx[c_idx] = res
+                    cf_path.unlink(missing_ok=True)
                     done_now.append(c_idx)
                 except (TimeoutError, modal.exception.TimeoutError):
                     continue
+                except Exception as chunk_err:
+                    done_now.append(c_idx)
+                    if attempt < max_chunk_attempts:
+                        print(
+                            f"[transcribe_space] chunk {c_idx} attempt {attempt}/{max_chunk_attempts} failed ({chunk_err}); retrying in safe_mode",
+                            flush=True,
+                        )
+                        if attempt == 2:
+                            time.sleep(4.0)
+                        queue.append((c_idx, cf_path, c_off, c_dur, attempt + 1))
+                        send_cb(
+                            {
+                                "status": "downloading",
+                                "stage_label": f"Recovering chunk {c_idx + 1} automatically (retry {attempt + 1}/{max_chunk_attempts})…",
+                                "progress_pct": highest_pct,
+                            }
+                        )
+                    else:
+                        raise RuntimeError(
+                            f"Chunk {c_idx + 1}/{num_chunks} failed after {max_chunk_attempts} attempts: {chunk_err}"
+                        ) from None
             for c_idx in done_now:
-                pending.pop(c_idx, None)
+                in_flight.pop(c_idx, None)
+            _spawn_more()
+
             if done_now:
                 completed = len(results_by_idx)
                 highest_pct = max(highest_pct, min(94, 22 + int((completed / num_chunks) * 72)))
@@ -1481,14 +1714,14 @@ def transcribe_space(payload: dict[str, Any]) -> None:
                     {
                         "status": "downloading",
                         "stage_label": (
-                            f"Transcribing on {gpu_count} parallel GPUs ({completed}/{num_chunks} chunks done)…"
+                            f"Transcribing & labeling speakers ({completed}/{num_chunks} chunks done)…"
                             if num_chunks > 1
                             else "Finalizing speaker labels…"
                         ),
                         "progress_pct": highest_pct,
                     }
                 )
-            elif pending:
+            elif in_flight:
                 now_hb = time.monotonic()
                 if now_hb - last_heartbeat >= 4.0:
                     last_heartbeat = now_hb
@@ -1500,9 +1733,9 @@ def transcribe_space(payload: dict[str, Any]) -> None:
                             {
                                 "status": "downloading",
                                 "stage_label": (
-                                    f"Transcribing & separating speakers on {gpu_count} parallel GPUs ({completed}/{num_chunks} chunks)…"
+                                    f"Transcribing & labeling speakers ({completed}/{num_chunks} chunks)…"
                                     if num_chunks > 1
-                                    else "Transcribing & separating speakers on A10G/L4 GPU…"
+                                    else "Transcribing & separating speakers…"
                                 ),
                                 "progress_pct": highest_pct,
                             }
@@ -1574,7 +1807,9 @@ def transcribe_space(payload: dict[str, Any]) -> None:
                     "user_id": user_id,
                     "status": "failed",
                     "completion_id": completion_id,
-                    "error_message": f"Transcription failed: {str(exc)[:220]}",
+                    "failure_category": "transient",
+                    "error_message": "We hit a temporary transcription issue and will retry automatically.",
+                    "internal_error": f"{type(exc).__name__}: {str(exc)[:600]}",
                 },
             )
         except Exception:
@@ -1634,5 +1869,58 @@ def enqueue_ingest():
 
         await transcribe_space.spawn.aio(payload)
         return JSONResponse({"ok": True, "accepted": True}, status_code=202)
+
+    @web.post("/smoke-test")
+    async def handle_smoke_test(request: Request):
+        secret = os.environ.get("INGEST_WORKER_SECRET", "").strip()
+        raw_body = await request.body()
+        ts_hdr = request.headers.get("x-spacepipe-timestamp", "")
+        sig_hdr = request.headers.get("x-spacepipe-signature", "")
+
+        if not _verify_hmac(secret, ts_hdr, sig_hdr, raw_body):
+            return JSONResponse({"ok": False, "error": "Invalid signature"}, status_code=401)
+
+        tmpdir = Path(tempfile.mkdtemp(prefix="sp_smoke_"))
+        try:
+            src_wav = tmpdir / "smoke.wav"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=3",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    str(src_wav),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            chunks = _slice_audio_to_16k_chunks(src_wav, tmpdir / "slices", 0.0)
+            if not chunks:
+                return JSONResponse({"ok": False, "error": "Smoke test produced 0 slices"}, status_code=500)
+            flac_path, offset_sec, dur_sec = chunks[0]
+            res = await transcribe_chunk_gpu.remote.aio(0, flac_path.read_bytes(), offset_sec, dur_sec, False)
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "duration_sec": round(float(res.get("duration_sec") or 0.0), 2),
+                    "diar_engine": res.get("diar_engine"),
+                    "language": res.get("language"),
+                },
+                status_code=200,
+            )
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}, status_code=500)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
     return web

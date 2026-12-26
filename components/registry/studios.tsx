@@ -2,7 +2,7 @@ import React from 'react';
 import {
   LayoutDashboard, PlusCircle, Library, FileSearch, Scale, Flame,
   Film, FileText, AudioWaveform, Mic2, Video, Bot, UserSearch,
-  History, Eye, Settings, Zap, Rocket, Github
+  History, Eye, Settings, Zap, Rocket, Github, BarChart3
 } from 'lucide-react';
 import { EnhancedConfig } from '../../types';
 
@@ -118,6 +118,13 @@ export const STUDIO_REGISTRY: StudioPlugin[] = [
     tier: 'studio',
     icon: <Bot size={15} />,
     description: 'Intelligent assistant with tool-calling capabilities across the platform',
+  },
+  {
+    id: 'site-analytics',
+    label: 'Site Analytics',
+    tier: 'studio',
+    icon: <BarChart3 size={15} />,
+    description: 'Private traffic, signups, and daily digest for spacepipe.app',
   },
 
   // Tier 2: Settings & Pipeline

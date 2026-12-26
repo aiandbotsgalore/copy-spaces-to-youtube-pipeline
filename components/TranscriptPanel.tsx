@@ -109,6 +109,8 @@ interface Props {
   config: EnhancedConfig;
   initialReleaseId?: number | string | null;
   initialStartSec?: number;
+  initialPartNumber?: number;
+  initialAutoplay?: boolean;
   initialJumpNonce?: number;
 }
 
@@ -463,7 +465,7 @@ const GlobalSearchLiveText: React.FC<{
 // Component
 // ─────────────────────────────────────────────────────────────────────────────
 
-const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialStartSec, initialJumpNonce }) => {
+const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialStartSec, initialPartNumber, initialAutoplay, initialJumpNonce }) => {
   const demoMode = useMemo(() => isPublicDemoMode(), []);
   const [releases, setReleases] = useState<Release[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1081,24 +1083,58 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     return [r.name || '', r.tag_name, host, `@${host}`].some(v => v.toLowerCase().includes(q)) || matchesHostQuery(host, q);
   }), [effectiveReleases, episodeFilter, selectedSidebarHost, selectedSidebarSpeaker, episodeQuery, getEpisodeHost, transcriptAvailable, releaseHasSpeaker]);
   const selectedRelease = useMemo(() => effectiveReleases.find(r => r.id === selectedId), [effectiveReleases, selectedId]);
-  // Open an episode requested by tag or id (e.g. from Logan Timeline or Investigative Radar) and sync deep-link timestamp
+  // Open an episode requested by tag, title, or id (e.g. from AI Copilot, Logan Timeline, or Investigative Radar)
+  // and sync exact part pill, deep-link scroll timestamp, and optional audio playback.
+  const resolveTargetRelease = useCallback((target: number | string | null | undefined) => {
+    if (target == null) return null;
+    if (typeof target === 'number') {
+      return effectiveReleases.find(r => r.id === target) || null;
+    }
+    const raw = String(target).trim();
+    if (!raw) return null;
+    const exact = effectiveReleases.find(r => r.tag_name === raw);
+    if (exact) return exact;
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/\(?\bpart\s*\d+\b\)?/gi, ' ')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const key = norm(raw);
+    if (!key) return null;
+    const exactTitle = effectiveReleases.find(r => norm(r.name || '') === key);
+    if (exactTitle) return exactTitle;
+    if (key.length >= 6) {
+      return (
+        effectiveReleases.find(r => {
+          const t = norm(r.name || '');
+          return t.length >= 6 && (t.includes(key) || key.includes(t));
+        }) || null
+      );
+    }
+    return null;
+  }, [effectiveReleases]);
+  const lastHandledJumpNonceRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (initialReleaseId == null) return;
+    const match = resolveTargetRelease(initialReleaseId);
+    if (initialPartNumber && initialPartNumber >= 1) {
+      setSelectedPartNum(initialPartNumber);
+    }
     if (initialStartSec !== undefined) {
       targetScrollRef.current = {
-        releaseId: typeof initialReleaseId === 'number' ? initialReleaseId : -1,
-        tag: typeof initialReleaseId === 'string' ? initialReleaseId : undefined,
+        releaseId: match ? match.id : (typeof initialReleaseId === 'number' ? initialReleaseId : -1),
+        tag: match ? match.tag_name : (typeof initialReleaseId === 'string' ? initialReleaseId : undefined),
         sec: initialStartSec,
       };
       targetScrollSecRef.current = initialStartSec;
     }
-    if (typeof initialReleaseId === 'number') {
+    if (match) {
+      setSelectedId(match.id);
+    } else if (typeof initialReleaseId === 'number') {
       setSelectedId(initialReleaseId);
-      return;
     }
-    const match = effectiveReleases.find(r => r.tag_name === initialReleaseId);
-    if (match) setSelectedId(match.id);
-  }, [initialReleaseId, initialStartSec, initialJumpNonce, effectiveReleases]);
+  }, [initialReleaseId, initialStartSec, initialPartNumber, initialJumpNonce, resolveTargetRelease]);
 
   const selectedHost = useMemo(() => getEpisodeHost(selectedRelease), [getEpisodeHost, selectedRelease]);
   const episodeParts = useMemo(() => selectedRelease ? getReleaseParts(selectedRelease) : [], [selectedRelease]);
@@ -1120,6 +1156,64 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   }, [episodeParts]);
   const isContinuousStitched = Boolean(stitchedParts && stitchedParts.length > 1);
   const isSelectedEpisodeInPlayer = Boolean(selectedRelease && current?.id === selectedRelease.id);
+
+  // Once the target episode's parts are known, select the exact part pill (and seek/play if requested)
+  useEffect(() => {
+    if (initialReleaseId == null || !selectedRelease) return;
+    const matched = resolveTargetRelease(initialReleaseId);
+    const isTarget = Boolean(matched && matched.id === selectedRelease.id);
+    if (!isTarget || episodeParts.length === 0) return;
+
+    const targetPart =
+      (initialPartNumber && episodeParts.find(p => p.partNumber === initialPartNumber)) ||
+      (initialStartSec !== undefined ? resolvePartForGlobalSec(episodeParts, initialStartSec) : null);
+
+    // If caller passed a partNumber + part-local startSec (e.g. Part 2 @ 1:04:32 = 3872s),
+    // convert to global episode seconds so transcript scroll and stitched audio both align.
+    const partOffset = targetPart?.partStartSec ?? 0;
+    const effectiveGlobalSec =
+      initialStartSec !== undefined &&
+      targetPart &&
+      partOffset > 0 &&
+      initialStartSec < partOffset
+        ? partOffset + initialStartSec
+        : initialStartSec;
+
+    if (targetPart && targetPart.partNumber !== selectedPartNum) {
+      setSelectedPartNum(targetPart.partNumber);
+    }
+    if (effectiveGlobalSec !== undefined) {
+      targetScrollRef.current = {
+        releaseId: selectedRelease.id,
+        tag: selectedRelease.tag_name,
+        sec: effectiveGlobalSec,
+      };
+      targetScrollSecRef.current = effectiveGlobalSec;
+    }
+    if (
+      initialJumpNonce !== lastHandledJumpNonceRef.current &&
+      (initialAutoplay || (isSelectedEpisodeInPlayer && effectiveGlobalSec !== undefined))
+    ) {
+      lastHandledJumpNonceRef.current = initialJumpNonce;
+      const targetMp3 = targetPart?.mp3Asset ?? mp3Asset;
+      const seekSec = effectiveGlobalSec ?? partOffset;
+      if (initialAutoplay && targetMp3) {
+        const baseName = selectedRelease.name || selectedRelease.tag_name;
+        play(
+          {
+            id: selectedRelease.id,
+            baseTitle: baseName,
+            title: targetPart ? `${baseName} (${targetPart.label})` : baseName,
+            audioUrl: targetMp3.browser_download_url,
+            parts: stitchedParts,
+          },
+          seekSec,
+        );
+      } else if (isSelectedEpisodeInPlayer) {
+        seek(seekSec);
+      }
+    }
+  }, [initialReleaseId, initialStartSec, initialPartNumber, initialAutoplay, initialJumpNonce, selectedRelease, episodeParts]);
   const isSelectedPartAudioActive = Boolean(
     selectedRelease &&
     current?.id === selectedRelease.id &&
@@ -1932,12 +2026,20 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     });
   }, [parsedUtterances, episodeParts, partSlice.sliced, activePart, effectiveSpeakerMap, turnSpeakerAssignments, timeOffsetSec, voiceProfiles]);
 
-  // Keep selectedPartNum pill highlighted in sync with playback as stitched playback crosses 10h/20h/30h/40h
+  // Keep selectedPartNum pill in sync ONLY when playback crosses into a NEW part
+  // (never snap back when the user manually clicks another part pill to browse/jump).
+  const prevPlayingPartNumRef = useRef<number | null>(null);
   useEffect(() => {
-    if (playingPart && playingPart.partNumber !== selectedPartNum && isCurrentEpisodePlaying) {
-      setSelectedPartNum(playingPart.partNumber);
+    const currentPlayingNum = playingPart?.partNumber ?? null;
+    if (
+      currentPlayingNum !== null &&
+      currentPlayingNum !== prevPlayingPartNumRef.current &&
+      isCurrentEpisodePlaying
+    ) {
+      setSelectedPartNum(currentPlayingNum);
     }
-  }, [playingPart, selectedPartNum, isCurrentEpisodePlaying]);
+    prevPlayingPartNumRef.current = currentPlayingNum;
+  }, [playingPart?.partNumber, isCurrentEpisodePlaying]);
 
   // Lazy-load compact .words.json sidecar only once playback begins for an episode with split word timings
   useEffect(() => {
@@ -5457,8 +5559,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Jump:</span>
                         <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 overflow-x-auto">
                           {episodeParts.map(part => {
-                            const highlightedPartNum = playingPart?.partNumber || selectedPartNum;
-                            const isSelected = highlightedPartNum === part.partNumber;
+                            const isSelected = selectedPartNum === part.partNumber;
                             const isThisPartPlaying = Boolean(part.mp3Asset && current?.id === selectedRelease.id && current?.audioUrl === part.mp3Asset.browser_download_url && isPlaying);
                             const sliceCount = partTurnCounts.get(part.partNumber);
                             const hitCount = partSearchHitCounts.get(part.partNumber) || 0;
@@ -5467,11 +5568,30 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             return (
                               <button
                                 key={part.partNumber}
+                                type="button"
                                 onClick={() => {
+                                  const partStart = part.partStartSec ?? 0;
                                   setSelectedPartNum(part.partNumber);
+                                  // Switch the active player to the clicked part when this episode is loaded
+                                  if (isSelectedEpisodeInPlayer && part.mp3Asset) {
+                                    if (isContinuousStitched) {
+                                      seek(partStart);
+                                    } else {
+                                      const baseName = selectedRelease.name || selectedRelease.tag_name;
+                                      play(
+                                        {
+                                          id: selectedRelease.id,
+                                          baseTitle: baseName,
+                                          title: `${baseName} (${part.label})`,
+                                          audioUrl: part.mp3Asset.browser_download_url,
+                                          parts: stitchedParts,
+                                        },
+                                        partStart,
+                                      );
+                                    }
+                                  }
                                   const loadedContinuous = hasLoadedTranscript && (partSlice.sliced || part.isCombinedTranscript || part.transcriptAsset?.id === activePart?.transcriptAsset?.id || !part.transcriptAsset);
                                   if (loadedContinuous) {
-                                    const partStart = part.partStartSec ?? 0;
                                     const partEnd = part.partNumber === episodeParts[episodeParts.length - 1]?.partNumber
                                       ? Number.POSITIVE_INFINITY
                                       : (part.partEndSec ?? (partStart + (part.durationSec || 36000)));

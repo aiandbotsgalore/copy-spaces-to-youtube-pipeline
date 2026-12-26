@@ -94,6 +94,7 @@ export interface SearchIndexEpisode {
   episode_date?: string | null;
   body?: string | null;
   audio_url: string;
+  audio_size_bytes?: number | null;
   segment_count: number;
   segments: SearchIndexSegment[];
 }
@@ -116,6 +117,7 @@ export interface EpisodeSummary {
   published_at: string;
   episode_date?: string | null;
   audio_url: string;
+  audio_size_bytes?: number | null;
   segment_count: number;
   body?: string;
   speakers?: string[];

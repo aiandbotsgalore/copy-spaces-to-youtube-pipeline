@@ -22,12 +22,22 @@ import { usePlayerControls } from '../contexts/PlayerContext';
 import { useMontageClips } from '../contexts/MontageContext';
 import { CopilotMarkdown } from './CopilotMarkdown';
 import { CopilotAttachmentViewer } from './CopilotAttachmentViewer';
+import { ActionCard } from './copilot/ActionCard';
 import { extractLiveStudioContext } from '../utils/liveContextExtractor';
 import { sendCopilotMessage } from '../utils/copilotClient';
 import { buildCompactStateSummary } from '../utils/copilotState';
 import { resolveActionTier } from '../utils/contracts/copilotActions';
 import { DEFAULT_COPILOT_MODEL } from '../utils/copilotModels';
 import { saveSession, type CopilotSession } from '../utils/copilotStorage';
+import {
+  extractEpisodeTag,
+  findEpisodeInCache,
+  getOrFetchSummaryIndex,
+  resolveEpisodeAudioSync,
+  resolveMultiPartClipWindow,
+  toStitchedAudioParts,
+} from '../utils/audioResolver';
+import { isPlaceholderAudioUrl } from '../utils/audioUrl';
 import type {
   CopilotMessage,
   CopilotAction,
@@ -90,12 +100,18 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
   const {
     model,
     autoApply,
-    applyAction,
+    applyActionDetailed,
+    revertAction,
     contextPayload,
     widgetSessionId,
     setActiveSessionId,
     updateSessionData,
   } = useCopilot();
+
+  // Prime in-memory episode summary index so multi-part timestamp playback works immediately
+  useEffect(() => {
+    void getOrFetchSummaryIndex();
+  }, []);
 
   const { config } = useConfig();
   const player = usePlayerControls();
@@ -527,10 +543,12 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
 
       const enrichedActions: CopilotAction[] = (res.actions || []).map((a) => {
         const tier = a.tier ?? resolveActionTier(a.action, a.params);
+        const preservedStatus = a.status || (a.action === 'SEARCH_TRANSCRIPTS' ? 'completed' : 'pending');
         return {
           ...a,
           tier,
-          status: a.action === 'SEARCH_TRANSCRIPTS' ? (a.status || 'completed') : 'pending',
+          status: preservedStatus,
+          applied: preservedStatus === 'completed' || a.applied,
         };
       });
 
@@ -558,36 +576,13 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
         )
       );
 
-      if (autoApply && enrichedActions.length > 0) {
+      if (enrichedActions.length > 0) {
         for (const action of enrichedActions) {
-          const isReadOnly = action.action === 'SEARCH_TRANSCRIPTS' || action.action.startsWith('GET_') || action.action === 'INSPECT_KNOWLEDGE_GRAPH' || action.action === 'FETCH_RAW_AUDIO' || action.action === 'READ_FILE' || action.action === 'INTROSPECT_NODE_LINKAGE' || action.action === 'REVEAL_VECTOR_EMBEDDINGS' || action.action === 'STREAM_LIVE_LOGS';
-          if (!isReadOnly && action.status !== 'completed' && action.tier !== undefined && action.tier < 2) {
-            const success = await applyAction(action, { triggerSource: 'auto_apply' });
-            if (success && action.action === 'GENERATE_IMAGE' && action.resultData?.image_url) {
-              setTabs((prev) =>
-                prev.map((t) => {
-                  if (t.id !== targetTabId) return t;
-                  return {
-                    ...t,
-                    messages: t.messages.map((m) => {
-                      if (m.id !== assistantMsg.id) return m;
-                      const genImages = [{
-                        image_url: action.resultData!.image_url,
-                        filename: action.resultData!.filename,
-                        prompt_used: action.resultData!.prompt_used || action.params.prompt,
-                        model_used: action.resultData!.model_used,
-                        cost: action.resultData!.cost,
-                      }];
-                      return {
-                        ...m,
-                        generatedImages: [...(m.generatedImages || []), ...genImages],
-                      };
-                    }),
-                    updatedAt: Date.now(),
-                  };
-                })
-              );
-            }
+          if (action.status === 'completed' || action.status === 'no_matches' || action.status === 'failed') continue;
+          if (action.action === 'SEARCH_TRANSCRIPTS') continue;
+          const shouldAutoRun = action.tier === 0 || (autoApply && action.tier !== undefined && action.tier < 2);
+          if (shouldAutoRun) {
+            await executeWidgetAction(targetTabId, assistantMsg.id, action, { triggerSource: 'auto_apply' });
           }
         }
       }
@@ -606,6 +601,88 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
         return next;
       });
     }
+  };
+
+  const executeWidgetAction = async (
+    targetTabId: string,
+    messageId: string,
+    action: CopilotAction,
+    options?: { confirmed?: boolean; triggerSource?: 'user' | 'auto_apply' | 'palette' | 'chain' }
+  ) => {
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.id !== targetTabId) return t;
+        return {
+          ...t,
+          messages: t.messages.map((m) =>
+            m.id !== messageId || !m.actions
+              ? m
+              : {
+                  ...m,
+                  actions: m.actions.map((a) => (a.id === action.id ? { ...a, status: 'running' } : a)),
+                }
+          ),
+        };
+      })
+    );
+
+    const { ok, updatedAction, result } = await applyActionDetailed(action, options);
+
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.id !== targetTabId) return t;
+        return {
+          ...t,
+          messages: t.messages.map((m) => {
+            if (m.id !== messageId || !m.actions) return m;
+            let nextImages = m.generatedImages;
+            if (ok && action.action === 'GENERATE_IMAGE' && result.resultData?.image_url) {
+              const imgData = {
+                image_url: result.resultData.image_url,
+                filename: result.resultData.filename,
+                prompt_used: result.resultData.prompt_used || action.params.prompt,
+                model_used: result.resultData.model_used,
+                cost: result.resultData.cost,
+              };
+              const existing = m.generatedImages || [];
+              if (!existing.some((img) => img.filename === imgData.filename)) {
+                nextImages = [...existing, imgData];
+              }
+            }
+            return {
+              ...m,
+              actions: m.actions.map((a) => (a.id === action.id ? updatedAction : a)),
+              generatedImages: nextImages,
+            };
+          }),
+          updatedAt: Date.now(),
+        };
+      })
+    );
+  };
+
+  const revertWidgetAction = async (targetTabId: string, messageId: string, action: CopilotAction) => {
+    const reverted = await revertAction(action);
+    if (!reverted) return;
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.id !== targetTabId) return t;
+        return {
+          ...t,
+          messages: t.messages.map((m) =>
+            m.id !== messageId || !m.actions
+              ? m
+              : {
+                  ...m,
+                  actions: m.actions.map((a) =>
+                    a.id === action.id ? { ...a, applied: false, reverted: true, status: 'pending' } : a
+                  ),
+                }
+          ),
+          updatedAt: Date.now(),
+        };
+      })
+    );
   };
 
   const handleExpandToStudioTab = async () => {
@@ -854,17 +931,69 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
                         content={m.content}
                         onSeek={(sec) => player.seek(sec)}
                         onPlay={(sec, meta) => {
-                          const matched = m.matches?.[0];
-                          const audioUrl = meta?.audioUrl || matched?.audio_url;
-                          if (audioUrl) {
+                          const matched =
+                            (meta?.audioUrl ? m.matches?.find((match) => match.audio_url === meta.audioUrl) : undefined) ||
+                            m.matches?.find((match) => Number.isFinite(match.start_timestamp) && Math.abs(match.start_timestamp - sec) <= 5) ||
+                            m.matches?.[0];
+                          const msgTag = extractEpisodeTag(m.content);
+                          const candidateTag =
+                            (typeof meta?.episodeId === 'string' ? meta.episodeId : undefined) ||
+                            matched?.episode_id ||
+                            msgTag ||
+                            contextPayload.currentEpisode?.releaseTag;
+                          const candidateTitle =
+                            meta?.episodeTitle ||
+                            matched?.episode_title ||
+                            contextPayload.currentEpisode?.title;
+                          const cachedEp = findEpisodeInCache(candidateTag || candidateTitle);
+                          const stitchedParts = toStitchedAudioParts(cachedEp);
+
+                          let audioUrl =
+                            meta?.audioUrl ||
+                            cachedEp?.audio_url ||
+                            matched?.audio_url ||
+                            contextPayload.currentEpisode?.audioUrl;
+
+                          if (isPlaceholderAudioUrl(audioUrl)) {
+                            const resolved = resolveEpisodeAudioSync({ tag: candidateTag, title: candidateTitle });
+                            if (resolved) audioUrl = resolved.audioUrl;
+                          }
+
+                          if (audioUrl && !isPlaceholderAudioUrl(audioUrl)) {
                             player.play(
                               {
-                                id: meta?.episodeId || matched?.episode_id || Date.now(),
-                                title: meta?.episodeTitle || matched?.episode_title || 'Audio Moment',
+                                id: cachedEp?.release_id || meta?.episodeId || matched?.episode_id || contextPayload.currentEpisode?.releaseId || Date.now(),
+                                title: candidateTitle || cachedEp?.title || 'Audio Moment',
                                 audioUrl,
+                                ...(stitchedParts && stitchedParts.length > 1 ? { parts: stitchedParts } : {}),
                               },
                               sec
                             );
+                          } else {
+                            player.seek(sec);
+                          }
+                        }}
+                        onAppendToReel={() => {
+                          const firstMatch = m.matches?.[0];
+                          if (firstMatch) {
+                            const ep = findEpisodeInCache(firstMatch.episode_id || firstMatch.episode_title);
+                            const rawEnd = firstMatch.end_timestamp || firstMatch.start_timestamp + 25;
+                            const mapped = resolveMultiPartClipWindow(ep, firstMatch.start_timestamp, rawEnd);
+                            montage.addClip({
+                              id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                              title: `${firstMatch.speaker}: ${firstMatch.snippet.slice(0, 25)}...`,
+                              quote: firstMatch.snippet,
+                              speaker: firstMatch.speaker,
+                              sourceTitle: firstMatch.episode_title,
+                              sourceTag: firstMatch.episode_id,
+                              audioUrl: mapped?.audioUrl || firstMatch.audio_url || contextPayload.currentEpisode?.audioUrl,
+                              startSec: mapped ? mapped.startSec : firstMatch.start_timestamp,
+                              endSec: mapped?.endSec ?? rawEnd,
+                              sourceDurationSec: mapped?.sourceDurationSec ?? ep?.duration_sec ?? undefined,
+                              category: 'Highlights',
+                              severity: 8,
+                              tensionScore: 7,
+                            });
                           }
                         }}
                       />
@@ -969,6 +1098,21 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
                       );
                     })()}
 
+                    {/* Executable Action Cards (including Tier 2 confirmations & inspections) */}
+                    {m.actions && m.actions.length > 0 && (
+                      <div className="mt-2.5 pt-2 border-t border-slate-700/60 space-y-1.5">
+                        {m.actions.map((action) => (
+                          <ActionCard
+                            key={action.id}
+                            action={action}
+                            compact
+                            onApply={(opts) => executeWidgetAction(activeTabId, m.id, action, opts)}
+                            onRevert={() => revertWidgetAction(activeTabId, m.id, action)}
+                          />
+                        ))}
+                      </div>
+                    )}
+
                     {/* Quick Action Chips in Assistant Messages */}
                     {m.matches && m.matches.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-slate-700/50 flex flex-wrap gap-1">
@@ -976,6 +1120,9 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
                           <button
                             key={idx}
                             onClick={() => {
+                              const ep = findEpisodeInCache(match.episode_id || match.episode_title);
+                              const rawEnd = match.end_timestamp || match.start_timestamp + 25;
+                              const mapped = resolveMultiPartClipWindow(ep, match.start_timestamp, rawEnd);
                               montage.addClip({
                                 id: `clip_${Date.now()}_${idx}`,
                                 title: `${match.speaker}: ${match.snippet.slice(0, 25)}...`,
@@ -983,9 +1130,10 @@ export const FloatingCopilotWidget: React.FC<FloatingCopilotWidgetProps> = ({ ac
                                 speaker: match.speaker,
                                 sourceTitle: match.episode_title,
                                 sourceTag: match.episode_id,
-                                audioUrl: match.audio_url,
-                                startSec: match.start_timestamp,
-                                endSec: match.end_timestamp || match.start_timestamp + 25,
+                                audioUrl: mapped?.audioUrl || match.audio_url || contextPayload.currentEpisode?.audioUrl,
+                                startSec: mapped ? mapped.startSec : match.start_timestamp,
+                                endSec: mapped?.endSec ?? rawEnd,
+                                sourceDurationSec: mapped?.sourceDurationSec ?? ep?.duration_sec ?? undefined,
                                 category: 'Highlights',
                                 severity: 8,
                                 tensionScore: 7,

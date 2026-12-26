@@ -418,6 +418,7 @@ function main() {
       published_at: ep.published_at,
       episode_date: ep.episode_date,
       audio_url: audioRelUrl,
+      audio_size_bytes: byteSize,
       segment_count: segments.length,
       body,
       duration_sec: ep.duration_sec,

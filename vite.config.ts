@@ -23,6 +23,7 @@ import {
   createVoiceProfileFastRescanHandler,
 } from './server/voiceProfileAutoEnroll';
 import { createEvidenceEnhancementHandler } from './server/evidenceEnhancementHandler';
+import { createSiteAnalyticsMiddleware } from './server/siteAnalyticsMiddleware';
 
 function isLoopbackAddr(addr?: string): boolean {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -53,6 +54,7 @@ function setupProxyMiddlewares(middlewares: any, env?: any, mode: string = 'deve
     if (env.HF_BACKUP_TOKEN && !process.env.HF_BACKUP_TOKEN) process.env.HF_BACKUP_TOKEN = env.HF_BACKUP_TOKEN;
     if (env.VOXCPM_SPACE && !process.env.VOXCPM_SPACE) process.env.VOXCPM_SPACE = env.VOXCPM_SPACE;
   }
+  middlewares.use('/api/admin/site-analytics', createSiteAnalyticsMiddleware(__dirname));
   // Lexical search across every transcript on disk (public/transcripts), for the Transcripts search overlay.
   middlewares.use('/api/transcripts/search', async (req: any, res: any) => {
     try {

@@ -291,15 +291,15 @@ describe('Ascension Copilot Action Contracts & Tiers', () => {
 
     // Tier 1
     expect(resolveActionTier('MUTATE_KNOWLEDGE_GRAPH', {})).toBe(1);
-    expect(resolveActionTier('WRITE_FILE', {})).toBe(1);
-    expect(resolveActionTier('SYNTHESIZE_VOX', {})).toBe(2); // Tier 2 unless AUTO_EXECUTE_VOX
-    expect(resolveActionTier('RENDER_AVATAR_DIRECT', {})).toBe(2);
     expect(resolveActionTier('CLONE_VOICE_PROFILE', {})).toBe(1);
     expect(resolveActionTier('SYNC_CRON', {})).toBe(1);
-    expect(resolveActionTier('SEND_DISCORD_MESSAGE', {})).toBe(1);
-    expect(resolveActionTier('SEND_SLACK_MESSAGE', {})).toBe(1);
 
-    // Tier 2
+    // Tier 2 (irreversible disk/external side effects & GPU/workflow triggers)
+    expect(resolveActionTier('WRITE_FILE', {})).toBe(2);
+    expect(resolveActionTier('SEND_DISCORD_MESSAGE', {})).toBe(2);
+    expect(resolveActionTier('SEND_SLACK_MESSAGE', {})).toBe(2);
+    expect(resolveActionTier('SYNTHESIZE_VOX', {})).toBe(2); // Tier 2 unless AUTO_EXECUTE_VOX
+    expect(resolveActionTier('RENDER_AVATAR_DIRECT', {})).toBe(2);
     expect(resolveActionTier('EXECUTE_BASH_COMMAND', {})).toBe(2);
     expect(resolveActionTier('WRITE_WORKFLOW_FILE', {})).toBe(2);
     expect(resolveActionTier('TOGGLE_KILL_SWITCH', {})).toBe(2);

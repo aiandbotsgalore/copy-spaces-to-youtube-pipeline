@@ -21,11 +21,55 @@ export const AUDIO_PROXY_PATH = '/api/montage/audio';
 const MAX_REDIRECTS = 5;
 const MAX_SLICE_DURATION = 300; // 5 minutes maximum for on-demand micro-clips
 
-// In-memory cache for Content-Length, duration lookup, and R2 fast-start .m4a stream mapping
+// In-memory cache for Content-Length, duration lookup, audio_parts boundaries, and R2 fast-start .m4a stream mapping
 const contentLengthCache = new Map<string, number>();
 let durationIndexCache: Map<string, number> | null = null;
+interface IndexedAudioPart {
+  audio_url: string;
+  start_sec: number;
+  end_sec: number;
+  duration_sec?: number;
+}
+let audioPartsIndexCache: Map<string, IndexedAudioPart[]> | null = null;
+let audioPartsIndexMtimeMs = -1;
 let r2StreamMapCache: Map<string, string> = new Map();
 let r2StreamManifestMtimeMs = -1;
+
+function loadAudioPartsIndex(): Map<string, IndexedAudioPart[]> {
+  try {
+    const p = path.resolve('public/transcripts/transcripts_summary_index.json');
+    if (!fs.existsSync(p)) return audioPartsIndexCache || new Map();
+    const stat = fs.statSync(p);
+    if (audioPartsIndexCache && stat.mtimeMs === audioPartsIndexMtimeMs) {
+      return audioPartsIndexCache;
+    }
+    const next = new Map<string, IndexedAudioPart[]>();
+    const raw = JSON.parse(fs.readFileSync(p, 'utf-8'));
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (Array.isArray(item.audio_parts) && item.audio_parts.length > 1) {
+          const validParts: IndexedAudioPart[] = item.audio_parts
+            .filter((pt: any) => pt && typeof pt.audio_url === 'string' && Number.isFinite(pt.start_sec))
+            .map((pt: any) => ({
+              audio_url: pt.audio_url,
+              start_sec: Number(pt.start_sec),
+              end_sec: Number.isFinite(pt.end_sec) ? Number(pt.end_sec) : Number(pt.start_sec) + Number(pt.duration_sec || 36000),
+              duration_sec: Number.isFinite(pt.duration_sec) ? Number(pt.duration_sec) : undefined,
+            }));
+          if (validParts.length > 1) {
+            if (item.audio_url) next.set(String(item.audio_url).toLowerCase(), validParts);
+            next.set(validParts[0].audio_url.toLowerCase(), validParts);
+          }
+        }
+      }
+    }
+    audioPartsIndexCache = next;
+    audioPartsIndexMtimeMs = stat.mtimeMs;
+    return next;
+  } catch {
+    return audioPartsIndexCache || new Map();
+  }
+}
 
 export function resolveServerR2StreamUrl(targetUrl: string): string | null {
   try {
@@ -145,14 +189,44 @@ export function apostropheAlternate(href: string): string | null {
 const MARATHON_PART_SECONDS = 36000; // 10-hour YouTube marathon chunk length (ARCHITECTURE.md Invariant 1)
 
 /**
- * Maps an absolute marathon timestamp (>= 10h) targeting a `_Part1.mp3` release URL onto the
- * corresponding `_PartN.mp3` chunk with its local offset, preventing FFmpeg EOF empty slices.
+ * Maps an absolute marathon timestamp targeting a Part 1 release URL onto the
+ * corresponding part chunk with its local offset, preventing FFmpeg EOF empty slices.
+ * Uses real `audio_parts` boundaries from transcripts_summary_index.json when available
+ * (supporting variable part lengths like 15,540s / 26,761s / 36,000s), falling back to 36,000s chunks.
  */
 export function resolveMarathonPartTarget(
   target: string,
   startSec: number
 ): { url: string; startSec: number } {
-  if (!Number.isFinite(startSec) || startSec < MARATHON_PART_SECONDS) {
+  if (!Number.isFinite(startSec) || startSec <= 0) {
+    return { url: target, startSec: Math.max(0, startSec || 0) };
+  }
+
+  // 1. Check real audio_parts metadata from transcripts_summary_index.json first
+  const partsIndex = loadAudioPartsIndex();
+  const indexedParts = partsIndex.get(target.toLowerCase());
+  if (indexedParts && indexedParts.length > 1) {
+    const firstPartEnd = indexedParts[0].end_sec;
+    if (startSec >= firstPartEnd) {
+      let chosen = indexedParts[indexedParts.length - 1];
+      for (let i = 0; i < indexedParts.length; i++) {
+        const p = indexedParts[i];
+        const isLast = i === indexedParts.length - 1;
+        if (startSec >= p.start_sec && (isLast || startSec < p.end_sec)) {
+          chosen = p;
+          break;
+        }
+      }
+      return {
+        url: chosen.audio_url,
+        startSec: Math.max(0, startSec - chosen.start_sec),
+      };
+    }
+    return { url: target, startSec };
+  }
+
+  // 2. Fallback: standard 10-hour `_Part1.mp3` chunking
+  if (startSec < MARATHON_PART_SECONDS) {
     return { url: target, startSec };
   }
   const partMatch = target.match(/_Part1(\.(?:mp3|m4a))(?:[?#].*)?$/i);

@@ -67,8 +67,15 @@ function renderInlineText(
     // 2. Combined or standalone timestamps
     const combinedMatch = part.match(/^(?:\[▶?\s*(?:Jump to|Play)?\s*(\d{1,2}:\d{2}(?::\d{2})?)\]|▶\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*)\((https?:\/\/[^\s\)]+)\)$/i);
     const standaloneTimeMatch = !combinedMatch && part.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    // Avoid converting 24h wall-clock timestamps inside ISO date strings (e.g. "2026-12-23 23:38") into audio play chips
+    const prevPart = idx > 0 ? parts[idx - 1] : '';
+    const looksLikeIsoDateClock =
+      !combinedMatch &&
+      /^\d{1,2}:\d{2}$/.test(part) &&
+      /\b20\d{2}-\d{2}-\d{2}[\sT]+$/.test(prevPart || '');
     const isTimestamp = combinedMatch || (
       standaloneTimeMatch &&
+      !looksLikeIsoDateClock &&
       (/▶|play|jump/i.test(part) || /^\d{1,2}:\d{2}(?::\d{2})?$/.test(part) || /^\[▶/.test(part))
     );
 

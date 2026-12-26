@@ -21,13 +21,19 @@ import {
   reconcileGlobalStats,
   releaseReservedQuotaAtomic,
 } from '../../../functions/_shared/cloudQuota';
+import { sendDailySummary, sendFailureAlert } from '../../../functions/_shared/cloudAlerts';
 
 const INACTIVITY_DAYS = 60;
 const STUCK_JOB_MINUTES = 120;
+const DEFAULT_RUM_SITE_TAG = '9ade4873806245c89f5f5486d7ebe9ae';
 
 interface PublicCleanupEnv extends CloudEnv {
   /** Opt-in toggle; disabled by default so saved cloud audio is kept permanently like transcripts. */
   ENABLE_INACTIVITY_AUDIO_SWEEP?: string;
+  /** Optional read-only Cloudflare Analytics API token for including RUM visit counts in the daily digest. */
+  CF_ANALYTICS_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_RUM_SITE_TAG?: string;
 }
 
 interface ScheduledEventLike {
@@ -198,18 +204,21 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
     }
   }
 
-  // 3a. Stuck ingest jobs (>90 min in queued/downloading/splitting)
+  // 3a. Stuck ingest jobs (>120 min in queued/downloading/splitting), excluding live_wait and pending retries
   const stuckJobs = await db
     .prepare(
       `SELECT id, user_id, space_id, reserved_bytes
          FROM ingest_jobs
         WHERE status IN ('queued', 'downloading', 'splitting')
+          AND COALESCE(failure_category, '') != 'live_wait'
+          AND next_retry_at IS NULL
           AND created_at < ?
         LIMIT 200`
     )
     .bind(stuckJobCutoffIso)
     .all<Pick<CloudIngestJobRow, 'id' | 'user_id' | 'space_id' | 'reserved_bytes'>>();
 
+  let stuckTimedOutCount = 0;
   for (const j of stuckJobs.results || []) {
     try {
       await releaseReservedQuotaAtomic(db, j.user_id, j.reserved_bytes || 0);
@@ -218,7 +227,7 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
           .prepare(
             `UPDATE ingest_jobs
                 SET status = 'failed', stage_label = 'Timed Out', reserved_bytes = 0,
-                    error_message = 'Download timed out after 90 minutes. You can retry this link.',
+                    error_message = 'Download timed out after 120 minutes. You can retry this link.',
                     finished_at = ?
               WHERE id = ?`
           )
@@ -227,15 +236,25 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
           .prepare(
             `UPDATE spaces
                 SET status = 'failed',
-                    error_message = 'Download timed out after 90 minutes. You can retry this link.',
+                    error_message = 'Download timed out after 120 minutes. You can retry this link.',
                     updated_at = ?
               WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
           )
           .bind(nowIso, j.space_id),
       ]);
+      stuckTimedOutCount++;
     } catch (err) {
       console.error(`[public-cleanup] Stuck job cleanup failed for ${j.id}:`, err);
     }
+  }
+  if (stuckTimedOutCount > 0) {
+    await sendFailureAlert(env, {
+      category: 'cleanup',
+      severity: 'warning',
+      title: `${stuckTimedOutCount} stuck job(s) timed out`,
+      message: `Daily cleanup marked ${stuckTimedOutCount} stuck job(s) older than ${STUCK_JOB_MINUTES} minutes as failed.`,
+      extra: { timedOutJobs: stuckTimedOutCount },
+    });
   }
 
   // 3b. Abandoned pending uploads (>2 hours old) — delete R2 bytes BEFORE expiring row
@@ -267,6 +286,78 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
 
   // 4. Reconcile global_stats against true SUM of active users
   await reconcileGlobalStats(db);
+
+  // 5. Send daily summary digest (if Discord webhook or Resend email is configured)
+  try {
+    const dayAgoIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const summaryRow = await db
+      .prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM users WHERE status = 'active') AS total_users,
+          (SELECT COUNT(*) FROM users WHERE status = 'active' AND created_at >= ?) AS new_users,
+          (SELECT COUNT(*) FROM spaces WHERE status != 'deleting') AS total_spaces,
+          (SELECT COUNT(*) FROM spaces WHERE status != 'deleting' AND created_at >= ?) AS new_spaces,
+          (SELECT COUNT(*) FROM ingest_jobs WHERE job_type = 'transcribe' AND status = 'ready' AND created_at >= ?) AS transcripts_24h,
+          (SELECT COUNT(*) FROM ingest_jobs WHERE status = 'failed' AND created_at >= ?) AS failed_24h,
+          (SELECT COALESCE(SUM(storage_bytes_used), 0) FROM users WHERE status = 'active') AS total_storage_bytes`
+      )
+      .bind(dayAgoIso, dayAgoIso, dayAgoIso, dayAgoIso)
+      .first<{
+        total_users: number;
+        new_users: number;
+        total_spaces: number;
+        new_spaces: number;
+        transcripts_24h: number;
+        failed_24h: number;
+        total_storage_bytes: number;
+      }>();
+
+    let visits: number | null = null;
+    let pageViews: number | null = null;
+    if (env.CF_ANALYTICS_API_TOKEN && env.CF_ACCOUNT_ID) {
+      try {
+        const rumRes = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${env.CF_ANALYTICS_API_TOKEN}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            query: `query($a:string!,$s:string!,$g:Time!,$l:Time!){viewer{accounts(filter:{accountTag:$a}){rumPageloadEventsAdaptiveGroups(limit:1,filter:{datetime_geq:$g,datetime_leq:$l,siteTag:$s}){count sum{visits}}}}}`,
+            variables: {
+              a: env.CF_ACCOUNT_ID,
+              s: env.CF_RUM_SITE_TAG || DEFAULT_RUM_SITE_TAG,
+              g: dayAgoIso,
+              l: nowIso,
+            },
+          }),
+        });
+        if (rumRes.ok) {
+          const json = (await rumRes.json()) as any;
+          const row = json?.data?.viewer?.accounts?.[0]?.rumPageloadEventsAdaptiveGroups?.[0];
+          if (row) {
+            visits = Number(row?.sum?.visits || 0);
+            pageViews = Number(row?.count || 0);
+          }
+        }
+      } catch {}
+    }
+
+    await sendDailySummary(env, {
+      windowLabel: 'Last 24 hours',
+      visits,
+      pageViews,
+      newUsers: Number(summaryRow?.new_users || 0),
+      totalUsers: Number(summaryRow?.total_users || 0),
+      newSpaces: Number(summaryRow?.new_spaces || 0),
+      totalSpaces: Number(summaryRow?.total_spaces || 0),
+      transcriptionsCompleted: Number(summaryRow?.transcripts_24h || 0),
+      failedJobs: Number(summaryRow?.failed_24h || 0),
+      totalStorageBytes: Number(summaryRow?.total_storage_bytes || 0),
+    });
+  } catch (err) {
+    console.error('[public-cleanup] Daily summary failed:', err);
+  }
 }
 
 export default {

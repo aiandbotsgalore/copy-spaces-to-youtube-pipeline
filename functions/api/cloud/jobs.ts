@@ -3,6 +3,7 @@
  * Lists the authenticated user's recent Cloud ingest / upload / transcribe jobs.
  */
 import { getAuthenticatedUser, jsonResponse } from '../../_shared/cloudAuth';
+import { sanitizeUserFacingError } from '../../_shared/cloudRetry';
 import type { CloudEnv, PagesEventContext } from '../../_shared/cloudTypes';
 
 interface JobJoinRow {
@@ -49,7 +50,12 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
       status: j.status,
       stageLabel: j.stage_label,
       progressPct: j.progress_pct,
-      errorMessage: j.error_message,
+      errorMessage: j.error_message
+        ? sanitizeUserFacingError(
+            j.error_message,
+            j.job_type === 'transcribe' ? 'transcribe' : j.job_type === 'local_upload' ? 'local_upload' : 'url_ingest'
+          )
+        : null,
       startedAt: j.started_at,
       finishedAt: j.finished_at,
       createdAt: j.created_at,

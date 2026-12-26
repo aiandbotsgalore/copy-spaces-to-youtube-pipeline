@@ -35,6 +35,7 @@ export const PUBLIC_DEMO_HIDDEN_PANELS = new Set<string>([
   'montage',
   'voice-profiles',
   'ai-copilot',
+  'site-analytics',
 ]);
 
 export function isPanelVisibleInCurrentMode(panelId: string, demoMode = isPublicDemoMode()): boolean {

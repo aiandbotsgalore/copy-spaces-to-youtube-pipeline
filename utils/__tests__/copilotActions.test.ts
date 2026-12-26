@@ -122,6 +122,10 @@ describe('Action Tier Escalation', () => {
     expect(resolveActionTier('DISPATCH_WORKFLOW', {})).toBe(2);
     expect(resolveActionTier('SYNTHESIZE_VOX', {})).toBe(2);
     expect(resolveActionTier('RENDER_AVATAR', {})).toBe(2);
+    expect(resolveActionTier('WRITE_FILE', {})).toBe(2);
+    expect(resolveActionTier('SEND_DISCORD_MESSAGE', {})).toBe(2);
+    expect(resolveActionTier('SEND_SLACK_MESSAGE', {})).toBe(2);
+    expect(resolveActionTier('DISPATCH_TRANSCRIPT_BACKFILL', {})).toBe(2);
 
     // Config touching schedule, webhooks, or repo targets MUST be Tier 2
     expect(resolveActionTier('UPDATE_CONFIG', { updates: { scheduledCron: '0 3 * * *' } })).toBe(2);
@@ -133,8 +137,8 @@ describe('Action Tier Escalation', () => {
 describe('Execution Boundary & Undo Snapshots', () => {
   const createMockContext = (): CopilotExecutionContext => {
     let clips = [
-      { id: 'c1', title: 'Clip 1', quote: 'Quote 1', speaker: 'A', startSec: 10, endSec: 20 },
-      { id: 'c2', title: 'Clip 2', quote: 'Quote 2', speaker: 'B', startSec: 30, endSec: 40 },
+      { id: 'c1', title: 'Clip 1', quote: 'Quote 1', speaker: 'A', audioUrl: 'https://github.com/org/repo/releases/download/tag/ep.mp3', startSec: 10, endSec: 20 },
+      { id: 'c2', title: 'Clip 2', quote: 'Quote 2', speaker: 'B', audioUrl: 'https://github.com/org/repo/releases/download/tag/ep.mp3', startSec: 30, endSec: 40 },
     ];
 
     return {
@@ -150,6 +154,7 @@ describe('Execution Boundary & Undo Snapshots', () => {
         replaceClips: vi.fn((newClips) => { clips = [...newClips]; }),
         startAudition: vi.fn(),
         stopAudition: vi.fn(),
+        exportStitchedWav: vi.fn().mockResolvedValue(undefined),
       },
       player: {
         play: vi.fn(),
@@ -271,7 +276,7 @@ describe('Execution Boundary & Undo Snapshots', () => {
       expect(res.resultData?.status).toMatch(/Wiped corrupted vectors for AQ-0118/);
     });
 
-    it('validates RENDER_MONTAGE and produces composition render output', async () => {
+    it('validates RENDER_MONTAGE and delegates to real Montage WAV export', async () => {
       const valid = validateActionParams('RENDER_MONTAGE', {
         format: 'wav',
         gapSec: 0.35,
@@ -290,10 +295,11 @@ describe('Execution Boundary & Undo Snapshots', () => {
       expect(res.ok).toBe(true);
       expect(res.resultData?.format).toBe('wav');
       expect(res.resultData?.clipCount).toBe(2);
-      expect(res.resultData?.downloadUrl).toBeDefined();
+      expect(res.resultData?.exportedViaMontageEngine).toBe(true);
+      expect(ctx.montage.exportStitchedWav).toHaveBeenCalledTimes(1);
     });
 
-    it('validates FETCH_RAW_AUDIO and retrieves acoustic metadata', async () => {
+    it('validates FETCH_RAW_AUDIO and proxies real audio URL without fabricating metrics', async () => {
       const valid = validateActionParams('FETCH_RAW_AUDIO', {
         clipId: 'c1',
       });
@@ -309,8 +315,9 @@ describe('Execution Boundary & Undo Snapshots', () => {
       };
       const res = await executeCopilotAction(action, ctx);
       expect(res.ok).toBe(true);
-      expect(res.resultData?.sampleRate).toBe(44100);
-      expect(res.resultData?.peakDb).toBeDefined();
+      expect(res.resultData?.audioUrl).toContain('github.com');
+      expect(res.resultData?.proxiedUrl).toContain('/api/montage/audio?');
+      expect(res.resultData?.audioUrl).not.toContain('spacepipe.internal');
     });
 
     it('validates SELECT_CLIP_FILE and updates montage clip audioUrl', async () => {

@@ -1,0 +1,121 @@
+name: Gated AI Auto-Healer
+
+on:
+  repository_dispatch:
+    types: [spacepipe_auto_heal]
+  workflow_dispatch:
+    inputs:
+      job_type:
+        description: 'Job type (transcribe or url_ingest)'
+        type: string
+        default: 'transcribe'
+      space_id:
+        description: 'Optional failed Space ID to replay after verified fix'
+        type: string
+        default: ''
+      error_message:
+        description: 'Raw error message to diagnose'
+        type: string
+        required: true
+      dry_run:
+        description: 'Diagnose only without opening a PR'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  diagnose-and-patch:
+    name: Diagnose, Verify, Preview & Promote Safe Fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run Gated AI Auto-Healer
+        id: heal
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PUBLIC_D1_DATABASE_ID: ${{ secrets.PUBLIC_D1_DATABASE_ID }}
+          HEAL_JOB_TYPE: ${{ github.event.client_payload.job_type || inputs.job_type }}
+          HEAL_SPACE_ID: ${{ github.event.client_payload.space_id || inputs.space_id }}
+          HEAL_ERROR_MESSAGE: ${{ github.event.client_payload.error_message || inputs.error_message }}
+          HEAL_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: python scripts/ai_auto_healer.py
+
+      - name: Deploy Preview & Smoke-Test
+        if: steps.heal.outputs.has_patch == 'true'
+        id: preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SIG: ${{ steps.heal.outputs.sig }}
+        run: |
+          BRANCH="auto-fix-${SIG}-${GITHUB_RUN_NUMBER}"
+          OUT=$(npx -y wrangler pages deploy dist-public --project-name spacepipe-studio --branch "$BRANCH" --commit-dirty=true 2>&1)
+          echo "$OUT"
+          PREVIEW_URL=$(echo "$OUT" | grep -Eo 'https://[a-z0-9.-]+\.spacepipe-studio\.pages\.dev' | head -n 1)
+          echo "url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+          if [ -n "$PREVIEW_URL" ]; then
+            SKIP_ROLLBACK=true PUBLIC_APP_ORIGIN="$PREVIEW_URL" node scripts/public_health_watchdog.mjs
+          fi
+
+      - name: Open Pull Request & Optional Gated Promotion
+        if: steps.heal.outputs.has_patch == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO_MERGE_SAFE_FIXES: ${{ vars.AUTO_MERGE_SAFE_FIXES }}
+          SAFE_FLAG: ${{ steps.heal.outputs.safe_to_auto_deploy }}
+          TOUCHED_MODAL: ${{ steps.heal.outputs.touched_modal }}
+          SIG: ${{ steps.heal.outputs.sig }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PUBLIC_D1_DATABASE_ID: ${{ secrets.PUBLIC_D1_DATABASE_ID }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          INGEST_WORKER_URL: ${{ secrets.INGEST_WORKER_URL }}
+          INGEST_WORKER_SECRET: ${{ secrets.INGEST_WORKER_SECRET }}
+          HEAL_JOB_TYPE: ${{ github.event.client_payload.job_type || inputs.job_type }}
+          HEAL_SPACE_ID: ${{ github.event.client_payload.space_id || inputs.space_id }}
+        run: |
+          BRANCH="auto-fix/${SIG}-${GITHUB_RUN_NUMBER}"
+          git config user.name "SpacePipe Auto-Healer"
+          git config user.email "bot@spacepipe.app"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "fix(auto-heal): patch verified failure (${SIG})"
+          git push origin "$BRANCH"
+          PR_URL=$(gh pr create --title "Auto-Heal Fix (${SIG})" --body "Automated surgical patch verified by Python tests, TypeScript, Vitest, public build, leak scan, and live preview smoke test (${PREVIEW_URL})." --head "$BRANCH" --base master)
+          echo "Opened PR: $PR_URL"
+
+          if [ "$AUTO_MERGE_SAFE_FIXES" = "true" ] && [ "$SAFE_FLAG" = "true" ]; then
+            gh pr merge "$PR_URL" --squash --delete-branch
+            if [ "$TOUCHED_MODAL" = "true" ] && [ -n "$MODAL_TOKEN_ID" ]; then
+              pip install -q modal
+              modal deploy scripts/modal_public_ingest.py
+            fi
+            npx -y wrangler pages deploy dist-public --project-name spacepipe-studio --branch main --commit-dirty=true
+            PUBLIC_APP_ORIGIN="https://spacepipe.app" CF_PAGES_PROJECT="spacepipe-studio" node scripts/public_health_watchdog.mjs
+            python scripts/ai_auto_healer.py --replay-only
+          fi

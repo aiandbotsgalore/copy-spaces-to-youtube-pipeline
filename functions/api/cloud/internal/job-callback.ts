@@ -8,11 +8,19 @@
  *     R2 part keys immediately, releases `reserved_bytes`, and marks failed.
  */
 import { jsonResponse } from '../../../_shared/cloudAuth';
+import { sendFailureAlert } from '../../../_shared/cloudAlerts';
 import { generateRandomToken, verifyHmacRequest } from '../../../_shared/cloudCrypto';
 import {
   commitReservedToUsedAtomic,
   releaseReservedQuotaAtomic,
 } from '../../../_shared/cloudQuota';
+import {
+  computeNextRetryIso,
+  DEFAULT_MAX_ATTEMPTS,
+  dispatchAutoHealWorkflow,
+  LIVE_WAIT_MAX_HOURS,
+  sanitizeUserFacingError,
+} from '../../../_shared/cloudRetry';
 import { enqueueCloudTranscription } from '../../../_shared/cloudTranscribe';
 import type { CloudEnv, CloudIngestJobRow, PagesEventContext } from '../../../_shared/cloudTypes';
 import { normalizeStoredAudioMime } from '../../../_shared/cloudUrlPolicy';
@@ -47,7 +55,9 @@ interface CallbackPayload {
   parts?: CallbackPart[];
   transcript_r2_key?: string;
   segment_count?: number;
+  failure_category?: 'transient' | 'live_wait' | 'permanent' | 'quota';
   error_message?: string;
+  internal_error?: string;
 }
 
 export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promise<Response> => {
@@ -119,16 +129,54 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
       return jsonResponse({ ok: true });
     }
     if (body.status === 'failed') {
-      const errMsg = (body.error_message || 'Transcription failed.').slice(0, 300);
+      const rawErr = (body.internal_error || body.error_message || 'Transcription failed.').slice(0, 800);
+      const category = body.failure_category || 'transient';
+      const maxAttempts = job.max_attempts || DEFAULT_MAX_ATTEMPTS;
+      const nextRetry = computeNextRetryIso(job.attempts || 1, maxAttempts, category);
+      if (nextRetry) {
+        await db
+          .prepare(
+            `UPDATE ingest_jobs
+                SET status = 'queued', stage_label = 'Hit a snag — retrying transcription automatically…',
+                    progress_pct = 8, completion_id = NULL, failure_category = ?,
+                    next_retry_at = ?, internal_error = ?, error_message = NULL
+              WHERE id = ?`
+          )
+          .bind(category, nextRetry, rawErr, job.id)
+          .run();
+        return jsonResponse({ ok: true, retrying: true, nextRetryAt: nextRetry });
+      }
+      const cleanErr = sanitizeUserFacingError(body.error_message || rawErr, 'transcribe', category);
       await db
         .prepare(
           `UPDATE ingest_jobs
               SET status = 'failed', stage_label = 'Transcription Failed', progress_pct = 0,
-                  completion_id = ?, error_message = ?, finished_at = ?
+                  completion_id = ?, failure_category = ?, next_retry_at = NULL,
+                  error_message = ?, internal_error = ?, finished_at = ?
             WHERE id = ?`
         )
-        .bind(body.completion_id || null, errMsg, nowIso, job.id)
+        .bind(body.completion_id || null, category, cleanErr, rawErr, nowIso, job.id)
         .run();
+      context.waitUntil(
+        Promise.allSettled([
+          sendFailureAlert(context.env, {
+            category: 'transcription',
+            title: 'Transcription job failed',
+            message: rawErr,
+            spaceId: job.space_id,
+            jobId: job.id,
+            userId: job.user_id,
+          }),
+          category === 'transient'
+            ? dispatchAutoHealWorkflow(context.env, {
+                jobId: job.id,
+                spaceId: job.space_id,
+                jobType: 'transcribe',
+                errorMessage: rawErr,
+              })
+            : Promise.resolve(false),
+        ])
+      );
       return jsonResponse({ ok: true });
     }
     const trKey = (body.transcript_r2_key || '').trim();
@@ -180,25 +228,100 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   }
 
   if (body.status === 'failed') {
-    const errMsg = (body.error_message || 'Download failed.').slice(0, 300);
+    const rawErr = (body.internal_error || body.error_message || 'Download failed.').slice(0, 800);
+    const category = body.failure_category || 'transient';
+
+    // Convert still-live X Spaces to automatic background watching instead of failing
+    if (category === 'live_wait') {
+      const nextPollIso = computeNextRetryIso(job.attempts || 1, job.max_attempts || DEFAULT_MAX_ATTEMPTS, 'live_wait');
+      const waitUntilIso = new Date(Date.now() + LIVE_WAIT_MAX_HOURS * 60 * 60 * 1000).toISOString();
+      await db.batch([
+        db
+          .prepare(
+            `UPDATE ingest_jobs
+                SET status = 'queued', stage_label = 'Space is live on X — waiting to auto-save when it ends…',
+                    progress_pct = 5, completion_id = NULL, failure_category = 'live_wait',
+                    next_retry_at = ?, internal_error = ?, error_message = NULL
+              WHERE id = ?`
+          )
+          .bind(nextPollIso, rawErr, job.id),
+        db
+          .prepare(
+            `UPDATE spaces
+                SET status = 'queued', live_wait_until = COALESCE(live_wait_until, ?),
+                    error_message = NULL, internal_error = ?, updated_at = ?
+              WHERE id = ?`
+          )
+          .bind(waitUntilIso, rawErr, nowIso, job.space_id),
+      ]);
+      return jsonResponse({ ok: true, liveWait: true, nextCheckAt: nextPollIso });
+    }
+
+    // Schedule silent background retry for transient failures while attempts remain
+    const maxAttempts = job.max_attempts || DEFAULT_MAX_ATTEMPTS;
+    const nextRetry = computeNextRetryIso(job.attempts || 1, maxAttempts, category);
+    if (nextRetry) {
+      await db.batch([
+        db
+          .prepare(
+            `UPDATE ingest_jobs
+                SET status = 'queued', stage_label = 'Hit a snag — retrying download automatically…',
+                    progress_pct = 8, completion_id = NULL, failure_category = ?,
+                    next_retry_at = ?, internal_error = ?, error_message = NULL
+              WHERE id = ?`
+          )
+          .bind(category, nextRetry, rawErr, job.id),
+        db
+          .prepare(
+            `UPDATE spaces
+                SET status = 'queued', error_message = NULL, internal_error = ?, updated_at = ?
+              WHERE id = ?`
+          )
+          .bind(rawErr, nowIso, job.space_id),
+      ]);
+      return jsonResponse({ ok: true, retrying: true, nextRetryAt: nextRetry });
+    }
+
+    const cleanErr = sanitizeUserFacingError(body.error_message || rawErr, 'url_ingest', category);
     await releaseReservedQuotaAtomic(db, job.user_id, job.reserved_bytes);
     await db.batch([
       db
         .prepare(
           `UPDATE ingest_jobs
               SET status = 'failed', stage_label = 'Failed', progress_pct = 0,
-                  reserved_bytes = 0, completion_id = ?, error_message = ?, finished_at = ?
+                  reserved_bytes = 0, completion_id = ?, failure_category = ?, next_retry_at = NULL,
+                  error_message = ?, internal_error = ?, finished_at = ?
             WHERE id = ?`
         )
-        .bind(body.completion_id || null, errMsg, nowIso, job.id),
+        .bind(body.completion_id || null, category, cleanErr, rawErr, nowIso, job.id),
       db
         .prepare(
           `UPDATE spaces
-              SET status = 'failed', error_message = ?, updated_at = ?
+              SET status = 'failed', error_message = ?, internal_error = ?, updated_at = ?
             WHERE id = ?`
         )
-        .bind(errMsg, nowIso, job.space_id),
+        .bind(cleanErr, rawErr, nowIso, job.space_id),
     ]);
+    context.waitUntil(
+      Promise.allSettled([
+        sendFailureAlert(context.env, {
+          category: 'download',
+          title: 'Space download failed',
+          message: rawErr,
+          spaceId: job.space_id,
+          jobId: job.id,
+          userId: job.user_id,
+        }),
+        category === 'transient'
+          ? dispatchAutoHealWorkflow(context.env, {
+              jobId: job.id,
+              spaceId: job.space_id,
+              jobType: 'url_ingest',
+              errorMessage: rawErr,
+            })
+          : Promise.resolve(false),
+      ])
+    );
     return jsonResponse({ ok: true });
   }
 
@@ -221,6 +344,16 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         )
         .bind(nowIso, job.space_id),
     ]);
+    context.waitUntil(
+      sendFailureAlert(context.env, {
+        category: 'download',
+        title: 'Download finished with 0 audio parts',
+        message: 'Worker returned status=ready with an empty parts array.',
+        spaceId: job.space_id,
+        jobId: job.id,
+        userId: job.user_id,
+      })
+    );
     return jsonResponse({ ok: false, error: 'No parts provided.' }, 400);
   }
 

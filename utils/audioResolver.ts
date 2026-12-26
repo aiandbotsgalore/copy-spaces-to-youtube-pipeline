@@ -6,6 +6,97 @@ import type { PreCutClip } from './masterClipsSeed';
 
 export type { PreCutClip };
 
+export interface ResolvedAudioPart {
+  partNumber: number;
+  label: string;
+  audioUrl: string;
+  startSec: number;
+  endSec: number | null;
+  durationSec?: number;
+}
+
+export function toStitchedAudioParts(ep?: EpisodeSummary | null): ResolvedAudioPart[] | undefined {
+  if (!ep || !Array.isArray(ep.audio_parts) || ep.audio_parts.length <= 1) return undefined;
+  return ep.audio_parts
+    .filter(p => p && typeof p.audio_url === 'string' && !isPlaceholderAudioUrl(p.audio_url))
+    .map((p, idx) => {
+      const partNum = p.part || idx + 1;
+      const startSec = Number.isFinite(p.start_sec) ? p.start_sec : 0;
+      const endSec = Number.isFinite(p.end_sec) ? p.end_sec : null;
+      const durationSec = Number.isFinite(p.duration_sec) && p.duration_sec > 0
+        ? p.duration_sec
+        : (endSec !== null && endSec > startSec ? endSec - startSec : undefined);
+      return {
+        partNumber: partNum,
+        label: p.label || `Part ${partNum}`,
+        audioUrl: p.audio_url,
+        startSec,
+        endSec,
+        durationSec,
+      };
+    });
+}
+
+export interface MultiPartClipWindow {
+  audioUrl: string;
+  startSec: number;
+  endSec?: number;
+  sourceDurationSec?: number;
+  partNumber?: number;
+  parts?: ResolvedAudioPart[];
+}
+
+/**
+ * Resolves a global timestamp window [globalStartSec, globalEndSec] against a multi-part episode's
+ * audio_parts into the exact part MP3 URL and part-local start/end offsets.
+ */
+export function resolveMultiPartClipWindow(
+  ep: EpisodeSummary | undefined | null,
+  globalStartSec: number,
+  globalEndSec?: number
+): MultiPartClipWindow | null {
+  if (!ep) return null;
+  const parts = toStitchedAudioParts(ep);
+  const safeStart = Math.max(0, Number.isFinite(globalStartSec) ? globalStartSec : 0);
+  const safeEnd = globalEndSec !== undefined && Number.isFinite(globalEndSec) ? Math.max(safeStart, globalEndSec) : undefined;
+
+  if (parts && parts.length > 1) {
+    let chosen = parts[parts.length - 1];
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      const isLast = i === parts.length - 1;
+      const partEnd = isLast ? Number.POSITIVE_INFINITY : (p.endSec ?? Number.POSITIVE_INFINITY);
+      if (safeStart >= p.startSec && safeStart < partEnd) {
+        chosen = p;
+        break;
+      }
+    }
+    const localStart = Math.max(0, safeStart - chosen.startSec);
+    const localEnd = safeEnd !== undefined
+      ? Math.max(localStart + 0.5, safeEnd - chosen.startSec)
+      : undefined;
+    const partDur = chosen.durationSec ?? (chosen.endSec !== null ? Math.max(0, chosen.endSec - chosen.startSec) : undefined);
+    return {
+      audioUrl: chosen.audioUrl,
+      startSec: localStart,
+      endSec: partDur && localEnd !== undefined ? Math.min(localEnd, partDur) : localEnd,
+      sourceDurationSec: partDur,
+      partNumber: chosen.partNumber,
+      parts,
+    };
+  }
+
+  if (ep.audio_url && !isPlaceholderAudioUrl(ep.audio_url)) {
+    return {
+      audioUrl: ep.audio_url,
+      startSec: safeStart,
+      endSec: safeEnd,
+      sourceDurationSec: ep.duration_sec ?? undefined,
+    };
+  }
+  return null;
+}
+
 export interface PreCutMatchQuery {
   quote?: string;
   title?: string;
@@ -375,6 +466,7 @@ export interface ResolvedAudioResult {
   episodeTag: string;
   releaseId?: number;
   durationSec?: number;
+  parts?: ResolvedAudioPart[];
   isPreCut?: boolean;
 }
 
@@ -406,13 +498,19 @@ export function resolveEpisodeAudioSync(
     };
   }
 
-  // If a valid, non-placeholder URL was provided, return it directly
+  // If a valid, non-placeholder URL was provided, check if we also have stitched multi-part metadata in cache
   if (opts.providedUrl && !isPlaceholderAudioUrl(opts.providedUrl)) {
+    const tagStrProvided = opts.tag != null ? String(opts.tag) : undefined;
+    const candProvided = tagStrProvided || extractEpisodeTag(opts.textContext) || extractEpisodeTag(opts.title) || opts.releaseId || opts.title;
+    const cachedEp = candProvided ? findEpisodeInCache(candProvided, overrideSummaries) : undefined;
+    const parts = toStitchedAudioParts(cachedEp);
     return {
       audioUrl: opts.providedUrl,
-      title: opts.title || '',
-      episodeTag: opts.tag != null ? String(opts.tag) : '',
-      releaseId: opts.releaseId,
+      title: opts.title || cachedEp?.title || '',
+      episodeTag: opts.tag != null ? String(opts.tag) : (cachedEp?.release_tag || ''),
+      releaseId: opts.releaseId ?? cachedEp?.release_id,
+      durationSec: cachedEp?.duration_sec ?? undefined,
+      parts,
     };
   }
 
@@ -431,6 +529,7 @@ export function resolveEpisodeAudioSync(
       episodeTag: ep.release_tag,
       releaseId: ep.release_id,
       durationSec: ep.duration_sec ?? undefined,
+      parts: toStitchedAudioParts(ep),
     };
   }
 
@@ -497,12 +596,36 @@ export function sanitizeMontageClip<T extends {
     };
   }
 
-  // 2. If clip audio is already a valid, non-placeholder URL, keep it
+  // 2. Check if this clip targets a multi-part marathon episode with a global timestamp beyond Part 1
+  const epForMulti = findEpisodeInCache(
+    clip.sourceTag || extractEpisodeTag(`${clip.sourceTitle || ''} ${clip.title || ''}`) || clip.sourceTitle,
+    overrideSummaries
+  );
+  if (epForMulti && Array.isArray(epForMulti.audio_parts) && epForMulti.audio_parts.length > 1 && clip.startSec !== undefined) {
+    const firstPartEnd = epForMulti.audio_parts[0]?.end_sec ?? epForMulti.audio_parts[0]?.duration_sec ?? 36000;
+    const pointsAtPart1 = !clip.audioUrl || isPlaceholderAudioUrl(clip.audioUrl) || clip.audioUrl === epForMulti.audio_url;
+    if (pointsAtPart1 && clip.startSec >= firstPartEnd) {
+      const mapped = resolveMultiPartClipWindow(epForMulti, clip.startSec, clip.endSec);
+      if (mapped) {
+        return {
+          ...clip,
+          audioUrl: mapped.audioUrl,
+          startSec: mapped.startSec,
+          endSec: mapped.endSec ?? clip.endSec,
+          sourceTitle: clip.sourceTitle || epForMulti.title,
+          sourceTag: clip.sourceTag || epForMulti.release_tag,
+          sourceDurationSec: mapped.sourceDurationSec || clip.sourceDurationSec,
+        };
+      }
+    }
+  }
+
+  // 3. If clip audio is already a valid, non-placeholder URL, keep it
   if (clip.audioUrl && !isPlaceholderAudioUrl(clip.audioUrl)) {
     return clip;
   }
 
-  // 3. Fallback: resolve placeholder from episode summary index
+  // 4. Fallback: resolve placeholder from episode summary index
   const resolved = resolveEpisodeAudioSync(
     {
       tag: clip.sourceTag,

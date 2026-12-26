@@ -5,7 +5,7 @@ import {
   Github, Eye, History, Rocket, ChevronRight, ChevronDown,
   Mic2, BookOpen, FlaskConical, Clock, Library, FileSearch, PlusCircle, LayoutDashboard, Flame, AudioWaveform,
   Film, Loader2, Archive, Bookmark, AlertCircle, CheckCircle2, Bot, Scale, Video, UserSearch,
-  PanelLeftClose, PanelLeftOpen, Search, HelpCircle, Compass, X
+  PanelLeftClose, PanelLeftOpen, Search, HelpCircle, Compass, X, BarChart3
 } from 'lucide-react';
 import PlayerBar from './components/PlayerBar';
 import { PlayerProvider } from './contexts/PlayerContext';
@@ -83,6 +83,9 @@ const MontageReelDrawer = __PUBLIC_BUILD__
 const FloatingCopilotWidget = __PUBLIC_BUILD__
   ? NullPanel
   : React.lazy(() => import('./components/FloatingCopilotWidget').then(m => ({ default: m.FloatingCopilotWidget })));
+const SiteAnalyticsPanel = __PUBLIC_BUILD__
+  ? NullPanel
+  : React.lazy(() => import('./components/SiteAnalyticsPanel'));
 import {
   generateIngestYaml,
   generateIngestScript,
@@ -223,6 +226,7 @@ type Panel =
   | 'vox-studio'
   | 'avatar-studio'
   | 'ai-copilot'
+  | 'site-analytics'
   | `file:${string}`;
 
 interface NavItemProps {
@@ -271,7 +275,12 @@ const NavItem: React.FC<NavItemProps> = ({ icon, label, active, onClick, badge, 
 
 const CopilotAppBridge: React.FC<{
   setActivePanel: (panel: Panel) => void;
-  setSelectedTranscriptId: (id: number | string | null) => void;
+  setSelectedTranscriptId: (
+    id: number | string | null,
+    seconds?: number,
+    partNumber?: number,
+    autoplay?: boolean,
+  ) => void;
   activePanel: Panel;
 }> = ({ setActivePanel, setSelectedTranscriptId, activePanel }) => {
   const { setActivePanelNavHandler, setLoadEpisodeHandler, setContextPayload } = useCopilot();
@@ -280,8 +289,8 @@ const CopilotAppBridge: React.FC<{
     setActivePanelNavHandler((panel: string) => {
       setActivePanel(panel as Panel);
     });
-    setLoadEpisodeHandler((tag: string) => {
-      setSelectedTranscriptId(tag);
+    setLoadEpisodeHandler((tag: string, startSec?: number, partNumber?: number, autoplay?: boolean) => {
+      setSelectedTranscriptId(tag, startSec, partNumber, autoplay);
       setActivePanel('transcripts');
     });
   }, [setActivePanelNavHandler, setLoadEpisodeHandler, setActivePanel, setSelectedTranscriptId]);
@@ -357,10 +366,16 @@ function AppContent() {
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, [dialog, demoMode]);
-  const [transcriptSelection, setTranscriptSelection] = useState<{ id: number | string | null; seconds?: number; nonce: number }>({ id: null, nonce: 0 });
+  const [transcriptSelection, setTranscriptSelection] = useState<{
+    id: number | string | null;
+    seconds?: number;
+    partNumber?: number;
+    autoplay?: boolean;
+    nonce: number;
+  }>({ id: null, nonce: 0 });
   const setSelectedTranscriptId = useCallback(
-    (id: number | string | null, seconds?: number) =>
-      setTranscriptSelection(prev => ({ id, seconds, nonce: prev.nonce + 1 })),
+    (id: number | string | null, seconds?: number, partNumber?: number, autoplay?: boolean) =>
+      setTranscriptSelection(prev => ({ id, seconds, partNumber, autoplay, nonce: prev.nonce + 1 })),
     []
   );
   const [preRenderTranscripts, setPreRenderTranscripts] = useState(false);
@@ -396,6 +411,8 @@ function AppContent() {
   const { hintsEnabled, toggleHints } = useTooltipSettings();
   const [showWelcome, setShowWelcome] = useState<boolean>(() => {
     try {
+      // On the public cloud site (`spacepipe.app`), let visitors land straight on the hero banner.
+      if (isPublicDemoMode() || __PUBLIC_BUILD__) return false;
       const dismissed = localStorage.getItem(WELCOME_DISMISSED_KEY) === 'true';
       const hasToken = Boolean(loadStoredToken());
       return !dismissed && !hasToken;
@@ -424,6 +441,7 @@ function AppContent() {
     }
     if (activePanel === 'batch') return 'Batch Submit';
     if (activePanel === 'live-queue') return 'Ingest Queue';
+    if (activePanel === 'site-analytics') return 'Site Analytics';
     return PAGE_TOOLTIPS[activePanel]?.title || 'Command Center';
   })();
   const [studioSidebarCollapsed, setStudioSidebarCollapsed] = useState(true);
@@ -476,7 +494,14 @@ function AppContent() {
     const restoreSession = async () => {
       let activeToken = loadStoredToken();
 
-      if (!activeToken || isTokenExpiringSoon()) {
+      // Avoid firing unauthenticated POST /api/auth/github/refresh (503) for public visitors
+      // who have never connected GitHub — only refresh when a stored GitHub token exists
+      // (or on local non-public builds).
+      const shouldTrySilentRefresh = activeToken
+        ? isTokenExpiringSoon()
+        : !demoMode && !__PUBLIC_BUILD__;
+
+      if (shouldTrySilentRefresh) {
         const refreshed = await refreshGitHubSessionToken();
         if (refreshed?.token) {
           activeToken = refreshed.token;
@@ -845,6 +870,18 @@ function AppContent() {
                     badgeColor="bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
                     collapsed={isSidebarRail}
                     tooltip={PAGE_TOOLTIPS['avatar-studio']}
+                  />
+                  <NavItem
+                    icon={<BarChart3 size={15} />}
+                    label="Site Analytics"
+                    active={activePanel === 'site-analytics'}
+                    onClick={() => setActivePanel('site-analytics')}
+                    collapsed={isSidebarRail}
+                    tooltip={{
+                      title: 'Site Analytics',
+                      description: 'Live spacepipe.app visitors, signups, storage used, and daily report.',
+                      how: 'Visible only in your local Studio — never shown on the public website.',
+                    }}
                   />
                 </>
               )}
@@ -1254,6 +1291,8 @@ function AppContent() {
               config={config}
               initialReleaseId={transcriptSelection.id}
               initialStartSec={transcriptSelection.seconds}
+              initialPartNumber={transcriptSelection.partNumber}
+              initialAutoplay={transcriptSelection.autoplay}
               initialJumpNonce={transcriptSelection.nonce}
             />
           </Activity>
@@ -1289,6 +1328,10 @@ function AppContent() {
               setActivePanel('transcripts');
             }}
           />
+        )}
+
+        {!__PUBLIC_BUILD__ && !demoMode && activePanel === 'site-analytics' && (
+          <SiteAnalyticsPanel />
         )}
 
         {activePanel === 'voice-profiles' && (

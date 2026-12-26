@@ -8,14 +8,17 @@
  *   - Passes `max_allowed_bytes` + HMAC + timestamp to Modal webhook
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../_shared/cloudAuth';
+import { sendFailureAlert } from '../../../_shared/cloudAlerts';
 import { signHmacSha256 } from '../../../_shared/cloudCrypto';
 import {
   DEFAULT_INGEST_RESERVATION_BYTES,
   releaseReservedQuotaAtomic,
   reserveQuotaAtomic,
 } from '../../../_shared/cloudQuota';
+import { LIVE_WAIT_MAX_HOURS, LIVE_WAIT_POLL_MINUTES } from '../../../_shared/cloudRetry';
 import type { CloudEnv, PagesEventContext } from '../../../_shared/cloudTypes';
 import { validatePublicIngestUrl } from '../../../_shared/cloudUrlPolicy';
+import { probeSpaceZeroCookie } from '../../../_shared/cloudWatcherCore';
 
 export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promise<Response> => {
   const db = context.env.CLOUD_DB;
@@ -77,6 +80,30 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     }
   }
 
+  // Fast pre-flight check for X Spaces: auto-wait cleanly if still live instead of failing
+  let preProbe: Awaited<ReturnType<typeof probeSpaceZeroCookie>> | null = null;
+  if (check.sourceId?.startsWith('xspace:')) {
+    try {
+      preProbe = await probeSpaceZeroCookie(check.sourceId.slice(7));
+    } catch {
+      preProbe = null;
+    }
+    if (
+      preProbe?.ok &&
+      (preProbe.liveStatus === 'was_live' || preProbe.liveStatus === 'post_live') &&
+      preProbe.isReplayAvailable === false
+    ) {
+      return jsonResponse(
+        { ok: false, error: 'This Space ended with replays turned off by the host.' },
+        400
+      );
+    }
+  }
+
+  const isLiveWait = Boolean(
+    preProbe?.ok && (preProbe.liveStatus === 'is_live' || preProbe.liveStatus === 'is_upcoming')
+  );
+
   // Atomic reservation on both users and global_stats
   const reserve = await reserveQuotaAtomic(db, user.id, DEFAULT_INGEST_RESERVATION_BYTES);
   if (!reserve.ok) {
@@ -89,10 +116,58 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
 
   const spaceId = crypto.randomUUID();
   const jobId = crypto.randomUUID();
-  const nowIso = new Date().toISOString();
-  const fallbackTitle = check.sourceId?.startsWith('xspace:')
-    ? `X Space ${check.sourceId.slice(7)}`
-    : 'Queued Space';
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const fallbackTitle = (
+    preProbe?.title ||
+    (check.sourceId?.startsWith('xspace:') ? `X Space ${check.sourceId.slice(7)}` : 'Queued Space')
+  ).slice(0, 160);
+  const hostHandle = (preProbe?.uploaderId || '').slice(0, 60);
+
+  if (isLiveWait) {
+    const nextPollIso = new Date(nowMs + LIVE_WAIT_POLL_MINUTES * 60 * 1000).toISOString();
+    const waitUntilIso = new Date(nowMs + LIVE_WAIT_MAX_HOURS * 60 * 60 * 1000).toISOString();
+    try {
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO spaces (
+               id, user_id, source_url, source_id, title, host_handle, description,
+               recorded_at, duration_sec, status, live_wait_until, youtube_status,
+               total_bytes, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, 'queued', ?, 'approved', 0, ?, ?)`
+          )
+          .bind(spaceId, user.id, check.normalizedUrl, check.sourceId, fallbackTitle, hostHandle, nowIso, waitUntilIso, nowIso, nowIso),
+        db
+          .prepare(
+            `INSERT INTO ingest_jobs (
+               id, user_id, space_id, job_type, status, stage_label, progress_pct,
+               reserved_bytes, failure_category, next_retry_at, attempts, created_at
+             ) VALUES (?, ?, ?, 'url_ingest', 'queued', 'Space is live on X — waiting to auto-save when it ends…', 5, ?, 'live_wait', ?, 1, ?)`
+          )
+          .bind(jobId, user.id, spaceId, DEFAULT_INGEST_RESERVATION_BYTES, nextPollIso, nowIso),
+      ]);
+      return jsonResponse(
+        {
+          ok: true,
+          jobId,
+          spaceId,
+          status: 'queued',
+          liveWait: true,
+          message:
+            'This Space is live right now — SpacePipe is watching it and will automatically download and transcribe it as soon as it ends.',
+        },
+        202
+      );
+    } catch (err) {
+      await releaseReservedQuotaAtomic(db, user.id, DEFAULT_INGEST_RESERVATION_BYTES).catch(() => {});
+      const msg = String((err as Error)?.message || '');
+      if (/UNIQUE/i.test(msg)) {
+        return jsonResponse({ ok: false, error: 'This Space is already being watched in your account.' }, 409);
+      }
+      return jsonResponse({ ok: false, error: 'Could not save live Space watcher.' }, 500);
+    }
+  }
 
   try {
     await db.batch([
@@ -101,9 +176,9 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
           `INSERT INTO spaces (
              id, user_id, source_url, source_id, title, host_handle, description,
              recorded_at, duration_sec, status, youtube_status, total_bytes, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, '', '', ?, 0, 'queued', 'approved', 0, ?, ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, 'queued', 'approved', 0, ?, ?)`
         )
-        .bind(spaceId, user.id, check.normalizedUrl, check.sourceId, fallbackTitle, nowIso, nowIso, nowIso),
+        .bind(spaceId, user.id, check.normalizedUrl, check.sourceId, fallbackTitle, hostHandle, nowIso, nowIso, nowIso),
       db
         .prepare(
           `INSERT INTO ingest_jobs (
@@ -151,29 +226,39 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     if (!dispatchRes.ok && dispatchRes.status !== 202) {
       throw new Error(`Worker returned HTTP ${dispatchRes.status}`);
     }
-  } catch {
-    await releaseReservedQuotaAtomic(db, user.id, DEFAULT_INGEST_RESERVATION_BYTES).catch(() => {});
-    const failIso = new Date().toISOString();
-    await db.batch([
-      db
-        .prepare(
-          `UPDATE ingest_jobs
-              SET status = 'failed', stage_label = 'Failed', reserved_bytes = 0,
-                  error_message = 'Could not start cloud downloader worker.', finished_at = ?
-            WHERE id = ?`
-        )
-        .bind(failIso, jobId),
-      db
-        .prepare(
-          `UPDATE spaces
-              SET status = 'failed', error_message = 'Could not start cloud downloader worker.', updated_at = ?
-            WHERE id = ?`
-        )
-        .bind(failIso, spaceId),
-    ]);
+  } catch (err) {
+    const detail = (err as Error)?.message || 'Could not reach cloud downloader worker.';
+    const retryAtIso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+    await db
+      .prepare(
+        `UPDATE ingest_jobs
+            SET status = 'queued', failure_category = 'transient', next_retry_at = ?,
+                stage_label = 'Retrying automatically in 2 minutes…', internal_error = ?
+          WHERE id = ?`
+      )
+      .bind(retryAtIso, detail.slice(0, 600), jobId)
+      .run();
+    context.waitUntil(
+      sendFailureAlert(context.env, {
+        category: 'download',
+        severity: 'warning',
+        title: 'Downloader dispatch delayed — auto-retry scheduled',
+        message: detail,
+        spaceId,
+        jobId,
+        userId: user.id,
+        sourceUrl: check.normalizedUrl,
+      })
+    );
     return jsonResponse(
-      { ok: false, error: 'Could not reach the cloud downloader worker right now. Please try again.' },
-      502
+      {
+        ok: true,
+        jobId,
+        spaceId,
+        status: 'queued',
+        message: 'Download queued — retrying automatically in the background.',
+      },
+      202
     );
   }
 

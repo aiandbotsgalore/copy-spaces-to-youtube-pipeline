@@ -60,13 +60,21 @@ import {
   extractFilesFromDataTransfer,
 } from '../utils/attachmentUtils';
 import { CopilotAttachmentViewer } from './CopilotAttachmentViewer';
-import { resolveActionTier } from '../utils/contracts/copilotActions';
 import { renderTranscriptWithContextFocus } from '../utils/searchWorker';
 import { CopilotMarkdown } from './CopilotMarkdown';
 import { fetchSummaryIndex, findEpisodeInSummary, EpisodeSummary } from '../utils/transcriptData';
-import { resolveEpisodeAudioSync, extractEpisodeTag, setCachedSummaryIndex, findPreCutClipMatch } from '../utils/audioResolver';
+import {
+  resolveEpisodeAudioSync,
+  extractEpisodeTag,
+  setCachedSummaryIndex,
+  findPreCutClipMatch,
+  findEpisodeInCache,
+  toStitchedAudioParts,
+  resolveMultiPartClipWindow,
+} from '../utils/audioResolver';
 import { isPlaceholderAudioUrl } from '../utils/audioUrl';
 import { formatTimestamp as formatTime } from '../utils/copilotText';
+import { ActionCard } from './copilot/ActionCard';
 
 const PRESET_PILLS = [
   {
@@ -665,9 +673,11 @@ export const AICopilotPanel: React.FC = () => {
                     content={m.content}
                     onSeek={(sec) => player.seek(sec)}
                     onPlay={(sec, meta) => {
-                      const matched = m.matches?.find(match =>
-                        meta?.audioUrl && match.audio_url === meta.audioUrl
-                      ) || m.matches?.[0];
+                      // Match closest citation by URL or timestamp before falling back to first match
+                      const matched =
+                        (meta?.audioUrl ? m.matches?.find(match => match.audio_url === meta.audioUrl) : undefined) ||
+                        m.matches?.find(match => Number.isFinite(match.start_timestamp) && Math.abs(match.start_timestamp - sec) <= 5) ||
+                        m.matches?.[0];
 
                       let audioUrl = meta?.audioUrl || matched?.audio_url || contextPayload.currentEpisode?.audioUrl;
                       let title = meta?.episodeTitle || matched?.episode_title || contextPayload.currentEpisode?.title || 'Space Audio';
@@ -677,32 +687,44 @@ export const AICopilotPanel: React.FC = () => {
                       const msgTag = extractEpisodeTag(m.content);
                       const metaEpId = meta?.episodeId;
                       const tagStr = typeof metaEpId === 'string' ? metaEpId : typeof metaEpId === 'number' ? String(metaEpId) : undefined;
-                      const candidateTag = tagStr || msgTag || undefined;
+                      const candidateTag = tagStr || matched?.episode_id || msgTag || contextPayload.currentEpisode?.releaseTag || undefined;
 
-                      // Check if there is an exact pre-cut soundbite matching this quote or timestamp
-                      const preCutMatch = findPreCutClipMatch({
-                        quote: m.content,
-                        title: meta?.episodeTitle || matched?.episode_title || undefined,
-                        tag: candidateTag,
-                        startSec: sec,
-                      });
+                      // Only check pre-cut soundbites against the specific matched quote (never the full multi-paragraph reply)
+                      const preCutMatch = matched?.snippet
+                        ? findPreCutClipMatch({
+                            quote: matched.snippet,
+                            title: meta?.episodeTitle || matched.episode_title || undefined,
+                            tag: candidateTag,
+                            startSec: sec,
+                          })
+                        : null;
+
+                      const summaryEp = findEpisodeInSummary(episodeSummaries, candidateTag || title) ||
+                        findEpisodeInCache(candidateTag || title, episodeSummaries.length > 0 ? episodeSummaries : undefined);
+                      let stitchedParts = toStitchedAudioParts(summaryEp);
 
                       if (preCutMatch) {
                         audioUrl = preCutMatch.url.startsWith('http') ? preCutMatch.url : `/${preCutMatch.url.replace(/^\/+/, '')}`;
                         title = preCutMatch.title || title;
                         playOffsetSec = 0;
+                        stitchedParts = undefined;
+                      } else if (summaryEp && summaryEp.audio_url && !isPlaceholderAudioUrl(summaryEp.audio_url)) {
+                        audioUrl = summaryEp.audio_url;
+                        title = title || summaryEp.title;
+                        id = summaryEp.release_id || id;
                       } else if (isPlaceholderAudioUrl(audioUrl)) {
                         const resolved = resolveEpisodeAudioSync({
                           tag: candidateTag,
                           title: meta?.episodeTitle || matched?.episode_title || undefined,
-                          textContext: m.content,
                         }, episodeSummaries.length > 0 ? episodeSummaries : undefined);
                         if (resolved) {
                           audioUrl = resolved.audioUrl;
                           title = title || resolved.title;
                           id = resolved.releaseId || id;
+                          stitchedParts = resolved.parts;
                           if (resolved.isPreCut) {
                             playOffsetSec = 0;
+                            stitchedParts = undefined;
                           }
                         }
                       }
@@ -713,6 +735,7 @@ export const AICopilotPanel: React.FC = () => {
                             id,
                             title,
                             audioUrl,
+                            ...(stitchedParts && stitchedParts.length > 1 ? { parts: stitchedParts } : {}),
                           },
                           playOffsetSec
                         );
@@ -723,6 +746,12 @@ export const AICopilotPanel: React.FC = () => {
                     onAppendToReel={() => {
                       const firstMatch = m.matches?.[0];
                       if (firstMatch) {
+                        const ep = findEpisodeInSummary(episodeSummaries, firstMatch.episode_id || firstMatch.episode_title);
+                        const mapped = resolveMultiPartClipWindow(
+                          ep,
+                          firstMatch.start_timestamp,
+                          firstMatch.end_timestamp || firstMatch.start_timestamp + 25
+                        );
                         montage.addClip({
                           id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                           title: `${firstMatch.speaker}: ${firstMatch.snippet.slice(0, 30)}...`,
@@ -730,13 +759,13 @@ export const AICopilotPanel: React.FC = () => {
                           speaker: firstMatch.speaker,
                           sourceTitle: firstMatch.episode_title,
                           sourceTag: firstMatch.episode_id,
-                          audioUrl: firstMatch.audio_url || contextPayload.currentEpisode?.audioUrl,
-                          startSec: firstMatch.start_timestamp,
-                          endSec: firstMatch.end_timestamp || firstMatch.start_timestamp + 25,
+                          audioUrl: mapped?.audioUrl || firstMatch.audio_url || contextPayload.currentEpisode?.audioUrl,
+                          startSec: mapped ? mapped.startSec : firstMatch.start_timestamp,
+                          endSec: mapped?.endSec ?? (firstMatch.end_timestamp || firstMatch.start_timestamp + 25),
                           category: 'Highlights',
                           severity: 8,
                           tensionScore: 7,
-                          sourceDurationSec: contextPayload.currentEpisode?.durationSec,
+                          sourceDurationSec: mapped?.sourceDurationSec || ep?.duration_sec || contextPayload.currentEpisode?.durationSec,
                         });
                       }
                     }}
@@ -834,8 +863,12 @@ export const AICopilotPanel: React.FC = () => {
                               <>
                                 {(() => {
                                   const ep = findEpisodeInSummary(episodeSummaries, match.episode_id || match.episode_title);
-                                  const verifiedAudioUrl = ep?.audio_url || match.audio_url || contextPayload.currentEpisode?.audioUrl || '';
-                                  const verifiedDuration = ep?.duration_sec || contextPayload.currentEpisode?.durationSec || 3600;
+                                  const rawEnd = match.end_timestamp || match.start_timestamp + 25;
+                                  const mapped = resolveMultiPartClipWindow(ep, match.start_timestamp, rawEnd);
+                                  const verifiedAudioUrl = mapped?.audioUrl || ep?.audio_url || match.audio_url || contextPayload.currentEpisode?.audioUrl || '';
+                                  const verifiedStartSec = mapped ? mapped.startSec : match.start_timestamp;
+                                  const verifiedEndSec = mapped?.endSec ?? rawEnd;
+                                  const verifiedDuration = mapped?.sourceDurationSec || ep?.duration_sec || contextPayload.currentEpisode?.durationSec || 3600;
                                   const isAppended = recentlyAppendedMatchKey === matchKey;
 
                                   return (
@@ -849,8 +882,8 @@ export const AICopilotPanel: React.FC = () => {
                                               quote: match.snippet,
                                               speaker: match.speaker,
                                               audioUrl: verifiedAudioUrl,
-                                              startSec: match.start_timestamp,
-                                              endSec: match.end_timestamp || match.start_timestamp + 25,
+                                              startSec: verifiedStartSec,
+                                              endSec: verifiedEndSec,
                                               sourceTitle: match.episode_title || ep?.title || 'Episode Space',
                                               sourceDurationSec: verifiedDuration,
                                               category: 'Highlights',
@@ -876,8 +909,8 @@ export const AICopilotPanel: React.FC = () => {
                                             sourceTitle: match.episode_title || ep?.title || contextPayload.currentEpisode?.title || 'Episode Space',
                                             sourceTag: match.episode_id || ep?.release_tag || contextPayload.currentEpisode?.releaseTag || 'clip',
                                             audioUrl: verifiedAudioUrl,
-                                            startSec: match.start_timestamp,
-                                            endSec: match.end_timestamp || match.start_timestamp + 25,
+                                            startSec: verifiedStartSec,
+                                            endSec: verifiedEndSec,
                                             category: 'Highlights',
                                             severity: 8,
                                             tensionScore: 7,
@@ -1405,496 +1438,3 @@ export const AICopilotPanel: React.FC = () => {
   );
 };
 
-interface ActionCardProps {
-  action: CopilotAction;
-  onApply: (options?: { confirmed?: boolean }) => void;
-  onRevert: () => void;
-  onAnalyze?: (action: CopilotAction) => void;
-}
-
-const ActionCard: React.FC<ActionCardProps> = ({ action, onApply, onRevert, onAnalyze }) => {
-  const isSearchAction = action.action === 'SEARCH_TRANSCRIPTS';
-  const isInspectionAction = action.action.startsWith('GET_') || action.action === 'INSPECT_KNOWLEDGE_GRAPH' || action.action === 'FETCH_RAW_AUDIO' || action.action === 'READ_FILE' || action.action === 'INTROSPECT_NODE_LINKAGE' || action.action === 'REVEAL_VECTOR_EMBEDDINGS' || action.action === 'STREAM_LIVE_LOGS';
-  const tier = action.tier ?? resolveActionTier(action.action, action.params);
-  const isTier2 = tier === 2;
-  const [showTelemetry, setShowTelemetry] = useState(false);
-
-  const getBadge = () => {
-    switch (action.action) {
-      case 'CREATE_CLIP':
-        return { label: 'New Clip', bg: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
-      case 'TRIM_CLIP':
-        return { label: 'Trim Audio', bg: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' };
-      case 'SEQUENCE_MONTAGE':
-        return { label: 'Story Arc', bg: 'bg-rose-500/15 text-rose-300 border-rose-500/30' };
-      case 'PLAY_AUDIO':
-        return { label: 'Audio Playback', bg: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' };
-      case 'UPDATE_CONFIG':
-        return { label: 'Config Update', bg: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
-      case 'NAVIGATE_TAB':
-        return { label: 'Navigate', bg: 'bg-purple-500/15 text-purple-300 border-purple-500/30' };
-      case 'SEARCH_TRANSCRIPTS':
-        return { label: 'Search Transcripts', bg: 'bg-blue-500/15 text-blue-300 border-blue-500/30' };
-      case 'LOAD_EPISODE':
-        return { label: 'Load Episode', bg: 'bg-teal-500/15 text-teal-300 border-teal-500/30' };
-      case 'ENQUEUE_SPACE':
-        return { label: 'Enqueue Space', bg: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
-      case 'DISPATCH_WORKFLOW':
-        return { label: 'Dispatch Workflow', bg: 'bg-violet-500/15 text-violet-300 border-violet-500/30' };
-      case 'AUDITION_MONTAGE':
-        return { label: 'Audition Reel', bg: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' };
-      case 'LOAD_CONTRADICTION_REEL':
-        return { label: 'Contradiction Reel', bg: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
-      case 'APPROVE_SPEAKER':
-        return { label: 'Approve Speaker', bg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
-      case 'REJECT_SPEAKER':
-        return { label: 'Reject Speaker', bg: 'bg-slate-500/20 text-slate-300 border-slate-500/40' };
-      case 'RELABEL_SPEAKER':
-        return { label: 'Relabel Speaker', bg: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
-      case 'CREATE_PROJECT':
-      case 'ANALYZE_PROJECT':
-      case 'OUTLINE_PROJECT':
-      case 'DRAFT_PROJECT':
-      case 'REFINE_PROJECT':
-        return { label: 'Script Studio', bg: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' };
-      case 'GENERATE_IMAGE':
-        return { label: 'Generate Image', bg: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40' };
-      case 'SYNTHESIZE_VOX':
-        return { label: 'Voice Synth', bg: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30' };
-      case 'AUTO_EXECUTE_VOX':
-        return { label: 'Auto Vox', bg: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40' };
-      case 'RENDER_AVATAR':
-        return { label: 'Render Avatar', bg: 'bg-pink-500/15 text-pink-300 border-pink-500/30' };
-      case 'RENDER_AVATAR_DIRECT':
-        return { label: 'Direct Avatar', bg: 'bg-pink-500/20 text-pink-300 border-pink-500/40' };
-      case 'RENDER_MONTAGE':
-        return { label: 'Render Montage', bg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
-      case 'FETCH_RAW_AUDIO':
-        return { label: 'Acoustic Audio', bg: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' };
-      case 'SELECT_CLIP_FILE':
-        return { label: 'Bind Clip Audio', bg: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
-      case 'WRITE_WORKFLOW_FILE':
-        return { label: 'Workflow File', bg: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
-      case 'GET_SERVER_LOGS':
-        return { label: 'Server Logs', bg: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
-      case 'ENROLL_VOICE_PROFILE':
-        return { label: 'Enroll Voice', bg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
-      case 'CLONE_VOICE_PROFILE':
-        return { label: 'Clone Voice', bg: 'bg-teal-500/20 text-teal-300 border-teal-500/40' };
-      case 'MUTATE_KNOWLEDGE_GRAPH':
-        return { label: 'Mutate Graph', bg: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-      case 'INTROSPECT_NODE_LINKAGE':
-        return { label: 'Graph Topology', bg: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' };
-      case 'REVEAL_VECTOR_EMBEDDINGS':
-        return { label: 'Vector Search', bg: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
-      case 'PURGE_AND_REINDEX':
-        return { label: 'Purge & Reindex', bg: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
-      case 'READ_FILE':
-        return { label: 'Read File', bg: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
-      case 'WRITE_FILE':
-        return { label: 'Write File', bg: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-      case 'EXECUTE_BASH_COMMAND':
-        return { label: 'Bash Exec', bg: 'bg-red-500/20 text-red-300 border-red-500/40' };
-      case 'SYNC_CRON':
-        return { label: 'Cron Sync', bg: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40' };
-      case 'STREAM_LIVE_LOGS':
-        return { label: 'Stream Logs', bg: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
-      case 'SEND_DISCORD_MESSAGE':
-        return { label: 'Discord Alert', bg: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
-      case 'SEND_SLACK_MESSAGE':
-        return { label: 'Slack Alert', bg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
-      case 'TOGGLE_KILL_SWITCH':
-        return { label: 'Kill Switch', bg: 'bg-red-600/30 text-red-300 border-red-500/60 font-bold' };
-      case 'GET_QUEUE':
-      case 'GET_RUN_HISTORY':
-      case 'GET_VOICE_PROFILES':
-      case 'GET_SCRIPT_PROJECTS':
-        return { label: 'Inspect Pipeline', bg: 'bg-blue-500/15 text-blue-300 border-blue-500/30' };
-      default:
-        return { label: action.action, bg: 'bg-slate-800 text-slate-300 border-slate-700' };
-    }
-  };
-
-  const badge = getBadge();
-
-  return (
-    <div className={`p-3.5 rounded-xl border flex flex-col gap-2.5 text-xs transition-colors ${
-      isTier2 && !action.applied && action.status !== 'accepted' && action.status !== 'completed'
-        ? 'bg-amber-950/20 border-amber-500/40 shadow-sm shadow-amber-950/40'
-        : 'bg-slate-950/70 border-slate-800'
-    }`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className={`px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider ${badge.bg}`}>
-              {badge.label}
-            </span>
-            <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
-              tier === 2 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
-              tier === 1 ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' :
-              'bg-slate-800 text-slate-400'
-            }`}>
-              TIER {tier}
-            </span>
-            <p className="font-semibold text-slate-200">{action.explanation}</p>
-          </div>
-
-          {/* Context Details */}
-          {action.params?.query && (
-            <p className="text-[11px] text-slate-400 mt-1 truncate">
-              Query: <span className="text-white font-medium">"{action.params.query}"</span>
-              {action.params.scope && (
-                <span className="text-slate-500 ml-1.5 font-mono text-[10px]">
-                  ({action.params.scope})
-                </span>
-              )}
-            </p>
-          )}
-          {action.params?.title && (
-            <p className="text-[11px] text-slate-400 mt-1 truncate">
-              Target: <span className="text-white font-medium">{action.params.title}</span>
-              {action.params.startSec !== undefined && (
-                <span className="text-slate-500 ml-1.5">
-                  ({action.params.startSec}s - {action.params.endSec}s)
-                </span>
-              )}
-            </p>
-          )}
-
-          {/* Tier 2 Explicit Diff / Impact Details */}
-          {isTier2 && action.action === 'UPDATE_CONFIG' && action.params?.updates && (
-            <div className="mt-2 p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono">
-              <span className="text-slate-400 font-sans block mb-1">Proposed Config Changes:</span>
-              {Object.entries(action.params.updates).map(([k, v]) => (
-                <div key={k} className="flex items-center justify-between gap-2 text-slate-300 py-0.5">
-                  <span className="text-amber-400">{k}:</span>
-                  <span className="text-emerald-400 font-bold truncate">{JSON.stringify(v)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {isTier2 && action.action === 'ENQUEUE_SPACE' && (
-            <div className="mt-2 p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px]">
-              <div><span className="text-slate-400">Target URL:</span> <span className="font-mono text-cyan-300">{action.params?.spaceUrl}</span></div>
-              <div><span className="text-slate-400">Queue:</span> <span className="font-mono text-amber-300">{action.params?.queueType === 'priority' ? 'space_queue.txt (Priority)' : 'batch_queue.txt (Batch)'}</span></div>
-              {action.params?.title && <div><span className="text-slate-400">Title:</span> {action.params.title}</div>}
-            </div>
-          )}
-
-          {isTier2 && action.action === 'DISPATCH_WORKFLOW' && (
-            <div className="mt-2 p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px]">
-              <div><span className="text-slate-400">Workflow:</span> <span className="font-mono text-violet-300">{action.params?.workflowFile}</span></div>
-              <div><span className="text-slate-400">Ref:</span> <span className="font-mono text-slate-300">{action.params?.ref || 'main'}</span></div>
-              {action.params?.inputs && Object.keys(action.params.inputs).length > 0 && (
-                <div className="mt-1 text-[10px] font-mono text-slate-400">
-                  Inputs: {JSON.stringify(action.params.inputs)}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Rich Results for GET_RUN_HISTORY */}
-          {action.action === 'GET_RUN_HISTORY' && action.resultData && (
-            <div className="mt-2 space-y-2">
-              {action.resultData.runStatus === 'unavailable' ? (
-                <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-start gap-2">
-                  <AlertCircle size={14} className="text-amber-400 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold">GitHub Actions Telemetry Unavailable</p>
-                    <p className="text-[11px] text-amber-200/80 mt-0.5">
-                      {action.resultData.message || 'Configure your GitHub Token in Settings to inspect live workflow runs.'}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span className="font-semibold text-white">
-                      Workflow Runs ({action.resultData.runs?.length || 0} of {action.resultData.total || 0})
-                    </span>
-                    {action.resultData.failedCount !== undefined && action.resultData.failedCount > 0 && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                        {action.resultData.failedCount} Failed
-                      </span>
-                    )}
-                  </div>
-                  {action.resultData.runs && action.resultData.runs.length > 0 ? (
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                      {action.resultData.runs.map((run: any) => {
-                        const isFail = run.conclusion === 'failure';
-                        const isSuccess = run.conclusion === 'success';
-                        const isRunning = run.status === 'in_progress' || run.status === 'queued';
-                        return (
-                          <div key={run.id} className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-xs">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-semibold text-white truncate">{run.name || 'Workflow Run'}</span>
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                                  isFail ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' :
-                                  isSuccess ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
-                                  isRunning ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 animate-pulse' :
-                                  'bg-slate-800 text-slate-400'
-                                }`}>
-                                  {run.conclusion || run.status}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5">
-                                <span>Branch: {run.headBranch || 'master'}</span>
-                                <span>•</span>
-                                <span>{run.createdAt ? new Date(run.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : 'Recent'}</span>
-                                {run.runNumber && <span>• #{run.runNumber}</span>}
-                              </div>
-                            </div>
-                            {run.htmlUrl && (
-                              <a
-                                href={run.htmlUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 text-[11px] font-medium flex items-center gap-1 transition-colors flex-shrink-0"
-                                title="View run logs on GitHub"
-                              >
-                                <span>Logs</span>
-                                <ExternalLink size={10} />
-                              </a>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-slate-500 italic">No workflow runs found matching this filter.</p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* Rich Results for GET_QUEUE */}
-          {action.action === 'GET_QUEUE' && action.resultData?.queues && (
-            <div className="mt-2 space-y-2">
-              <span className="text-[11px] font-semibold text-white block">Queue Files Inspection</span>
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {Object.entries(action.resultData.queues).map(([file, items]: [string, any]) => (
-                  <div key={file} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-xs">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-mono text-cyan-300 text-[11px] font-semibold">{file}</span>
-                      <span className="text-[10px] text-slate-400 font-mono">{Array.isArray(items) ? items.length : 0} items</span>
-                    </div>
-                    {Array.isArray(items) && items.length > 0 ? (
-                      <ul className="space-y-0.5 pl-2 border-l border-slate-700/60 max-h-24 overflow-y-auto">
-                        {items.slice(0, 10).map((it, idx) => (
-                          <li key={idx} className="text-[10px] text-slate-400 truncate font-mono">
-                            {typeof it === 'string' ? it : JSON.stringify(it)}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-[10px] text-slate-500 italic">Queue is currently empty.</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Rich Results for GET_VOICE_PROFILES */}
-          {action.action === 'GET_VOICE_PROFILES' && action.resultData?.profiles && (
-            <div className="mt-2 space-y-2">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span className="font-semibold text-white">Voice Profiles Catalog ({action.resultData.profiles.length})</span>
-              </div>
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {action.resultData.profiles.slice(0, 10).map((p: any, idx: number) => (
-                  <div key={idx} className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-white truncate">{p.name}</p>
-                      <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5">
-                        <span className={`px-1 rounded text-[9px] font-semibold ${p.enrolled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                          {p.enrolled ? 'Enrolled' : 'Pending'}
-                        </span>
-                        {p.traits?.length > 0 && <span>• {p.traits.join(', ')}</span>}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Rich Results for GET_SCRIPT_PROJECTS */}
-          {action.action === 'GET_SCRIPT_PROJECTS' && action.resultData?.projects && (
-            <div className="mt-2 space-y-2">
-              <span className="text-[11px] font-semibold text-white block">Script Projects ({action.resultData.projects.length})</span>
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {action.resultData.projects.map((p: any) => (
-                  <div key={p.id} className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-semibold text-white">{p.title}</p>
-                      <p className="text-[10px] text-slate-500">{p.format || 'Standard'} • {p.clipsCount || 0} clips</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Rich Results for CREATE_CLIP / TRIM_CLIP */}
-          {(action.action === 'CREATE_CLIP' || action.action === 'TRIM_CLIP') && action.resultData?.clip && (
-            <div className="mt-2 p-2.5 rounded-lg bg-indigo-950/40 border border-indigo-500/30 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-white truncate">{action.resultData.clip.title}</span>
-                {action.resultData.clip.viral_score && (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                    🔥 {action.resultData.clip.viral_score}/10
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1 italic line-clamp-2">"{action.resultData.clip.quote || action.resultData.clip.transcript_snippet}"</p>
-              <div className="flex items-center gap-2 mt-2 text-[10px] text-slate-500">
-                <span>Speaker: {action.resultData.clip.speaker || action.resultData.clip.speakers?.[0]}</span>
-                <span>•</span>
-                <span>{action.resultData.clip.startSec}s - {action.resultData.clip.endSec}s</span>
-              </div>
-            </div>
-          )}
-
-          {/* Universal 100% Full Telemetry & Payloads Inspector */}
-          <div className="mt-2 pt-2 border-t border-slate-800/80">
-            <button
-              onClick={() => setShowTelemetry(!showTelemetry)}
-              className="text-[10px] font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
-            >
-              <Code size={11} className="text-slate-500" />
-              <span>{showTelemetry ? 'Hide' : 'View'} Raw Action Telemetry &amp; Payloads</span>
-              {action.executionDurationMs !== undefined && (
-                <span className="text-[9px] text-slate-500 font-mono ml-auto">
-                  ⏱️ {action.executionDurationMs}ms
-                </span>
-              )}
-              {showTelemetry ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-            </button>
-            {showTelemetry && (
-              <div className="mt-2 space-y-2 p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] font-mono">
-                <div>
-                  <span className="text-slate-400 font-sans font-semibold block mb-0.5">Parameters Sent:</span>
-                  <pre className="p-2 rounded bg-slate-950 text-slate-300 overflow-x-auto max-h-32">
-                    {JSON.stringify(action.params || {}, null, 2)}
-                  </pre>
-                </div>
-                {action.resultData && (
-                  <div>
-                    <span className="text-slate-400 font-sans font-semibold block mb-0.5">Execution Result Data:</span>
-                    <pre className="p-2 rounded bg-slate-950 text-emerald-300/90 overflow-x-auto max-h-40">
-                      {JSON.stringify(action.resultData, null, 2)}
-                    </pre>
-                  </div>
-                )}
-                {action.errorMessage && (
-                  <div>
-                    <span className="text-rose-400 font-sans font-semibold block mb-0.5">Error Message:</span>
-                    <pre className="p-2 rounded bg-rose-950/40 border border-rose-500/30 text-rose-300 overflow-x-auto">
-                      {action.errorMessage}
-                    </pre>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Analyze Findings with Copilot CTA */}
-          {action.resultData && (isInspectionAction || isSearchAction) && action.status === 'completed' && onAnalyze && (
-            <button
-              onClick={() => onAnalyze(action)}
-              className="w-full mt-2.5 py-1.5 px-3 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Sparkles size={12} className="text-amber-400" />
-              <span>Ask Copilot to Analyze These Results</span>
-            </button>
-          )}
-
-          {/* Error Message if Failed */}
-          {action.status === 'failed' && action.errorMessage && (
-            <p className="mt-1 text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/20 px-2 py-1 rounded">
-              Error: {action.errorMessage}
-            </p>
-          )}
-        </div>
-
-        {/* Action Controls & Status Badges */}
-        <div className="flex items-center gap-1.5 flex-shrink-0 self-center">
-          {action.status === 'running' ? (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30 animate-pulse">
-              <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
-              Executing...
-            </span>
-          ) : isSearchAction ? (
-            action.status === 'no_matches' || action.matchCount === 0 ? (
-              <span className="text-[11px] font-semibold text-slate-400">
-                No matches found
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                <CheckCircle2 size={13} className="text-blue-400" />
-                Found {action.matchCount ?? 'matches'}
-              </span>
-            )
-          ) : isInspectionAction ? (
-            action.status === 'failed' ? (
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                <XCircle size={13} />
-                Failed
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                <CheckCircle2 size={13} className="text-emerald-400" />
-                Completed
-              </span>
-            )
-          ) : action.status === 'accepted' ? (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30" title="Enqueued for runner execution">
-              <Clock size={13} className="text-amber-400" />
-              Accepted (Asynchronous Run)
-            </span>
-          ) : action.status === 'failed' ? (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-              <XCircle size={13} />
-              Failed
-            </span>
-          ) : action.applied ? (
-            <>
-              <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                <Check size={13} />
-                Applied
-              </span>
-              {action.snapshot && (
-                <button
-                  onClick={onRevert}
-                  className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-slate-800 transition-colors cursor-pointer"
-                  title="Undo this action"
-                >
-                  <Undo2 size={13} />
-                </button>
-              )}
-            </>
-          ) : isTier2 ? (
-            <button
-              onClick={() => onApply({ confirmed: true })}
-              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5 shadow-lg shadow-amber-600/20 cursor-pointer"
-            >
-              <ShieldAlert size={13} />
-              Confirm &amp; Execute
-            </button>
-          ) : (
-            <button
-              onClick={() => onApply()}
-              className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
-            >
-              Apply Fix
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};

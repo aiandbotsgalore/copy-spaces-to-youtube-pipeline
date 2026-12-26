@@ -924,10 +924,23 @@ export function summaryToSyntheticRelease(ep: EpisodeSummary, owner?: string, re
           id: stableId,
           name: `${ep.release_tag}.${isM4a ? 'm4a' : 'mp3'}`,
           browser_download_url: ep.audio_url,
-          size: 0,
+          size: Number(ep.audio_size_bytes) || 0,
           content_type: isM4a ? 'audio/mp4' : 'audio/mpeg',
         }];
       })() : []);
+
+  const hasTranscriptSegments =
+    (typeof ep.segment_count === 'number' && ep.segment_count > 0) ||
+    (Array.isArray(ep.segments) && ep.segments.length > 0);
+  if (hasTranscriptSegments) {
+    synthAssets.push({
+      id: stableId * 100 + 99,
+      name: `${ep.release_tag}.json`,
+      browser_download_url: `./transcripts/episodes/${encodeURIComponent(ep.release_tag)}.json`,
+      size: 0,
+      content_type: 'application/json',
+    });
+  }
 
   const htmlUrl = owner && repo
     ? `https://github.com/${owner}/${repo}/releases/tag/${encodeURIComponent(ep.release_tag)}`

@@ -198,6 +198,14 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
 
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
+  const [graphRefreshTick, setGraphRefreshTick] = useState(0);
+
+  // Refresh Knowledge Graph when Copilot executes MUTATE_KNOWLEDGE_GRAPH or PURGE_AND_REINDEX
+  useEffect(() => {
+    const onGraphMutated = () => setGraphRefreshTick(t => t + 1);
+    window.addEventListener('spacepipe:graph-mutated', onGraphMutated);
+    return () => window.removeEventListener('spacepipe:graph-mutated', onGraphMutated);
+  }, []);
 
   // 1. Load Knowledge Graph
   useEffect(() => {
@@ -235,7 +243,7 @@ export const InvestigativeRadar: React.FC<InvestigativeRadarProps> = ({ config, 
     }
     loadGraph();
     return () => controller.abort();
-  }, [owner, repo]);
+  }, [owner, repo, graphRefreshTick]);
 
   // 2. Load Episode Audio Index Map
   useEffect(() => {

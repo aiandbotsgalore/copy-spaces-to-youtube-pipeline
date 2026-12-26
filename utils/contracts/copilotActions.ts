@@ -138,9 +138,30 @@ export const NavigateTabParamsSchema = z.object({
   reason: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
 });
 
+function parseFlexibleTimestampSec(val: unknown): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val;
+  const raw = String(val).trim();
+  if (!raw) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) return Math.max(0, Number(raw));
+  const parts = raw.split(':').map(Number);
+  if (parts.some(n => !Number.isFinite(n) || n < 0)) return undefined;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return undefined;
+}
+
 export const LoadEpisodeParamsSchema = z.object({
   episodeTag: z.preprocess(v => String(v || '').trim(), z.string().min(1, 'episodeTag is required')),
   title: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  startSec: z.preprocess(parseFlexibleTimestampSec, z.number().nonnegative().optional()),
+  timestampSec: z.preprocess(parseFlexibleTimestampSec, z.number().nonnegative().optional()),
+  timestamp: z.preprocess(v => (v !== undefined && v !== null ? String(v).trim() : undefined), z.string().optional()),
+  partNumber: z.preprocess(
+    v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined),
+    z.number().int().positive().optional(),
+  ),
+  autoplay: z.boolean().optional(),
 });
 
 export const SearchTranscriptsParamsSchema = z.object({
@@ -203,7 +224,16 @@ export const DispatchWorkflowParamsSchema = z.object({
 });
 
 export const GetQueueParamsSchema = z.object({
-  queue: z.enum(['space_queue.txt', 'batch_queue.txt', 'all']).default('all'),
+  queue: z.enum(['space_queue.txt', 'batch_queue.txt', 'all']).optional(),
+  queueType: z.enum(['priority', 'batch', 'both', 'all', 'space_queue.txt', 'batch_queue.txt']).optional(),
+}).transform(data => {
+  let queue: 'space_queue.txt' | 'batch_queue.txt' | 'all' = data.queue || 'all';
+  if (!data.queue && data.queueType) {
+    if (data.queueType === 'priority' || data.queueType === 'space_queue.txt') queue = 'space_queue.txt';
+    else if (data.queueType === 'batch' || data.queueType === 'batch_queue.txt') queue = 'batch_queue.txt';
+    else queue = 'all';
+  }
+  return { queue, queueType: data.queueType };
 });
 
 export const GetRunHistoryParamsSchema = z.object({
@@ -212,7 +242,25 @@ export const GetRunHistoryParamsSchema = z.object({
 });
 
 export const GetRunJobsParamsSchema = z.object({
-  runId: z.preprocess(v => Number(v), z.number().int().positive('runId must be a positive integer')),
+  runId: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().int().positive('runId must be a positive integer').optional()),
+  runIds: z.array(z.preprocess(v => Number(v), z.number().int().positive())).optional(),
+}).transform(data => {
+  const ids: number[] = [];
+  if (Array.isArray(data.runIds)) {
+    for (const id of data.runIds) {
+      if (Number.isInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+    }
+  }
+  if (data.runId !== undefined && !ids.includes(data.runId)) {
+    ids.unshift(data.runId);
+  }
+  return {
+    runId: ids[0],
+    runIds: ids,
+  };
+}).refine(data => data.runIds.length > 0, {
+  message: 'runId or runIds (at least 1 positive integer) is required',
+  path: ['runId'],
 });
 
 export const GetVoiceProfilesParamsSchema = z.object({
@@ -224,15 +272,32 @@ export const GetScriptProjectsParamsSchema = z.object({
 });
 
 export const InspectKnowledgeGraphParamsSchema = z.object({
-  query: z.preprocess(v => String(v || '').trim(), z.string().min(1, 'query is required')),
+  query: z.preprocess(v => (v !== undefined ? String(v).trim() : ''), z.string().optional()),
+  episodeTag: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
   entityType: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+}).refine(data => Boolean((data.query && data.query.length > 0) || (data.episodeTag && data.episodeTag.length > 0)), {
+  message: 'query or episodeTag is required',
+  path: ['query'],
 });
 
 export const CreateProjectParamsSchema = z.object({
-  releaseTags: z.array(z.string().min(1)).min(1, 'At least 1 recording release tag is required'),
+  title: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().max(200).optional()),
+  releaseTags: z.array(z.string().min(1)).optional(),
+  sourceEpisodeTags: z.array(z.string().min(1)).optional(),
   targetRuntimeSec: z.preprocess(v => Number(v) || 900, z.number().min(30).max(7200)),
   format: z.string().optional(),
   thesis: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().max(500).optional()),
+}).transform(data => {
+  const tags = (data.releaseTags && data.releaseTags.length > 0)
+    ? data.releaseTags
+    : (data.sourceEpisodeTags && data.sourceEpisodeTags.length > 0 ? data.sourceEpisodeTags : []);
+  return {
+    ...data,
+    releaseTags: tags,
+  };
+}).refine(data => data.releaseTags.length > 0, {
+  message: 'At least 1 recording release tag (releaseTags or sourceEpisodeTags) is required',
+  path: ['releaseTags'],
 });
 
 export const AnalyzeProjectParamsSchema = z.object({
@@ -263,12 +328,23 @@ export const RefineProjectParamsSchema = z.object({
 export const SynthesizeVoxParamsSchema = z.object({
   text: z.preprocess(v => String(v || '').trim(), z.string().min(1, 'text is required')),
   voiceId: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  speaker: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  speed: z.preprocess(v => (v !== undefined ? Number(v) : undefined), z.number().min(0.5).max(2.0).optional()),
   sceneId: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
-});
+}).transform(data => ({
+  ...data,
+  speaker: data.speaker || data.voiceId || 'Logan',
+  voiceId: data.voiceId || data.speaker || 'Logan',
+}));
 
 export const RenderAvatarParamsSchema = z.object({
-  clipId: z.preprocess(v => String(v || '').trim(), z.string().min(1, 'clipId is required')),
+  clipId: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  audioUrl: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
   avatarId: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+  imageUrl: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
+}).refine(data => Boolean(data.clipId || data.audioUrl), {
+  message: 'clipId or audioUrl is required',
+  path: ['clipId'],
 });
 
 export const GetTranscriptGapsParamsSchema = z.object({
@@ -285,12 +361,26 @@ export const ApproveSpeakerParamsSchema = z.object({
   episodeId: z.string(),
   rawSpeaker: z.string(),
   resolvedName: z.string().optional(),
+  scope: z.enum(['cluster', 'segment', 'episode']).optional(),
+  segmentIdx: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().int().nonnegative().optional()),
+  startSec: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().nonnegative().optional()),
+  endSec: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().nonnegative().optional()),
+}).transform(data => {
+  const hasNarrowTarget = data.segmentIdx !== undefined || data.startSec !== undefined || data.endSec !== undefined;
+  return {
+    ...data,
+    scope: data.scope ?? (hasNarrowTarget ? 'segment' : undefined),
+  };
 });
 
 export const RejectSpeakerParamsSchema = z.object({
   candidateId: z.string().optional(),
   episodeId: z.string(),
   rawSpeaker: z.string(),
+  scope: z.enum(['cluster', 'segment', 'episode']).optional(),
+  segmentIdx: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().int().nonnegative().optional()),
+  startSec: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().nonnegative().optional()),
+  endSec: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().nonnegative().optional()),
 });
 
 export const RelabelSpeakerParamsSchema = z.object({
@@ -298,8 +388,16 @@ export const RelabelSpeakerParamsSchema = z.object({
   episodeId: z.string(),
   rawSpeaker: z.string(),
   resolvedName: z.string(),
-  scope: z.enum(['cluster', 'segment']).optional(),
-  segmentIdx: z.number().optional(),
+  scope: z.enum(['cluster', 'segment', 'episode']).optional(),
+  segmentIdx: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().int().nonnegative().optional()),
+  startSec: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().nonnegative().optional()),
+  endSec: z.preprocess(v => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined), z.number().nonnegative().optional()),
+}).transform(data => {
+  const hasNarrowTarget = data.segmentIdx !== undefined || data.startSec !== undefined || data.endSec !== undefined;
+  return {
+    ...data,
+    scope: data.scope ?? (hasNarrowTarget ? 'segment' : undefined),
+  };
 });
 
 export const LoadContradictionReelParamsSchema = z.object({
@@ -642,10 +740,7 @@ export function resolveActionTier(actionType: CopilotActionType, params: Record<
     case 'AUTO_EXECUTE_VOX':
     case 'ENROLL_VOICE_PROFILE':
     case 'CLONE_VOICE_PROFILE':
-    case 'WRITE_FILE':
     case 'SYNC_CRON':
-    case 'SEND_DISCORD_MESSAGE':
-    case 'SEND_SLACK_MESSAGE':
     case 'APPROVE_SPEAKER':
     case 'REJECT_SPEAKER':
     case 'RELABEL_SPEAKER':
@@ -659,6 +754,9 @@ export function resolveActionTier(actionType: CopilotActionType, params: Record<
       return touchesSensitive ? 2 : 1;
     }
 
+    case 'WRITE_FILE':
+    case 'SEND_DISCORD_MESSAGE':
+    case 'SEND_SLACK_MESSAGE':
     case 'EXECUTE_BASH_COMMAND':
     case 'WRITE_WORKFLOW_FILE':
     case 'TOGGLE_KILL_SWITCH':

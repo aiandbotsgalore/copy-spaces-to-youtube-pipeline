@@ -957,20 +957,6 @@ const COPILOT_TOOLS = [
       },
     },
   },
-  {
-    type: 'function',
-    function: {
-      name: 'dispatch_transcript_backfill',
-      description: 'Enqueue untranscribed episodes into batch_queue.txt for automated background transcription.',
-      parameters: {
-        type: 'object',
-        properties: {
-          limit: { type: 'number', description: 'Number of missing episodes to enqueue (default 5, max 20)' },
-          tags: { type: 'array', items: { type: 'string' }, description: 'Specific release tags to enqueue' },
-        },
-      },
-    },
-  },
 ];
 
 async function executeSearchTranscriptsTool(
@@ -1707,13 +1693,25 @@ async function runCopilot(
               content: JSON.stringify(res.toolResult),
             });
           } else if (fnName === 'dispatch_transcript_backfill') {
-            const res = await executeDispatchTranscriptBackfillTool(parsedArgs, ghToken, owner, repo);
-            executedActions.push(res.action);
+            // Tier 2 safety boundary: never mutate batch_queue.txt automatically inside the LLM loop.
+            // Queue a pending Tier 2 CopilotAction for explicit user confirmation instead.
+            executedActions.push({
+              id: `act_backfill_${Date.now()}`,
+              action: 'DISPATCH_TRANSCRIPT_BACKFILL',
+              tier: 2,
+              params: parsedArgs || {},
+              explanation: `Confirm enqueuing untranscribed episodes into batch_queue.txt`,
+              status: 'pending',
+            });
             turnMessages.push({
               role: 'tool',
               tool_call_id: tc.id,
               name: fnName,
-              content: JSON.stringify(res.toolResult),
+              content: JSON.stringify({
+                ok: false,
+                requiresConfirmation: true,
+                message: 'DISPATCH_TRANSCRIPT_BACKFILL is a Tier 2 action and has been queued as a confirmation card for the user.',
+              }),
             });
           } else {
             turnMessages.push({

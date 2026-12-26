@@ -10,7 +10,7 @@ import type {
   ActionExecutionStatus,
 } from '../utils/copilotTypes';
 import { sendCopilotMessage } from '../utils/copilotClient';
-import { executeCopilotAction, revertCopilotAction, resetTurnActionLimits, type CopilotExecutionContext } from '../utils/copilotExecutor';
+import { executeCopilotAction, revertCopilotAction, resetTurnActionLimits, type CopilotExecutionContext, type ExecutionResult } from '../utils/copilotExecutor';
 import { resolveActionTier } from '../utils/contracts/copilotActions';
 import { buildCompactStateSummary } from '../utils/copilotState';
 import {
@@ -67,13 +67,17 @@ export interface CopilotContextType {
     action: CopilotAction,
     options?: { confirmed?: boolean; triggerSource?: 'user' | 'auto_apply' | 'palette' | 'chain' }
   ) => Promise<boolean>;
+  applyActionDetailed: (
+    action: CopilotAction,
+    options?: { confirmed?: boolean; triggerSource?: 'user' | 'auto_apply' | 'palette' | 'chain' }
+  ) => Promise<{ ok: boolean; updatedAction: CopilotAction; result: ExecutionResult }>;
   revertAction: (action: CopilotAction) => Promise<boolean>;
   analyzeActionResults?: (action: CopilotAction) => Promise<void>;
   clearMessages: (sessionId?: string) => void;
   activePanelNavHandler?: (panel: string) => void;
   setActivePanelNavHandler: (fn: (panel: string) => void) => void;
-  loadEpisodeHandler?: (tag: string) => void;
-  setLoadEpisodeHandler: (fn: (tag: string) => void) => void;
+  loadEpisodeHandler?: (tag: string, startSec?: number, partNumber?: number, autoplay?: boolean) => void;
+  setLoadEpisodeHandler: (fn: (tag: string, startSec?: number, partNumber?: number, autoplay?: boolean) => void) => void;
   widgetSessionId: string;
   updateSessionData?: (sessionId: string, updater: (prev: CopilotSession) => CopilotSession) => void;
 }
@@ -107,7 +111,7 @@ export const CopilotProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [error, setError] = useState<string | null>(null);
   const [contextPayload, setContextPayload] = useState<CopilotContextPayload>({});
   const navHandlerRef = useRef<((panel: string) => void) | undefined>(undefined);
-  const loadEpisodeHandlerRef = useRef<((tag: string) => void) | undefined>(undefined);
+  const loadEpisodeHandlerRef = useRef<((tag: string, startSec?: number, partNumber?: number, autoplay?: boolean) => void) | undefined>(undefined);
   const isSendingRef = useRef(false);
   const sessionsRef = useRef<CopilotSession[]>(sessions);
   sessionsRef.current = sessions;
@@ -275,11 +279,11 @@ export const CopilotProvider: React.FC<{ children: React.ReactNode }> = ({ child
     navHandlerRef.current?.(panel);
   }, []);
 
-  const setLoadEpisodeHandler = useCallback((fn: (tag: string) => void) => {
+  const setLoadEpisodeHandler = useCallback((fn: (tag: string, startSec?: number, partNumber?: number, autoplay?: boolean) => void) => {
     loadEpisodeHandlerRef.current = fn;
   }, []);
-  const loadEpisodeHandler = useCallback((tag: string) => {
-    loadEpisodeHandlerRef.current?.(tag);
+  const loadEpisodeHandler = useCallback((tag: string, startSec?: number, partNumber?: number, autoplay?: boolean) => {
+    loadEpisodeHandlerRef.current?.(tag, startSec, partNumber, autoplay);
   }, []);
 
   const setModel = (m: string) => {
@@ -289,11 +293,11 @@ export const CopilotProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch {}
   };
 
-  const applyAction = useCallback(
+  const applyActionDetailed = useCallback(
     async (
       action: CopilotAction,
       options?: { confirmed?: boolean; triggerSource?: 'user' | 'auto_apply' | 'palette' | 'chain' }
-    ): Promise<boolean> => {
+    ): Promise<{ ok: boolean; updatedAction: CopilotAction; result: ExecutionResult }> => {
       const startTime = Date.now();
       const runningAction: CopilotAction = {
         ...action,
@@ -375,9 +379,20 @@ export const CopilotProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }),
       }));
 
-      return res.ok;
+      return { ok: res.ok, updatedAction, result: res };
     },
     [activeSessionId, config, updateConfig, montage, player, contextPayload, updateSessionData]
+  );
+
+  const applyAction = useCallback(
+    async (
+      action: CopilotAction,
+      options?: { confirmed?: boolean; triggerSource?: 'user' | 'auto_apply' | 'palette' | 'chain' }
+    ): Promise<boolean> => {
+      const { ok } = await applyActionDetailed(action, options);
+      return ok;
+    },
+    [applyActionDetailed]
   );
 
   const revertAction = useCallback(
@@ -531,10 +546,12 @@ export const CopilotProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         const enrichedActions: CopilotAction[] = (res.actions || []).map((a) => {
           const tier = a.tier ?? resolveActionTier(a.action, a.params);
+          const preservedStatus = a.status || (a.action === 'SEARCH_TRANSCRIPTS' ? 'completed' : 'pending');
           return {
             ...a,
             tier,
-            status: a.action === 'SEARCH_TRANSCRIPTS' ? (a.status || 'completed') : 'pending',
+            status: preservedStatus,
+            applied: preservedStatus === 'completed' || a.applied,
           };
         });
 
@@ -555,12 +572,17 @@ export const CopilotProvider: React.FC<{ children: React.ReactNode }> = ({ child
           updatedAt: Date.now(),
         }));
 
-        if (autoApply && enrichedActions.length > 0) {
-          copilotMachineRef.current.send('EXECUTE_ACTIONS');
-          for (const action of enrichedActions) {
-            const isReadOnly = action.action === 'SEARCH_TRANSCRIPTS' || action.action.startsWith('GET_');
-            if (!isReadOnly && action.status !== 'completed' && action.tier !== undefined && action.tier < 2) {
-              await applyAction(action, { triggerSource: 'auto_apply' });
+        if (enrichedActions.length > 0) {
+          const actionsToRun = enrichedActions.filter((action) => {
+            if (action.status === 'completed' || action.status === 'no_matches' || action.status === 'failed') return false;
+            if (action.action === 'SEARCH_TRANSCRIPTS') return false;
+            if (action.tier === 0) return true; // Tier 0 read-only/inspection/navigation always executes immediately
+            return autoApply && action.tier !== undefined && action.tier < 2;
+          });
+          if (actionsToRun.length > 0) {
+            copilotMachineRef.current.send('EXECUTE_ACTIONS');
+            for (const action of actionsToRun) {
+              await applyActionDetailed(action, { triggerSource: 'auto_apply' });
             }
           }
         }
@@ -691,6 +713,7 @@ export const CopilotProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sendMessage,
         retryLastMessage,
         applyAction,
+        applyActionDetailed,
         revertAction,
         analyzeActionResults,
         clearMessages,
@@ -736,6 +759,7 @@ export const useCopilot = (): CopilotContextType => {
       sendMessage: async () => {},
       retryLastMessage: async () => {},
       applyAction: async () => false,
+      applyActionDetailed: async (a) => ({ ok: false, updatedAction: a, result: { ok: false, status: 'failed' } }),
       revertAction: async () => false,
       analyzeActionResults: async () => {},
       clearMessages: () => {},

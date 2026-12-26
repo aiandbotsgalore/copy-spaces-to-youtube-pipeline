@@ -82,6 +82,15 @@ export interface CloudEnv {
   PUBLIC_R2_ENDPOINT?: string;
   PUBLIC_R2_BUCKET?: string;
   GLOBAL_STORAGE_SOFT_CAP_BYTES?: string;
+  ALERT_DISCORD_WEBHOOK_URL?: string;
+  RESEND_API_KEY?: string;
+  ALERT_EMAIL_TO?: string;
+  ALERT_EMAIL_FROM?: string;
+  CF_ROLLBACK_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_PAGES_PROJECT?: string;
+  GITHUB_AUTO_HEAL_TOKEN?: string;
+  GITHUB_AUTO_HEAL_REPO?: string;
 }
 
 export interface PagesEventContext<E = CloudEnv, P = Record<string, string>> {
@@ -124,6 +133,8 @@ export interface CloudSpaceRow {
   duration_sec: number;
   status: 'queued' | 'downloading' | 'splitting' | 'transcribing' | 'ready' | 'failed' | 'deleting';
   error_message: string | null;
+  internal_error?: string | null;
+  live_wait_until?: string | null;
   youtube_status: 'approved' | 'unlisted';
   transcript_r2_key: string | null;
   audio_cleared_at: string | null;
@@ -174,7 +185,11 @@ export interface CloudIngestJobRow {
   reserved_bytes: number;
   completion_id: string | null;
   attempts: number;
+  max_attempts?: number;
+  next_retry_at?: string | null;
+  failure_category?: string | null;
   error_message: string | null;
+  internal_error?: string | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;

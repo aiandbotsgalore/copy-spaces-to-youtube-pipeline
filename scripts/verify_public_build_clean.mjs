@@ -42,6 +42,7 @@ const FORBIDDEN_CHUNK_NAMES = [
   /^AICopilotPanel/i,
   /^FloatingCopilotWidget/i,
   /^MontageStudio/i,
+  /^SiteAnalyticsPanel/i,
 ];
 
 const TEXT_EXTS = new Set(['.html', '.js', '.mjs', '.cjs', '.css', '.json', '.xml', '.txt', '.svg', '.map']);

@@ -7,6 +7,8 @@
  * deduplicating syndication list fetches and AudioSpaceById probes across users.
  */
 import type { CloudEnv, CloudWatcherRow } from '../../../functions/_shared/cloudTypes';
+import { processSelfHealingRetries } from '../../../functions/_shared/cloudRetry';
+import { runPublicHealthWatchdog } from '../../../functions/_shared/cloudRollback';
 import { scanWatchersBatch } from '../../../functions/_shared/cloudWatcherCore';
 
 interface PublicWatcherEnv extends CloudEnv {
@@ -52,11 +54,46 @@ async function runPublicWatcherTick(env: PublicWatcherEnv): Promise<void> {
   console.log('[public-watcher] scan complete:', JSON.stringify(summary));
 }
 
+async function runScheduledTick(event: ScheduledEventLike, env: PublicWatcherEnv): Promise<void> {
+  const origin = (env.PUBLIC_APP_ORIGIN || 'https://spacepipe.app').replace(/\/+$/, '');
+
+  // 1. Every 2 minutes: process live-Space auto-wait checks & scheduled transient retries
+  try {
+    const retrySummary = await processSelfHealingRetries(env, origin);
+    if (
+      retrySummary.retriedDownloads ||
+      retrySummary.retriedTranscripts ||
+      retrySummary.liveSpacesReady ||
+      retrySummary.liveSpacesClosed
+    ) {
+      console.log('[public-watcher] self-healing retries:', JSON.stringify(retrySummary));
+    }
+  } catch (err) {
+    console.error('[public-watcher] self-healing retry error:', err);
+  }
+
+  // 2. Every 2 minutes: health watchdog + 3-second rollback if configured
+  try {
+    const health = await runPublicHealthWatchdog(env, origin);
+    if (!health.healthy) {
+      console.warn('[public-watcher] health watchdog alert:', JSON.stringify(health));
+    }
+  } catch (err) {
+    console.error('[public-watcher] health watchdog error:', err);
+  }
+
+  // 3. Every 10 minutes: scan Public X List watchers
+  const minute = new Date(event.scheduledTime || Date.now()).getUTCMinutes();
+  if (minute % 10 === 0) {
+    await runPublicWatcherTick(env);
+  }
+}
+
 export default {
-  async scheduled(_event: ScheduledEventLike, env: PublicWatcherEnv, ctx: WorkerCtxLike): Promise<void> {
-    ctx.waitUntil(runPublicWatcherTick(env));
+  async scheduled(event: ScheduledEventLike, env: PublicWatcherEnv, ctx: WorkerCtxLike): Promise<void> {
+    ctx.waitUntil(runScheduledTick(event, env));
   },
   async fetch(): Promise<Response> {
-    return new Response('SpacePipe zero-cookie public watcher is running.', { status: 200 });
+    return new Response('SpacePipe zero-cookie public watcher & self-healing scheduler is running.', { status: 200 });
   },
 };

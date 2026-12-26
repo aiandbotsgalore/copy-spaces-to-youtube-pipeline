@@ -378,7 +378,12 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
           } catch {}
         }
 
-        const pairings = Array.isArray(baseGraph?.pairings) ? baseGraph.pairings : [];
+        const pairings = Array.isArray(baseGraph?.contradiction_pairings)
+          ? baseGraph.contradiction_pairings
+          : Array.isArray(baseGraph?.pairings)
+            ? baseGraph.pairings
+            : [];
+        const quotes = Array.isArray(baseGraph?.quotes) ? baseGraph.quotes : [];
         const nodes = [...(baseGraph?.nodes || []), ...(mutations.nodes || [])];
         const edges = [...(baseGraph?.edges || []), ...(mutations.edges || [])];
 
@@ -386,12 +391,22 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
           ? pairings.filter((p: any) =>
               p.title?.toLowerCase().includes(query) ||
               p.pairing_id?.toLowerCase().includes(query) ||
+              p.speaker?.toLowerCase().includes(query) ||
               p.pre_fallout?.episode_tag?.toLowerCase().includes(query) ||
               p.post_fallout?.episode_tag?.toLowerCase().includes(query) ||
               p.pre_fallout?.verbatim?.toLowerCase().includes(query) ||
               p.post_fallout?.verbatim?.toLowerCase().includes(query)
             )
           : pairings;
+
+        const matchedQuotes = query
+          ? quotes.filter((q: any) =>
+              q.exact_quote?.toLowerCase().includes(query) ||
+              q.speaker?.toLowerCase().includes(query) ||
+              q.release_tag?.toLowerCase().includes(query) ||
+              q.category?.toLowerCase().includes(query)
+            )
+          : quotes;
 
         const matchedNodes = query
           ? nodes.filter((n: any) =>
@@ -409,11 +424,14 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
           stats: {
             totalPairings: pairings.length,
             matchedPairings: matchedPairings.length,
+            totalQuotes: quotes.length,
+            matchedQuotes: matchedQuotes.length,
             totalNodes: nodes.length,
             matchedNodes: matchedNodes.length,
             totalEdges: edges.length,
           },
           pairings: matchedPairings,
+          quotes: matchedQuotes.slice(0, 25),
           nodes: matchedNodes.slice(0, 50),
           edges: edges.slice(0, 100),
         });
@@ -494,28 +512,56 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
           return;
         }
 
-        // Query quotes & contradictions
+        // Query quotes & contradictions (supports contradiction_pairings + quotes in investigative_knowledge_graph.json)
         const graphFile = path.resolve(rootDir, 'public', 'transcripts', 'investigative_knowledge_graph.json');
         let matches: any[] = [];
         if (fs.existsSync(graphFile)) {
           const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
-          const pairings = Array.isArray(graph.pairings) ? graph.pairings : [];
+          const pairings = Array.isArray(graph.contradiction_pairings)
+            ? graph.contradiction_pairings
+            : Array.isArray(graph.pairings)
+              ? graph.pairings
+              : [];
+          const quotes = Array.isArray(graph.quotes) ? graph.quotes : [];
           const lower = text.toLowerCase();
+          const terms = lower.split(/\s+/).filter(w => w.length >= 3);
+
+          const scoreText = (hay: string, exactWeight: number): number => {
+            const h = hay.toLowerCase();
+            if (h.includes(lower)) return exactWeight;
+            if (terms.length === 0) return 0;
+            const hits = terms.filter(t => h.includes(t)).length;
+            return hits > 0 ? (hits / terms.length) * (exactWeight * 0.85) : 0;
+          };
 
           for (const p of pairings) {
-            let score = 0;
-            if (p.title?.toLowerCase().includes(lower)) score += 0.8;
-            if (p.pre_fallout?.verbatim?.toLowerCase().includes(lower)) score += 0.9;
-            if (p.post_fallout?.verbatim?.toLowerCase().includes(lower)) score += 0.95;
-
-            if (score > 0) {
+            const score = Math.max(
+              scoreText(p.title || '', 0.85),
+              scoreText(p.pre_fallout?.verbatim || '', 0.92),
+              scoreText(p.post_fallout?.verbatim || '', 0.95)
+            );
+            if (score > 0.2) {
               matches.push({
                 episode: p.post_fallout?.episode_tag || p.pre_fallout?.episode_tag || 'Archive',
-                speaker: 'Angela Maggard',
-                timestamp: 0,
+                speaker: p.speaker || 'Speaker',
+                timestamp: p.post_fallout?.start_sec || p.pre_fallout?.start_sec || 0,
                 snippet: p.post_fallout?.verbatim || p.pre_fallout?.verbatim || p.title,
-                score: Math.min(1.0, score),
+                score: Math.min(1.0, Math.round(score * 1000) / 1000),
                 pairingId: p.pairing_id,
+              });
+            }
+          }
+
+          for (const q of quotes) {
+            const score = scoreText(`${q.speaker || ''} ${q.category || ''} ${q.exact_quote || ''}`, 0.9);
+            if (score > 0.25) {
+              matches.push({
+                episode: q.release_tag || q.episode_title || 'Archive',
+                speaker: q.speaker || 'Speaker',
+                timestamp: 0,
+                snippet: q.exact_quote,
+                score: Math.min(1.0, Math.round(score * 1000) / 1000),
+                quoteId: q.quote_id,
               });
             }
           }
@@ -750,75 +796,121 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
       // POST /api/ascension/vox/synthesize (Tier 1)
       if (method === 'POST' && pathname === '/api/ascension/vox/synthesize') {
         const body = await parseJsonBody(req);
-        const { text, voiceId, speed } = body;
+        const { text, voiceId, speaker, speed } = body;
+        const resolvedSpeaker = String(speaker || voiceId || 'Logan').trim() || 'Logan';
 
         if (!text) {
           sendJson(res, 400, { ok: false, error: 'Text parameter is required' });
           return;
         }
 
-        // Direct forward to internal vox synthesis or mock synthesis
-        let result: any = {
-          audioUrl: `/output/vox_${Date.now()}.wav`,
-          durationSec: Math.max(1.0, Math.round((text.length / 15) * 10) / 10),
-          voiceId: voiceId || 'Logan',
-          text,
-        };
-
+        const fetchFn = deps.fetchImpl || globalThis.fetch;
         try {
-          const internalRes = await fetch(`http://${host}/api/vox/synthesize`, {
+          const internalRes = await fetchFn(`http://${host}/api/vox/synthesize`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, voiceId, speed }),
+            body: JSON.stringify({ text, speaker: resolvedSpeaker, speed }),
           });
-          if (internalRes.ok) {
-            result = await internalRes.json();
+          const data: any = await internalRes.json().catch(() => ({}));
+          if (!internalRes.ok) {
+            writeAuditLog(rootDir, {
+              timestamp: new Date(now()).toISOString(),
+              action: 'SYNTHESIZE_VOX',
+              user: 'Copilot',
+              ipHash,
+              params: { speaker: resolvedSpeaker, length: text.length },
+              resultStatus: 'failed',
+              error: data.error || `HTTP ${internalRes.status}`,
+            });
+            sendJson(res, internalRes.status, {
+              ok: false,
+              error: data.error || `Vox synthesis failed (HTTP ${internalRes.status})`,
+              details: data.details,
+            });
+            return;
           }
-        } catch {}
 
-        writeAuditLog(rootDir, {
-          timestamp: new Date(now()).toISOString(),
-          action: 'SYNTHESIZE_VOX',
-          user: 'Copilot',
-          ipHash,
-          params: { voiceId, length: text.length },
-          resultStatus: 'success',
-        });
-
-        sendJson(res, 200, { ok: true, ...result });
+          writeAuditLog(rootDir, {
+            timestamp: new Date(now()).toISOString(),
+            action: 'SYNTHESIZE_VOX',
+            user: 'Copilot',
+            ipHash,
+            params: { speaker: resolvedSpeaker, length: text.length },
+            resultStatus: 'success',
+          });
+          sendJson(res, 200, { ok: true, ...data });
+        } catch (err: any) {
+          writeAuditLog(rootDir, {
+            timestamp: new Date(now()).toISOString(),
+            action: 'SYNTHESIZE_VOX',
+            user: 'Copilot',
+            ipHash,
+            params: { speaker: resolvedSpeaker, length: text.length },
+            resultStatus: 'failed',
+            error: err?.message,
+          });
+          sendJson(res, 502, { ok: false, error: err?.message || 'Unable to reach internal /api/vox/synthesize service.' });
+        }
         return;
       }
 
-      // POST /api/ascension/avatar/render (Tier 1)
+      // POST /api/ascension/avatar/render (Tier 2)
       if (method === 'POST' && pathname === '/api/ascension/avatar/render') {
         const body = await parseJsonBody(req);
-        const { audioUrl, avatarId, imageUrl } = body;
+        const { audioUrl, avatarId, personaId, imageUrl, avatarUrl } = body;
+        const resolvedPersonaId = String(personaId || avatarId || 'logan').trim() || 'logan';
+        const resolvedAvatarUrl = avatarUrl || imageUrl;
 
-        const jobId = `avatar_job_${Date.now()}`;
+        const fetchFn = deps.fetchImpl || globalThis.fetch;
         try {
-          await fetch(`http://${host}/api/avatar/render`, {
+          const internalRes = await fetchFn(`http://${host}/api/avatar/render`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioUrl, avatarId, imageUrl }),
+            body: JSON.stringify({
+              personaId: resolvedPersonaId,
+              ...(audioUrl ? { audioUrl } : {}),
+              ...(resolvedAvatarUrl ? { avatarUrl: resolvedAvatarUrl } : {}),
+            }),
           });
-        } catch {}
+          const data: any = await internalRes.json().catch(() => ({}));
+          if (!internalRes.ok) {
+            writeAuditLog(rootDir, {
+              timestamp: new Date(now()).toISOString(),
+              action: 'RENDER_AVATAR_DIRECT',
+              user: 'Copilot',
+              ipHash,
+              params: { personaId: resolvedPersonaId, audioUrl },
+              resultStatus: 'failed',
+              error: data.error || `HTTP ${internalRes.status}`,
+            });
+            sendJson(res, internalRes.status, {
+              ok: false,
+              error: data.error || data.message || `Avatar render failed (HTTP ${internalRes.status})`,
+            });
+            return;
+          }
 
-        writeAuditLog(rootDir, {
-          timestamp: new Date(now()).toISOString(),
-          action: 'RENDER_AVATAR_DIRECT',
-          user: 'Copilot',
-          ipHash,
-          params: { avatarId, audioUrl },
-          resultStatus: 'success',
-        });
-
-        sendJson(res, 200, {
-          ok: true,
-          jobId,
-          status: 'rendering',
-          avatarId: avatarId || 'default',
-          audioUrl,
-        });
+          writeAuditLog(rootDir, {
+            timestamp: new Date(now()).toISOString(),
+            action: 'RENDER_AVATAR_DIRECT',
+            user: 'Copilot',
+            ipHash,
+            params: { personaId: resolvedPersonaId, audioUrl },
+            resultStatus: 'success',
+          });
+          sendJson(res, 200, { ok: true, ...data });
+        } catch (err: any) {
+          writeAuditLog(rootDir, {
+            timestamp: new Date(now()).toISOString(),
+            action: 'RENDER_AVATAR_DIRECT',
+            user: 'Copilot',
+            ipHash,
+            params: { personaId: resolvedPersonaId, audioUrl },
+            resultStatus: 'failed',
+            error: err?.message,
+          });
+          sendJson(res, 502, { ok: false, error: err?.message || 'Unable to reach internal /api/avatar/render service.' });
+        }
         return;
       }
 
@@ -1263,18 +1355,42 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
           }
         }
 
+        if (!webhookUrl) {
+          writeAuditLog(rootDir, {
+            timestamp: new Date(now()).toISOString(),
+            action: destination === 'discord' ? 'SEND_DISCORD_MESSAGE' : 'SEND_SLACK_MESSAGE',
+            user: 'Copilot',
+            ipHash,
+            params: { destination, messageLength: message.length },
+            resultStatus: 'failed',
+            error: `No ${destination} webhook URL configured`,
+          });
+          sendJson(res, 400, {
+            ok: false,
+            destination,
+            sent: false,
+            configured: false,
+            error: `No ${destination} webhook URL is configured in environment or config.json.`,
+          });
+          return;
+        }
+
         let sent = false;
-        if (webhookUrl) {
-          try {
-            const hookRes = await fetch(webhookUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(destination === 'discord' ? { content: message } : { text: message }),
-            });
-            sent = hookRes.ok;
-          } catch (e: any) {
-            console.error(`[Ascension ${destination} Notification Error]`, e?.message);
+        let deliveryError = '';
+        const fetchFn = deps.fetchImpl || globalThis.fetch;
+        try {
+          const hookRes = await fetchFn(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(destination === 'discord' ? { content: message } : { text: message }),
+          });
+          sent = hookRes.ok;
+          if (!hookRes.ok) {
+            deliveryError = `${destination} webhook returned HTTP ${hookRes.status}`;
           }
+        } catch (e: any) {
+          deliveryError = e?.message || `Failed to reach ${destination} webhook`;
+          console.error(`[Ascension ${destination} Notification Error]`, deliveryError);
         }
 
         writeAuditLog(rootDir, {
@@ -1284,14 +1400,16 @@ export function createAscensionApiMiddleware(deps: AscensionDeps) {
           ipHash,
           params: { destination, messageLength: message.length },
           resultStatus: sent ? 'success' : 'failed',
+          error: sent ? undefined : deliveryError,
         });
 
-        sendJson(res, 200, {
-          ok: true,
+        sendJson(res, sent ? 200 : 502, {
+          ok: sent,
           destination,
           sent,
-          configured: !!webhookUrl,
+          configured: true,
           messageLength: message.length,
+          ...(sent ? {} : { error: deliveryError }),
         });
         return;
       }

@@ -859,7 +859,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                   <h4 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
                     Transcription Pipeline
                     <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                      {cloudUser ? 'AUTO-TRANSCRIPTION · PARALLEL GPU' : 'ON-DEMAND & NEW SPACES'}
+                      {cloudUser ? 'AUTO-TRANSCRIPTION' : canLoadDemo ? 'DEMO ARCHIVE' : 'ON-DEMAND & NEW SPACES'}
                     </span>
                     {(activeWorkCount + unmatchedIngestRuns.length) > 0 && (
                       <span className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -870,8 +870,10 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                   </h4>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {cloudUser
-                      ? 'New Spaces are transcribed automatically on parallel cloud GPUs with speaker labels — no daily caps. Click Transcribe Now on any episode anytime.'
-                      : 'New spaces are transcribed automatically upon ingestion. Archive backlog episodes remain preserved and can be transcribed individually on demand.'}
+                      ? 'New Spaces are transcribed automatically with labeled speakers. Click Transcribe Now on any episode anytime.'
+                      : canLoadDemo
+                        ? 'Explore sample transcribed Spaces with word-synced playback and speaker labels, or sign in free with Google to save your own.'
+                        : 'New spaces are transcribed automatically upon ingestion. Archive backlog episodes remain preserved and can be transcribed individually on demand.'}
                   </p>
                 </div>
               </div>
@@ -1051,7 +1053,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                           <div className="flex items-center gap-2 flex-wrap mt-0.5">
                             {epDate && <span className="text-xs text-slate-400">{epDate}</span>}
                             {duration && <span className="text-xs text-slate-400">· {duration}</span>}
-                            {mp3 && !isMultiPart && <span className="text-xs text-slate-500">· {formatSize(mp3.size)}</span>}
+                            {mp3 && !isMultiPart && mp3.size > 0 && <span className="text-xs text-slate-500">· {formatSize(mp3.size)}</span>}
                             {txt && (
                               <button
                                 onClick={() => onOpenTranscript?.(release.id)}
@@ -1185,6 +1187,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                         />
                       )}
 
+                      {!canLoadDemo && (
                       <div className="mt-2 flex items-center gap-2 flex-wrap">
                         {confirmRerun === release.id ? (
                           <>
@@ -1253,6 +1256,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                           </span>
                         )}
                       </div>
+                      )}
                     </div>
                   </div>
                 </div>
