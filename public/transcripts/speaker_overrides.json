@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-13T20:06:30.191124+00:00",
+  "updated_at": "2026-12-25T10:26:14.161Z",
   "episodes": {
     "20260918_1AxRnZMeZNYxl": {
       "clusters": {},
@@ -35,8 +35,24 @@
         },
         {
           "start": 80620.4,
-          "end": 80652.0,
+          "end": 80652,
           "speaker": "Tupa"
+        }
+      ]
+    },
+    "20260503_1rxmqoZWjDNxy": {
+      "clusters": {
+        "Speaker K": "Andra",
+        "Speaker A": "Red Panda Koala"
+      },
+      "segments": {
+        "278": "Tom Delonge"
+      },
+      "timestamps": [
+        {
+          "start": 2751.79,
+          "end": 2785.38,
+          "speaker": "Tom Delonge"
         }
       ]
     }
