@@ -404,3 +404,32 @@ def test_sync_clips_catalog_preserves_calibrated_decision_scores(tmp_path):
     assert catalog[0]["category"] == "Humor & Banter"
     assert catalog[0]["decision_judge"] == "gemini-decision-1"
     assert catalog[0]["decision_audio_judged"] is True
+
+
+def test_score_clip_uses_gemini_decision_2_and_falls_back_to_v1(monkeypatch):
+    calls = []
+
+    def fake_post(url, headers, payload, **kwargs):
+        calls.append(payload["model"])
+        if payload["model"] == "gemini-decision-2":
+            return None, "http_404"
+        return {
+            "answers": {
+                "category": {"type": "choice", "choice": "humor_banter", "confidence": 0.80},
+                "entertainment": {"type": "score", "score": 3.0},
+                "audio_energy": {"type": "score", "score": 2.0},
+                "works_standalone": {"type": "noul", "noul": 0.85},
+                "not_filler": {"type": "noul", "noul": 0.90},
+            }
+        }, "ok"
+
+    monkeypatch.setattr(clipper, "GEMINI_DECISION_MODEL", "gemini-decision-2")
+    monkeypatch.setattr(clipper, "_http_post_json", fake_post)
+    res = clipper.score_clip_with_gemini_decisions(
+        {"title": "Test Clip", "reason": "Funny", "transcript_snippet": "Haha great punchline"},
+        api_key="test-key",
+    )
+    assert calls == ["gemini-decision-2", "gemini-decision-1"]
+    assert res is not None
+    assert res["decision_model"] == "gemini-decision-1"
+    assert res["category"] == "Humor & Banter"

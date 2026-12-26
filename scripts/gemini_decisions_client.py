@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 DECISIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
-DEFAULT_DECISION_MODEL = "gemini-decision-1"
+DEFAULT_DECISION_MODEL = os.environ.get("GEMINI_DECISION_MODEL", "gemini-decision-1").strip() or "gemini-decision-1"
 MAX_INLINE_AUDIO_BYTES = 12 * 1024 * 1024  # 12 MB safety ceiling
 R2_SLICE_CDN_BASE = (os.environ.get("R2_PUBLIC_BASE_URL") or "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev").rstrip("/")
 

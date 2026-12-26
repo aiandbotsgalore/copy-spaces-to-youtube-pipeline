@@ -425,6 +425,95 @@ def parse_llm_json_object(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
+def triage_error_with_decisions(job_type: str, error_message: str) -> dict[str, Any]:
+    """
+    Fast, calibrated pre-filter using `gemini-decision-2` (`/v1beta/decisions`, 0 output tokens)
+    to skip unfixable external outages, permanent user/Space errors, and quota/billing errors
+    before invoking the code-patching LLM. Always fails OPEN (`should_patch=True`) if Gemini is
+    unavailable or confidence is below conservative thresholds.
+    """
+    if os.environ.get("HEAL_SKIP_TRIAGE", "").strip().lower() in ("true", "1", "yes"):
+        return {"should_patch": True, "triaged": False, "reason": "skipped_by_env"}
+
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return {"should_patch": True, "triaged": False, "reason": "no_gemini_key"}
+
+    model = os.environ.get("HEAL_TRIAGE_MODEL", "gemini-decision-2").strip() or "gemini-decision-2"
+    safe_err = redact_secrets(error_message, 1200)
+    payload = {
+        "model": model,
+        "input": [
+            {
+                "type": "text",
+                "text": (
+                    f"SpacePipe Cloud Worker Failure\n"
+                    f"Job Type: {job_type}\n"
+                    f"Error Message:\n{safe_err}"
+                ),
+            }
+        ],
+        "questions": {
+            "error_class": {
+                "type": "choice",
+                "instructions": "Classify the primary root cause of this failure.",
+                "criteria": {
+                    "code_bug": "A software bug, crash, TypeError/ValueError/KeyError, audio/tensor/parsing/regex bug, or unhandled exception inside our Python/TypeScript worker code that can be fixed with a small code patch.",
+                    "external_outage": "A temporary upstream service outage, network/DNS timeout, or HTTP 429/502/503/504 rate-limit from X.com, Cloudflare, Modal, or CDN where retrying later resolves it without code changes.",
+                    "permanent_user_input": "A non-bug Space or user input limitation such as Space not found, replays disabled by host, canceled Space, subscriber-only/protected account, invalid URL, or silent audio with no speech.",
+                    "quota_or_billing": "Storage quota full, account/billing limit, missing secret/API key, authentication failure, or database schema/migration issue that must not be auto-patched in code.",
+                },
+            },
+            "patchable_in_code": {
+                "type": "noul",
+                "instructions": "Can a small surgical edit to our Python or TypeScript worker code realistically fix this failure?",
+                "criteria": {
+                    "true_description": "Concrete software bug, decoding/parsing edge case, or missing error handling in our code.",
+                    "false_description": "External outage, network blip, user/host Space restriction, or quota/auth/billing/schema issue.",
+                },
+            },
+        },
+    }
+    req = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/decisions",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "x-goog-api-key": gemini_key,
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        answers = data.get("answers") or {}
+        cls_ans = answers.get("error_class") or {}
+        patch_ans = answers.get("patchable_in_code") or {}
+        err_class = str(cls_ans.get("choice") or "code_bug")
+        cls_conf = float(cls_ans.get("confidence") or 0.0)
+        patchable_prob = float(patch_ans.get("noul") if patch_ans.get("noul") is not None else 1.0)
+
+        non_patchable_classes = ("external_outage", "permanent_user_input", "quota_or_billing")
+        should_skip = err_class in non_patchable_classes and cls_conf >= 0.70 and patchable_prob <= 0.25
+        return {
+            "should_patch": not should_skip,
+            "triaged": True,
+            "model": model,
+            "error_class": err_class,
+            "confidence": round(cls_conf, 3),
+            "patchable_prob": round(patchable_prob, 3),
+            "reason": (
+                f"triage_skip:{err_class} (conf={cls_conf:.2f}, P(patchable)={patchable_prob:.2f})"
+                if should_skip
+                else f"triage_proceed:{err_class} (conf={cls_conf:.2f}, P(patchable)={patchable_prob:.2f})"
+            ),
+        }
+    except Exception as exc:
+        print(f"[auto-healer] Decisions triage unavailable ({redact_secrets(exc, 200)}); failing open to normal diagnosis.", flush=True)
+        return {"should_patch": True, "triaged": False, "reason": "triage_error_fail_open"}
+
+
 def call_ai_diagnosis(
     job_type: str,
     error_message: str,
@@ -856,6 +945,15 @@ def main() -> int:
 
     if not dry_run and has_existing_open_pr(sig):
         print(f"[auto-healer] Open auto-heal PR already exists for {sig}; skipping duplicate run.")
+        write_github_outputs({"has_patch": "false", "sig": sig})
+        return 0
+
+    triage = triage_error_with_decisions(raw_job_type, error_message)
+    if triage.get("triaged"):
+        print(f"[auto-healer] Decisions triage ({triage.get('model')}): {triage.get('reason')}")
+    if not triage.get("should_patch", True):
+        if not dry_run:
+            record_event(sig, "auto_heal", "triage_skip", "skipped", str(triage.get("reason") or ""))
         write_github_outputs({"has_patch": "false", "sig": sig})
         return 0
 

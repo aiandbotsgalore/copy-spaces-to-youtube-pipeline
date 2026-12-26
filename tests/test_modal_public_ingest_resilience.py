@@ -413,6 +413,56 @@ class TestModalPublicIngestResilience(unittest.TestCase):
                 called_url = m_open.call_args[0][0].full_url
                 self.assertIn("/repos/owner/repo/pulls?state=open", called_url)
 
+    def test_triage_error_with_decisions_skip_proceed_and_fail_open(self):
+        healer = self.healer
+
+        def _fake_resp(answers):
+            raw = json.dumps({"answers": answers}).encode("utf-8")
+            class _R:
+                def read(self): return raw
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+            return _R()
+
+        # 1. External outage with high confidence & low patchability -> skip
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "test-key", "HEAL_SKIP_TRIAGE": ""}, clear=False):
+            with mock.patch(
+                "urllib.request.urlopen",
+                return_value=_fake_resp({
+                    "error_class": {"choice": "external_outage", "confidence": 0.94},
+                    "patchable_in_code": {"noul": 0.04},
+                }),
+            ):
+                res = healer.triage_error_with_decisions("url_ingest", "HTTP 503 Service Unavailable from x.com")
+                self.assertTrue(res["triaged"])
+                self.assertFalse(res["should_patch"])
+                self.assertEqual(res["error_class"], "external_outage")
+
+        # 2. Real Python bug -> proceed to patcher
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "test-key", "HEAL_SKIP_TRIAGE": ""}, clear=False):
+            with mock.patch(
+                "urllib.request.urlopen",
+                return_value=_fake_resp({
+                    "error_class": {"choice": "code_bug", "confidence": 0.91},
+                    "patchable_in_code": {"noul": 0.88},
+                }),
+            ):
+                res = healer.triage_error_with_decisions("transcribe", "ValueError: array is too big in soundfile.read")
+                self.assertTrue(res["triaged"])
+                self.assertTrue(res["should_patch"])
+
+        # 3. Missing key or API exception -> fail open (should_patch=True)
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": ""}, clear=False):
+            res_missing = healer.triage_error_with_decisions("transcribe", "RuntimeError: boom")
+            self.assertTrue(res_missing["should_patch"])
+            self.assertFalse(res_missing["triaged"])
+
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "test-key", "HEAL_SKIP_TRIAGE": ""}, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=RuntimeError("timeout")):
+                res_err = healer.triage_error_with_decisions("transcribe", "RuntimeError: boom")
+                self.assertTrue(res_err["should_patch"])
+                self.assertFalse(res_err["triaged"])
+
 
 if __name__ == "__main__":
     unittest.main()

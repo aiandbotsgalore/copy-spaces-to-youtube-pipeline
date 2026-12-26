@@ -70,7 +70,8 @@ GEMINI_FREE_MODELS: Tuple[Tuple[str, str], ...] = (
     ("gemini-3.5-flash-lite", "minimal"),
 )
 GEMINI_SINGLE_PASS_MAX_CHARS = 420_000
-GEMINI_DECISION_MODEL = "gemini-decision-1"
+GEMINI_DECISION_MODEL = os.environ.get("GEMINI_DECISION_MODEL", "gemini-decision-2").strip() or "gemini-decision-2"
+GEMINI_DECISION_FALLBACK_MODEL = "gemini-decision-1"
 DECISION_CATEGORY_MAP: Dict[str, str] = {
     "humor_banter": "Humor & Banter",
     "wild_stories": "Wild Stories",
@@ -1541,8 +1542,9 @@ def score_clip_with_gemini_decisions(
         },
     }
 
+    active_model = GEMINI_DECISION_MODEL
     payload = {
-        "model": GEMINI_DECISION_MODEL,
+        "model": active_model,
         "input": input_blocks,
         "questions": questions,
     }
@@ -1558,6 +1560,17 @@ def score_clip_with_gemini_decisions(
         read_timeout=25.0,
         max_retries=1,
     )
+    if (status != "ok" or not isinstance(data, dict)) and active_model != GEMINI_DECISION_FALLBACK_MODEL:
+        active_model = GEMINI_DECISION_FALLBACK_MODEL
+        payload = {**payload, "model": active_model}
+        data, status = _http_post_json(
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            headers=headers,
+            payload=payload,
+            connect_timeout=10.0,
+            read_timeout=25.0,
+            max_retries=1,
+        )
     if status != "ok" or not isinstance(data, dict):
         return None
     answers = data.get("answers")
@@ -1569,11 +1582,16 @@ def score_clip_with_gemini_decisions(
     standalone = float((answers.get("works_standalone") or {}).get("noul", 0.5))
     not_filler = float((answers.get("not_filler") or {}).get("noul", 0.5))
 
-    # Calibrated 1.0..10.0 score with real spread (avoids fake "everything is 9/10" inflation)
+    # Calibrated 1.0..10.0 score with real spread (tuned for gemini-decision-2 [0,1] calibration)
+    is_v2 = active_model == "gemini-decision-2"
+    not_filler_cutoff = 0.30 if is_v2 else 0.35
+    standalone_cutoff = 0.25 if is_v2 else 0.30
+    cat_conf_cutoff = 0.40 if is_v2 else 0.45
+
     raw_01 = (0.62 * ent) + (0.20 * energy) + (0.10 * standalone) + (0.08 * not_filler)
-    if not_filler < 0.35:
+    if not_filler < not_filler_cutoff:
         raw_01 *= 0.65
-    if standalone < 0.30:
+    if standalone < standalone_cutoff:
         raw_01 *= 0.80
     calibrated_score = round(min(10.0, max(1.0, 1.0 + raw_01 * 9.0)), 1)
 
@@ -1584,9 +1602,10 @@ def score_clip_with_gemini_decisions(
 
     return {
         "viral_score": calibrated_score,
-        "category": mapped_cat if (mapped_cat and cat_conf >= 0.45) else None,
+        "category": mapped_cat if (mapped_cat and cat_conf >= cat_conf_cutoff) else None,
         "category_confidence": round(cat_conf, 3),
         "audio_judged": audio_attached,
+        "decision_model": active_model,
         "breakdown": {
             "entertainment_0_4": round(ent * 4.0, 2),
             "audio_energy_0_3": round(energy * 3.0, 2),
@@ -1636,7 +1655,7 @@ def judge_and_select_clips_with_decisions(
                     clip["file_path"] = to_repo_relative_posix(new_mp3)
                 except Exception:
                     pass
-        clip["decision_judge"] = GEMINI_DECISION_MODEL
+        clip["decision_judge"] = res.get("decision_model") or GEMINI_DECISION_MODEL
         clip["decision_audio_judged"] = bool(res["audio_judged"])
         clip["decision_breakdown"] = res["breakdown"]
         bd = res["breakdown"]
