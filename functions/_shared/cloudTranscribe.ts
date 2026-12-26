@@ -2,7 +2,7 @@
  * Shared Cloud GPU Transcription dispatcher (unlimited per-user concurrency & hours).
  */
 import { signHmacSha256 } from './cloudCrypto';
-import { sendFailureAlert } from './cloudAlerts';
+import { redactAlertText, sendFailureAlert } from './cloudAlerts';
 import type { CloudEnv, CloudSpacePartRow, CloudSpaceRow } from './cloudTypes';
 
 export const DAILY_TRANSCRIBE_LIMIT_SECONDS = Number.MAX_SAFE_INTEGER;
@@ -65,10 +65,10 @@ export async function enqueueCloudTranscription(params: {
     .prepare(
       `INSERT INTO ingest_jobs (
          id, user_id, space_id, job_type, status, stage_label, progress_pct,
-         reserved_bytes, audio_duration_sec, attempts, created_at
-       ) VALUES (?, ?, ?, 'transcribe', 'queued', 'Queued for transcription', 5, 0, ?, 1, ?)`
+         reserved_bytes, audio_duration_sec, attempts, started_at, created_at
+       ) VALUES (?, ?, ?, 'transcribe', 'queued', 'Queued for transcription', 5, 0, ?, 1, ?, ?)`
     )
-    .bind(jobId, userId, space.id, estDuration, nowIso)
+    .bind(jobId, userId, space.id, estDuration, nowIso, nowIso)
     .run();
 
   const transcribeEndpoint = `${workerUrl.replace(/\/+$/, '')}/transcribe`;
@@ -110,7 +110,7 @@ export async function enqueueCloudTranscription(params: {
       message: 'Transcription with speaker labels started! It will appear in Transcripts automatically.',
     };
   } catch (err) {
-    const detail = (err as Error)?.message || 'Could not reach the transcription service.';
+    const detail = redactAlertText((err as Error)?.message || 'Could not reach the transcription service.', 600);
     const retryAtIso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
     await db
       .prepare(
@@ -119,7 +119,7 @@ export async function enqueueCloudTranscription(params: {
                 failure_category = 'transient', next_retry_at = ?, internal_error = ?
           WHERE id = ?`
       )
-      .bind(retryAtIso, detail.slice(0, 600), jobId)
+      .bind(retryAtIso, detail, jobId)
       .run();
     await sendFailureAlert(env, {
       category: 'transcription',

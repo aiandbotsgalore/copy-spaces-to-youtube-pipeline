@@ -6,37 +6,50 @@
  * `ready`, `failed`) and tracks retry scheduling via `next_retry_at`, `max_attempts`,
  * `failure_category`, `internal_error`, and `spaces.live_wait_until`.
  */
-import { sendFailureAlert } from './cloudAlerts';
+import { redactAlertText, sendFailureAlert } from './cloudAlerts';
 import { signHmacSha256 } from './cloudCrypto';
-import { releaseReservedQuotaAtomic } from './cloudQuota';
-import type { CloudEnv, CloudIngestJobRow, CloudSpacePartRow, CloudSpaceRow } from './cloudTypes';
+import { DEFAULT_USER_QUOTA_BYTES, releaseReservedQuotaAtomic } from './cloudQuota';
+import type { CloudEnv, CloudIngestJobRow, CloudSpacePartRow } from './cloudTypes';
 import { probeSpaceZeroCookie } from './cloudWatcherCore';
 
 export const RETRY_BACKOFF_MINUTES = [2, 10, 30] as const;
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const LIVE_WAIT_POLL_MINUTES = 5;
 export const LIVE_WAIT_MAX_HOURS = 36;
+export const STUCK_QUEUED_MINUTES = 15;
+export const STUCK_RUNNING_MINUTES = 100;
+export const AUTO_HEAL_DISPATCH_COOLDOWN_MINUTES = 15;
+export const MAX_AUTO_HEAL_ATTEMPTS_24H = 2;
 
 export type JobFailureCategory = 'transient' | 'live_wait' | 'permanent' | 'quota';
 
 const TECHNICAL_ERROR_RE =
-  /array is too big|soundfile|libcublas|cudnn|yt-dlp|command\s+'\[|traceback|deserializ|cuda|out of memory|sigkill|enomem|exception|http\s*5\d\d|module\s+'[^']+'\s+is not available|remote exception/i;
+  /array is too big|soundfile|libcublas|cudnn|yt-dlp|ffmpeg|ffprobe|boto3|botocore|whisper|pyannote|speechbrain|torch|numpy|modal|sqlite|d1_error|r2_error|command\s+'\[|traceback|deserializ|cuda|out of memory|sigkill|enomem|errno|\brc=\d+|\b[A-Z][A-Za-z0-9_]*(?:Error|Exception|Warning)\b|http\s*[45]\d\d|module\s+'[^']+'\s+is not available|remote exception|\/tmp\/|\/app\/|\/opt\/|\/models\/|[A-Za-z]:\\|\bat\s+async\b|file\s+"[^"]+",\s+line\s+\d+|\[REDACTED\]/i;
+
+const SAFE_PASSTHROUGH_ERROR_RE =
+  /^(?:Only https:\/\/ links are allowed\.|URLs with credentials are not allowed\.|Link must be a direct X Space URL\.|Unsupported host:[A-Za-z0-9._ -]{1,80}|This Space was canceled by the host\.|Storage limit reached[^]{0,120}|Auto-watcher could not reach cloud downloader\.|Download timed out[^]{0,100}|Transcription timed out[^]{0,100})$/i;
 
 export function sanitizeUserFacingError(
   rawError: string | null | undefined,
   jobType: 'url_ingest' | 'local_upload' | 'transcribe',
   failureCategory?: string | null
 ): string {
-  const raw = String(rawError || '').trim();
+  const raw = redactAlertText(String(rawError || '').trim(), 300);
   const cat = String(failureCategory || '').trim().toLowerCase();
 
   if (cat === 'live_wait' || /still live on x|space is live/i.test(raw)) {
     return 'This Space is live right now — SpacePipe will automatically download and transcribe it once it ends.';
   }
   if (cat === 'quota' || /storage limit|storage full|quota exceeded/i.test(raw)) {
+    if (/delete an older space/i.test(raw)) {
+      return 'Storage limit reached while finishing download. Delete an older Space to free up room.';
+    }
     return 'Storage limit reached while finishing this Space.';
   }
-  if (/replay is disabled|replays turned off|no longer available/i.test(raw)) {
+  if (/was canceled by the host/i.test(raw)) {
+    return 'This Space was canceled by the host.';
+  }
+  if (/replay is disabled|replays disabled|replays turned off|no longer available/i.test(raw)) {
     return 'This Space ended with replays turned off by the host.';
   }
   if (/space not found/i.test(raw)) {
@@ -48,7 +61,12 @@ export function sanitizeUserFacingError(
   if (/no decodable speech/i.test(raw)) {
     return 'This audio file did not contain any decodable speech.';
   }
-  if (!raw || TECHNICAL_ERROR_RE.test(raw)) {
+  if (/timed out/i.test(raw) && !TECHNICAL_ERROR_RE.test(raw)) {
+    return jobType === 'transcribe'
+      ? 'Transcription timed out before finishing. Click Retry to try again.'
+      : 'Download timed out before finishing. You can retry this link.';
+  }
+  if (!raw || TECHNICAL_ERROR_RE.test(raw) || !SAFE_PASSTHROUGH_ERROR_RE.test(raw)) {
     return jobType === 'transcribe'
       ? 'We hit a temporary transcription issue. Our system has been notified — click Retry to try again.'
       : 'We hit a temporary download issue. Try again in a moment or upload an .mp3/.m4a file.';
@@ -74,6 +92,32 @@ export function computeNextRetryIso(
   return new Date(nowMs + RETRY_BACKOFF_MINUTES[idx] * 60 * 1000).toISOString();
 }
 
+export async function computeAutoHealSignature(jobType: string, errorMessage: string): Promise<string> {
+  const safeJob =
+    String(jobType || 'job')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 16) || 'job';
+  const cleaned = String(errorMessage || '')
+    .toLowerCase()
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/g, '<uuid>')
+    .replace(/\/tmp\/sp_[a-z0-9_]+/g, '/tmp/<tmp>')
+    .replace(/\b\d{4,}\b/g, '<num>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+  const digestBuf = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`${safeJob}:${cleaned}`)
+  );
+  const hex = Array.from(new Uint8Array(digestBuf))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 12);
+  return `${safeJob}-${hex}`;
+}
+
 export async function dispatchAutoHealWorkflow(
   env: Partial<CloudEnv>,
   details: {
@@ -81,18 +125,50 @@ export async function dispatchAutoHealWorkflow(
     spaceId: string;
     jobType: string;
     errorMessage: string;
-  }
+  },
+  fetchImpl: typeof fetch = fetch
 ): Promise<boolean> {
   const token = (env.GITHUB_AUTO_HEAL_TOKEN || '').trim();
   const repo = (env.GITHUB_AUTO_HEAL_REPO || '').trim();
   if (!token || !repo || !/^[^/\s]+\/[^/\s]+$/.test(repo)) return false;
 
+  const redactedError = redactAlertText(details.errorMessage, 600);
+  const sig = await computeAutoHealSignature(details.jobType, redactedError);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  // Deduplicate & enforce circuit breaker in D1 before spawning GitHub Actions runs
+  if (env.CLOUD_DB) {
+    try {
+      const dispatchCutoff = new Date(nowMs - AUTO_HEAL_DISPATCH_COOLDOWN_MINUTES * 60 * 1000).toISOString();
+      const dayCutoff = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+      const row = await env.CLOUD_DB.prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM auto_heal_events
+             WHERE error_signature = ? AND category = 'dispatch_trigger' AND created_at >= ?) AS recent_dispatches,
+           (SELECT COUNT(*) FROM auto_heal_events
+             WHERE error_signature = ? AND category = 'auto_heal' AND created_at >= ?) AS day_attempts`
+      )
+        .bind(sig, dispatchCutoff, sig, dayCutoff)
+        .first<{ recent_dispatches: number; day_attempts: number }>();
+      if (
+        Number(row?.recent_dispatches || 0) > 0 ||
+        Number(row?.day_attempts || 0) >= MAX_AUTO_HEAL_ATTEMPTS_24H
+      ) {
+        return false;
+      }
+    } catch {
+      // Proceed cautiously if D1 check is unavailable in isolated unit scenarios
+    }
+  }
+
   try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/dispatches`, {
+    const res = await fetchImpl(`https://api.github.com/repos/${repo}/dispatches`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
         'Content-Type': 'application/json',
         'User-Agent': 'SpacePipe-AutoHeal/1.0',
       },
@@ -102,12 +178,22 @@ export async function dispatchAutoHealWorkflow(
           job_id: details.jobId,
           space_id: details.spaceId,
           job_type: details.jobType,
-          error_message: details.errorMessage.slice(0, 600),
-          triggered_at: new Date().toISOString(),
+          error_message: redactedError,
+          triggered_at: nowIso,
         },
       }),
     });
-    return res.ok || res.status === 204;
+    const ok = res.ok || res.status === 204;
+    if (ok && env.CLOUD_DB) {
+      await env.CLOUD_DB.prepare(
+        `INSERT INTO auto_heal_events (id, error_signature, category, action_taken, status, details, created_at)
+         VALUES (?, ?, 'dispatch_trigger', 'repository_dispatch', 'ok', ?, ?)`
+      )
+        .bind(crypto.randomUUID(), sig, `job=${details.jobId} space=${details.spaceId}`.slice(0, 200), nowIso)
+        .run()
+        .catch(() => {});
+    }
+    return ok;
   } catch {
     return false;
   }
@@ -119,6 +205,7 @@ export interface SelfHealingSummary {
   liveSpacesReady: number;
   liveSpacesStillLive: number;
   liveSpacesClosed: number;
+  stuckJobsRecovered?: number;
 }
 
 interface PendingLiveWaitRow extends CloudIngestJobRow {
@@ -162,7 +249,7 @@ export async function processSelfHealingRetries(
   const ingestEndpoint = workerUrl.replace(/\/+$/, '');
   const transcribeEndpoint = `${ingestEndpoint}/transcribe`;
 
-  // A. Check live-waiting X Spaces
+  // A. Check live-waiting X Spaces (capped to 6 per 2-min tick to stay well under Worker subrequest limits)
   const liveRows = await db
     .prepare(
       `SELECT j.*, s.source_url, s.source_id, s.live_wait_until,
@@ -175,7 +262,7 @@ export async function processSelfHealingRetries(
           AND j.next_retry_at IS NOT NULL
           AND j.next_retry_at <= ?
         ORDER BY j.next_retry_at ASC
-        LIMIT 15`
+        LIMIT 6`
     )
     .bind(nowIso)
     .all<PendingLiveWaitRow>();
@@ -217,7 +304,7 @@ export async function processSelfHealingRetries(
 
     const probe = await probeSpaceZeroCookie(rawSpaceId);
     if (probe.ok && (probe.liveStatus === 'was_live' || probe.liveStatus === 'post_live') && probe.isReplayAvailable) {
-      const userQuota = Number(row.storage_quota_bytes || 1099511627776);
+      const userQuota = Math.max(DEFAULT_USER_QUOTA_BYTES, Number(row.storage_quota_bytes || 0));
       const userUsed = Number(row.storage_bytes_used || 0);
       const userReserved = Number(row.storage_bytes_reserved || 0);
       const maxAllowedBytes = Math.max(0, userQuota - userUsed - userReserved) + (row.reserved_bytes || 0);
@@ -248,12 +335,12 @@ export async function processSelfHealingRetries(
           db
             .prepare(
               `UPDATE ingest_jobs
-                  SET failure_category = NULL, next_retry_at = NULL,
+                  SET failure_category = NULL, next_retry_at = NULL, started_at = ?,
                       stage_label = 'Space ended — starting automatic download…',
                       progress_pct = 10, error_message = NULL
                 WHERE id = ?`
             )
-            .bind(row.id),
+            .bind(nowIso, row.id),
           db
             .prepare(
               `UPDATE spaces
@@ -316,7 +403,10 @@ export async function processSelfHealingRetries(
     summary.liveSpacesStillLive++;
   }
 
-  // B. Dispatch due transient retries
+  let alertsSentThisTick = 0;
+  let autoHealsDispatchedThisTick = 0;
+
+  // B. Dispatch due transient retries (capped to 6 per 2-min tick)
   const retryRows = await db
     .prepare(
       `SELECT j.*, s.source_url, s.duration_sec AS space_duration_sec
@@ -327,7 +417,7 @@ export async function processSelfHealingRetries(
           AND j.next_retry_at IS NOT NULL
           AND j.next_retry_at <= ?
         ORDER BY j.next_retry_at ASC
-        LIMIT 10`
+        LIMIT 6`
     )
     .bind(nowIso)
     .all<PendingRetryRow>();
@@ -346,7 +436,7 @@ export async function processSelfHealingRetries(
           .all<Pick<CloudSpacePartRow, 'part_number' | 'r2_key' | 'start_sec' | 'duration_sec'>>();
         const parts = partsRes.results || [];
         if (parts.length === 0) {
-          throw new Error('No audio parts found for transcription retry.');
+          throw Object.assign(new Error('No audio parts found for transcription retry.'), { permanent: true });
         }
 
         const payload = {
@@ -378,11 +468,12 @@ export async function processSelfHealingRetries(
         await db
           .prepare(
             `UPDATE ingest_jobs
-                SET attempts = ?, next_retry_at = NULL, completion_id = NULL,
+                SET attempts = ?, failure_category = NULL, next_retry_at = NULL,
+                    completion_id = NULL, started_at = ?,
                     stage_label = ?, progress_pct = 8, error_message = NULL
               WHERE id = ?`
           )
-          .bind(nextAttempt, `Retrying transcription automatically (${nextAttempt}/${maxAttempts})…`, job.id)
+          .bind(nextAttempt, nowIso, `Retrying transcription automatically (${nextAttempt}/${maxAttempts})…`, job.id)
           .run();
         summary.retriedTranscripts++;
       } else if (job.job_type === 'url_ingest' && job.source_url) {
@@ -390,10 +481,11 @@ export async function processSelfHealingRetries(
           .prepare('SELECT storage_bytes_used, storage_bytes_reserved, storage_quota_bytes FROM users WHERE id = ? LIMIT 1')
           .bind(job.user_id)
           .first<{ storage_bytes_used: number; storage_bytes_reserved: number; storage_quota_bytes: number }>();
+        const userQuota = Math.max(DEFAULT_USER_QUOTA_BYTES, Number(userRow?.storage_quota_bytes || 0));
         const maxAllowedBytes =
           Math.max(
             0,
-            Number(userRow?.storage_quota_bytes || 1099511627776) -
+            userQuota -
               Number(userRow?.storage_bytes_used || 0) -
               Number(userRow?.storage_bytes_reserved || 0)
           ) + (job.reserved_bytes || 0);
@@ -424,20 +516,26 @@ export async function processSelfHealingRetries(
           db
             .prepare(
               `UPDATE ingest_jobs
-                  SET attempts = ?, next_retry_at = NULL, completion_id = NULL,
+                  SET attempts = ?, failure_category = NULL, next_retry_at = NULL,
+                      completion_id = NULL, started_at = ?,
                       stage_label = ?, progress_pct = 8, error_message = NULL
                 WHERE id = ?`
             )
-            .bind(nextAttempt, `Retrying download automatically (${nextAttempt}/${maxAttempts})…`, job.id),
+            .bind(nextAttempt, nowIso, `Retrying download automatically (${nextAttempt}/${maxAttempts})…`, job.id),
           db
             .prepare(`UPDATE spaces SET status = 'queued', error_message = NULL, updated_at = ? WHERE id = ?`)
             .bind(nowIso, job.space_id),
         ]);
         summary.retriedDownloads++;
+      } else {
+        throw Object.assign(new Error('Job cannot be retried automatically (missing source URL or local upload).'), {
+          permanent: true,
+        });
       }
     } catch (err) {
       const detail = (err as Error)?.message || 'Retry dispatch failed';
-      const nextRetry = computeNextRetryIso(nextAttempt, maxAttempts, 'transient', nowMs);
+      const isPermanent = Boolean((err as { permanent?: boolean })?.permanent);
+      const nextRetry = isPermanent ? null : computeNextRetryIso(nextAttempt, maxAttempts, 'transient', nowMs);
       if (nextRetry) {
         await db
           .prepare(
@@ -446,48 +544,176 @@ export async function processSelfHealingRetries(
                     stage_label = 'Waiting to retry automatically…'
               WHERE id = ?`
           )
-          .bind(nextAttempt, nextRetry, detail.slice(0, 600), job.id)
+          .bind(nextAttempt, nextRetry, redactAlertText(detail, 600), job.id)
           .run();
       } else {
-        if (job.job_type === 'url_ingest' && job.reserved_bytes > 0) {
+        if (job.reserved_bytes > 0) {
           await releaseReservedQuotaAtomic(db, job.user_id, job.reserved_bytes).catch(() => {});
         }
-        const cleanMsg = sanitizeUserFacingError(detail, job.job_type, 'transient');
+        const finalCat = isPermanent ? 'permanent' : 'transient';
+        const cleanMsg = sanitizeUserFacingError(detail, job.job_type, finalCat);
+        const safeInternal = redactAlertText(detail, 600);
         await db.batch([
           db
             .prepare(
               `UPDATE ingest_jobs
-                  SET status = 'failed', attempts = ?, next_retry_at = NULL, reserved_bytes = 0,
+                  SET status = 'failed', attempts = ?, failure_category = ?, next_retry_at = NULL, reserved_bytes = 0,
                       stage_label = 'Failed', error_message = ?, internal_error = ?, finished_at = ?
                 WHERE id = ?`
             )
-            .bind(nextAttempt, cleanMsg, detail.slice(0, 600), nowIso, job.id),
-          ...(job.job_type === 'url_ingest'
+            .bind(nextAttempt, finalCat, cleanMsg, safeInternal, nowIso, job.id),
+          ...(job.job_type !== 'transcribe'
             ? [
                 db
                   .prepare(`UPDATE spaces SET status = 'failed', error_message = ?, internal_error = ?, updated_at = ? WHERE id = ?`)
-                  .bind(cleanMsg, detail.slice(0, 600), nowIso, job.space_id),
+                  .bind(cleanMsg, safeInternal, nowIso, job.space_id),
               ]
             : []),
         ]);
-        await Promise.allSettled([
-          sendFailureAlert(env, {
-            category: job.job_type === 'transcribe' ? 'transcription' : 'download',
-            title: `Auto-retry exhausted (${nextAttempt}/${maxAttempts})`,
-            message: detail,
-            spaceId: job.space_id,
-            jobId: job.id,
-            userId: job.user_id,
-          }),
-          dispatchAutoHealWorkflow(env, {
-            jobId: job.id,
-            spaceId: job.space_id,
-            jobType: job.job_type,
-            errorMessage: detail,
-          }),
-        ]);
+        const followups: Promise<unknown>[] = [];
+        if (alertsSentThisTick < 2) {
+          alertsSentThisTick++;
+          followups.push(
+            sendFailureAlert(env, {
+              category: job.job_type === 'transcribe' ? 'transcription' : 'download',
+              title: `Auto-retry exhausted (${nextAttempt}/${maxAttempts})`,
+              message: safeInternal,
+              spaceId: job.space_id,
+              jobId: job.id,
+              userId: job.user_id,
+            })
+          );
+        }
+        if (!isPermanent && autoHealsDispatchedThisTick < 1) {
+          autoHealsDispatchedThisTick++;
+          followups.push(
+            dispatchAutoHealWorkflow(env, {
+              jobId: job.id,
+              spaceId: job.space_id,
+              jobType: job.job_type,
+              errorMessage: safeInternal,
+            })
+          );
+        }
+        if (followups.length > 0) await Promise.allSettled(followups);
       }
     }
+  }
+
+  // C. Recover frozen/stuck jobs (Modal OOM/SIGKILL/timeout where job-callback never arrived)
+  const stuckQueuedCutoffIso = new Date(nowMs - STUCK_QUEUED_MINUTES * 60 * 1000).toISOString();
+  const stuckRunningCutoffIso = new Date(nowMs - STUCK_RUNNING_MINUTES * 60 * 1000).toISOString();
+  const stuckRows = await db
+    .prepare(
+      `SELECT j.*
+         FROM ingest_jobs j
+        WHERE j.next_retry_at IS NULL
+          AND COALESCE(j.failure_category, '') != 'live_wait'
+          AND (
+            (j.status = 'queued' AND COALESCE(j.started_at, j.created_at) <= ?)
+            OR (j.status IN ('downloading', 'splitting') AND COALESCE(j.started_at, j.created_at) <= ?)
+          )
+        ORDER BY COALESCE(j.started_at, j.created_at) ASC
+        LIMIT 6`
+    )
+    .bind(stuckQueuedCutoffIso, stuckRunningCutoffIso)
+    .all<CloudIngestJobRow>();
+
+  for (const stuck of stuckRows.results || []) {
+    const attempts = stuck.attempts || 1;
+    const maxAttempts = stuck.max_attempts || DEFAULT_MAX_ATTEMPTS;
+    const internalDetail = `Worker heartbeat timed out in status=${stuck.status} (attempt ${attempts}/${maxAttempts}).`;
+    const canRetry = stuck.job_type !== 'local_upload';
+    const nextRetry = canRetry ? computeNextRetryIso(attempts, maxAttempts, 'transient', nowMs) : null;
+
+    if (nextRetry) {
+      await db.batch([
+        db
+          .prepare(
+            `UPDATE ingest_jobs
+                SET status = 'queued', failure_category = 'transient', next_retry_at = ?,
+                    completion_id = NULL, internal_error = ?, error_message = NULL,
+                    progress_pct = 8,
+                    stage_label = ?
+              WHERE id = ?`
+          )
+          .bind(
+            nextRetry,
+            internalDetail,
+            stuck.job_type === 'transcribe'
+              ? 'Worker timed out — retrying transcription automatically…'
+              : 'Worker timed out — retrying download automatically…',
+            stuck.id
+          ),
+        ...(stuck.job_type !== 'transcribe'
+          ? [
+              db
+                .prepare(`UPDATE spaces SET status = 'queued', error_message = NULL, internal_error = ?, updated_at = ? WHERE id = ?`)
+                .bind(internalDetail, nowIso, stuck.space_id),
+            ]
+          : []),
+      ]);
+    } else {
+      if (stuck.reserved_bytes > 0) {
+        await releaseReservedQuotaAtomic(db, stuck.user_id, stuck.reserved_bytes).catch(() => {});
+      }
+      const timeoutMsg =
+        stuck.job_type === 'transcribe'
+          ? 'Transcription timed out before finishing. Click Retry to try again.'
+          : 'Download timed out before finishing. You can retry this link.';
+      await db.batch([
+        db
+          .prepare(
+            `UPDATE ingest_jobs
+                SET status = 'failed', stage_label = 'Timed Out', progress_pct = 0,
+                    reserved_bytes = 0, failure_category = 'transient', next_retry_at = NULL,
+                    error_message = ?, internal_error = ?, finished_at = ?
+              WHERE id = ?`
+          )
+          .bind(timeoutMsg, internalDetail, nowIso, stuck.id),
+        ...(stuck.job_type !== 'transcribe'
+          ? [
+              db
+                .prepare(
+                  `UPDATE spaces SET status = 'failed', error_message = ?, internal_error = ?, updated_at = ?
+                    WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
+                )
+                .bind(timeoutMsg, internalDetail, nowIso, stuck.space_id),
+            ]
+          : [
+              db
+                .prepare(`UPDATE spaces SET status = 'ready', updated_at = ? WHERE id = ? AND status = 'transcribing'`)
+                .bind(nowIso, stuck.space_id),
+            ]),
+      ]);
+      const followups: Promise<unknown>[] = [];
+      if (alertsSentThisTick < 2) {
+        alertsSentThisTick++;
+        followups.push(
+          sendFailureAlert(env, {
+            category: stuck.job_type === 'transcribe' ? 'transcription' : 'download',
+            title: `Stuck ${stuck.job_type} job timed out (${attempts}/${maxAttempts})`,
+            message: internalDetail,
+            spaceId: stuck.space_id,
+            jobId: stuck.id,
+            userId: stuck.user_id,
+          })
+        );
+      }
+      if (canRetry && autoHealsDispatchedThisTick < 1) {
+        autoHealsDispatchedThisTick++;
+        followups.push(
+          dispatchAutoHealWorkflow(env, {
+            jobId: stuck.id,
+            spaceId: stuck.space_id,
+            jobType: stuck.job_type,
+            errorMessage: internalDetail,
+          })
+        );
+      }
+      if (followups.length > 0) await Promise.allSettled(followups);
+    }
+    summary.stuckJobsRecovered = (summary.stuckJobsRecovered || 0) + 1;
   }
 
   return summary;

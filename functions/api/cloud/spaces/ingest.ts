@@ -8,7 +8,7 @@
  *   - Passes `max_allowed_bytes` + HMAC + timestamp to Modal webhook
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../_shared/cloudAuth';
-import { sendFailureAlert } from '../../../_shared/cloudAlerts';
+import { redactAlertText, sendFailureAlert } from '../../../_shared/cloudAlerts';
 import { signHmacSha256 } from '../../../_shared/cloudCrypto';
 import {
   DEFAULT_INGEST_RESERVATION_BYTES,
@@ -183,10 +183,10 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         .prepare(
           `INSERT INTO ingest_jobs (
              id, user_id, space_id, job_type, status, stage_label, progress_pct,
-             reserved_bytes, attempts, created_at
-           ) VALUES (?, ?, ?, 'url_ingest', 'queued', 'Queued', 5, ?, 1, ?)`
+             reserved_bytes, attempts, started_at, created_at
+           ) VALUES (?, ?, ?, 'url_ingest', 'queued', 'Queued', 5, ?, 1, ?, ?)`
         )
-        .bind(jobId, user.id, spaceId, DEFAULT_INGEST_RESERVATION_BYTES, nowIso),
+        .bind(jobId, user.id, spaceId, DEFAULT_INGEST_RESERVATION_BYTES, nowIso, nowIso),
     ]);
   } catch (err) {
     await releaseReservedQuotaAtomic(db, user.id, DEFAULT_INGEST_RESERVATION_BYTES).catch(() => {});
@@ -227,7 +227,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
       throw new Error(`Worker returned HTTP ${dispatchRes.status}`);
     }
   } catch (err) {
-    const detail = (err as Error)?.message || 'Could not reach cloud downloader worker.';
+    const detail = redactAlertText((err as Error)?.message || 'Could not reach cloud downloader worker.', 600);
     const retryAtIso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
     await db
       .prepare(
@@ -236,7 +236,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
                 stage_label = 'Retrying automatically in 2 minutes…', internal_error = ?
           WHERE id = ?`
       )
-      .bind(retryAtIso, detail.slice(0, 600), jobId)
+      .bind(retryAtIso, detail, jobId)
       .run();
     context.waitUntil(
       sendFailureAlert(context.env, {

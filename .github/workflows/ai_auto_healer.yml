@@ -22,6 +22,10 @@ on:
         type: boolean
         default: true
 
+concurrency:
+  group: ai-auto-healer-${{ github.event.client_payload.job_type || inputs.job_type || 'default' }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
   pull-requests: write
@@ -40,6 +44,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install lightweight Python test dependency
+        run: python -m pip install -q numpy
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -52,6 +59,8 @@ jobs:
       - name: Run Gated AI Auto-Healer
         id: heal
         env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -60,7 +69,7 @@ jobs:
           HEAL_JOB_TYPE: ${{ github.event.client_payload.job_type || inputs.job_type }}
           HEAL_SPACE_ID: ${{ github.event.client_payload.space_id || inputs.space_id }}
           HEAL_ERROR_MESSAGE: ${{ github.event.client_payload.error_message || inputs.error_message }}
-          HEAL_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          HEAL_DRY_RUN: ${{ ((github.event_name == 'workflow_dispatch' && (inputs.dry_run == true || inputs.dry_run == 'true')) || github.event.client_payload.dry_run == true || github.event.client_payload.dry_run == 'true') && 'true' || 'false' }}
         run: python scripts/ai_auto_healer.py
 
       - name: Deploy Preview & Smoke-Test
@@ -71,14 +80,17 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SIG: ${{ steps.heal.outputs.sig }}
         run: |
+          set -euo pipefail
           BRANCH="auto-fix-${SIG}-${GITHUB_RUN_NUMBER}"
           OUT=$(npx -y wrangler pages deploy dist-public --project-name spacepipe-studio --branch "$BRANCH" --commit-dirty=true 2>&1)
           echo "$OUT"
-          PREVIEW_URL=$(echo "$OUT" | grep -Eo 'https://[a-z0-9.-]+\.spacepipe-studio\.pages\.dev' | head -n 1)
-          echo "url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
-          if [ -n "$PREVIEW_URL" ]; then
-            SKIP_ROLLBACK=true PUBLIC_APP_ORIGIN="$PREVIEW_URL" node scripts/public_health_watchdog.mjs
+          PREVIEW_URL=$(echo "$OUT" | grep -Eo 'https://[a-z0-9.-]+\.spacepipe-studio\.pages\.dev' | head -n 1 || true)
+          if [ -z "$PREVIEW_URL" ]; then
+            echo "::error::Failed to extract preview URL from Wrangler output."
+            exit 1
           fi
+          echo "url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+          SKIP_ROLLBACK=true PUBLIC_APP_ORIGIN="$PREVIEW_URL" node scripts/public_health_watchdog.mjs
 
       - name: Open Pull Request & Optional Gated Promotion
         if: steps.heal.outputs.has_patch == 'true'
@@ -87,6 +99,7 @@ jobs:
           AUTO_MERGE_SAFE_FIXES: ${{ vars.AUTO_MERGE_SAFE_FIXES }}
           SAFE_FLAG: ${{ steps.heal.outputs.safe_to_auto_deploy }}
           TOUCHED_MODAL: ${{ steps.heal.outputs.touched_modal }}
+          PATCHED_FILES: ${{ steps.heal.outputs.patched_files }}
           SIG: ${{ steps.heal.outputs.sig }}
           PREVIEW_URL: ${{ steps.preview.outputs.url }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -99,20 +112,46 @@ jobs:
           HEAL_JOB_TYPE: ${{ github.event.client_payload.job_type || inputs.job_type }}
           HEAL_SPACE_ID: ${{ github.event.client_payload.space_id || inputs.space_id }}
         run: |
+          set -euo pipefail
+          if [ -z "$PATCHED_FILES" ]; then
+            echo "::error::No patched_files reported by ai_auto_healer.py."
+            exit 1
+          fi
           BRANCH="auto-fix/${SIG}-${GITHUB_RUN_NUMBER}"
           git config user.name "SpacePipe Auto-Healer"
           git config user.email "bot@spacepipe.app"
           git checkout -b "$BRANCH"
-          git add -A
+          # Stage ONLY the exact allowlisted files modified by ai_auto_healer.py (never git add -A)
+          read -r -a FILES_TO_STAGE <<< "$PATCHED_FILES"
+          git add -- "${FILES_TO_STAGE[@]}"
+          if git diff --cached --quiet; then
+            echo "No staged diff remaining; skipping PR."
+            exit 0
+          fi
           git commit -m "fix(auto-heal): patch verified failure (${SIG})"
+          # Rebase onto latest origin/master in case automated [skip ci] transcript/clip commits landed during verification
+          git fetch origin master
+          git rebase origin/master
           git push origin "$BRANCH"
           PR_URL=$(gh pr create --title "Auto-Heal Fix (${SIG})" --body "Automated surgical patch verified by Python tests, TypeScript, Vitest, public build, leak scan, and live preview smoke test (${PREVIEW_URL})." --head "$BRANCH" --base master)
           echo "Opened PR: $PR_URL"
 
           if [ "$AUTO_MERGE_SAFE_FIXES" = "true" ] && [ "$SAFE_FLAG" = "true" ]; then
-            gh pr merge "$PR_URL" --squash --delete-branch
+            MERGED="false"
+            for attempt in 1 2 3; do
+              if gh pr merge "$PR_URL" --squash --delete-branch; then
+                MERGED="true"
+                break
+              fi
+              echo "Waiting for GitHub mergeability check (attempt $attempt/3)..."
+              sleep 4
+            done
+            if [ "$MERGED" != "true" ]; then
+              echo "::error::Could not auto-merge PR $PR_URL after 3 attempts."
+              exit 1
+            fi
             if [ "$TOUCHED_MODAL" = "true" ] && [ -n "$MODAL_TOKEN_ID" ]; then
-              pip install -q modal
+              python -m pip install -q modal
               modal deploy scripts/modal_public_ingest.py
             fi
             npx -y wrangler pages deploy dist-public --project-name spacepipe-studio --branch main --commit-dirty=true

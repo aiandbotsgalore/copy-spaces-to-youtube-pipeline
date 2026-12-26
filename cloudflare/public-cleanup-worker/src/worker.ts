@@ -204,43 +204,62 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
     }
   }
 
-  // 3a. Stuck ingest jobs (>120 min in queued/downloading/splitting), excluding live_wait and pending retries
+  // 3a. Stuck ingest jobs (>120 min since started_at/created_at), excluding live_wait and pending retries
   const stuckJobs = await db
     .prepare(
-      `SELECT id, user_id, space_id, reserved_bytes
+      `SELECT id, user_id, space_id, job_type, reserved_bytes
          FROM ingest_jobs
         WHERE status IN ('queued', 'downloading', 'splitting')
           AND COALESCE(failure_category, '') != 'live_wait'
           AND next_retry_at IS NULL
-          AND created_at < ?
+          AND COALESCE(started_at, created_at) < ?
         LIMIT 200`
     )
     .bind(stuckJobCutoffIso)
-    .all<Pick<CloudIngestJobRow, 'id' | 'user_id' | 'space_id' | 'reserved_bytes'>>();
+    .all<Pick<CloudIngestJobRow, 'id' | 'user_id' | 'space_id' | 'job_type' | 'reserved_bytes'>>();
 
   let stuckTimedOutCount = 0;
   for (const j of stuckJobs.results || []) {
     try {
-      await releaseReservedQuotaAtomic(db, j.user_id, j.reserved_bytes || 0);
+      if ((j.reserved_bytes || 0) > 0) {
+        await releaseReservedQuotaAtomic(db, j.user_id, j.reserved_bytes || 0);
+      }
+      const timeoutMsg =
+        j.job_type === 'transcribe'
+          ? 'Transcription timed out before finishing. Click Retry to try again.'
+          : 'Download timed out after 120 minutes. You can retry this link.';
       await db.batch([
         db
           .prepare(
             `UPDATE ingest_jobs
                 SET status = 'failed', stage_label = 'Timed Out', reserved_bytes = 0,
-                    error_message = 'Download timed out after 120 minutes. You can retry this link.',
+                    error_message = ?,
                     finished_at = ?
               WHERE id = ?`
           )
-          .bind(nowIso, j.id),
-        db
-          .prepare(
-            `UPDATE spaces
-                SET status = 'failed',
-                    error_message = 'Download timed out after 120 minutes. You can retry this link.',
-                    updated_at = ?
-              WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
-          )
-          .bind(nowIso, j.space_id),
+          .bind(timeoutMsg, nowIso, j.id),
+        ...(j.job_type !== 'transcribe'
+          ? [
+              db
+                .prepare(
+                  `UPDATE spaces
+                      SET status = 'failed',
+                          error_message = ?,
+                          updated_at = ?
+                    WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
+                )
+                .bind(timeoutMsg, nowIso, j.space_id),
+            ]
+          : [
+              db
+                .prepare(
+                  `UPDATE spaces
+                      SET status = 'ready',
+                          updated_at = ?
+                    WHERE id = ? AND status = 'transcribing'`
+                )
+                .bind(nowIso, j.space_id),
+            ]),
       ]);
       stuckTimedOutCount++;
     } catch (err) {

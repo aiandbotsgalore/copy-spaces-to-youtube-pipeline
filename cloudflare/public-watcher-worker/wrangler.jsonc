@@ -3,6 +3,12 @@
   "name": "spacepipe-public-watcher",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "triggers": {
     "crons": ["*/2 * * * *"]
   },

@@ -34,14 +34,18 @@ const CATEGORY_LABELS: Record<FailureAlertCategory, string> = {
 
 const SECRET_PATTERNS: RegExp[] = [
   /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\bgithub_pat_[A-Za-z0-9_]{12,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
   /\b(?:gsk|sk|rk|pk|whsec|re|ghp|gho|ghu|ghs)_[A-Za-z0-9_-]{8,}\b/g,
+  /\b(?:ak|as)-[A-Za-z0-9]{16,}\b/g,
   /GOCSPX-[A-Za-z0-9_-]{8,}/g,
+  /([?&](?:key|api_key|token|access_token|secret|signature|X-Amz-Signature)=)[^&\s#]+/gi,
 ];
 
 export function redactAlertText(input: string, maxLen = 400): string {
   let clean = String(input || '').trim();
   for (const re of SECRET_PATTERNS) {
-    clean = clean.replace(re, '[REDACTED]');
+    clean = clean.replace(re, (_match, prefix) => (typeof prefix === 'string' && prefix.startsWith('?') || typeof prefix === 'string' && prefix.startsWith('&') ? `${prefix}[REDACTED]` : '[REDACTED]'));
   }
   if (clean.length > maxLen) {
     return `${clean.slice(0, maxLen - 1)}…`;

@@ -93,19 +93,33 @@ export async function rollbackPagesToPreviousHealthy(
   }
 
   try {
-    const listRes = await fetchImpl(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${project}/deployments?env=production&per_page=8`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
+    const [projRes, listRes] = await Promise.all([
+      fetchImpl(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${project}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      ).catch(() => null),
+      fetchImpl(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${project}/deployments?env=production&per_page=10`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      ),
+    ]);
     if (!listRes.ok) {
       return { attempted: true, rolledBack: false, message: `List deployments HTTP ${listRes.status}` };
+    }
+    let canonicalId = '';
+    if (projRes && projRes.ok) {
+      const projJson = (await projRes.json().catch(() => null)) as any;
+      canonicalId = String(projJson?.result?.canonical_deployment?.id || '').trim();
     }
     const listJson = (await listRes.json()) as any;
     const deployments: any[] = listJson?.result || [];
     const successful = deployments.filter(
-      d => String(d?.latest_stage?.status || '').toLowerCase() === 'success'
+      d =>
+        String(d?.environment || 'production').toLowerCase() === 'production' &&
+        !d?.is_skipped &&
+        String(d?.latest_stage?.status || '').toLowerCase() === 'success'
     );
-    const currentId = successful[0]?.id ? String(successful[0].id) : '';
+    const currentId = canonicalId || (successful[0]?.id ? String(successful[0].id) : '');
     const prev = successful.find(d => d?.id && String(d.id) !== currentId) || null;
     if (!prev?.id) {
       return {

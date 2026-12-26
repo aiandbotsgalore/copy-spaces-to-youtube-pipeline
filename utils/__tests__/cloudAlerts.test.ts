@@ -14,6 +14,13 @@ describe('cloudAlerts', () => {
     expect(redactAlertText('Key gsk_abc123456789xyz and whsec_9876543210abc leaked')).toBe(
       'Key [REDACTED] and [REDACTED] leaked'
     );
+    expect(
+      redactAlertText(
+        'Gemini https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSyDummyKey123456789012345 & github_pat_11ABCDEF0123456789 and ak-1234567890abcdef12'
+      )
+    ).toBe(
+      'Gemini https://generativelanguage.googleapis.com/v1beta/models?key=[REDACTED] & [REDACTED] and [REDACTED]'
+    );
   });
 
   it('no-ops cleanly when no alert channels are configured', async () => {

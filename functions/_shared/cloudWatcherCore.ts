@@ -330,10 +330,10 @@ export async function queueDiscoveredSpaceForUser(params: {
         .prepare(
           `INSERT INTO ingest_jobs (
              id, user_id, space_id, job_type, status, stage_label, progress_pct,
-             reserved_bytes, attempts, created_at
-           ) VALUES (?, ?, ?, 'url_ingest', 'queued', 'Auto-Watched (Queued)', 5, ?, 1, ?)`
+             reserved_bytes, attempts, started_at, created_at
+           ) VALUES (?, ?, ?, 'url_ingest', 'queued', 'Auto-Watched (Queued)', 5, ?, 1, ?, ?)`
         )
-        .bind(jobId, userId, spaceRowId, DEFAULT_INGEST_RESERVATION_BYTES, nowIso),
+        .bind(jobId, userId, spaceRowId, DEFAULT_INGEST_RESERVATION_BYTES, nowIso, nowIso),
     ]);
   } catch {
     await releaseReservedQuotaAtomic(db, userId, DEFAULT_INGEST_RESERVATION_BYTES).catch(() => {});
@@ -366,27 +366,20 @@ export async function queueDiscoveredSpaceForUser(params: {
       throw new Error(`HTTP ${res.status}`);
     }
     return { queued: true, reason: 'dispatched' };
-  } catch {
-    await releaseReservedQuotaAtomic(db, userId, DEFAULT_INGEST_RESERVATION_BYTES).catch(() => {});
-    const failIso = new Date().toISOString();
-    await db.batch([
-      db
-        .prepare(
-          `UPDATE ingest_jobs
-              SET status = 'failed', stage_label = 'Failed', reserved_bytes = 0,
-                  error_message = 'Auto-watcher could not reach cloud downloader.', finished_at = ?
-            WHERE id = ?`
-        )
-        .bind(failIso, jobId),
-      db
-        .prepare(
-          `UPDATE spaces
-              SET status = 'failed', error_message = 'Auto-watcher could not reach cloud downloader.', updated_at = ?
-            WHERE id = ?`
-        )
-        .bind(failIso, spaceRowId),
-    ]);
-    return { queued: false, reason: 'worker_error' };
+  } catch (err) {
+    const retryAtIso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+    const detail = ((err as Error)?.message || 'Auto-watcher dispatch delayed').slice(0, 300);
+    await db
+      .prepare(
+        `UPDATE ingest_jobs
+            SET status = 'queued', failure_category = 'transient', next_retry_at = ?,
+                stage_label = 'Auto-Watched — retrying download in 2 minutes…', internal_error = ?
+          WHERE id = ?`
+      )
+      .bind(retryAtIso, detail, jobId)
+      .run()
+      .catch(() => {});
+    return { queued: true, reason: 'retry_scheduled' };
   }
 }
 
@@ -397,14 +390,18 @@ export interface WatcherScanSummary {
   spacesQueued: number;
 }
 
+export const MAX_WATCHER_SUBREQUESTS_PER_TICK = 22;
+
 /**
  * Scans a set of enabled watchers deduplicating both X List fetches and
- * AudioSpaceById probes across all users.
+ * AudioSpaceById probes across all users, enforcing a strict external fetch
+ * subrequest budget so Cloudflare Cron Workers never hit the 50-subrequest limit.
  */
 export async function scanWatchersBatch(
   env: CloudEnv,
   watchers: CloudWatcherRow[],
-  callbackOrigin: string
+  callbackOrigin: string,
+  maxSubrequests: number = MAX_WATCHER_SUBREQUESTS_PER_TICK
 ): Promise<WatcherScanSummary> {
   const db = env.CLOUD_DB;
   const workerUrl = env.INGEST_WORKER_URL?.trim();
@@ -418,13 +415,20 @@ export async function scanWatchersBatch(
   const probeCache = new Map<string, ProbedSpaceMeta>();
 
   let spacesQueued = 0;
+  let watchersChecked = 0;
+  let subrequestsUsed = 0;
 
   for (const w of watchers) {
+    if (subrequestsUsed >= maxSubrequests) break;
+
     let listRes = listCache.get(w.list_id);
     if (!listRes) {
+      subrequestsUsed++;
       listRes = await fetchSpacesFromPublicList(w.list_id);
       listCache.set(w.list_id, listRes);
     }
+
+    watchersChecked++;
 
     if (!listRes.ok) {
       await db
@@ -438,14 +442,19 @@ export async function scanWatchersBatch(
     let queuedForWatcher = 0;
 
     for (const space of listRes.spaces) {
+      if (subrequestsUsed >= maxSubrequests) break;
+
       let probe = probeCache.get(space.spaceId);
       if (!probe) {
+        subrequestsUsed += 2; // guest token + AudioSpaceById worst-case allowance
         probe = await probeSpaceZeroCookie(space.spaceId);
         probeCache.set(space.spaceId, probe);
       }
       if (!isEligibleRecordedReplay(probe)) continue;
       if (!spaceMatchesFilterHandles(filterHandles, space, probe)) continue;
+      if (subrequestsUsed >= maxSubrequests) break;
 
+      subrequestsUsed++;
       const result = await queueDiscoveredSpaceForUser({
         db,
         workerUrl,
@@ -477,7 +486,7 @@ export async function scanWatchersBatch(
   }
 
   return {
-    watchersChecked: watchers.length,
+    watchersChecked,
     listsFetched: listCache.size,
     spacesDiscovered: probeCache.size,
     spacesQueued,

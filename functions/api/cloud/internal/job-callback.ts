@@ -8,7 +8,7 @@
  *     R2 part keys immediately, releases `reserved_bytes`, and marks failed.
  */
 import { jsonResponse } from '../../../_shared/cloudAuth';
-import { sendFailureAlert } from '../../../_shared/cloudAlerts';
+import { redactAlertText, sendFailureAlert } from '../../../_shared/cloudAlerts';
 import { generateRandomToken, verifyHmacRequest } from '../../../_shared/cloudCrypto';
 import {
   commitReservedToUsedAtomic,
@@ -115,6 +115,9 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   // Dedicated branch for GPU transcription jobs (never touches audio quota or space audio status)
   if (isTranscribeJob) {
     if (body.status === 'downloading' || body.status === 'splitting') {
+      if (job.status === 'queued' && job.next_retry_at) {
+        return jsonResponse({ ok: true, ignoredStaleProgress: true });
+      }
       const stageLabel = (body.stage_label || 'Transcribing…').slice(0, 80);
       const pct = Math.min(99, Math.max(0, Math.round(body.progress_pct ?? 25)));
       await db
@@ -129,7 +132,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
       return jsonResponse({ ok: true });
     }
     if (body.status === 'failed') {
-      const rawErr = (body.internal_error || body.error_message || 'Transcription failed.').slice(0, 800);
+      const rawErr = redactAlertText(body.internal_error || body.error_message || 'Transcription failed.', 800);
       const category = body.failure_category || 'transient';
       const maxAttempts = job.max_attempts || DEFAULT_MAX_ATTEMPTS;
       const nextRetry = computeNextRetryIso(job.attempts || 1, maxAttempts, category);
@@ -200,7 +203,8 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
           `UPDATE ingest_jobs
               SET status = 'ready', stage_label = 'Transcribed', progress_pct = 100,
                   audio_duration_sec = CASE WHEN ? > 0 THEN ? ELSE audio_duration_sec END,
-                  completion_id = ?, error_message = NULL, finished_at = ?
+                  completion_id = ?, failure_category = NULL, next_retry_at = NULL,
+                  error_message = NULL, finished_at = ?
             WHERE id = ?`
         )
         .bind(finalDur, finalDur, body.completion_id || null, nowIso, job.id),
@@ -209,6 +213,9 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   }
 
   if (body.status === 'downloading' || body.status === 'splitting') {
+    if (job.status === 'queued' && job.next_retry_at) {
+      return jsonResponse({ ok: true, ignoredStaleProgress: true });
+    }
     const stageLabel = (body.stage_label || body.status).slice(0, 80);
     const pct = Math.min(99, Math.max(0, Math.round(body.progress_pct ?? 20)));
     await db.batch([
@@ -228,7 +235,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   }
 
   if (body.status === 'failed') {
-    const rawErr = (body.internal_error || body.error_message || 'Download failed.').slice(0, 800);
+    const rawErr = redactAlertText(body.internal_error || body.error_message || 'Download failed.', 800);
     const category = body.failure_category || 'transient';
 
     // Convert still-live X Spaces to automatic background watching instead of failing
@@ -458,7 +465,8 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
       .prepare(
         `UPDATE ingest_jobs
             SET status = 'ready', stage_label = 'Ready', progress_pct = 100,
-                reserved_bytes = 0, completion_id = ?, error_message = NULL, finished_at = ?
+                reserved_bytes = 0, completion_id = ?, failure_category = NULL,
+                next_retry_at = NULL, error_message = NULL, finished_at = ?
           WHERE id = ?`
       )
       .bind(body.completion_id || null, nowIso, job.id),

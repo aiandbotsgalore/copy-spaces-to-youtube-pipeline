@@ -64,7 +64,8 @@ async function runScheduledTick(event: ScheduledEventLike, env: PublicWatcherEnv
       retrySummary.retriedDownloads ||
       retrySummary.retriedTranscripts ||
       retrySummary.liveSpacesReady ||
-      retrySummary.liveSpacesClosed
+      retrySummary.liveSpacesClosed ||
+      retrySummary.stuckJobsRecovered
     ) {
       console.log('[public-watcher] self-healing retries:', JSON.stringify(retrySummary));
     }

@@ -1,4 +1,6 @@
+import array
 import importlib.util
+import math
 import shutil
 import subprocess
 import sys
@@ -10,9 +12,91 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "scripts" / "modal_public_ingest.py"
+HEALER_PATH = ROOT / "scripts" / "ai_auto_healer.py"
+
+
+def _build_modal_stub() -> types.ModuleType:
+    """Lightweight stdlib stub so modal_public_ingest.py loads cleanly on bare CI runners without `pip install modal`."""
+    stub = types.ModuleType("modal")
+
+    class _Chain:
+        def __getattr__(self, _name):
+            return lambda *a, **kw: self
+
+    class _Image:
+        @staticmethod
+        def debian_slim(*_a, **_kw):
+            return _Chain()
+
+    class _App:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def function(self, *_a, **_kw):
+            def _decorator(fn):
+                return fn
+
+            return _decorator
+
+    stub.Image = _Image
+    stub.App = _App
+    stub.Volume = types.SimpleNamespace(from_name=lambda *_a, **_kw: _Chain())
+    stub.Secret = types.SimpleNamespace(from_name=lambda *_a, **_kw: _Chain())
+    stub.asgi_app = lambda *_a, **_kw: (lambda fn: fn)
+    stub.exception = types.SimpleNamespace(TimeoutError=TimeoutError)
+    return stub
+
+
+def _build_numpy_shim() -> types.ModuleType:
+    """Minimal pure-stdlib float32 array shim used only if `numpy` is absent on a bare Python runner."""
+    shim = types.ModuleType("numpy")
+    shim.float32 = "float32"
+
+    class _FloatBuffer:
+        def __init__(self, data):
+            self._arr = data if isinstance(data, array.array) else array.array("f", data)
+            self.ndim = 1
+
+        @property
+        def size(self) -> int:
+            return len(self._arr)
+
+        def __len__(self) -> int:
+            return len(self._arr)
+
+        def copy(self) -> "_FloatBuffer":
+            return _FloatBuffer(array.array("f", self._arr))
+
+    def _frombuffer(buf: bytes, dtype="float32") -> _FloatBuffer:
+        a = array.array("f")
+        a.frombytes(buf)
+        return _FloatBuffer(a)
+
+    def _nan_to_num(x: _FloatBuffer, nan=0.0, posinf=0.0, neginf=0.0) -> _FloatBuffer:
+        cleaned = array.array(
+            "f",
+            (
+                nan if math.isnan(v) else (posinf if v == float("inf") else (neginf if v == float("-inf") else v))
+                for v in x._arr
+            ),
+        )
+        return _FloatBuffer(cleaned)
+
+    shim.frombuffer = _frombuffer
+    shim.nan_to_num = _nan_to_num
+    shim.ascontiguousarray = lambda x, dtype=None: x if isinstance(x, _FloatBuffer) else _FloatBuffer(x)
+    return shim
 
 
 def _load_module():
+    injected: dict[str, types.ModuleType] = {}
+    if importlib.util.find_spec("modal") is None and "modal" not in sys.modules:
+        injected["modal"] = _build_modal_stub()
+    if importlib.util.find_spec("numpy") is None and "numpy" not in sys.modules:
+        injected["numpy"] = _build_numpy_shim()
+    for name, mod_obj in injected.items():
+        sys.modules[name] = mod_obj
+
     spec = importlib.util.spec_from_file_location("modal_public_ingest_testmod", MODULE_PATH)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
@@ -20,10 +104,28 @@ def _load_module():
     return mod
 
 
+def _load_healer():
+    spec = importlib.util.spec_from_file_location("ai_auto_healer_testmod", HEALER_PATH)
+    healer = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = healer
+    spec.loader.exec_module(healer)
+    return healer
+
+
 class TestModalPublicIngestResilience(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mod = _load_module()
+        cls.healer = _load_healer()
+
+    def test_bare_runner_modal_and_numpy_shims_work_without_third_party_packages(self):
+        modal_stub = _build_modal_stub()
+        np_shim = _build_numpy_shim()
+        raw_bytes = array.array("f", [0.25, float("nan"), -0.5, float("inf")]).tobytes()
+        buf = np_shim.frombuffer(raw_bytes, dtype=np_shim.float32).copy()
+        cleaned = np_shim.ascontiguousarray(np_shim.nan_to_num(buf, nan=0.0, posinf=0.0, neginf=0.0))
+        self.assertEqual(cleaned.size, 4)
+        self.assertIsNotNone(modal_stub.App("test"))
 
     def test_slice_audio_to_16k_chunks_produces_valid_standalone_headers(self):
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -58,7 +160,6 @@ class TestModalPublicIngestResilience(unittest.TestCase):
                 self.assertGreater(path.stat().st_size, 0)
                 self.assertAlmostEqual(offset, total_dur, places=2)
                 total_dur += dur
-                # Decode with ffmpeg fallback path to ensure every chunk is valid 16k mono float32
                 wav_np, sr = self.mod._decode_audio_to_float32_mono_16k(path, force_ffmpeg=True)
                 self.assertEqual(sr, 16000)
                 self.assertGreater(wav_np.size, 1000)
@@ -106,25 +207,131 @@ class TestModalPublicIngestResilience(unittest.TestCase):
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-    def test_ai_auto_healer_allowlist_and_excerpt_extraction(self):
-        spec = importlib.util.spec_from_file_location("ai_auto_healer_testmod", ROOT / "scripts" / "ai_auto_healer.py")
-        healer = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(healer)
+    def test_ai_auto_healer_allowlist_blocks_leading_dotdot_traversal(self):
+        healer = self.healer
 
-        # Safe files allowed; sensitive auth/billing/schema/workflow paths strictly blocked
         self.assertTrue(healer.is_safe_path("scripts/modal_public_ingest.py"))
+        self.assertTrue(healer.is_safe_path("./scripts/modal_public_ingest.py"))
+        self.assertTrue(healer.is_safe_path("scripts\\modal_public_ingest.py"))
         self.assertTrue(healer.is_safe_path("functions/_shared/cloudRetry.ts"))
+
+        # Must block leading ../ traversal targeting allowlisted suffixes!
+        self.assertFalse(healer.is_safe_path("../scripts/modal_public_ingest.py"))
+        self.assertFalse(healer.is_safe_path("../../scripts/modal_public_ingest.py"))
+        self.assertFalse(healer.is_safe_path("scripts/../scripts/modal_public_ingest.py"))
+        self.assertFalse(healer.is_safe_path("/scripts/modal_public_ingest.py"))
+        self.assertFalse(healer.is_safe_path("C:\\scripts\\modal_public_ingest.py"))
         self.assertFalse(healer.is_safe_path("cloudflare/public-schema.sql"))
         self.assertFalse(healer.is_safe_path("functions/api/auth/google/callback.ts"))
         self.assertFalse(healer.is_safe_path("functions/api/billing/webhook.ts"))
         self.assertFalse(healer.is_safe_path("scripts/verify_public_build_clean.mjs"))
         self.assertFalse(healer.is_safe_path(".github/workflows/ai_auto_healer.yml"))
-        self.assertFalse(healer.is_safe_path("../outside.py"))
 
-        # Smart excerpt includes transcribe_chunk_gpu and _decode_audio_to_float32_mono_16k
         ex = healer.extract_relevant_excerpt("scripts/modal_public_ingest.py", "transcribe", "array is too big")
         self.assertIn("def _decode_audio_to_float32_mono_16k", ex)
         self.assertIn("def transcribe_chunk_gpu", ex)
+
+    def test_signature_sanitization_and_secret_redaction(self):
+        healer = self.healer
+
+        sig = healer.normalize_signature("url_ingest\nevil=1; rm -rf /", "Failed for 12345678")
+        self.assertRegex(sig, r"^[a-z0-9-]+-[0-9a-f]{12}$")
+        self.assertNotIn("_", sig)
+        self.assertNotIn("\n", sig)
+
+        leaked = (
+            "URL https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSyDummySecretKey1234567890 "
+            "and github_pat_11ABCDEF0123456789_secret and Bearer eyJhbGciOiJIUzI1NiJ9 and ak-1234567890abcdef12"
+        )
+        redacted = healer.redact_secrets(leaked)
+        self.assertNotIn("AIzaSyDummySecretKey", redacted)
+        self.assertNotIn("github_pat_11ABCDEF", redacted)
+        self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", redacted)
+        self.assertNotIn("ak-1234567890abcdef12", redacted)
+
+    def test_llm_fence_parsing_and_unique_patch_validation(self):
+        healer = self.healer
+
+        fenced = 'Here is the diagnosis:\n```json\n{"diagnosis": "ok", "safe_to_auto_deploy": false, "edits": []}\n```'
+        parsed = healer.parse_llm_json_object(fenced)
+        self.assertEqual(parsed["diagnosis"], "ok")
+        self.assertEqual(parsed["edits"], [])
+
+        # Reject no-op edit
+        with self.assertRaises(ValueError):
+            healer.validate_and_prepare_edits(
+                [{"path": "functions/_shared/cloudRetry.ts", "find": "const x = 1;", "replace": "const x = 1;"}]
+            )
+
+        # Reject ambiguous multi-occurrence replacement
+        with self.assertRaises(ValueError):
+            healer.apply_single_unique_replacement("alpha\nbeta\nalpha\n", "alpha", "gamma", "test.py")
+
+        # Preserve CRLF line endings when patching uniquely
+        updated = healer.apply_single_unique_replacement("one\r\ntwo\r\nthree\r\n", "two\n", "TWO\n", "test.py")
+        self.assertEqual(updated, "one\r\nTWO\r\nthree\r\n")
+
+    def test_circuit_breaker_fails_closed_on_live_d1_error(self):
+        healer = self.healer
+        env_patch = {
+            "CLOUDFLARE_API_TOKEN": "tok",
+            "CLOUDFLARE_ACCOUNT_ID": "acc",
+            "PUBLIC_D1_DATABASE_ID": "db",
+        }
+        with mock.patch.dict("os.environ", env_patch, clear=False):
+            with mock.patch.object(healer, "_d1_query", side_effect=RuntimeError("D1 unreachable")):
+                self.assertFalse(healer.check_circuit_breaker("transcribe-deadbeef1234", dry_run=False))
+                self.assertTrue(healer.check_circuit_breaker("transcribe-deadbeef1234", dry_run=True))
+
+    def test_replay_failed_space_enforces_duplicate_and_quota_guards(self):
+        healer = self.healer
+        env_patch = {
+            "CLOUDFLARE_API_TOKEN": "tok",
+            "CLOUDFLARE_ACCOUNT_ID": "acc",
+            "PUBLIC_D1_DATABASE_ID": "db",
+            "INGEST_WORKER_URL": "https://example.modal.run",
+            "INGEST_WORKER_SECRET": "sec",
+        }
+        with mock.patch.dict("os.environ", env_patch, clear=False):
+            # 1. User already re-queued same source_id -> skip instead of throwing D1 UNIQUE error
+            def _dup_d1(sql, params=None):
+                if "JOIN users u" in sql:
+                    return [
+                        {
+                            "id": "sp1",
+                            "user_id": "u1",
+                            "source_url": "https://x.com/i/spaces/1abcDEFghiJKL",
+                            "source_id": "xspace:1abcDEFghiJKL",
+                            "storage_bytes_used": 0,
+                            "storage_bytes_reserved": 0,
+                            "storage_quota_bytes": healer.DEFAULT_USER_QUOTA_BYTES,
+                        }
+                    ]
+                if "status NOT IN ('failed', 'deleting')" in sql:
+                    return [{"id": "sp2_already_active"}]
+                return []
+
+            with mock.patch.object(healer, "_d1_query", side_effect=_dup_d1):
+                self.assertFalse(healer.replay_failed_space("sp1", "url_ingest"))
+
+            # 2. User over storage quota -> skip cleanly
+            def _over_quota_d1(sql, params=None):
+                if "JOIN users u" in sql:
+                    return [
+                        {
+                            "id": "sp1",
+                            "user_id": "u1",
+                            "source_url": "https://x.com/i/spaces/1abcDEFghiJKL",
+                            "source_id": "xspace:1abcDEFghiJKL",
+                            "storage_bytes_used": healer.DEFAULT_USER_QUOTA_BYTES,
+                            "storage_bytes_reserved": 0,
+                            "storage_quota_bytes": healer.DEFAULT_USER_QUOTA_BYTES,
+                        }
+                    ]
+                return []
+
+            with mock.patch.object(healer, "_d1_query", side_effect=_over_quota_d1):
+                self.assertFalse(healer.replay_failed_space("sp1", "url_ingest"))
 
 
 if __name__ == "__main__":

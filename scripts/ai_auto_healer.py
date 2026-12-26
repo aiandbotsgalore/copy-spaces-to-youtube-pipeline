@@ -3,14 +3,15 @@
 Gated AI Auto-Healer for SpacePipe Public Cloud.
 
 Enforces 5 hard safety guardrails in code:
-  1. Circuit breaker: at most 2 auto-heal attempts per normalized error signature per 24h.
+  1. Circuit breaker: at most 2 auto-heal attempts per normalized error signature per 24h
+     (plus open-PR deduplication and fail-closed D1 checks).
   2. Strict path allowlist & hard denylist (never touches auth, billing, quotas, schemas,
-     migrations, leak scanner, or GitHub workflows).
+     migrations, leak scanner, or GitHub workflows; traversal-proof path resolution).
   3. Targeted function-level context extraction + surgical JSON patch edits via Groq
-     (`openai/gpt-oss-120b`) with automatic Gemini API fallback.
+     (`openai/gpt-oss-120b`) with automatic Gemini API header-authenticated fallback.
   4. Full automated verification gate (Python compile/tests, TS checks, Vitest,
      build:public, verify_public_build_clean.mjs) before any PR/merge.
-  5. Safe promotion + `--replay-only` post-fix replay of the affected failed user Space.
+  5. Safe promotion + `--replay-only` post-fix quota-checked replay of the affected Space.
 """
 
 from __future__ import annotations
@@ -24,13 +25,15 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+USER_AGENT = "SpacePipe-AutoHealer/1.0"
 
 SAFE_AUTO_FIX_FILES = {
     "scripts/modal_public_ingest.py",
@@ -56,32 +59,104 @@ DENIED_SUBSTRINGS = (
 )
 
 MAX_ATTEMPTS_PER_SIG_24H = 2
+MAX_EDITS_PER_PATCH = 6
+MAX_FILES_PER_PATCH = 3
+MAX_EDIT_CHARS = 4000
+MAX_EDIT_LINES = 80
+
+DEFAULT_USER_QUOTA_BYTES = 1_099_511_627_776
+DEFAULT_GLOBAL_QUOTA_BYTES = 109_951_162_777_600
+DEFAULT_INGEST_RESERVATION_BYTES = 52_428_800
+
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{12,}\b"), "[REDACTED]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"), "[REDACTED]"),
+    (re.compile(r"\b(?:gsk|sk|rk|pk|whsec|re|ghp|gho|ghu|ghs)_[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+    (re.compile(r"\b(?:ak|as)-[A-Za-z0-9]{16,}\b"), "[REDACTED]"),
+    (re.compile(r"GOCSPX-[A-Za-z0-9_-]{8,}"), "[REDACTED]"),
+    (
+        re.compile(r"([?&](?:key|api_key|token|access_token|secret|signature|X-Amz-Signature)=)[^&\s#]+", re.IGNORECASE),
+        r"\1[REDACTED]",
+    ),
+)
+
+
+def utc_iso_now(offset_seconds: float = 0.0) -> str:
+    dt = datetime.now(timezone.utc) + timedelta(seconds=offset_seconds)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def redact_secrets(text: Any, max_len: int = 800) -> str:
+    clean = str(text or "").strip()
+    for pat, repl in _SECRET_PATTERNS:
+        clean = pat.sub(repl, clean)
+    if len(clean) > max_len:
+        return clean[: max_len - 1] + "…"
+    return clean
+
+
+def sanitize_job_type(job_type: str) -> str:
+    safe = re.sub(r"[^a-z0-9]+", "-", str(job_type or "job").lower()).strip("-")[:16]
+    return safe or "job"
 
 
 def normalize_signature(job_type: str, error_message: str) -> str:
-    cleaned = re.sub(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", "<uuid>", error_message.lower())
+    safe_job = sanitize_job_type(job_type)
+    cleaned = re.sub(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", "<uuid>", str(error_message or "").lower())
     cleaned = re.sub(r"/tmp/sp_[a-z0-9_]+", "/tmp/<tmp>", cleaned)
     cleaned = re.sub(r"\b\d{4,}\b", "<num>", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()[:240]
-    digest = hashlib.sha256(f"{job_type}:{cleaned}".encode("utf-8")).hexdigest()[:12]
-    return f"{job_type}-{digest}"
+    digest = hashlib.sha256(f"{safe_job}:{cleaned}".encode("utf-8")).hexdigest()[:12]
+    return f"{safe_job}-{digest}"
+
+
+def normalize_repo_path(rel_path: str) -> str | None:
+    """
+    Strictly normalizes a relative repo path and blocks all traversal (`..`),
+    absolute paths, Windows drive letters, NUL bytes, and denylisted paths.
+    """
+    raw = str(rel_path or "").strip()
+    if not raw or "\x00" in raw or ":" in raw or raw.startswith(("/", "\\")):
+        return None
+    norm = raw.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if not norm or norm.startswith("/"):
+        return None
+    parts = norm.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    clean_rel = "/".join(parts)
+    if any(bad in clean_rel for bad in DENIED_SUBSTRINGS):
+        return None
+    if clean_rel not in SAFE_AUTO_FIX_FILES:
+        return None
+    try:
+        resolved_root = ROOT.resolve()
+        resolved_target = (resolved_root / clean_rel).resolve()
+        rel_back = resolved_target.relative_to(resolved_root).as_posix()
+        if rel_back != clean_rel:
+            return None
+    except Exception:
+        return None
+    return clean_rel
 
 
 def is_safe_path(rel_path: str) -> bool:
-    norm = rel_path.replace("\\", "/").lstrip("./")
-    if ".." in norm or norm.startswith("/"):
-        return False
-    if any(bad in norm for bad in DENIED_SUBSTRINGS):
-        return False
-    return norm in SAFE_AUTO_FIX_FILES
+    return normalize_repo_path(rel_path) is not None
 
 
-def extract_relevant_excerpt(rel_path: str, job_type: str, error_message: str, max_chars: int = 24000) -> str:
+def extract_relevant_excerpt(rel_path: str, job_type: str, error_message: str, max_chars: int = 12000) -> str:
     """
     Extracts the most relevant function sections from a source file so large workers
-    (like `modal_public_ingest.py`) never have their transcription/ingest handlers truncated.
+    (like `modal_public_ingest.py`) never have their transcription/ingest handlers truncated
+    while staying comfortably within Groq's 8,000 TPM on-demand window.
     """
-    fp = ROOT / rel_path
+    clean_rel = normalize_repo_path(rel_path)
+    if not clean_rel:
+        return ""
+    fp = ROOT / clean_rel
     if not fp.is_file():
         return ""
     text = fp.read_text(encoding="utf-8")
@@ -89,7 +164,7 @@ def extract_relevant_excerpt(rel_path: str, job_type: str, error_message: str, m
         return text
 
     anchors: list[str] = []
-    if rel_path == "scripts/modal_public_ingest.py":
+    if clean_rel == "scripts/modal_public_ingest.py":
         if job_type == "transcribe":
             anchors = [
                 "def _decode_audio_to_float32_mono_16k",
@@ -106,31 +181,45 @@ def extract_relevant_excerpt(rel_path: str, job_type: str, error_message: str, m
 
     chunks: list[str] = []
     used_ranges: list[tuple[int, int]] = []
+    per_anchor_window = max(2400, min(4200, max_chars // max(1, len(anchors) or 2)))
+
+    # Prioritize windows around specific error tokens first so exact failing lines are always included
+    err_tokens = [
+        t
+        for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]{4,}", error_message)
+        if t.lower() not in ("error", "failed", "exception", "transcription", "download", "runtimeerror", "valueerror")
+    ]
+    for tok in err_tokens[:3]:
+        idx = text.find(tok)
+        if idx != -1 and not any(s <= idx <= e for s, e in used_ranges):
+            start = max(0, idx - 800)
+            end = min(len(text), idx + 2000)
+            used_ranges.append((start, end))
+            chunks.append(text[start:end])
+
     for anchor in anchors:
         idx = text.find(anchor)
         if idx == -1:
             continue
-        start = max(0, idx - 300)
-        end = min(len(text), idx + 6500)
-        if any(s <= start <= e for s, e in used_ranges):
+        start = max(0, idx - 150)
+        end = min(len(text), idx + per_anchor_window)
+        if any(s <= idx <= e for s, e in used_ranges):
             continue
         used_ranges.append((start, end))
         chunks.append(text[start:end])
-
-    # Also include a window around any token from the error message if found
-    err_tokens = [t for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]{4,}", error_message) if t.lower() not in ("error", "failed", "exception", "transcription", "download")]
-    for tok in err_tokens[:3]:
-        idx = text.find(tok)
-        if idx != -1 and not any(s <= idx <= e for s, e in used_ranges):
-            start = max(0, idx - 1000)
-            end = min(len(text), idx + 2500)
-            used_ranges.append((start, end))
-            chunks.append(text[start:end])
 
     if not chunks:
         return text[:max_chars]
     combined = "\n\n# --- SECTION ---\n\n".join(chunks)
     return combined[:max_chars]
+
+
+def _has_d1_config() -> bool:
+    return bool(
+        os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+        and os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        and os.environ.get("PUBLIC_D1_DATABASE_ID", "").strip()
+    )
 
 
 def _d1_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
@@ -143,136 +232,333 @@ def _d1_query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]
         f"https://api.cloudflare.com/client/v4/accounts/{acc}/d1/database/{db_id}/query",
         data=json.dumps({"sql": sql, "params": params or []}).encode("utf-8"),
         method="POST",
-        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {tok}",
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        },
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-        return data.get("result", [{}])[0].get("results", [])
+    if not data.get("success", False):
+        raise RuntimeError(f"D1 query returned success=false: {redact_secrets(json.dumps(data.get('errors') or []), 240)}")
+    result_blocks = data.get("result") or [{}]
+    first_block = result_blocks[0] if isinstance(result_blocks, list) and result_blocks else {}
+    if isinstance(first_block, dict) and first_block.get("success") is False:
+        raise RuntimeError("D1 statement execution returned success=false")
+    return list(first_block.get("results") or [])
 
 
-def check_circuit_breaker(sig: str) -> bool:
+def check_circuit_breaker(sig: str, dry_run: bool = False) -> bool:
+    if not _has_d1_config():
+        return True
     try:
+        cutoff_iso = utc_iso_now(offset_seconds=-24 * 3600)
         rows = _d1_query(
-            "SELECT COUNT(*) AS cnt FROM auto_heal_events WHERE error_signature = ? AND created_at >= datetime('now', '-24 hours')",
-            [sig],
+            "SELECT COUNT(*) AS cnt FROM auto_heal_events "
+            "WHERE error_signature = ? AND category = 'auto_heal' AND created_at >= ?",
+            [sig, cutoff_iso],
         )
         return int((rows[0] if rows else {}).get("cnt") or 0) < MAX_ATTEMPTS_PER_SIG_24H
+    except Exception as exc:
+        print(f"[auto-healer] Circuit breaker D1 check failed ({redact_secrets(exc, 240)}).", flush=True)
+        # Fail closed on live runs so a D1 outage can never trigger an infinite LLM/PR loop
+        return bool(dry_run)
+
+
+def has_existing_open_pr(sig: str) -> bool:
+    gh_tok = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not (gh_tok and repo and re.fullmatch(r"[^/\s]+/[^/\s]+", repo)):
+        return False
+    try:
+        q = urllib.parse.quote(f'repo:{repo} is:pr is:open "Auto-Heal Fix ({sig})" in:title')
+        req = urllib.request.Request(
+            f"https://api.github.com/search/issues?q={q}&per_page=1",
+            headers={
+                "Authorization": f"Bearer {gh_tok}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return int(data.get("total_count") or 0) > 0
     except Exception:
-        return True
+        return False
 
 
 def record_event(sig: str, category: str, action: str, status: str, details: str) -> None:
     try:
         _d1_query(
-            "INSERT INTO auto_heal_events (id, error_signature, category, action_taken, status, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO auto_heal_events (id, error_signature, category, action_taken, status, details, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 str(uuid.uuid4()),
                 sig,
                 category,
                 action,
                 status,
-                details[:500],
-                datetime.now(timezone.utc).isoformat(),
+                redact_secrets(details, 500),
+                utc_iso_now(),
             ],
         )
     except Exception:
         pass
 
 
-def call_ai_diagnosis(job_type: str, error_message: str, candidate_snippets: dict[str, str]) -> dict[str, Any]:
+def parse_llm_json_object(raw_text: str) -> dict[str, Any]:
+    """
+    Parses a JSON diagnosis response robustly, stripping optional ```json ... ``` fences
+    and validating required top-level schema types.
+    """
+    cleaned = str(raw_text or "").strip()
+    if not cleaned:
+        raise ValueError("Empty LLM response body.")
+
+    fence_match = re.search(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", cleaned, re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    elif not cleaned.startswith("{"):
+        first_brace = cleaned.find("{")
+        last_brace = cleaned.rfind("}")
+        if first_brace != -1 and last_brace > first_brace:
+            cleaned = cleaned[first_brace : last_brace + 1]
+
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM response must be a JSON object.")
+
+    edits = parsed.get("edits")
+    if edits is None:
+        parsed["edits"] = []
+    elif not isinstance(edits, list) or any(not isinstance(item, dict) for item in edits):
+        raise ValueError("LLM response 'edits' field must be a list of edit objects.")
+
+    parsed["diagnosis"] = str(parsed.get("diagnosis") or "").strip()
+    parsed["safe_to_auto_deploy"] = bool(parsed.get("safe_to_auto_deploy"))
+    return parsed
+
+
+def call_ai_diagnosis(
+    job_type: str,
+    error_message: str,
+    candidate_snippets: dict[str, str],
+    prefer_provider: str = "",
+) -> dict[str, Any]:
     system = (
         "You are SpacePipe's conservative auto-healing engineer. "
         "Propose the smallest surgical fix ONLY inside the provided files. "
+        "Each 'find' string must match a unique verbatim block in the file and must differ from 'replace'. "
         "Respond strictly with JSON: "
         '{"diagnosis": "...", "safe_to_auto_deploy": true/false, "edits": [{"path": "...", "find": "...", "replace": "..."}]}. '
-        "If the error is an external outage (e.g. X.com down) or requires schema/auth/billing changes, "
+        "If the error is an external outage (e.g. X.com down), transient network noise, or requires schema/auth/billing changes, "
         'return {"diagnosis": "...", "safe_to_auto_deploy": false, "edits": []}.'
     )
     user = json.dumps(
         {
             "job_type": job_type,
-            "error_message": error_message[:1200],
+            "error_message": redact_secrets(error_message, 1200),
             "allowed_files": sorted(SAFE_AUTO_FIX_FILES),
             "excerpts": candidate_snippets,
         },
         ensure_ascii=False,
     )
 
-    last_err: Exception | None = None
+    errors: list[str] = []
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-    if groq_key:
-        try:
-            req = urllib.request.Request(
-                "https://api.groq.com/openai/v1/chat/completions",
-                data=json.dumps(
-                    {
-                        "model": "openai/gpt-oss-120b",
-                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                        "response_format": {"type": "json_object"},
-                        "temperature": 0.1,
-                    }
-                ).encode("utf-8"),
-                method="POST",
-                headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return json.loads(data["choices"][0]["message"]["content"])
-        except Exception as exc:
-            last_err = exc
-            print(f"[auto-healer] Groq call failed ({exc}); trying Gemini fallback...", flush=True)
-
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if gemini_key:
-        req = urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
-            data=json.dumps(
-                {
-                    "systemInstruction": {"parts": [{"text": system}]},
-                    "contents": [{"role": "user", "parts": [{"text": user}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
-                }
-            ).encode("utf-8"),
-            method="POST",
-            headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            txt = data["candidates"][0]["content"]["parts"][0]["text"]
-            return json.loads(txt)
 
-    raise RuntimeError(f"No AI provider succeeded (last_err={last_err}).")
+    providers = ["gemini", "groq"] if prefer_provider == "gemini" else ["groq", "gemini"]
+
+    for provider in providers:
+        if provider == "groq" and groq_key:
+            for groq_model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"):
+                try:
+                    req = urllib.request.Request(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        data=json.dumps(
+                            {
+                                "model": groq_model,
+                                "messages": [
+                                    {"role": "system", "content": system},
+                                    {"role": "user", "content": user},
+                                ],
+                                "response_format": {"type": "json_object"},
+                                "max_completion_tokens": 1800,
+                                "temperature": 0.1,
+                            }
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={
+                            "Authorization": f"Bearer {groq_key}",
+                            "Content-Type": "application/json",
+                            "User-Agent": USER_AGENT,
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=60) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        content = data["choices"][0]["message"]["content"]
+                        return parse_llm_json_object(content)
+                except urllib.error.HTTPError as exc:
+                    err_body = exc.read().decode("utf-8", errors="ignore")[:240]
+                    msg = redact_secrets(f"Groq({groq_model}) HTTP {exc.code}: {err_body}", 300)
+                    errors.append(msg)
+                    print(f"[auto-healer] Groq call failed ({msg}); trying next model/fallback...", flush=True)
+                except Exception as exc:
+                    msg = redact_secrets(f"Groq({groq_model}) error: {exc}", 300)
+                    errors.append(msg)
+                    print(f"[auto-healer] Groq call failed ({msg}); trying next model/fallback...", flush=True)
+
+        elif provider == "gemini" and gemini_key:
+            for gemini_model in ("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"):
+                try:
+                    req = urllib.request.Request(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
+                        data=json.dumps(
+                            {
+                                "systemInstruction": {"parts": [{"text": system}]},
+                                "contents": [{"role": "user", "parts": [{"text": user}]}],
+                                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+                            }
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={
+                            "x-goog-api-key": gemini_key,
+                            "Content-Type": "application/json",
+                            "User-Agent": USER_AGENT,
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=60) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        txt = data["candidates"][0]["content"]["parts"][0]["text"]
+                        return parse_llm_json_object(txt)
+                except urllib.error.HTTPError as exc:
+                    err_body = exc.read().decode("utf-8", errors="ignore")[:240]
+                    msg = redact_secrets(f"Gemini({gemini_model}) HTTP {exc.code}: {err_body}", 300)
+                    errors.append(msg)
+                    print(f"[auto-healer] Gemini model {gemini_model} failed ({msg}); trying next...", flush=True)
+                except Exception as exc:
+                    msg = redact_secrets(f"Gemini({gemini_model}) error: {exc}", 300)
+                    errors.append(msg)
+                    print(f"[auto-healer] Gemini model {gemini_model} failed ({msg}); trying next...", flush=True)
+
+    raise RuntimeError(f"No AI provider succeeded ({'; '.join(errors) or 'no API keys configured'}).")
+
+
+def validate_and_prepare_edits(edits: list[dict[str, Any]]) -> tuple[list[tuple[str, str, str]], bool]:
+    """
+    Validates proposed edits against path allowlist, diff size caps, non-empty/non-noop rules,
+    and returns normalized `(clean_rel_path, find_str, replace_str)` tuples + `touched_modal`.
+    """
+    if len(edits) > MAX_EDITS_PER_PATCH:
+        raise ValueError(f"Patch exceeds max edits cap ({len(edits)} > {MAX_EDITS_PER_PATCH}).")
+
+    prepared: list[tuple[str, str, str]] = []
+    seen_files: set[str] = set()
+    touched_modal = False
+
+    for edit in edits:
+        raw_path = str(edit.get("path") or "")
+        clean_rel = normalize_repo_path(raw_path)
+        if not clean_rel:
+            raise PermissionError(f"Rejected edit outside safe allowlist: {raw_path}")
+
+        find_s = str(edit.get("find") or "")
+        rep_s = str(edit.get("replace") or "")
+        if not find_s.strip():
+            raise ValueError(f"Rejected empty 'find' block in {clean_rel}.")
+        if find_s == rep_s:
+            raise ValueError(f"Rejected no-op edit ('find' == 'replace') in {clean_rel}.")
+        if len(find_s) > MAX_EDIT_CHARS or len(rep_s) > MAX_EDIT_CHARS:
+            raise ValueError(f"Rejected oversized edit in {clean_rel} (> {MAX_EDIT_CHARS} chars).")
+        if find_s.count("\n") > MAX_EDIT_LINES or rep_s.count("\n") > MAX_EDIT_LINES:
+            raise ValueError(f"Rejected oversized edit in {clean_rel} (> {MAX_EDIT_LINES} lines).")
+
+        seen_files.add(clean_rel)
+        if len(seen_files) > MAX_FILES_PER_PATCH:
+            raise ValueError(f"Patch touches too many files (> {MAX_FILES_PER_PATCH}).")
+        if clean_rel == "scripts/modal_public_ingest.py":
+            touched_modal = True
+        prepared.append((clean_rel, find_s, rep_s))
+
+    return prepared, touched_modal
+
+
+def apply_single_unique_replacement(file_text: str, find_s: str, rep_s: str, rel_path: str) -> str:
+    """
+    Applies an exact, unique (`count == 1`) replacement while preserving CRLF vs LF line endings.
+    """
+    uses_crlf = "\r\n" in file_text
+    norm_file = file_text.replace("\r\n", "\n")
+    norm_find = find_s.replace("\r\n", "\n")
+    norm_rep = rep_s.replace("\r\n", "\n")
+
+    if norm_find == norm_rep:
+        raise ValueError(f"No-op replacement in {rel_path}")
+    occurrences = norm_file.count(norm_find)
+    if occurrences == 0:
+        raise ValueError(f"Exact find block not found in {rel_path}")
+    if occurrences > 1:
+        raise ValueError(f"Ambiguous find block matched {occurrences} locations in {rel_path}; must be unique")
+
+    updated = norm_file.replace(norm_find, norm_rep, 1)
+    if uses_crlf:
+        updated = updated.replace("\n", "\r\n")
+    return updated
 
 
 def replay_failed_space(space_id: str, job_type: str) -> bool:
-    """Re-dispatches an affected failed Space after a verified auto-heal deploy."""
+    """
+    Re-dispatches an affected failed Space after a verified auto-heal deploy,
+    enforcing active-user, duplicate-job/duplicate-source, and atomic storage quota checks.
+    """
     worker_url = os.environ.get("INGEST_WORKER_URL", "").strip().rstrip("/")
     worker_secret = os.environ.get("INGEST_WORKER_SECRET", "").strip()
-    if not (space_id and worker_url and worker_secret):
+    if not (space_id and worker_url and worker_secret and _has_d1_config()):
         return False
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = utc_iso_now()
     callback_url = "https://spacepipe.app/api/cloud/internal/job-callback"
+    job_id = str(uuid.uuid4())
 
     if job_type == "transcribe":
         spaces = _d1_query(
-            "SELECT id, user_id, duration_sec FROM spaces WHERE id = ? AND status = 'ready' AND transcript_r2_key IS NULL LIMIT 1",
+            "SELECT s.id, s.user_id, s.duration_sec "
+            "FROM spaces s "
+            "JOIN users u ON u.id = s.user_id "
+            "WHERE s.id = ? AND s.status = 'ready' AND s.audio_cleared_at IS NULL "
+            "AND s.transcript_r2_key IS NULL AND u.status = 'active' LIMIT 1",
             [space_id],
         )
         if not spaces:
             return False
         sp = spaces[0]
+
+        active_jobs = _d1_query(
+            "SELECT id FROM ingest_jobs "
+            "WHERE space_id = ? AND job_type = 'transcribe' "
+            "AND status IN ('queued', 'downloading', 'splitting') LIMIT 1",
+            [space_id],
+        )
+        if active_jobs:
+            return False
+
         parts = _d1_query(
-            "SELECT part_number, r2_key, start_sec, duration_sec FROM space_parts WHERE space_id = ? ORDER BY part_number ASC",
+            "SELECT part_number, r2_key, start_sec, duration_sec "
+            "FROM space_parts WHERE space_id = ? ORDER BY part_number ASC",
             [space_id],
         )
         if not parts:
             return False
-        job_id = str(uuid.uuid4())
+
         _d1_query(
-            "INSERT INTO ingest_jobs (id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, audio_duration_sec, attempts, max_attempts, created_at) "
-            "VALUES (?, ?, ?, 'transcribe', 'queued', 'Auto-healed — retrying transcription…', 5, 0, ?, 1, 3, ?)",
-            [job_id, sp["user_id"], space_id, max(60, int(sp.get("duration_sec") or 0)), now_iso],
+            "INSERT INTO ingest_jobs "
+            "(id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, "
+            "audio_duration_sec, attempts, max_attempts, started_at, created_at) "
+            "VALUES (?, ?, ?, 'transcribe', 'queued', 'Auto-healed — retrying transcription…', 5, 0, ?, 1, 3, ?, ?)",
+            [job_id, sp["user_id"], space_id, max(60, int(sp.get("duration_sec") or 0)), now_iso, now_iso],
         )
         body = json.dumps(
             {
@@ -294,26 +580,94 @@ def replay_failed_space(space_id: str, job_type: str) -> bool:
         endpoint = f"{worker_url}/transcribe"
     else:
         spaces = _d1_query(
-            "SELECT id, user_id, source_url FROM spaces WHERE id = ? AND status = 'failed' AND source_url IS NOT NULL LIMIT 1",
+            "SELECT s.id, s.user_id, s.source_url, s.source_id, "
+            "u.storage_bytes_used, u.storage_bytes_reserved, u.storage_quota_bytes "
+            "FROM spaces s "
+            "JOIN users u ON u.id = s.user_id "
+            "WHERE s.id = ? AND s.status = 'failed' AND s.source_url IS NOT NULL "
+            "AND u.status = 'active' LIMIT 1",
             [space_id],
         )
         if not spaces:
             return False
         sp = spaces[0]
-        job_id = str(uuid.uuid4())
-        _d1_query("UPDATE spaces SET status = 'queued', error_message = NULL, updated_at = ? WHERE id = ?", [now_iso, space_id])
-        _d1_query(
-            "INSERT INTO ingest_jobs (id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, attempts, max_attempts, created_at) "
-            "VALUES (?, ?, ?, 'url_ingest', 'queued', 'Auto-healed — retrying download…', 8, 0, 1, 3, ?)",
-            [job_id, sp["user_id"], space_id, now_iso],
+
+        # Guard partial unique index `idx_spaces_user_source_active` if user already re-queued this Space
+        if sp.get("source_id"):
+            dup = _d1_query(
+                "SELECT id FROM spaces "
+                "WHERE user_id = ? AND source_id = ? AND status NOT IN ('failed', 'deleting') LIMIT 1",
+                [sp["user_id"], sp["source_id"]],
+            )
+            if dup:
+                return False
+
+        active_jobs = _d1_query(
+            "SELECT id FROM ingest_jobs "
+            "WHERE space_id = ? AND job_type = 'url_ingest' "
+            "AND status IN ('queued', 'downloading', 'splitting') LIMIT 1",
+            [space_id],
         )
+        if active_jobs:
+            return False
+
+        user_quota = max(DEFAULT_USER_QUOTA_BYTES, int(sp.get("storage_quota_bytes") or 0))
+        user_used = int(sp.get("storage_bytes_used") or 0)
+        user_reserved = int(sp.get("storage_bytes_reserved") or 0)
+        user_remaining = user_quota - user_used - user_reserved
+        if user_remaining < DEFAULT_INGEST_RESERVATION_BYTES:
+            return False
+
+        g_rows = _d1_query(
+            "SELECT total_bytes_used, total_bytes_reserved, global_quota_bytes FROM global_stats WHERE id = 1"
+        )
+        g_row = g_rows[0] if g_rows else {}
+        g_quota = max(DEFAULT_GLOBAL_QUOTA_BYTES, int(g_row.get("global_quota_bytes") or 0))
+        g_remaining = g_quota - int(g_row.get("total_bytes_used") or 0) - int(g_row.get("total_bytes_reserved") or 0)
+        if g_remaining < DEFAULT_INGEST_RESERVATION_BYTES:
+            return False
+
+        _d1_query(
+            "UPDATE users SET storage_quota_bytes = MAX(storage_quota_bytes, ?), "
+            "storage_bytes_reserved = storage_bytes_reserved + ? WHERE id = ? AND status = 'active'",
+            [DEFAULT_USER_QUOTA_BYTES, DEFAULT_INGEST_RESERVATION_BYTES, sp["user_id"]],
+        )
+        _d1_query(
+            "UPDATE global_stats SET global_quota_bytes = MAX(global_quota_bytes, ?), "
+            "total_bytes_reserved = total_bytes_reserved + ?, updated_at = ? WHERE id = 1",
+            [DEFAULT_GLOBAL_QUOTA_BYTES, DEFAULT_INGEST_RESERVATION_BYTES, now_iso],
+        )
+        try:
+            _d1_query(
+                "UPDATE spaces SET status = 'queued', error_message = NULL, updated_at = ? WHERE id = ?",
+                [now_iso, space_id],
+            )
+            _d1_query(
+                "INSERT INTO ingest_jobs "
+                "(id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, "
+                "attempts, max_attempts, started_at, created_at) "
+                "VALUES (?, ?, ?, 'url_ingest', 'queued', 'Auto-healed — retrying download…', 8, ?, 1, 3, ?, ?)",
+                [job_id, sp["user_id"], space_id, DEFAULT_INGEST_RESERVATION_BYTES, now_iso, now_iso],
+            )
+        except Exception:
+            _d1_query(
+                "UPDATE users SET storage_bytes_reserved = MAX(0, storage_bytes_reserved - ?) WHERE id = ?",
+                [DEFAULT_INGEST_RESERVATION_BYTES, sp["user_id"]],
+            )
+            _d1_query(
+                "UPDATE global_stats SET total_bytes_reserved = MAX(0, total_bytes_reserved - ?), updated_at = ? WHERE id = 1",
+                [DEFAULT_INGEST_RESERVATION_BYTES, now_iso],
+            )
+            return False
+
+        max_allowed_bytes = min(user_remaining, g_remaining)
         body = json.dumps(
             {
                 "job_id": job_id,
                 "space_id": space_id,
                 "user_id": sp["user_id"],
                 "source_url": sp["source_url"],
-                "max_allowed_bytes": 524288000 * 4,
+                "max_allowed_bytes": max_allowed_bytes,
                 "callback_url": callback_url,
             }
         ).encode("utf-8")
@@ -329,131 +683,193 @@ def replay_failed_space(space_id: str, job_type: str) -> bool:
             "Content-Type": "application/json",
             "X-SpacePipe-Timestamp": ts,
             "X-SpacePipe-Signature": f"sha256={sig}",
+            "User-Agent": USER_AGENT,
         },
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return resp.status in (200, 202)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status in (200, 202)
+    except Exception as exc:
+        retry_iso = utc_iso_now(offset_seconds=120)
+        _d1_query(
+            "UPDATE ingest_jobs SET failure_category = 'transient', next_retry_at = ?, "
+            "stage_label = 'Auto-healed — queued for background retry…', internal_error = ? WHERE id = ?",
+            [retry_iso, redact_secrets(exc, 300), job_id],
+        )
+        return False
 
 
 def run_verification_suite() -> tuple[bool, str]:
+    py = sys.executable or "python"
     cmds = [
-        ["python", "-m", "py_compile", "scripts/modal_public_ingest.py"],
-        ["python", "tests/test_modal_public_ingest_resilience.py"],
+        [py, "-m", "py_compile", "scripts/modal_public_ingest.py"],
+        [py, "tests/test_modal_public_ingest_resilience.py"],
         ["npm", "run", "typecheck"],
         ["npx", "tsc", "-p", "functions/tsconfig.json", "--noEmit"],
-        ["npx", "vitest", "run", "utils/__tests__/cloudRetry.test.ts", "utils/__tests__/cloudAlerts.test.ts", "utils/__tests__/cloudAccount.test.ts"],
+        [
+            "npx",
+            "vitest",
+            "run",
+            "utils/__tests__/cloudRetry.test.ts",
+            "utils/__tests__/cloudAlerts.test.ts",
+            "utils/__tests__/cloudAccount.test.ts",
+        ],
         ["npm", "run", "build:public"],
         ["node", "scripts/verify_public_build_clean.mjs"],
     ]
     for cmd in cmds:
-        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, shell=(os.name == "nt"))
+        use_shell = os.name == "nt" and cmd[0] in ("npm", "npx")
+        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, shell=use_shell)
         if res.returncode != 0:
-            return False, f"Gate failed: {' '.join(cmd)}\n{(res.stdout + res.stderr)[:600]}"
+            return False, redact_secrets(f"Gate failed: {' '.join(cmd)}\n{(res.stdout + res.stderr)[:600]}", 700)
     return True, "All verification gates passed."
+
+
+def write_github_outputs(outputs: dict[str, str]) -> None:
+    gh_out = os.environ.get("GITHUB_OUTPUT", "").strip()
+    if not gh_out:
+        return
+    with open(gh_out, "a", encoding="utf-8") as f:
+        for key, val in outputs.items():
+            safe_k = re.sub(r"[^A-Za-z0-9_]", "", key)
+            safe_v = str(val).replace("\r", " ").replace("\n", " ").strip()
+            f.write(f"{safe_k}={safe_v}\n")
 
 
 def main() -> int:
     if "--replay-only" in sys.argv:
         space_id = os.environ.get("HEAL_SPACE_ID", "").strip()
-        job_type = os.environ.get("HEAL_JOB_TYPE", "transcribe").strip()
-        ok = replay_failed_space(space_id, job_type)
-        print(f"[auto-healer] Post-fix replay for space={space_id} ({job_type}): ok={ok}")
+        job_type = sanitize_job_type(os.environ.get("HEAL_JOB_TYPE", "transcribe"))
+        try:
+            ok = replay_failed_space(space_id, "transcribe" if job_type == "transcribe" else "url_ingest")
+        except Exception as exc:
+            print(f"[auto-healer] Post-fix replay skipped ({redact_secrets(exc, 240)})")
+            ok = False
+        print(f"[auto-healer] Post-fix replay for space={space_id or 'none'} ({job_type}): ok={ok}")
         return 0
 
-    job_type = os.environ.get("HEAL_JOB_TYPE", "transcribe").strip()
+    raw_job_type = os.environ.get("HEAL_JOB_TYPE", "transcribe").strip()
     error_message = os.environ.get("HEAL_ERROR_MESSAGE", "").strip()
-    dry_run = os.environ.get("HEAL_DRY_RUN", "false").lower() == "true"
+    dry_run = os.environ.get("HEAL_DRY_RUN", "false").strip().lower() in ("true", "1", "yes")
+    prefer_provider = os.environ.get("HEAL_PREFER_PROVIDER", "").strip().lower()
 
     if not error_message:
         print("[auto-healer] No error message supplied; exiting.")
+        write_github_outputs({"has_patch": "false"})
         return 0
 
-    sig = normalize_signature(job_type, error_message)
-    print(f"[auto-healer] Signature: {sig}")
+    sig = normalize_signature(raw_job_type, error_message)
+    print(f"[auto-healer] Signature: {sig} (dry_run={dry_run})")
 
-    if not check_circuit_breaker(sig):
+    if not check_circuit_breaker(sig, dry_run=dry_run):
         print(f"[auto-healer] Circuit breaker open for {sig} (>= {MAX_ATTEMPTS_PER_SIG_24H} attempts in 24h).")
+        write_github_outputs({"has_patch": "false", "sig": sig})
+        return 0
+
+    if not dry_run and has_existing_open_pr(sig):
+        print(f"[auto-healer] Open auto-heal PR already exists for {sig}; skipping duplicate run.")
+        write_github_outputs({"has_patch": "false", "sig": sig})
         return 0
 
     snippets: dict[str, str] = {}
     primary_files = (
-        ["scripts/modal_public_ingest.py", "functions/_shared/cloudRetry.ts"]
-        if job_type in ("transcribe", "url_ingest")
-        else ["functions/_shared/cloudRetry.ts"]
+        [("scripts/modal_public_ingest.py", 11500), ("functions/_shared/cloudRetry.ts", 4500)]
+        if raw_job_type in ("transcribe", "url_ingest")
+        else [("functions/_shared/cloudRetry.ts", 11500)]
     )
-    for rel in primary_files:
-        ex = extract_relevant_excerpt(rel, job_type, error_message)
+    for rel, char_budget in primary_files:
+        ex = extract_relevant_excerpt(rel, raw_job_type, error_message, max_chars=char_budget)
         if ex:
             snippets[rel] = ex
 
     try:
-        plan = call_ai_diagnosis(job_type, error_message, snippets)
+        plan = call_ai_diagnosis(raw_job_type, error_message, snippets, prefer_provider=prefer_provider)
     except Exception as exc:
-        record_event(sig, "auto_heal", "diagnose", "failed", str(exc))
-        print(f"[auto-healer] Diagnosis failed: {exc}")
+        if not dry_run:
+            record_event(sig, "auto_heal", "diagnose", "failed", str(exc))
+        print(f"[auto-healer] Diagnosis failed: {redact_secrets(exc, 400)}")
         return 1
 
-    diagnosis = str(plan.get("diagnosis") or "").strip()
+    diagnosis = redact_secrets(plan.get("diagnosis") or "", 400)
     edits = list(plan.get("edits") or [])
     safe_flag = bool(plan.get("safe_to_auto_deploy"))
     print(f"[auto-healer] Diagnosis: {diagnosis}")
     print(f"[auto-healer] Proposed edits: {len(edits)}, safe_to_auto_deploy={safe_flag}")
 
     if not edits:
-        record_event(sig, "auto_heal", "no_patch", "skipped", diagnosis)
+        if not dry_run:
+            record_event(sig, "auto_heal", "no_patch", "skipped", diagnosis)
+        write_github_outputs({"has_patch": "false", "sig": sig})
         return 0
 
-    touched_modal = False
-    for edit in edits:
-        rel = str(edit.get("path") or "")
-        if not is_safe_path(rel):
-            msg = f"Rejected edit outside safe allowlist: {rel}"
+    try:
+        prepared_edits, touched_modal = validate_and_prepare_edits(edits)
+        sim_texts: dict[str, str] = {}
+        for clean_rel, find_s, rep_s in prepared_edits:
+            cur = sim_texts.get(clean_rel)
+            if cur is None:
+                cur = (ROOT / clean_rel).read_text(encoding="utf-8")
+            sim_texts[clean_rel] = apply_single_unique_replacement(cur, find_s, rep_s, clean_rel)
+    except PermissionError as exc:
+        msg = redact_secrets(exc, 300)
+        if not dry_run:
             record_event(sig, "auto_heal", "policy_reject", "blocked", msg)
-            print(f"[auto-healer] {msg}")
-            return 0
-        if rel.replace("\\", "/") == "scripts/modal_public_ingest.py":
-            touched_modal = True
+        print(f"[auto-healer] {msg}")
+        write_github_outputs({"has_patch": "false", "sig": sig})
+        return 0
+    except ValueError as exc:
+        msg = redact_secrets(exc, 300)
+        if not dry_run:
+            record_event(sig, "auto_heal", "invalid_patch", "skipped", msg)
+        print(f"[auto-healer] {msg}")
+        write_github_outputs({"has_patch": "false", "sig": sig})
+        return 0
 
     if dry_run:
-        record_event(sig, "auto_heal", "dry_run", "ok", diagnosis)
-        print("[auto-healer] Dry run complete — no files written.")
+        print(
+            f"[auto-healer] Dry run complete — verified {len(prepared_edits)} unique verbatim edit(s) across {sorted(sim_texts.keys())}; no files written."
+        )
+        write_github_outputs({"has_patch": "false", "sig": sig})
         return 0
 
-    applied: list[tuple[Path, str]] = []
+    originals_by_path: dict[Path, str] = {}
+    patched_rel_paths: list[str] = []
     try:
-        for edit in edits:
-            fp = ROOT / str(edit["path"])
-            old_text = fp.read_text(encoding="utf-8")
-            find_s = str(edit.get("find") or "")
-            rep_s = str(edit.get("replace") or "")
-            if not find_s or find_s not in old_text:
-                raise ValueError(f"Exact find block not found in {edit['path']}")
-            applied.append((fp, old_text))
-            fp.write_text(old_text.replace(find_s, rep_s, 1), encoding="utf-8")
+        for clean_rel, find_s, rep_s in prepared_edits:
+            fp = ROOT / clean_rel
+            current_text = fp.read_text(encoding="utf-8")
+            if fp not in originals_by_path:
+                originals_by_path[fp] = current_text
+                patched_rel_paths.append(clean_rel)
+            updated_text = apply_single_unique_replacement(current_text, find_s, rep_s, clean_rel)
+            fp.write_text(updated_text, encoding="utf-8")
 
         ok, gate_msg = run_verification_suite()
         if not ok:
-            for fp, orig in applied:
+            for fp, orig in originals_by_path.items():
                 fp.write_text(orig, encoding="utf-8")
             record_event(sig, "auto_heal", "verify_failed", "rolled_back", gate_msg)
             print(f"[auto-healer] Verification failed; reverted changes.\n{gate_msg}")
             return 1
 
         record_event(sig, "auto_heal", "patch_verified", "ok", diagnosis)
-        gh_out = os.environ.get("GITHUB_OUTPUT")
-        if gh_out:
-            with open(gh_out, "a", encoding="utf-8") as f:
-                f.write(f"sig={sig}\n")
-                f.write(f"safe_to_auto_deploy={'true' if safe_flag else 'false'}\n")
-                f.write(f"touched_modal={'true' if touched_modal else 'false'}\n")
-                f.write("has_patch=true\n")
-        print("[auto-healer] Patch verified cleanly!")
+        write_github_outputs(
+            {
+                "sig": sig,
+                "safe_to_auto_deploy": "true" if safe_flag else "false",
+                "touched_modal": "true" if touched_modal else "false",
+                "patched_files": " ".join(patched_rel_paths),
+                "has_patch": "true",
+            }
+        )
+        print(f"[auto-healer] Patch verified cleanly across {patched_rel_paths}!")
         return 0
     except Exception as exc:
-        for fp, orig in applied:
+        for fp, orig in originals_by_path.items():
             fp.write_text(orig, encoding="utf-8")
-        record_event(sig, "auto_heal", "apply_failed", "rolled_back", str(exc))
-        print(f"[auto-healer] Failed applying patch: {exc}")
+        err_msg = redact_secrets(exc, 400)
+        record_event(sig, "auto_heal", "apply_failed", "rolled_back", err_msg)
+        print(f"[auto-healer] Failed applying patch: {err_msg}")
         return 1
 
 
