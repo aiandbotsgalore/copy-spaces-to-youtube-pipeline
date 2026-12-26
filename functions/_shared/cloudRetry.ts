@@ -61,6 +61,9 @@ export function sanitizeUserFacingError(
   if (/no decodable speech/i.test(raw)) {
     return 'This audio file did not contain any decodable speech.';
   }
+  if (/only available to subscribers/i.test(raw) || /protected account/i.test(raw)) {
+    return 'This Space is only available to subscribers or is from a protected account.';
+  }
   if (/timed out/i.test(raw) && !TECHNICAL_ERROR_RE.test(raw)) {
     return jobType === 'transcribe'
       ? 'Transcription timed out before finishing. Click Retry to try again.'
