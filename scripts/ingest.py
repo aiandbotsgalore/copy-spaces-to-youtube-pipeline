@@ -49,6 +49,8 @@ DEFAULT_CONCURRENT_FRAGMENTS = 64  # High-speed parallel HLS/CDN fragment concur
 DEFAULT_MAX_DURATION_SECS = 36000  # 10 hours (YouTube compliance: split >10h into <=10h parts)
 DEFAULT_CHUNK_SECS = 36000         # 10 hours per split part
 DEFAULT_MAX_LIVE_RECORD_SECS = 18900  # 5h 15m (leaves 45m before 6h GitHub runner limit)
+DEFAULT_HANDOFF_OVERLAP_SECS = 120   # 2m overlap so next relay runner connects before current stops
+DEFAULT_MAX_RELAY_PARTS = 12         # Safety ceiling: 12 x 5h15m = 63h continuous live recording
 MIN_PARALLEL_ENCODE_SECS = 900     # Parallelize MP3 encode when audio >= 15 minutes
 MAX_RELEASE_PAGES = 50             # Safety ceiling: 5,000 releases via API fallback
 
@@ -274,6 +276,12 @@ class Config:
     github_token: str
     github_repo: str
     max_live_record_secs: int = DEFAULT_MAX_LIVE_RECORD_SECS
+    handoff_overlap_secs: int = DEFAULT_HANDOFF_OVERLAP_SECS
+    part_number: int = 1
+    max_relay_parts: int = DEFAULT_MAX_RELAY_PARTS
+    ingest_workflow_file: str = "ingest.yml"
+    github_ref_name: str = "master"
+    relay_from_run_id: str = ""
     screen_audio_quality: bool = True
     junk_confidence_threshold: float = 0.85
     audio_format: str = "m4a"
@@ -314,6 +322,15 @@ class Config:
         raw_live_limit = os.environ.get("MAX_LIVE_RECORD_SECS", str(DEFAULT_MAX_LIVE_RECORD_SECS)).strip()
         max_live_record_secs = int(raw_live_limit) if raw_live_limit.isdigit() else DEFAULT_MAX_LIVE_RECORD_SECS
 
+        raw_overlap = os.environ.get("HANDOFF_OVERLAP_SECS", str(DEFAULT_HANDOFF_OVERLAP_SECS)).strip()
+        handoff_overlap_secs = int(raw_overlap) if raw_overlap.isdigit() else DEFAULT_HANDOFF_OVERLAP_SECS
+
+        raw_part = os.environ.get("PART_NUMBER", "1").strip()
+        part_number = max(1, int(raw_part)) if raw_part.isdigit() else 1
+
+        raw_max_parts = os.environ.get("MAX_RELAY_PARTS", str(DEFAULT_MAX_RELAY_PARTS)).strip()
+        max_relay_parts = max(1, int(raw_max_parts)) if raw_max_parts.isdigit() else DEFAULT_MAX_RELAY_PARTS
+
         screen_audio_quality = os.environ.get("SCREEN_AUDIO_QUALITY", "true").strip().lower() != "false"
         raw_junk_thresh = os.environ.get("JUNK_CONFIDENCE_THRESHOLD", "0.85").strip()
         try:
@@ -341,6 +358,12 @@ class Config:
             github_token=os.environ.get("GITHUB_TOKEN", "").strip(),
             github_repo=os.environ.get("GITHUB_REPOSITORY", "").strip(),
             max_live_record_secs=max(0, max_live_record_secs),
+            handoff_overlap_secs=max(0, handoff_overlap_secs),
+            part_number=part_number,
+            max_relay_parts=max_relay_parts,
+            ingest_workflow_file=os.environ.get("INGEST_WORKFLOW_FILE", "ingest.yml").strip() or "ingest.yml",
+            github_ref_name=os.environ.get("GITHUB_REF_NAME", "master").strip() or "master",
+            relay_from_run_id=os.environ.get("RELAY_FROM_RUN_ID", "").strip(),
             screen_audio_quality=screen_audio_quality,
             junk_confidence_threshold=junk_confidence_threshold,
             audio_format=audio_format,
@@ -1214,6 +1237,58 @@ def _recover_captured_media(work_dir: Path, path_marker: Path) -> Path | None:
     return chosen
 
 
+def dispatch_live_relay_continuation(
+    *,
+    repo: str,
+    token: str,
+    workflow_file: str,
+    ref: str,
+    space_url: str,
+    next_part_number: int,
+    max_live_record_secs: int,
+    audio_format: str,
+    relay_from_run_id: str = "",
+) -> tuple[bool, str]:
+    """
+    Dispatches the next GitHub Actions live-recording runner (Part N+1) with a
+    short overlap before Part N stops so zero audio is dropped on marathon Spaces.
+    """
+    if not (repo and token and space_url):
+        return False, "Missing repo, token, or space_url for relay handoff."
+    api_url = f"https://api.github.com/repos/{repo}/actions/workflows/{workflow_file}/dispatches"
+    max_live_minutes = str(max(1, int(round(max_live_record_secs / 60)))) if max_live_record_secs > 0 else "315"
+    payload = {
+        "ref": ref or "master",
+        "inputs": {
+            "space_url": space_url,
+            "record_live": True,
+            "max_live_minutes": max_live_minutes,
+            "part_number": str(next_part_number),
+            "relay_from_run_id": str(relay_from_run_id or os.environ.get("GITHUB_RUN_ID", "")),
+            "audio_format": audio_format if audio_format in ("mp3", "m4a") else "m4a",
+        },
+    }
+    req = urllib.request.Request(
+        api_url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+            "User-Agent": "SpacePipe-LiveRelay/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            if resp.status in (200, 201, 202, 204):
+                return True, f"Dispatched Part {next_part_number} (HTTP {resp.status})"
+            return False, f"Unexpected HTTP {resp.status}"
+    except Exception as exc:
+        return False, str(exc)
+
+
 def run_ytdlp_download(
     url: str,
     cookie_args: list[str],
@@ -1224,19 +1299,24 @@ def run_ytdlp_download(
     space_id: str,
     info_json_path: Path | None,
     max_live_record_secs: int = 0,
+    handoff_overlap_secs: int = DEFAULT_HANDOFF_OVERLAP_SECS,
+    on_live_handoff=None,
+    stopped_by_limit_out: threading.Event | None = None,
 ) -> tuple[int, Path | None, str]:
     """
     Download native audio via yt-dlp with high fragment concurrency, skipping
     yt-dlp's single-core MP3 postprocessor so Python can encode across all cores.
-    When live_status == 'is_live' and max_live_record_secs > 0, stops capture
-    cleanly before the limit and recovers any partial .ts/.part audio stream.
+    When live_status == 'is_live' and max_live_record_secs > 0, optionally fires
+    `on_live_handoff()` shortly before the cap (overlapping runner startup) and
+    stops capture cleanly before the limit, recovering any partial audio stream.
     """
     fd, path_marker_name = tempfile.mkstemp(prefix="spacepipe_outpath_", suffix=".txt")
     os.close(fd)
     path_marker = Path(path_marker_name)
 
     timer: threading.Timer | None = None
-    stopped_by_limit = threading.Event()
+    handoff_timer: threading.Timer | None = None
+    stopped_by_limit = stopped_by_limit_out if stopped_by_limit_out is not None else threading.Event()
 
     try:
         if live_status == "is_live":
@@ -1299,6 +1379,26 @@ def run_ytdlp_download(
             timer.daemon = True
             timer.start()
 
+            if on_live_handoff is not None and max_live_record_secs > 10:
+                overlap = min(max(1, handoff_overlap_secs), max(1, max_live_record_secs // 2))
+                handoff_delay = max(1, max_live_record_secs - overlap)
+
+                def _on_handoff() -> None:
+                    if proc.poll() is not None:
+                        return
+                    log_info(
+                        f"Live recording still active at {handoff_delay}s "
+                        f"({overlap}s before stop) — triggering seamless relay handoff..."
+                    )
+                    try:
+                        on_live_handoff()
+                    except Exception as exc:
+                        log_warning(f"Relay handoff callback failed: {exc}")
+
+                handoff_timer = threading.Timer(float(handoff_delay), _on_handoff)
+                handoff_timer.daemon = True
+                handoff_timer.start()
+
         assert proc.stdout is not None
         for line in proc.stdout:
             sys.stdout.write(line)
@@ -1318,6 +1418,8 @@ def run_ytdlp_download(
         err_summary = " ".join(error_lines[:2])
         return returncode, media_path, err_summary
     finally:
+        if handoff_timer is not None:
+            handoff_timer.cancel()
         if timer is not None:
             timer.cancel()
         path_marker.unlink(missing_ok=True)
@@ -1334,6 +1436,9 @@ def download_media_with_fallbacks(
     space_id: str,
     info_json_path: Path | None,
     max_live_record_secs: int,
+    handoff_overlap_secs: int = DEFAULT_HANDOFF_OVERLAP_SECS,
+    on_live_handoff=None,
+    stopped_by_limit_out: threading.Event | None = None,
     runner=None,
     sleep_fn=time.sleep,
 ) -> tuple[int, Path | None, str]:
@@ -1346,6 +1451,13 @@ def download_media_with_fallbacks(
     Stops immediately without retrying on permanent errors (deleted/private/access-denied Spaces).
     """
     dl_runner = runner or run_ytdlp_download
+    extra_kw: dict[str, Any] = {}
+    if runner is None:
+        extra_kw = {
+            "handoff_overlap_secs": handoff_overlap_secs,
+            "on_live_handoff": on_live_handoff,
+            "stopped_by_limit_out": stopped_by_limit_out,
+        }
     used_cached_info = bool(info_json_path and info_json_path.is_file() and live_status != "is_live")
     rc, media_path, dl_error = dl_runner(
         url=url,
@@ -1357,6 +1469,7 @@ def download_media_with_fallbacks(
         space_id=space_id,
         info_json_path=info_json_path if used_cached_info else None,
         max_live_record_secs=max_live_record_secs,
+        **extra_kw,
     )
     if (rc == 0 and media_path is not None) or PERMANENT_ERROR_RE.search(dl_error or ""):
         return rc, media_path, dl_error
@@ -1375,6 +1488,7 @@ def download_media_with_fallbacks(
         space_id=space_id,
         info_json_path=None,
         max_live_record_secs=max_live_record_secs,
+        **extra_kw,
     )
     if (rc == 0 and media_path is not None) or PERMANENT_ERROR_RE.search(dl_error or ""):
         return rc, media_path, dl_error
@@ -1396,6 +1510,7 @@ def download_media_with_fallbacks(
         space_id=space_id,
         info_json_path=None,
         max_live_record_secs=max_live_record_secs,
+        **extra_kw,
     )
 
 
@@ -1455,7 +1570,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
             )
             return 0
 
-        if git_tag_exists(pre_space_id):
+        if cfg.part_number == 1 and git_tag_exists(pre_space_id):
             log_warning(f"Source {pre_space_id} is already tagged in git — skipping to avoid duplicate.")
             write_github_outputs(
                 {
@@ -1468,7 +1583,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
             )
             return 0
 
-        if gh.configured and gh.release_exists_for_source_id(pre_space_id):
+        if cfg.part_number == 1 and gh.configured and gh.release_exists_for_source_id(pre_space_id):
             log_warning(f"Source {pre_space_id} is already in GitHub Releases — skipping to avoid duplicate.")
             write_github_outputs(
                 {
@@ -1516,7 +1631,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     )
                     return 0
 
-                if git_tag_exists(space_id):
+                if cfg.part_number == 1 and git_tag_exists(space_id):
                     log_warning(f"Source {space_id} is already tagged in git — skipping to avoid duplicate.")
                     write_github_outputs(
                         {
@@ -1529,7 +1644,7 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                     )
                     return 0
 
-                if gh.configured:
+                if cfg.part_number == 1 and gh.configured:
                     if gh.release_exists_for_source_id(space_id):
                         log_warning(f"Source {space_id} is already in GitHub Releases — skipping to avoid duplicate.")
                         write_github_outputs(
@@ -1588,7 +1703,45 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
             prepare_work_dir(cfg.work_dir, cfg.clean_work_dir)
             episode_date = resolve_episode_date(meta)
 
-            log_info(f"Starting download (concurrent_fragments={cfg.concurrent_fragments})...")
+            log_info(
+                f"Starting download (concurrent_fragments={cfg.concurrent_fragments}, "
+                f"part_number={cfg.part_number}/{cfg.max_relay_parts})..."
+            )
+            stopped_by_limit_evt = threading.Event()
+            relay_fired_evt = threading.Event()
+
+            def _trigger_relay_continuation() -> None:
+                if relay_fired_evt.is_set():
+                    return
+                relay_fired_evt.set()
+                next_part = cfg.part_number + 1
+                if next_part > cfg.max_relay_parts:
+                    log_warning(
+                        f"Reached MAX_RELAY_PARTS safety ceiling ({cfg.max_relay_parts}); "
+                        "not dispatching further live relay runners."
+                    )
+                    return
+                ok_relay, relay_msg = dispatch_live_relay_continuation(
+                    repo=cfg.github_repo,
+                    token=cfg.github_token,
+                    workflow_file=cfg.ingest_workflow_file,
+                    ref=cfg.github_ref_name,
+                    space_url=target_url,
+                    next_part_number=next_part,
+                    max_live_record_secs=cfg.max_live_record_secs,
+                    audio_format=cfg.audio_format,
+                )
+                if ok_relay:
+                    log_info(f"Seamless live relay armed: {relay_msg}")
+                else:
+                    log_warning(f"Could not dispatch live relay Part {next_part}: {relay_msg}")
+
+            handoff_cb = (
+                _trigger_relay_continuation
+                if (live_status == "is_live" and cfg.record_live and gh.configured and cfg.max_live_record_secs > 0)
+                else None
+            )
+
             rc, raw_media_path, dl_error = download_media_with_fallbacks(
                 url=target_url,
                 cookie_args=cookie_args,
@@ -1599,6 +1752,9 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
                 space_id=space_id,
                 info_json_path=info_json_path,
                 max_live_record_secs=cfg.max_live_record_secs,
+                handoff_overlap_secs=cfg.handoff_overlap_secs,
+                on_live_handoff=handoff_cb,
+                stopped_by_limit_out=stopped_by_limit_evt,
             )
 
             # 6. Verify Output & Auto-Quarantine Permanent Failures
@@ -1691,7 +1847,12 @@ def process_url_ingest(cfg: Config, gh: GitHubClient) -> int:
             log_info(f"Successfully created: {mp3_path}")
 
             # 7.5. Phase C Pre-Upload Junk Audio Screen (30s early+middle sample via $0 gemini-decision-1, fail-open)
-            release_tag = f"{episode_date}_{space_id}" if space_id else f"{episode_date}_{int(time.time() * 1000)}"
+            base_tag = f"{episode_date}_{space_id}" if space_id else f"{episode_date}_{int(time.time() * 1000)}"
+            release_tag = f"{base_tag}_part{cfg.part_number}" if cfg.part_number > 1 else base_tag
+            if cfg.part_number > 1 and f"(Part {cfg.part_number})" not in space_title:
+                space_title = f"{space_title} (Part {cfg.part_number})"
+            elif cfg.part_number == 1 and stopped_by_limit_evt.is_set() and "(Part 1)" not in space_title:
+                space_title = f"{space_title} (Part 1)"
             mp3_duration = probe_duration_secs(mp3_path)
             screen_res = screen_audio_pre_upload(
                 mp3_path,
