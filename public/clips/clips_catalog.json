@@ -5985,28 +5985,25 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h40m13s_Mockingbird_Legal_Rant_and_Courtroom_Logic_73d125.mp3"
   },
   {
+    "schema_version": 2,
+    "id": "20261220_1vyMPRbNdddevk::19000_beaf38d4",
+    "release_tag": "20261220_1vyMPRbNdddevk",
+    "episode": "It_Was_Never_About_That..._Until_It_Was",
+    "episode_date": "2026-12-20",
     "title": "Unfiltered Rant on Twitter Drama",
     "category": "Passionate Rants",
-    "start_seconds": 19.9,
-    "end_seconds": 82.8,
+    "start_seconds": 19.0,
+    "end_seconds": 79.0,
+    "duration": 60.0,
     "speakers": [
       "Angela"
     ],
     "viral_score": 6.5,
     "reason": "Angela goes on an intense, unfiltered rant about people rewriting history and exploiting her children.",
     "transcript_snippet": "So I got some shit I want to get off my chest... And that is fine because that is my character, not yours.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261220_1vyMPRbNdddevk::19900_64f647d9",
-    "release_tag": "20261220_1vyMPRbNdddevk",
-    "episode": "It_Was_Never_About_That..._Until_It_Was",
-    "episode_date": "2026-12-20",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 18.4,
-    "clip_end_seconds": 83.6,
-    "duration": 65.2,
-    "source_duration_sec": 10593.05,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/00m19s_Unfiltered_Rant_on_Twitter_Drama_0061fd.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/00m19s_Unfiltered_Rant_on_Twitter_Drama_0061fd.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/00m19s_Unfiltered_Rant_on_Twitter_Drama_0061fd.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -6014,15 +6011,19 @@
       "audio_energy_0_3": 2.5,
       "works_standalone": 0.51,
       "not_filler": 0.95
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/00m19s_Unfiltered_Rant_on_Twitter_Drama_0061fd.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/00m19s_Unfiltered_Rant_on_Twitter_Drama_0061fd.mp3"
+    }
   },
   {
+    "schema_version": 2,
+    "id": "20261220_1vyMPRbNdddevk::471000_f7104820",
+    "release_tag": "20261220_1vyMPRbNdddevk",
+    "episode": "It_Was_Never_About_That..._Until_It_Was",
+    "episode_date": "2026-12-20",
     "title": "Counting Death Threats",
     "category": "Wild Stories",
     "start_seconds": 471.0,
-    "end_seconds": 511.4,
+    "end_seconds": 531.0,
+    "duration": 60.0,
     "speakers": [
       "Angela",
       "Speaker 2"
@@ -6030,18 +6031,9 @@
     "viral_score": 5.8,
     "reason": "A bizarre and viral-worthy breakdown of how many death threats Angela received and who double-dipped.",
     "transcript_snippet": "What I find fucking funny is the hypocrisy... That means some people double dipped. Yes.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261220_1vyMPRbNdddevk::471000_f7104820",
-    "release_tag": "20261220_1vyMPRbNdddevk",
-    "episode": "It_Was_Never_About_That..._Until_It_Was",
-    "episode_date": "2026-12-20",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 469.5,
-    "clip_end_seconds": 512.2,
-    "duration": 42.7,
-    "source_duration_sec": 10593.05,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/07m51s_Counting_Death_Threats_39706f.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/07m51s_Counting_Death_Threats_39706f.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/07m51s_Counting_Death_Threats_39706f.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -6049,34 +6041,30 @@
       "audio_energy_0_3": 1.84,
       "works_standalone": 0.64,
       "not_filler": 0.74
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/07m51s_Counting_Death_Threats_39706f.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/07m51s_Counting_Death_Threats_39706f.mp3"
+    }
   },
   {
-    "title": "Men in Their Bitch Era",
-    "category": "Golden Quotes",
-    "start_seconds": 6204.0,
-    "end_seconds": 6231.2,
-    "speakers": [
-      "Angela",
-      "Speaker 4"
-    ],
-    "viral_score": 7.9,
-    "reason": "An incredible, highly quotable observation about women not being able to be in their soft era because men are in their bitch era.",
-    "transcript_snippet": "How are women supposed to be in our soft girl era when you get all these men in their bitch era?... Y'all drinking out of plastic water bottles and it shows.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
     "schema_version": 2,
     "id": "20261220_1vyMPRbNdddevk::6204000_e680466c",
     "release_tag": "20261220_1vyMPRbNdddevk",
     "episode": "It_Was_Never_About_That..._Until_It_Was",
     "episode_date": "2026-12-20",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 6202.5,
-    "clip_end_seconds": 6232.0,
-    "duration": 29.5,
-    "source_duration_sec": 10593.05,
+    "title": "Men in Their Bitch Era",
+    "category": "Golden Quotes",
+    "start_seconds": 6204.0,
+    "end_seconds": 6264.0,
+    "duration": 60.0,
+    "speakers": [
+      "Angela",
+      "Speaker 4",
+      "Speaker 8"
+    ],
+    "viral_score": 7.9,
+    "reason": "An incredible, highly quotable observation about women not being able to be in their soft era because men are in their bitch era.",
+    "transcript_snippet": "How are women supposed to be in our soft girl era when you get all these men in their bitch era?... Y'all drinking out of plastic water bottles and it shows.",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/01h43m24s_Men_in_Their_Bitch_Era_1aff6f.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h43m24s_Men_in_Their_Bitch_Era_1aff6f.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h43m24s_Men_in_Their_Bitch_Era_1aff6f.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -6084,34 +6072,30 @@
       "audio_energy_0_3": 2.35,
       "works_standalone": 0.87,
       "not_filler": 0.95
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/01h43m24s_Men_in_Their_Bitch_Era_1aff6f.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h43m24s_Men_in_Their_Bitch_Era_1aff6f.mp3"
+    }
   },
   {
+    "schema_version": 2,
+    "id": "20261220_1vyMPRbNdddevk::6800000_73cac5aa",
+    "release_tag": "20261220_1vyMPRbNdddevk",
+    "episode": "It_Was_Never_About_That..._Until_It_Was",
+    "episode_date": "2026-12-20",
     "title": "Trash Can Fart Spray Revenge",
     "category": "Humor & Banter",
-    "start_seconds": 6800.9,
-    "end_seconds": 6836.7,
+    "start_seconds": 6800.0,
+    "end_seconds": 6860.0,
+    "duration": 60.0,
     "speakers": [
       "Angela",
-      "Speaker 8"
+      "Speaker 8",
+      "Speaker 4"
     ],
     "viral_score": 7.4,
     "reason": "Hilarious and unhinged brainstorming on how to handle creepy neighbors using fart spray.",
     "transcript_snippet": "So now imagine that creep staring over your fence going, when was the last time you fucked your husband?... I'd start fucking with him in his trash can I put fart spray in that bitch.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261220_1vyMPRbNdddevk::6800900_1918787a",
-    "release_tag": "20261220_1vyMPRbNdddevk",
-    "episode": "It_Was_Never_About_That..._Until_It_Was",
-    "episode_date": "2026-12-20",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 6799.4,
-    "clip_end_seconds": 6837.5,
-    "duration": 38.1,
-    "source_duration_sec": 10593.05,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/01h53m20s_Trash_Can_Fart_Spray_Revenge_966930.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h53m20s_Trash_Can_Fart_Spray_Revenge_966930.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h53m20s_Trash_Can_Fart_Spray_Revenge_966930.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -6119,15 +6103,19 @@
       "audio_energy_0_3": 2.59,
       "works_standalone": 0.74,
       "not_filler": 0.96
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/01h53m20s_Trash_Can_Fart_Spray_Revenge_966930.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/01h53m20s_Trash_Can_Fart_Spray_Revenge_966930.mp3"
+    }
   },
   {
+    "schema_version": 2,
+    "id": "20261220_1vyMPRbNdddevk::9030000_02aa4de4",
+    "release_tag": "20261220_1vyMPRbNdddevk",
+    "episode": "It_Was_Never_About_That..._Until_It_Was",
+    "episode_date": "2026-12-20",
     "title": "Sticking It to Trolls",
     "category": "Passionate Rants",
     "start_seconds": 9030.0,
-    "end_seconds": 9070.0,
+    "end_seconds": 9090.0,
+    "duration": 60.0,
     "speakers": [
       "Angela",
       "Speaker 9",
@@ -6136,18 +6124,9 @@
     "viral_score": 6.3,
     "reason": "High-energy confrontation where speakers threaten to go to jail over the relentless internet trolling.",
     "transcript_snippet": "So if we want to have our community back kick the motherfuckers out of the community... Nobody cares What you think you're a grease ball your scumbag your dart bag your loser.",
-    "provider": "gemini_api:gemini-3.5-flash-lite",
-    "schema_version": 2,
-    "id": "20261220_1vyMPRbNdddevk::9030000_02aa4de4",
-    "release_tag": "20261220_1vyMPRbNdddevk",
-    "episode": "It_Was_Never_About_That..._Until_It_Was",
-    "episode_date": "2026-12-20",
-    "pre_roll_seconds": 1.5,
-    "clip_start_seconds": 9028.5,
-    "clip_end_seconds": 9070.8,
-    "duration": 42.3,
-    "source_duration_sec": 10593.05,
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/02h30m30s_Sticking_It_to_Trolls_35ef9d.mp3",
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02h30m30s_Sticking_It_to_Trolls_35ef9d.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02h30m30s_Sticking_It_to_Trolls_35ef9d.mp3",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -6155,9 +6134,7 @@
       "audio_energy_0_3": 2.34,
       "works_standalone": 0.45,
       "not_filler": 0.94
-    },
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261220_1vyMPRbNdddevk/02h30m30s_Sticking_It_to_Trolls_35ef9d.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02h30m30s_Sticking_It_to_Trolls_35ef9d.mp3"
+    }
   },
   {
     "title": "Who's In The UFO Community?",
