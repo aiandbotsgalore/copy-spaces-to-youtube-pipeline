@@ -96,6 +96,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_spaces_user_source_active
 CREATE INDEX IF NOT EXISTS idx_spaces_user_recorded
   ON spaces(user_id, recorded_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_spaces_source_ready
+  ON spaces(source_id, status, updated_at DESC)
+  WHERE source_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS space_parts (
   id TEXT PRIMARY KEY,
   space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,

@@ -3,6 +3,7 @@
  */
 import { signHmacSha256 } from './cloudCrypto';
 import { redactAlertText, sendFailureAlert } from './cloudAlerts';
+import { isDeduplicatablePublicSourceId, tryCloneTranscriptFromCache } from './cloudDedupe';
 import type { CloudEnv, CloudSpacePartRow, CloudSpaceRow } from './cloudTypes';
 
 export const DAILY_TRANSCRIBE_LIMIT_SECONDS = Number.MAX_SAFE_INTEGER;
@@ -10,6 +11,7 @@ export const DAILY_TRANSCRIBE_LIMIT_SECONDS = Number.MAX_SAFE_INTEGER;
 export interface EnqueueTranscribeResult {
   ok: boolean;
   jobId?: string;
+  cloned?: boolean;
   reason?: string;
   message: string;
   remainingSecondsToday?: number;
@@ -19,7 +21,9 @@ export async function enqueueCloudTranscription(params: {
   env: CloudEnv;
   origin: string;
   userId: string;
-  space: Pick<CloudSpaceRow, 'id' | 'duration_sec' | 'status' | 'audio_cleared_at'>;
+  space: Pick<CloudSpaceRow, 'id' | 'duration_sec' | 'status' | 'audio_cleared_at'> & {
+    source_id?: string | null;
+  };
   parts: Array<Pick<CloudSpacePartRow, 'part_number' | 'r2_key' | 'start_sec' | 'duration_sec'>>;
 }): Promise<EnqueueTranscribeResult> {
   const { env, origin, userId, space, parts } = params;
@@ -51,6 +55,36 @@ export async function enqueueCloudTranscription(params: {
       reason: 'already_running',
       message: 'Transcription is already running for this Space.',
     };
+  }
+
+  // Zero-GPU shortcut: if another user already transcribed this exact public Space ID,
+  // copy a sanitized neutral transcript straight from R2 instead of running Modal GPU.
+  if (env.CLOUD_R2) {
+    let sourceId = space.source_id;
+    if (sourceId === undefined) {
+      const row = await db
+        .prepare('SELECT source_id FROM spaces WHERE id = ? AND user_id = ? LIMIT 1')
+        .bind(space.id, userId)
+        .first<{ source_id: string | null }>();
+      sourceId = row?.source_id ?? null;
+    }
+    if (isDeduplicatablePublicSourceId(sourceId)) {
+      const cached = await tryCloneTranscriptFromCache({
+        env,
+        userId,
+        spaceId: space.id,
+        sourceId,
+      });
+      if (cached.cloned) {
+        return {
+          ok: true,
+          jobId: cached.jobId,
+          cloned: true,
+          remainingSecondsToday: DAILY_TRANSCRIBE_LIMIT_SECONDS,
+          message: 'Transcript ready instantly from cloud cache!',
+        };
+      }
+    }
   }
 
   const estDuration = Math.max(

@@ -216,7 +216,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
           kind: 'success',
           message: res.duplicate
             ? 'This Space is already in your cloud archive.'
-            : 'Download started in SpacePipe Cloud! Check Run History or Library in a moment.',
+            : res.cloned
+              ? res.message || 'Ready instantly in your library!'
+              : 'Download started in SpacePipe Cloud! Check Run History or Library in a moment.',
           action,
         });
         setUrl('');

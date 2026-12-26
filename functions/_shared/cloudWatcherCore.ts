@@ -10,6 +10,7 @@
  *     and Modal HMAC dispatch, recording finished replays only so runners never hang.
  */
 import { signHmacSha256 } from './cloudCrypto';
+import { tryInstantClonePublicSpace } from './cloudDedupe';
 import {
   DEFAULT_INGEST_RESERVATION_BYTES,
   releaseReservedQuotaAtomic,
@@ -288,6 +289,7 @@ export function isEligibleRecordedReplay(probe: ProbedSpaceMeta, nowMs = Date.no
 
 export async function queueDiscoveredSpaceForUser(params: {
   db: D1DatabaseLike;
+  env?: CloudEnv;
   workerUrl: string;
   workerSecret: string;
   callbackOrigin: string;
@@ -295,7 +297,7 @@ export async function queueDiscoveredSpaceForUser(params: {
   space: DiscoveredListSpace;
   probe: ProbedSpaceMeta;
 }): Promise<{ queued: boolean; reason: string }> {
-  const { db, workerUrl, workerSecret, callbackOrigin, userId, space, probe } = params;
+  const { db, env, workerUrl, workerSecret, callbackOrigin, userId, space, probe } = params;
   const sourceId = `xspace:${space.spaceId}`;
 
   const existing = await db
@@ -308,6 +310,27 @@ export async function queueDiscoveredSpaceForUser(params: {
     .first();
   if (existing) {
     return { queued: false, reason: 'already_exists' };
+  }
+
+  // Instant-clone deduplication across auto-watchers: if another user already archived this
+  // public Space on spacepipe.app, copy audio (+ sanitized base transcript) inside R2 at $0 GPU cost.
+  if (env?.CLOUD_R2) {
+    const cloned = await tryInstantClonePublicSpace({
+      env,
+      origin: callbackOrigin,
+      userId,
+      sourceId,
+      sourceUrl: space.url,
+      preferredTitle: probe.title,
+      preferredHostHandle: probe.uploaderId || space.foundVia,
+      enqueueTranscriptIfMissing: true,
+    });
+    if (cloned.quotaError) {
+      return { queued: false, reason: 'user_quota' };
+    }
+    if (cloned.cloned) {
+      return { queued: true, reason: 'instant_cloned' };
+    }
   }
 
   const reserve = await reserveQuotaAtomic(db, userId, DEFAULT_INGEST_RESERVATION_BYTES);
@@ -474,6 +497,7 @@ export async function scanWatchersBatch(
       subrequestsUsed++;
       const result = await queueDiscoveredSpaceForUser({
         db,
+        env,
         workerUrl,
         workerSecret,
         callbackOrigin,

@@ -164,6 +164,8 @@ export async function listCloudSpaces(): Promise<CloudSpace[]> {
 export async function ingestCloudSpaceUrl(url: string): Promise<{
   ok: boolean;
   duplicate?: boolean;
+  cloned?: boolean;
+  hasTranscript?: boolean;
   spaceId?: string;
   jobId?: string;
   message?: string;

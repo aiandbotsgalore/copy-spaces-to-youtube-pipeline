@@ -15,6 +15,7 @@ import {
   releaseReservedQuotaAtomic,
   reserveQuotaAtomic,
 } from '../../../_shared/cloudQuota';
+import { tryInstantClonePublicSpace } from '../../../_shared/cloudDedupe';
 import { LIVE_WAIT_MAX_HOURS, LIVE_WAIT_POLL_MINUTES } from '../../../_shared/cloudRetry';
 import type { CloudEnv, PagesEventContext } from '../../../_shared/cloudTypes';
 import { validatePublicIngestUrl } from '../../../_shared/cloudUrlPolicy';
@@ -80,7 +81,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     }
   }
 
-  // Fast pre-flight check for X Spaces: auto-wait cleanly if still live instead of failing
+  // Fast pre-flight check for X Spaces: grab fresh public title/host + detect live/expired status
   let preProbe: Awaited<ReturnType<typeof probeSpaceZeroCookie>> | null = null;
   if (check.sourceId?.startsWith('xspace:')) {
     try {
@@ -88,16 +89,54 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     } catch {
       preProbe = null;
     }
-    if (
-      preProbe?.ok &&
-      (preProbe.liveStatus === 'was_live' || preProbe.liveStatus === 'post_live') &&
-      preProbe.isReplayAvailable === false
-    ) {
+  }
+
+  // Instant-clone deduplication: if another user already archived this public Space ID
+  // on spacepipe.app, copy raw audio (+ sanitized base transcript) inside R2 at $0 GPU cost!
+  // Checked BEFORE expired-replay rejection so previously archived Spaces stay recoverable.
+  const requestOrigin = new URL(context.request.url).origin;
+  if (check.sourceId && context.env.CLOUD_R2) {
+    const cloned = await tryInstantClonePublicSpace({
+      env: context.env,
+      origin: requestOrigin,
+      userId: user.id,
+      sourceId: check.sourceId,
+      sourceUrl: check.normalizedUrl,
+      preferredTitle: preProbe?.title,
+      preferredHostHandle: preProbe?.uploaderId,
+      enqueueTranscriptIfMissing: true,
+      waitUntil: p => context.waitUntil(p),
+    });
+    if (cloned.quotaError) {
+      return jsonResponse({ ok: false, error: cloned.quotaError }, 403);
+    }
+    if (cloned.cloned && cloned.spaceId) {
       return jsonResponse(
-        { ok: false, error: 'This Space ended with replays turned off by the host.' },
-        400
+        {
+          ok: true,
+          cloned: true,
+          jobId: cloned.jobId,
+          spaceId: cloned.spaceId,
+          status: 'ready',
+          hasTranscript: Boolean(cloned.hasTranscript),
+          message: cloned.hasTranscript
+            ? 'Ready instantly in your library (audio + transcript)!'
+            : 'Audio ready instantly in your library — transcription started!',
+        },
+        200
       );
     }
+  }
+
+  if (
+    preProbe?.ok &&
+    (preProbe.liveStatus === 'was_live' || preProbe.liveStatus === 'post_live') &&
+    preProbe.isReplayAvailable === false
+  ) {
+    return jsonResponse(
+      { ok: false, error: 'This Space ended with replays turned off by the host.' },
+      400
+    );
   }
 
   const isLiveWait = Boolean(
