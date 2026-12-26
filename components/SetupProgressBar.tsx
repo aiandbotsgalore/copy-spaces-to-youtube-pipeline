@@ -259,7 +259,8 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
               Sign in with Google to unlock {featureLabel}.
             </p>
             <p className="text-xs text-slate-300 leading-relaxed">
-              No GitHub account required — get free cloud storage, fast speaker-labeled transcripts, and your own YouTube podcast RSS feed: a single link you paste into YouTube Studio (or Apple Podcasts &amp; Spotify) so every Space you save automatically publishes as a podcast episode, with marathon Spaces split cleanly under YouTube&apos;s 12-hour limit.
+              <span className="text-slate-100 font-medium">No GitHub needed — free cloud storage, speaker-labeled transcripts, and hands-free podcast publishing.</span>{' '}
+              Paste your personal RSS link into YouTube, Apple Podcasts, or Spotify once, and every Space you save goes live as a podcast episode automatically (even 12+ hour marathons).
             </p>
           </div>
         </div>
