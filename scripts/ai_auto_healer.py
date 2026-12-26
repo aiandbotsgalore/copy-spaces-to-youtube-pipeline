@@ -374,7 +374,7 @@ def call_ai_diagnosis(
 
     for provider in providers:
         if provider == "groq" and groq_key:
-            for groq_model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"):
+            for groq_model in ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
                 try:
                     req = urllib.request.Request(
                         "https://api.groq.com/openai/v1/chat/completions",
@@ -386,7 +386,7 @@ def call_ai_diagnosis(
                                     {"role": "user", "content": user},
                                 ],
                                 "response_format": {"type": "json_object"},
-                                "max_completion_tokens": 1800,
+                                "max_completion_tokens": 4000,
                                 "temperature": 0.1,
                             }
                         ).encode("utf-8"),
@@ -412,7 +412,7 @@ def call_ai_diagnosis(
                     print(f"[auto-healer] Groq call failed ({msg}); trying next model/fallback...", flush=True)
 
         elif provider == "gemini" and gemini_key:
-            for gemini_model in ("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"):
+            for gemini_model in ("gemini-3.5-flash-lite", "gemini-helium"):
                 try:
                     req = urllib.request.Request(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
