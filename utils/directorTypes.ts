@@ -91,6 +91,7 @@ export interface DirectorRefineResponse {
 
 export type DirectorErrorCode =
   | 'NO_KEY'
+  | 'AUTH_REQUIRED'
   | 'UNAUTHORIZED'
   | 'RATE_LIMIT'
   | 'TIMEOUT'
@@ -136,6 +137,13 @@ export interface DirectorRefineRequest extends DirectorRequestBase {
 }
 export type DirectorRequest = DirectorGenerateRequest | DirectorRefineRequest;
 
+export interface DirectorGenerateAllRequest {
+  userPrompt: string;
+  targetWindowSec: number;
+  candidates: DirectorCandidate[];
+  model?: string;
+}
+
 export interface DirectorUsage {
   promptTokens: number;
   completionTokens: number;
@@ -167,9 +175,27 @@ export interface DirectorFail {
 }
 export type DirectorResult = DirectorGenerateOk | DirectorRefineOk | DirectorFail;
 
+export interface DirectorGenerateAllResponse {
+  ok: true;
+  outcomes: Record<CutId, DirectorGenerateOk | DirectorFail>;
+  quota?: {
+    dailyLimit: number;
+    usedToday: number;
+    remainingToday: number;
+  };
+}
+
 export interface DirectorStatus {
   keyConfigured: boolean;
   keySource: 'env' | 'none';
   model: string;
   baseUrl: string;
+  publicCloud?: boolean;
+  authRequired?: boolean;
+  signedIn?: boolean;
+  dailyLimit?: number;
+  usedToday?: number;
+  remainingToday?: number;
+  globalLimit?: number;
+  globalRemainingToday?: number;
 }

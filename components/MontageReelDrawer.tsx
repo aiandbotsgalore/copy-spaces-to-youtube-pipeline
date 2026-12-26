@@ -9,7 +9,11 @@ import { buildSequencePlan } from '../utils/sequencePlan';
 import { SORT_MAX_CLIPS, SORT_MIN_CLIPS, applySortOrder, buildSortItems, orderChangesTimeline } from '../utils/aiSort';
 import { callSortClips } from '../utils/directorClient';
 import { categoryDotClass } from '../utils/uiTokens';
-import { fetchJsonCandidates } from '../utils/safeFetch';
+import {
+  loadCuratedContradictionClips,
+  MONTAGE_ESCALATION_TOOLTIP,
+  MONTAGE_SUPPORTS_CONTRADICTION_REEL,
+} from '../utils/montageClipSources';
 import { appDialog } from '../contexts/DialogContext';
 
 const GENERIC_SPEAKER_RE = /^(?:speaker|caller|guest|host|unknown|unidentified|unassigned)(?:[\s_#-]*\d+)?$/i;
@@ -85,46 +89,15 @@ export const MontageReelDrawer: React.FC<{ isHidden?: boolean }> = ({ isHidden =
 
   const loadCuratedContradictionReel = async () => {
     try {
-      const hit = await fetchJsonCandidates<any>(
-        ['/transcripts/investigative_knowledge_graph.json', './transcripts/investigative_knowledge_graph.json'],
-        { validate: d => Boolean(d && Array.isArray(d.contradiction_pairings)) }
-      );
-      if (!hit) {
-        appDialog.toast('Contradiction knowledge graph JSON unavailable in this environment.', 'warning');
+      const pairClips = await loadCuratedContradictionClips();
+      if (!pairClips || pairClips.length === 0) {
+        appDialog.toast('Curated comparison reel is unavailable in this environment.', 'warning');
         return;
       }
-      const data = hit.data;
-      const pairs = data.contradiction_pairings || [];
-      if (pairs.length === 0) return;
-      const pair = pairs[0];
-      const preClip: MontageClipItem = {
-        id: `reel_pre_${Date.now()}`,
-        title: `${pair.title} (Pre-Fallout)`,
-        quote: pair.pre_fallout?.verbatim || pair.title,
-        speaker: 'Angela',
-        sourceTitle: 'Pre-Fallout Record',
-        sourceTag: pair.pre_fallout?.episode_tag,
-        startSec: pair.pre_fallout?.start_sec || 10,
-        endSec: pair.pre_fallout?.end_sec || 25,
-        category: 'Contradiction',
-        severity: 9,
-      };
-      const postClip: MontageClipItem = {
-        id: `reel_post_${Date.now() + 1}`,
-        title: `${pair.title} (Post-Fallout)`,
-        quote: pair.post_fallout?.verbatim || pair.title,
-        speaker: 'Angela',
-        sourceTitle: 'Post-Fallout Record',
-        sourceTag: pair.post_fallout?.episode_tag,
-        startSec: pair.post_fallout?.start_sec || 45,
-        endSec: pair.post_fallout?.end_sec || 65,
-        category: 'Contradiction',
-        severity: 10,
-      };
-      replaceClips([preClip, postClip]);
+      replaceClips(pairClips);
       startAudition();
     } catch (err) {
-      console.warn('Failed to load contradiction reel:', err);
+      console.warn('Failed to load curated comparison reel:', err);
     }
   };
 
@@ -274,21 +247,22 @@ export const MontageReelDrawer: React.FC<{ isHidden?: boolean }> = ({ isHidden =
             <span>{isSorting ? 'Sorting… (cancel)' : 'AI Sort'}</span>
           </button>
 
-          {/* Load Contradiction Reel */}
-          <button
-            onClick={loadCuratedContradictionReel}
-            className="flex items-center gap-1 px-3 py-1 bg-rose-950/40 hover:bg-rose-900/60 text-rose-200 border border-rose-500/30 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-            title="Load curated pre-fallout vs. post-fallout contradiction reel for side-by-side listening"
-          >
-            <GitCompare size={12} className="text-rose-400" />
-            <span>Contradiction Reel</span>
-          </button>
+          {MONTAGE_SUPPORTS_CONTRADICTION_REEL && (
+            <button
+              onClick={loadCuratedContradictionReel}
+              className="flex items-center gap-1 px-3 py-1 bg-rose-950/40 hover:bg-rose-900/60 text-rose-200 border border-rose-500/30 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              title="Load curated pre-fallout vs. post-fallout contradiction reel for side-by-side listening"
+            >
+              <GitCompare size={12} className="text-rose-400" />
+              <span>Contradiction Reel</span>
+            </button>
+          )}
 
           {/* Auto-sort by escalation */}
           <button
             onClick={sortByEscalation}
             className="flex items-center gap-1 px-3 py-1 bg-transparent hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-            title="Automatically order drops from mild insults to severe threats and allegations"
+            title={MONTAGE_ESCALATION_TOOLTIP}
           >
             <Sparkles size={12} />
             <span>Sort by Escalation</span>

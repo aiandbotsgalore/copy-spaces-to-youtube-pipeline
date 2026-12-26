@@ -50,9 +50,7 @@ const InvestigativeRadar = __PUBLIC_BUILD__
 const LoganMentionsPanel = __PUBLIC_BUILD__
   ? NullPanel
   : React.lazy(() => import('./components/LoganMentionsPanel').then(m => ({ default: m.LoganMentionsPanel })));
-const MontageStudio = __PUBLIC_BUILD__
-  ? NullPanel
-  : React.lazy(() => import('./components/MontageStudio'));
+const MontageStudio = React.lazy(() => import('./components/MontageStudio'));
 const ScriptStudio = __PUBLIC_BUILD__
   ? NullPanel
   : React.lazy(() => import('./components/ScriptStudio'));
@@ -77,9 +75,7 @@ const FileViewer = React.lazy(() => import('./components/FileViewer'));
 const AICopilotPanel = __PUBLIC_BUILD__
   ? NullPanel
   : React.lazy(() => import('./components/AICopilotPanel').then(m => ({ default: m.AICopilotPanel })));
-const MontageReelDrawer = __PUBLIC_BUILD__
-  ? NullPanel
-  : React.lazy(() => import('./components/MontageReelDrawer').then(m => ({ default: m.MontageReelDrawer })));
+const MontageReelDrawer = React.lazy(() => import('./components/MontageReelDrawer').then(m => ({ default: m.MontageReelDrawer })));
 const FloatingCopilotWidget = __PUBLIC_BUILD__
   ? NullPanel
   : React.lazy(() => import('./components/FloatingCopilotWidget').then(m => ({ default: m.FloatingCopilotWidget })));
@@ -628,7 +624,7 @@ function AppContent() {
 
   return (
     <PlayerProvider>
-      <MontageProvider>
+      <MontageProvider storageScope={demoMode ? (cloudUser?.id ? `user:${cloudUser.id}` : 'guest') : undefined}>
         <CopilotProvider>
           <CopilotAppBridge
             setActivePanel={setActivePanel}
@@ -833,16 +829,16 @@ function AppContent() {
                 collapsed={isSidebarRail}
                 tooltip={PAGE_TOOLTIPS['submit-space']}
               />
+              <NavItem
+                icon={<Film size={15} />}
+                label="Montage Studio"
+                active={activePanel === 'montage'}
+                onClick={() => setActivePanel('montage')}
+                collapsed={isSidebarRail}
+                tooltip={PAGE_TOOLTIPS.montage}
+              />
               {!demoMode && (
                 <>
-                  <NavItem
-                    icon={<Film size={15} />}
-                    label="Montage Studio"
-                    active={activePanel === 'montage'}
-                    onClick={() => setActivePanel('montage')}
-                    collapsed={isSidebarRail}
-                    tooltip={PAGE_TOOLTIPS.montage}
-                  />
                   <NavItem
                     icon={<FileText size={15} />}
                     label="Script Studio"

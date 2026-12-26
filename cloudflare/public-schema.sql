@@ -96,10 +96,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_spaces_user_source_active
 CREATE INDEX IF NOT EXISTS idx_spaces_user_recorded
   ON spaces(user_id, recorded_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_spaces_source_ready
-  ON spaces(source_id, status, updated_at DESC)
-  WHERE source_id IS NOT NULL;
-
 CREATE TABLE IF NOT EXISTS space_parts (
   id TEXT PRIMARY KEY,
   space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -220,3 +216,35 @@ CREATE TABLE IF NOT EXISTS auto_heal_events (
 
 CREATE INDEX IF NOT EXISTS idx_auto_heal_sig_created
   ON auto_heal_events(error_signature, created_at DESC);
+
+-- Built-in AI Prompt Director daily quotas & atomic idempotency tracking
+CREATE TABLE IF NOT EXISTS director_usage_daily (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day_utc TEXT NOT NULL,
+  requests_used INTEGER NOT NULL DEFAULT 0,
+  daily_limit INTEGER NOT NULL DEFAULT 30,
+  last_request_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, day_utc),
+  CHECK (requests_used >= 0 AND requests_used <= daily_limit)
+);
+
+CREATE TABLE IF NOT EXISTS director_global_daily (
+  day_utc TEXT PRIMARY KEY,
+  requests_used INTEGER NOT NULL DEFAULT 0,
+  daily_limit INTEGER NOT NULL DEFAULT 100,
+  updated_at TEXT NOT NULL,
+  CHECK (requests_used >= 0 AND requests_used <= daily_limit)
+);
+
+CREATE TABLE IF NOT EXISTS director_idempotency (
+  request_key TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  units INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'failed')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_director_idempotency_user_created
+  ON director_idempotency(user_id, created_at DESC);

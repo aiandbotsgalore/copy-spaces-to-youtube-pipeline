@@ -30,6 +30,9 @@ const FORBIDDEN_PATTERNS = [
   { label: 'Personal Cloudflare D1 worker', re: /edge-slicer\.workers\.dev/i },
   { label: 'Documentary manuscript markers', re: /papertrail|paper_trail|masterpapertrai/i },
   { label: 'Personal speaker chips', re: /rick\s+doty|eric\s+hecker/i },
+  { label: 'Private editorial charter phrase', re: /defended\s+him\s+relentlessly|her\s+own\s+standards|angela_editorial_charter/i },
+  { label: 'Private montage manifest paths', re: /cue_sheet_audit_results|clips\/angela|investigative_knowledge_graph/i },
+  { label: 'Private documentary example quotes', re: /fantasizing\s+about\s+different\s+ways\s+to\s+murder\s+me|bash\s+my\s+skull\s+in/i },
 ];
 
 const FORBIDDEN_CHUNK_NAMES = [
@@ -41,7 +44,6 @@ const FORBIDDEN_CHUNK_NAMES = [
   /^VoiceProfileLibrary/i,
   /^AICopilotPanel/i,
   /^FloatingCopilotWidget/i,
-  /^MontageStudio/i,
   /^SiteAnalyticsPanel/i,
 ];
 

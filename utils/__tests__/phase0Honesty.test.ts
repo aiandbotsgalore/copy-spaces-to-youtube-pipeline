@@ -88,7 +88,7 @@ describe('Config and bundle hygiene', () => {
   });
   it('ignores the app\'s own write folders in the dev watcher and gitignores .spacepipe-studio', () => {
     expect(cfg).toContain("'**/.spacepipe-studio/**'");
-    expect(cfg).toContain("'**/public/output/**'");
+    expect(cfg).toMatch(/'\*\*\/public(?:\/output)?\/\*\*'/);
     expect(fs.readFileSync(path.resolve('.gitignore'), 'utf8')).toMatch(/^\.spacepipe-studio\/$/m);
   });
   it('no SAPI / System.Speech fallback remains', () => {

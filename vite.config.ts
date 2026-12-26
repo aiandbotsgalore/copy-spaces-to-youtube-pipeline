@@ -441,6 +441,7 @@ export default defineConfig(({ mode }) => {
     scriptStudioInstance ??= createScriptStudioMiddleware({ root: __dirname, getEnv: () => ({ ...process.env, ...loadEnv(mode, process.cwd(), '') }) });
     return scriptStudioInstance(req, res);
   };
+  const hmrEnabled = (env.VITE_HMR || process.env.VITE_HMR) === '1';
   return {
     base: './',
     define: {
@@ -448,25 +449,33 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: 5000,
+      strictPort: true,
       host: env.VITE_ALLOW_REMOTE === '1' || process.env.VITE_ALLOW_REMOTE === '1' ? '0.0.0.0' : '127.0.0.1',
       allowedHosts: true,
+      // Keep live HMR auto-reload and reload WebSocket off by default so background scripts,
+      // builds, server restarts, or file edits never force-refresh the browser and interrupt
+      // audio playback. Opt in with VITE_HMR=1 when actively live-editing UI styles.
+      hmr: hmrEnabled,
+      ...(hmrEnabled ? {} : { ws: false as const }),
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',
         'Cross-Origin-Embedder-Policy': 'credentialless',
       },
-      // The app's own writes (Script Studio state, Vox takes) must never trigger HMR or a server restart.
-      // Additionally ignore large asset, transcript, planning, agent, and build directories so the watcher doesn't exhaust Windows handles.
+      // The app's own writes (Script Studio state, Vox takes, data/audit logs, public assets)
+      // must never trigger HMR or a server restart. Also ignore large asset, transcript, planning,
+      // agent, and build directories so the watcher doesn't bloat RAM or exhaust Windows handles.
       watch: {
         ignored: [
           '**/.git/**',
           '**/.github/**',
           '**/.spacepipe-studio/**',
           '**/.spacepipe-studio-backups/**',
-          '**/public/output/**',
-          '**/public/transcripts/**',
-          '**/public/clips/**',
-          '**/public/pipeline_health.json',
-          '**/public/*.xml',
+          '**/.wrangler/**',
+          '**/public/**',
+          '**/public-demo/**',
+          '**/data/**',
+          '**/functions/**',
+          '**/voice_index/**',
           '**/clips.xml',
           '**/podcast.xml',
           '**/podcast_archive.xml',
@@ -474,17 +483,33 @@ export default defineConfig(({ mode }) => {
           '**/AGENTS.md',
           '**/scripts/**',
           '**/tests/**',
+          '**/e2e/**',
+          '**/test-results/**',
           '**/spaces/**',
           '**/cloudflare/**',
+          '**/.agent/**',
           '**/.agents/**',
+          '**/.opencode/**',
           '**/.planning/**',
           '**/.cache/**',
           '**/.gemini/**',
           '**/.devcontainer/**',
           '**/.pytest_cache/**',
           '**/.freebuff/**',
+          '**/__pycache__/**',
           '**/dist/**',
+          '**/dist-public/**',
           '**/docs/**',
+          '**/prompts/**',
+          '**/scratch/**',
+          '**/work/**',
+          '**/workers/**',
+          '**/temp_check/**',
+          '**/temp_kaggle_error/**',
+          '**/pretrained_models/**',
+          '**/Reaper-MCP-main/**',
+          '**/THE_PAPER_TRAIL_*/**',
+          '**/GEMINI4_*/**',
           '**/attached_assets/**',
           '**/best_saved_clips/**',
           '**/batches/**',
@@ -504,6 +529,12 @@ export default defineConfig(({ mode }) => {
           '**/*.mp3',
           '**/*.m4a',
           '**/*.mp4',
+          '**/*.pyc',
+          '**/*.log',
+          '**/*.tmp',
+          '**/*.bak',
+          '**/*.db',
+          '**/*.sqlite*',
         ],
       },
     },
@@ -516,6 +547,17 @@ export default defineConfig(({ mode }) => {
     },
     optimizeDeps: {
       entries: ['index.html'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        '@tanstack/react-query',
+        '@tanstack/react-virtual',
+        'lucide-react',
+        'fflate',
+        'hls.js',
+        'zod',
+      ],
       exclude: ['@sqlite.org/sqlite-wasm'],
     },
     worker: {
@@ -538,6 +580,15 @@ export default defineConfig(({ mode }) => {
                 if (/(?:^|\/)copilotExecutor$/.test(clean)) {
                   return path.resolve(__dirname, 'utils/copilotExecutor.public.ts');
                 }
+                if (/(?:^|\/)montageEditorial$/.test(clean)) {
+                  return path.resolve(__dirname, 'config/montageEditorial.public.ts');
+                }
+                if (/(?:^|\/)directorProfile$/.test(clean)) {
+                  return path.resolve(__dirname, 'utils/directorProfile.public.ts');
+                }
+                if (/(?:^|\/)montageClipSources$/.test(clean)) {
+                  return path.resolve(__dirname, 'utils/montageClipSources.public.ts');
+                }
                 return null;
               },
             },
@@ -545,6 +596,75 @@ export default defineConfig(({ mode }) => {
         : []),
       react(),
       tailwindcss(),
+      ...(!hmrEnabled
+        ? [
+            {
+              name: 'disable-vite-auto-reload-client',
+              configureServer(server: any) {
+                const NOOP_CLIENT = `
+globalThis.__PUBLIC_BUILD__ = ${JSON.stringify(isPublicBuild)};
+const sheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    sheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+}
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+export class ErrorOverlay extends HTMLElement {}
+`;
+                server.middlewares.use((req: any, res: any, next: any) => {
+                  const rawUrl = (req.url || '').split('?')[0];
+                  if (rawUrl === '/@vite/client') {
+                    res.statusCode = 200;
+                    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+                    res.setHeader('Cache-Control', 'no-cache');
+                    res.end(NOOP_CLIENT);
+                    return;
+                  }
+                  next();
+                });
+              },
+            },
+          ]
+        : []),
       {
         name: 'github-asset-proxy',
         configureServer(server) {

@@ -9,7 +9,7 @@ import {
   ExternalLink, Play, Pause, Volume2, Copy, Check, Download,
   SlidersHorizontal, ArrowDownCircle, Sparkles, Pencil, Users, X, RotateCcw,
   Save, CheckCircle2, Star, Plus, User, Clock,
-  Globe, Radio, Layers, ArrowRight, Headphones, Scissors, Film, HardDriveDownload,
+  Globe, Radio, Layers, ArrowRight, ArrowDown, ArrowUp, Headphones, Scissors, Film, HardDriveDownload,
   Tag, Bot, PanelLeftOpen, PanelLeftClose, PanelRightOpen, Bookmark, BookOpen, Split
 } from 'lucide-react';
 import { Release, ReleaseAsset, EnhancedConfig } from '../types';
@@ -24,7 +24,13 @@ import {
   triggerCloudTranscribe,
   updateCloudTranscriptSpeakers,
 } from '../utils/cloudApi';
-import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
+import {
+  getEpisodeRecordedDate,
+  getEpisodeDownloadedDate,
+  sortReleasesByRecordedDate,
+  sortReleasesByDateField,
+  type EpisodeDateSortField,
+} from '../utils/dates';
 import type { SlicerTurnTarget } from './AudioSlicerModal';
 import { TranscriptSearchBar, type ArchiveHostSummary } from './transcript/TranscriptSearchBar';
 import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModals';
@@ -655,6 +661,28 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const { layout, update: updateLayout, toggleSection, applyPreset, reset: resetLayout } = useTranscriptLayout();
   const [episodeQuery, setEpisodeQuery] = useState('');
   const [episodeFilter, setEpisodeFilter] = useState<'all'|'ready'|'audio'>('all');
+  const [episodeSortBy, setEpisodeSortBy] = useState<EpisodeDateSortField>(() => {
+    try {
+      const saved = localStorage.getItem('spacepipe:transcripts:sort-by:v1');
+      return saved === 'downloaded' ? 'downloaded' : 'aired';
+    } catch {
+      return 'aired';
+    }
+  });
+  const [episodeSortOrder, setEpisodeSortOrder] = useState<'desc' | 'asc'>(() => {
+    try {
+      const saved = localStorage.getItem('spacepipe:transcripts:sort-order:v1');
+      return saved === 'asc' ? 'asc' : 'desc';
+    } catch {
+      return 'desc';
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('spacepipe:transcripts:sort-by:v1', episodeSortBy); } catch {}
+  }, [episodeSortBy]);
+  useEffect(() => {
+    try { localStorage.setItem('spacepipe:transcripts:sort-order:v1', episodeSortOrder); } catch {}
+  }, [episodeSortOrder]);
   const [sidebarDrawer, setSidebarDrawer] = useState<'none'|'hosts'|'speaker'>('none');
   const [selectedSidebarHost, setSelectedSidebarHost] = useState<string>('ALL');
   const [sidebarHostQuery, setSidebarHostQuery] = useState<string>('');
@@ -788,7 +816,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   const effectiveReleases = useMemo((): Release[] => {
     if (cloudUser) {
-      return sortReleasesByRecordedDate(releases, 'desc');
+      return sortReleasesByDateField(releases, episodeSortBy, episodeSortOrder);
     }
     let list: Release[] = [];
     if (releases.length > 0 || (summaryIndex && summaryIndex.length > 0)) {
@@ -825,8 +853,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         };
       });
     }
-    return sortReleasesByRecordedDate(list, 'desc');
-  }, [cloudUser, releases, summaryIndex, globalIndex, owner, repo]);
+    return sortReleasesByDateField(list, episodeSortBy, episodeSortOrder);
+  }, [cloudUser, releases, summaryIndex, globalIndex, owner, repo, episodeSortBy, episodeSortOrder]);
 
   const summaryIndexMap = useMemo(() => {
     const map = new Map<string | number, EpisodeSummary>();
@@ -1114,10 +1142,18 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     }
     return null;
   }, [effectiveReleases]);
+  const lastHandledSelectKeyRef = useRef<string | null>(null);
+  const lastHandledPartKeyRef = useRef<string | null>(null);
   const lastHandledJumpNonceRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (initialReleaseId == null) return;
+    const jumpKey = `${initialJumpNonce ?? 0}:${String(initialReleaseId)}`;
+    if (lastHandledSelectKeyRef.current === jumpKey) return;
     const match = resolveTargetRelease(initialReleaseId);
+    if (!match && typeof initialReleaseId !== 'number') return;
+    if (match) {
+      lastHandledSelectKeyRef.current = jumpKey;
+    }
     if (initialPartNumber && initialPartNumber >= 1) {
       setSelectedPartNum(initialPartNumber);
     }
@@ -1160,10 +1196,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   // Once the target episode's parts are known, select the exact part pill (and seek/play if requested)
   useEffect(() => {
     if (initialReleaseId == null || !selectedRelease) return;
+    const jumpKey = `${initialJumpNonce ?? 0}:${String(initialReleaseId)}`;
+    if (lastHandledPartKeyRef.current === jumpKey) return;
     const matched = resolveTargetRelease(initialReleaseId);
     const isTarget = Boolean(matched && matched.id === selectedRelease.id);
     if (!isTarget || episodeParts.length === 0) return;
 
+    lastHandledPartKeyRef.current = jumpKey;
     const targetPart =
       (initialPartNumber && episodeParts.find(p => p.partNumber === initialPartNumber)) ||
       (initialStartSec !== undefined ? resolvePartForGlobalSec(episodeParts, initialStartSec) : null);
@@ -1836,6 +1875,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     () => Boolean(cloudUser && hasAnyActiveEpisodeWork(releases)),
     [cloudUser, releases]
   );
+  const selectedReleaseRef = useRef(selectedRelease);
+  selectedReleaseRef.current = selectedRelease;
+  const hasLoadedTranscriptRef = useRef(hasLoadedTranscript);
+  hasLoadedTranscriptRef.current = hasLoadedTranscript;
 
   useEffect(() => {
     if (!cloudUser || !hasActiveCloudWork) return;
@@ -1849,8 +1892,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
           'desc'
         );
         setReleases(mapped);
-        if (selectedRelease && !hasLoadedTranscript) {
-          const updated = mapped.find(r => r.id === selectedRelease.id);
+        const currentSelected = selectedReleaseRef.current;
+        if (currentSelected && !hasLoadedTranscriptRef.current) {
+          const updated = mapped.find(r => r.id === currentSelected.id);
           if (updated && pickTranscriptAsset(updated)) {
             stopTranscriptPolling();
             currentLoadedIdRef.current = updated.id;
@@ -1866,7 +1910,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [cloudUser, hasActiveCloudWork, selectedRelease, hasLoadedTranscript, loadTranscript, stopTranscriptPolling]);
+  }, [cloudUser, hasActiveCloudWork, loadTranscript, stopTranscriptPolling]);
 
   const handleGenerateTranscript = async () => {
     if (!selectedRelease || !hasCredentials) return;
@@ -3204,32 +3248,36 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setAudioZipSuccess(null);
     setAudioZipProgress({
       current: 1,
-      total: 47,
-      currentTitle: `Preparing Angela audio clips archive (47 clips: 35 .wav cuts + 12 quotes)...`,
+      total: Math.max(1, extractedAudioClips.length),
+      currentTitle: __PUBLIC_BUILD__
+        ? `Preparing speaker audio clips archive…`
+        : `Preparing Angela audio clips archive (47 clips: 35 .wav cuts + 12 quotes)...`,
       percent: 25,
     });
 
     try {
-      const staticZipUrl = './clips/Angela_All_Audio_Clips.zip';
-      const headCheck = await fetch(staticZipUrl, { method: 'HEAD' });
-      if (headCheck.ok) {
-        setAudioZipProgress({
-          current: 47,
-          total: 47,
-          currentTitle: 'Starting direct download: Angela_All_Audio_Clips_(47_Clips).zip (38.6 MB)...',
-          percent: 95,
-        });
+      if (!__PUBLIC_BUILD__) {
+        const staticZipUrl = './clips/Angela_All_Audio_Clips.zip';
+        const headCheck = await fetch(staticZipUrl, { method: 'HEAD' });
+        if (headCheck.ok) {
+          setAudioZipProgress({
+            current: 47,
+            total: 47,
+            currentTitle: 'Starting direct download: Angela_All_Audio_Clips_(47_Clips).zip (38.6 MB)...',
+            percent: 95,
+          });
 
-        const downloadAnchor = document.createElement('a');
-        downloadAnchor.href = staticZipUrl;
-        downloadAnchor.download = `Angela_All_Audio_Clips_(47_Clips).zip`;
-        document.body.appendChild(downloadAnchor);
-        downloadAnchor.click();
-        document.body.removeChild(downloadAnchor);
+          const downloadAnchor = document.createElement('a');
+          downloadAnchor.href = staticZipUrl;
+          downloadAnchor.download = `Angela_All_Audio_Clips_(47_Clips).zip`;
+          document.body.appendChild(downloadAnchor);
+          downloadAnchor.click();
+          document.body.removeChild(downloadAnchor);
 
-        setAudioZipSuccess(`Downloaded Angela_All_Audio_Clips_(47_Clips).zip containing all 47 master audio clips (38.6 MB)!`);
-        setTimeout(() => setAudioZipProgress(null), 3000);
-        return;
+          setAudioZipSuccess(`Downloaded Angela_All_Audio_Clips_(47_Clips).zip containing all 47 master audio clips (38.6 MB)!`);
+          setTimeout(() => setAudioZipProgress(null), 3000);
+          return;
+        }
       }
 
       // Fallback: Dynamic zip generation via fflate
@@ -3737,6 +3785,36 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   </button>
                 </div>
 
+                <div className="sp-sort-row" role="group" aria-label="Sort transcripts by date">
+                  <button
+                    type="button"
+                    className={episodeSortBy === 'aired' ? 'active' : ''}
+                    aria-pressed={episodeSortBy === 'aired'}
+                    onClick={() => { setEpisodeSortBy('aired'); setSidebarDisplayLimit(50); }}
+                    title="Sort by the date each episode originally aired"
+                  >
+                    Date Aired
+                  </button>
+                  <button
+                    type="button"
+                    className={episodeSortBy === 'downloaded' ? 'active' : ''}
+                    aria-pressed={episodeSortBy === 'downloaded'}
+                    onClick={() => { setEpisodeSortBy('downloaded'); setSidebarDisplayLimit(50); }}
+                    title="Sort by the date each episode was downloaded into the app"
+                  >
+                    Downloaded
+                  </button>
+                  <button
+                    type="button"
+                    className="sp-sort-dir"
+                    onClick={() => { setEpisodeSortOrder(prev => prev === 'desc' ? 'asc' : 'desc'); setSidebarDisplayLimit(50); }}
+                    title={episodeSortOrder === 'desc' ? 'Newest first (click for oldest first)' : 'Oldest first (click for newest first)'}
+                    aria-label={episodeSortOrder === 'desc' ? 'Newest first, switch to oldest first' : 'Oldest first, switch to newest first'}
+                  >
+                    {episodeSortOrder === 'desc' ? <ArrowDown size={12} /> : <ArrowUp size={12} />}
+                  </button>
+                </div>
+
                 {/* Active Host Pill */}
                 {selectedSidebarHost !== 'ALL' && (
                   <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-950/60 border border-indigo-500/40 text-xs">
@@ -4020,7 +4098,19 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   <div className="flex-1 min-w-0">
                     <p className={`text-xs font-semibold truncate ${isSelected ? 'text-white font-bold' : 'text-slate-300'}`}>{release.name || release.tag_name}</p>
                     <div className="sp-rail-meta flex items-center gap-2 mt-1 flex-wrap">
-                      <span className="text-[11px] text-slate-400">{getEpisodeRecordedDate(release).displayDate}</span>
+                      {(() => {
+                        const airedDate = getEpisodeRecordedDate(release);
+                        const downloadedDate = getEpisodeDownloadedDate(release);
+                        const isDownloadedSort = episodeSortBy === 'downloaded';
+                        return (
+                          <span
+                            className="text-[11px] text-slate-400"
+                            title={`Originally aired ${airedDate.displayDate} · Downloaded ${downloadedDate.displayDate}`}
+                          >
+                            {isDownloadedSort ? `Added ${downloadedDate.displayDate}` : airedDate.displayDate}
+                          </span>
+                        );
+                      })()}
                       {(() => {
                         const host = getEpisodeHost(release);
                         return host ? (

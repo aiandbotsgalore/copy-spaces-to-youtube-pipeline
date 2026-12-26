@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { useMontage, MontageClipItem, HARD_EXCLUDE_PHRASE, AutoCuratorMode, DIRECTOR_LAST_PROMPT_KEY } from '../contexts/MontageContext';
 import { useCopilot } from '../contexts/CopilotContext';
+import { useOptionalCloudAuth } from '../contexts/AuthContext';
 import { EnhancedConfig } from '../types';
 import { PromptDirector } from './PromptDirector';
 import { TensionArc } from './TensionArc';
@@ -58,27 +59,14 @@ import { isStandaloneClipUrl } from './clips/clipUtils';
 import { getClipRecordedDate } from '../utils/dates';
 import { SORT_MAX_CLIPS, SORT_MIN_CLIPS, applySortOrder, buildSortItems, orderChangesTimeline } from '../utils/aiSort';
 import { callSortClips } from '../utils/directorClient';
-import type { CanonicalClip as RawCatalogClip, ManifestClip as RawManifestClip } from '../types';
-import { fetchJsonCandidates } from '../utils/safeFetch';
-import { buildClipsCatalogCandidates } from '../hooks/useClipsCatalog';
+import {
+  loadMontageAvailableClips,
+  MONTAGE_CATEGORY_PRESETS,
+  MONTAGE_ESCALATION_TOOLTIP,
+  MONTAGE_IS_PUBLIC_EDITION,
+  MONTAGE_SEARCH_PLACEHOLDER,
+} from '../utils/montageClipSources';
 import { appDialog } from '../contexts/DialogContext';
-
-interface AuditCueItem {
-  cue_id: string;
-  category: string;
-  quote_id: string;
-  status: 'EXISTS' | 'READY_FOR_EXTRACTION' | 'SOURCE_NOT_AVAILABLE';
-  episode_key: string;
-  episode_id: string;
-  speaker: string;
-  filename: string | null;
-  audio_url: string | null;
-  start_seconds?: number | null;
-  end_seconds?: number | null;
-  duration?: number;
-  verbatim: string;
-  note: string;
-}
 
 const STUDIO_LAYOUT_KEY = 'spacepipe_studio_layout_v1';
 const DIRECTOR_MIN_PX = 44;
@@ -153,6 +141,10 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
   } = useMontage();
 
   const copilot = useCopilot();
+  const auth = useOptionalCloudAuth();
+  const cloudUser = auth?.cloudUser ?? null;
+  const [useDemoClipsWhileSignedIn, setUseDemoClipsWhileSignedIn] = useState(false);
+  const [clipSourceKind, setClipSourceKind] = useState<'local' | 'cloud' | 'demo'>('local');
 
   // Resizable layout (persisted): left/right pane split and the Director panel height
   const [layout, setLayout] = useState<StudioLayout>(loadStudioLayout);
@@ -234,7 +226,24 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
-  // Load clips dynamically from clips_catalog.json, manifest.json, and cue_sheet_audit_results.json
+  // Reset solo playback and demo toggle when the active cloud account changes
+  useEffect(() => {
+    setUseDemoClipsWhileSignedIn(false);
+    setFailedAudioUrls({});
+    setPreviewClipId(null);
+    setIsPreviewPlaying(false);
+    const audio = previewAudioRef.current;
+    if (audio) {
+      if (soloTimeUpdateRef.current) {
+        audio.removeEventListener('timeupdate', soloTimeUpdateRef.current);
+        soloTimeUpdateRef.current = null;
+      }
+      audio.pause();
+      audio.src = '';
+    }
+  }, [cloudUser?.id]);
+
+  // Load clips dynamically from the environment-appropriate clip source module
   useEffect(() => {
     let isMounted = true;
     const controller = new AbortController();
@@ -243,157 +252,35 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
 
     const fetchAllClips = async () => {
       setLoadingClips(true);
-      const combined: MontageClipItem[] = [];
-      const seenQuotes = new Set<string>();
-
-      // 1. Fetch cue_sheet_audit_results.json if generated
       try {
-        const auditHit = await fetchJsonCandidates<AuditCueItem[]>(
-          [
-            'cue_sheet_audit_results.json',
-            '/cue_sheet_audit_results.json',
-            ...(owner && repo ? [`https://raw.githubusercontent.com/${owner}/${repo}/master/public/cue_sheet_audit_results.json`] : []),
-          ],
-          { signal: controller.signal, validate: d => Array.isArray(d) }
-        );
-        if (auditHit?.data) {
-          auditHit.data.forEach(item => {
-            const quoteText = item.verbatim || '';
-            seenQuotes.add(quoteText.trim().toLowerCase());
-            combined.push({
-              id: `cue_${item.cue_id}_${item.quote_id}`,
-              title: `${item.cue_id}: ${item.quote_id} (${item.category})`,
-              quote: quoteText,
-              speaker: item.speaker || 'Angela Maggard',
-              sourceTitle: item.episode_key.replace(/_/g, ' '),
-              sourceTag: item.episode_id,
-              sourceDate: item.episode_id.startsWith('2026') ? item.episode_id.slice(0, 8).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3') : '2026-09-18',
-              audioUrl: item.audio_url || undefined,
-              startSec: item.start_seconds || 0,
-              endSec: item.end_seconds || (item.start_seconds ? item.start_seconds + (item.duration || 15) : 30),
-              windowPlaceholder: item.start_seconds == null && item.end_seconds == null,
-              category: item.category,
-              severity: item.category.includes('Allegation') ? 9 : 8,
-              quoteId: item.quote_id,
-              status: item.status,
-              isExcluded: item.verbatim.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase()),
-            });
-          });
+        const result = await loadMontageAvailableClips({
+          owner,
+          repo,
+          signal: controller.signal,
+          cloudUserId: cloudUser?.id || null,
+          useDemoFallback: useDemoClipsWhileSignedIn,
+        });
+        if (isMounted && !controller.signal.aborted) {
+          setAvailableClips(result.clips);
+          setClipSourceKind(result.sourceKind);
+          setLoadingClips(false);
         }
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
-        console.warn('Notice: cue_sheet_audit_results.json not yet generated or loaded:', err);
-      }
-
-      // 2. Fetch local/raw Angela clips manifest
-      try {
-        const manHit = await fetchJsonCandidates<RawManifestClip[]>(
-          [
-            'clips/angela/manifest.json',
-            '/clips/angela/manifest.json',
-            ...(owner && repo ? [`https://raw.githubusercontent.com/${owner}/${repo}/master/public/clips/angela/manifest.json`] : []),
-          ],
-          { signal: controller.signal, validate: d => Array.isArray(d) }
-        );
-        if (manHit?.data) {
-          manHit.data.forEach(m => {
-            const quoteKey = (m.quote || m.title).trim().toLowerCase();
-            if (!seenQuotes.has(quoteKey)) {
-              seenQuotes.add(quoteKey);
-              const isHardExcluded = quoteKey.includes(HARD_EXCLUDE_PHRASE.toLowerCase());
-              const clipDur = m.duration || 30;
-              combined.push({
-                id: `man_${m.id}`,
-                title: m.title,
-                quote: m.quote,
-                speaker: m.speaker || 'Angela Maggard',
-                sourceTitle: m.space_title || 'Twitter Space Archive',
-                sourceTag: m.space_tag,
-                sourceDate: m.space_tag?.startsWith('2026') ? m.space_tag.slice(0, 8).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3') : '2026-09-18',
-                audioUrl: m.url || `clips/angela/${m.filename}`,
-                startSec: 0,
-                endSec: clipDur,
-                sourceDurationSec: m.duration,
-                windowPlaceholder: !m.duration,
-                windowVerified: !!m.duration,
-                category: m.category || (m.title.toLowerCase().includes('predator') || m.title.toLowerCase().includes('abuse') ? 'Direct Allegation' : 'Retaliation & Disclosure'),
-                severity: 8,
-                quoteId: m.quote_id,
-                status: 'EXISTS',
-                isExcluded: isHardExcluded,
-              });
-            }
-          });
+        console.warn('Notice: Montage clip library fetch skipped:', err);
+        if (isMounted && !controller.signal.aborted) {
+          setAvailableClips([]);
+          setLoadingClips(false);
         }
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
-        console.warn('Notice: clips/angela/manifest.json fetch skipped:', err);
-      }
-
-      // 3. Fetch clips_catalog.json (Releases catalog) with content-type validation
-      try {
-        const catHit = await fetchJsonCandidates<RawCatalogClip[]>(
-          buildClipsCatalogCandidates(owner, repo),
-          { cache: 'no-store', signal: controller.signal, validate: d => Array.isArray(d) }
-        );
-        if (catHit?.data) {
-          catHit.data.forEach((c, idx) => {
-            const quoteKey = (c.transcript_snippet || c.title).trim().toLowerCase();
-            if (!seenQuotes.has(quoteKey)) {
-              seenQuotes.add(quoteKey);
-              const isHardExcluded = quoteKey.includes(HARD_EXCLUDE_PHRASE.toLowerCase());
-              const audioUrl = c.download_url || c.file_path;
-              const isStandalone = Boolean(audioUrl && isStandaloneClipUrl(audioUrl));
-              const clipDur = (c.duration && c.duration > 0)
-                ? c.duration
-                : Math.max(1, (c.end_seconds || 0) - (c.start_seconds || 0));
-              const recordedDate = c.episode_date || getClipRecordedDate(c as any).rawDateStr || '2026-09-08';
-              combined.push({
-                id: `cat_${idx}_${c.start_seconds}`,
-                title: c.title,
-                quote: c.transcript_snippet || c.title,
-                speaker: (c.speakers && c.speakers[0]) || 'Speaker',
-                sourceTitle: c.episode || 'Twitter Space',
-                sourceTag: c.release_tag || c.episode,
-                sourceDate: recordedDate,
-                audioUrl,
-                startSec: isStandalone ? 0 : c.start_seconds,
-                endSec: isStandalone ? clipDur : c.end_seconds,
-                ...(isStandalone
-                  ? {
-                      origStartSec: 0,
-                      origEndSec: clipDur,
-                      episodeStartSec: c.start_seconds,
-                      episodeEndSec: c.end_seconds,
-                      sourceDurationSec: clipDur,
-                      windowVerified: true,
-                    }
-                  : {}),
-                category: c.category || 'Highlights',
-                severity: c.viral_score || 7,
-                status: 'EXISTS',
-                isExcluded: isHardExcluded,
-              });
-            }
-          });
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
-        console.warn('Notice: clips_catalog.json fetch skipped:', err);
-      }
-
-      if (isMounted && !controller.signal.aborted) {
-        setAvailableClips(combined);
-        setLoadingClips(false);
       }
     };
 
-    fetchAllClips();
+    void fetchAllClips();
     return () => {
       isMounted = false;
       controller.abort();
     };
-  }, [config?.ownerName, config?.repoName]);
+  }, [config?.ownerName, config?.repoName, cloudUser?.id, useDemoClipsWhileSignedIn]);
 
   // Auto-reconcile timeline clips if newly extracted master audio assets became available
   useEffect(() => {
@@ -422,27 +309,20 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
 
   // Filter available clips
   const filteredClips = useMemo(() => {
+    const activePreset = MONTAGE_CATEGORY_PRESETS.find(p => p.id === selectedCategory);
     return availableClips.filter(c => {
       // Exclude hard blacklisted quote or editor-blacklisted
-      const isHard = c.quote && c.quote.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase());
+      const isHard =
+        Boolean(HARD_EXCLUDE_PHRASE) &&
+        Boolean(c.quote) &&
+        c.quote.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase());
       const isBl = isHard || isBlacklisted(c.quoteId || '') || isBlacklisted(c.id) || isBlacklisted(c.quote);
       if (hideBlacklisted && isBl) return false;
 
       // Category filter
-      if (selectedCategory !== 'ALL') {
+      if (selectedCategory !== 'ALL' && activePreset) {
         const cat = (c.category || '').toLowerCase();
-        if (selectedCategory === 'allegations' && !cat.includes('allegation') && !cat.includes('predator') && !cat.includes('abuse')) {
-          return false;
-        }
-        if (selectedCategory === 'retaliation' && !cat.includes('retaliation') && !cat.includes('threat') && !cat.includes('doxx') && !cat.includes('lawsuit')) {
-          return false;
-        }
-        if (selectedCategory === 'evidence' && !cat.includes('evidence') && !cat.includes('method') && !cat.includes('archive')) {
-          return false;
-        }
-        if (selectedCategory === 'humor' && !cat.includes('humor') && !cat.includes('banter')) {
-          return false;
-        }
+        if (!activePreset.match(cat)) return false;
       }
 
       // Status filter
@@ -733,7 +613,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-                Montage Studio &amp; Audio Documentary Curator
+                {MONTAGE_IS_PUBLIC_EDITION ? 'Montage Studio & Highlight Curator' : 'Montage Studio & Audio Documentary Curator'}
               </h1>
               <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono text-[11px] uppercase font-bold border border-indigo-500/30">
                 Studio Edition
@@ -805,18 +685,20 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
                 <span>AI Sort</span>
               </button>
 
-              <button
-                onClick={() => {
-                  if (copilot.activePanelNavHandler) {
-                    copilot.activePanelNavHandler('ai-copilot');
-                  }
-                }}
-                className="flex items-center gap-1.5 px-2.5 py-1 bg-gradient-to-r from-violet-900/60 to-indigo-900/60 hover:from-violet-800 hover:to-indigo-800 text-violet-200 hover:text-white border border-violet-500/40 rounded-lg text-[11px] font-semibold transition-all cursor-pointer shadow-sm mr-1"
-                title="Open AI Studio Copilot for this montage reel"
-              >
-                <Bot size={11} className="text-violet-400" />
-                <span>AI Producer</span>
-              </button>
+              {!MONTAGE_IS_PUBLIC_EDITION && (
+                <button
+                  onClick={() => {
+                    if (copilot.activePanelNavHandler) {
+                      copilot.activePanelNavHandler('ai-copilot');
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1 bg-gradient-to-r from-violet-900/60 to-indigo-900/60 hover:from-violet-800 hover:to-indigo-800 text-violet-200 hover:text-white border border-violet-500/40 rounded-lg text-[11px] font-semibold transition-all cursor-pointer shadow-sm mr-1"
+                  title="Open AI Studio Copilot for this montage reel"
+                >
+                  <Bot size={11} className="text-violet-400" />
+                  <span>AI Producer</span>
+                </button>
+              )}
 
               <span className="text-[11px] text-slate-400 flex items-center gap-1 ml-1">
                 <Sparkles size={12} className="text-amber-400" /> Auto-Curate:
@@ -824,7 +706,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
               <button
                 onClick={() => autoCurate('escalation', availableClips)}
                 className="px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-300 hover:text-white border border-indigo-500/30 rounded-lg text-[11px] font-semibold transition-all cursor-pointer"
-                title="Curate by Dramatic Escalation: Context -> Core Allegations -> Retaliation/Disclosures"
+                title={MONTAGE_ESCALATION_TOOLTIP}
               >
                 Escalation Arc
               </button>
@@ -981,7 +863,9 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
                 </div>
                 <h3 className="font-bold text-slate-300 text-sm mb-1">Your Sequence Timeline is Empty</h3>
                 <p className="text-xs text-slate-400 max-w-sm mb-4">
-                  Drag and drop clips from the Cloud Library on the right, or click an Auto-Curate preset above to assemble an opening documentary montage.
+                  {MONTAGE_IS_PUBLIC_EDITION
+                    ? 'Drag and drop clips from the Cloud Clip Library on the right, or click an Auto-Curate preset above to assemble a highlight montage.'
+                    : 'Drag and drop clips from the Cloud Library on the right, or click an Auto-Curate preset above to assemble an opening documentary montage.'}
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -1082,10 +966,21 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2">
                 <Radio size={16} className="text-indigo-400" />
-                <h2 className="font-bold text-white text-sm">Cloud Clip Library</h2>
+                <h2 className="font-bold text-white text-sm">
+                  {MONTAGE_IS_PUBLIC_EDITION && cloudUser && !useDemoClipsWhileSignedIn ? 'My Cloud Clips' : 'Cloud Clip Library'}
+                </h2>
                 <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono text-[11px]">
                   {filteredClips.length} available
                 </span>
+                {MONTAGE_IS_PUBLIC_EDITION && cloudUser && useDemoClipsWhileSignedIn && (
+                  <button
+                    type="button"
+                    onClick={() => setUseDemoClipsWhileSignedIn(false)}
+                    className="px-2 py-0.5 rounded-full bg-indigo-950/70 border border-indigo-500/40 text-indigo-300 hover:text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    Back to My Clips
+                  </button>
+                )}
               </div>
 
               {/* Status filter tabs */}
@@ -1122,7 +1017,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
               <input
                 type="text"
-                placeholder="Search transcripts, speakers, quote IDs (e.g. D02, R02, AQ-0002), or keywords…"
+                placeholder={MONTAGE_SEARCH_PLACEHOLDER}
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-8 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
@@ -1140,13 +1035,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
             {/* Category Filter Pills & Blacklist Toggle */}
             <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
               <div className="flex items-center gap-1.5 flex-wrap">
-                {[
-                  { id: 'ALL', label: 'All Categories' },
-                  { id: 'allegations', label: 'Direct Allegations' },
-                  { id: 'retaliation', label: 'Retaliation & Disclosures' },
-                  { id: 'evidence', label: 'Evidence & Archives' },
-                  { id: 'humor', label: 'Humor & Banter' },
-                ].map(c => (
+                {MONTAGE_CATEGORY_PRESETS.map(c => (
                   <button
                     key={c.id}
                     onClick={() => setSelectedCategory(c.id)}
@@ -1185,13 +1074,32 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
                 <span className="text-xs">Loading cloud clips catalog…</span>
               </div>
             ) : filteredClips.length === 0 ? (
-              <div className="h-64 flex flex-col items-center justify-center text-center p-8 text-slate-400">
-                <Search size={24} className="text-slate-500 mb-2" />
-                <p className="text-xs">No clips match your search query and filters.</p>
+              <div className="h-64 flex flex-col items-center justify-center text-center p-8 text-slate-400 space-y-3">
+                <Search size={24} className="text-slate-500" />
+                {MONTAGE_IS_PUBLIC_EDITION && cloudUser && clipSourceKind === 'cloud' && availableClips.length === 0 ? (
+                  <>
+                    <p className="text-xs text-slate-300 font-semibold">No saved cloud clips yet</p>
+                    <p className="text-xs text-slate-400 max-w-xs">
+                      Slice highlight clips from any Space in your Library or Transcripts, and they will appear here automatically.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setUseDemoClipsWhileSignedIn(true)}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Load Demo Clips to Try Studio
+                    </button>
+                  </>
+                ) : (
+                  <p className="text-xs">No clips match your search query and filters.</p>
+                )}
               </div>
             ) : (
               filteredClips.slice(0, visibleClipCount).map(clip => {
-                const isHardExcluded = clip.quote && clip.quote.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase());
+                const isHardExcluded =
+                  Boolean(HARD_EXCLUDE_PHRASE) &&
+                  Boolean(clip.quote) &&
+                  clip.quote.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase());
                 const isExcluded = isHardExcluded || isBlacklisted(clip.quoteId || '') || isBlacklisted(clip.id) || isBlacklisted(clip.quote);
                 const isAlreadyInTimeline = timelineIdSet.has(clip.id) || Boolean(clip.quote && timelineQuoteSet.has(clip.quote));
                 const isSoloPlaying = previewClipId === clip.id && isPreviewPlaying;

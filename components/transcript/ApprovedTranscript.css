@@ -21,6 +21,11 @@
 .sp-approved .sp-filter-people button:hover {background:#1c2944;color:#eef2ff;}
 .sp-approved .sp-filter-people button.active {background:#30276b;border-color:#7257ff;color:white;font-weight:600;}
 .sp-approved .sp-filter-people button.active-speaker {background:#0b3b2e;border-color:#10b981;color:#d1fae5;font-weight:600;}
+.sp-approved .sp-sort-row {display:flex;gap:4px;min-width:0;align-items:stretch;}
+.sp-approved .sp-sort-row button {flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:4px;font-size:11px;border-radius:6px;padding:5px 6px;background:#121b2e;color:#a3b1cb;border:1px solid #25344e;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color .15s,border-color .15s,color .15s;}
+.sp-approved .sp-sort-row button:hover {background:#1c2944;color:#eef2ff;}
+.sp-approved .sp-sort-row button.active {background:#30276b;border-color:#7257ff;color:white;font-weight:600;}
+.sp-approved .sp-sort-row button.sp-sort-dir {flex:0 0 30px;padding:5px 0;color:#c4d0e8;}
 .sp-approved .sp-rail-card {padding:11px 12px;border-bottom:1px solid #243049;min-height:75px;}
 .sp-approved .sp-rail-card:hover {background:#16233b;}
 .sp-approved .sp-rail-card.border-l-4 {border-left-width:2px;background:#1b1a47;}

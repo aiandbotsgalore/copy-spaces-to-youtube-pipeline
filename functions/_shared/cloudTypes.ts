@@ -91,6 +91,13 @@ export interface CloudEnv {
   CF_PAGES_PROJECT?: string;
   GITHUB_AUTO_HEAL_TOKEN?: string;
   GITHUB_AUTO_HEAL_REPO?: string;
+  DIRECTOR_API_KEY?: string;
+  INCEPTION_API_KEY?: string;
+  DIRECTOR_BASE_URL?: string;
+  INCEPTION_BASE_URL?: string;
+  DIRECTOR_MODEL?: string;
+  DIRECTOR_DAILY_USER_LIMIT?: string;
+  DIRECTOR_DAILY_GLOBAL_LIMIT?: string;
 }
 
 export interface PagesEventContext<E = CloudEnv, P = Record<string, string>> {

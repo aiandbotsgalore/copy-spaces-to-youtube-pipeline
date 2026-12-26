@@ -22,8 +22,27 @@ export function isPlaceholderAudioUrl(url?: string | null): boolean {
   );
 }
 
+const CLOUD_MEDIA_PATH_RE = /^\/media\/[A-Za-z0-9_-]{16,64}\.(?:m4a|mp3)$/i;
+
+/** Returns true when `url` is a same-origin SpacePipe cloud media URL (`/media/<token>.m4a|mp3`). */
+export function isSameOriginCloudMediaUrl(url?: string | null, pageOrigin?: string): boolean {
+  if (!url) return false;
+  const trimmed = String(url).trim();
+  if (CLOUD_MEDIA_PATH_RE.test(trimmed)) return true;
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    const u = new URL(trimmed);
+    const origin = pageOrigin ?? (typeof location !== 'undefined' ? location.origin : '');
+    return Boolean(origin && u.origin === origin && CLOUD_MEDIA_PATH_RE.test(u.pathname));
+  } catch {
+    return false;
+  }
+}
+
 export function needsAudioProxy(url: string, pageOrigin?: string): boolean {
-  if (!url || !/^https:\/\//i.test(url)) return false;
+  if (!url) return false;
+  if (isSameOriginCloudMediaUrl(url, pageOrigin)) return true;
+  if (!/^https:\/\//i.test(url)) return false;
   if (isPlaceholderAudioUrl(url)) return false;
   try {
     const u = new URL(url);
@@ -39,7 +58,11 @@ export function needsAudioProxy(url: string, pageOrigin?: string): boolean {
 
 /** The URL to use when the browser must read the bytes (fetch / decodeAudioData / metadata probe). */
 export function toFetchableUrl(url: string, pageOrigin?: string): string {
-  if (!url || isPlaceholderAudioUrl(url)) return url || '';
+  if (!url) return '';
+  if (isSameOriginCloudMediaUrl(url, pageOrigin)) {
+    return `${AUDIO_PROXY_PATH}?url=${encodeURIComponent(url)}`;
+  }
+  if (isPlaceholderAudioUrl(url)) return url || '';
   if (!needsAudioProxy(url, pageOrigin)) return url;
   const edgeBase = getEdgeSlicerBaseUrl();
   if (edgeBase) {
@@ -76,7 +99,13 @@ export function toSliceableUrl(
   durationSec?: number,
   pageOrigin?: string
 ): string {
-  if (!url || isPlaceholderAudioUrl(url)) return url || '';
+  if (!url) return '';
+  // Same-origin cloud media always routes through the ownership-checked /api/montage/audio
+  // endpoint without mid-file raw byte-range slicing (MP4/M4A files require intact container headers).
+  if (isSameOriginCloudMediaUrl(url, pageOrigin)) {
+    return `${AUDIO_PROXY_PATH}?url=${encodeURIComponent(url)}`;
+  }
+  if (isPlaceholderAudioUrl(url)) return url || '';
   if (
     startSec !== undefined &&
     endSec !== undefined &&

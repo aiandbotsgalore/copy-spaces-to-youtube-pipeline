@@ -134,6 +134,87 @@ export function getEpisodeRecordedDate(release?: {
   };
 }
 
+export type EpisodeDateSortField = 'aired' | 'downloaded';
+
+/**
+ * Extracts the timestamp when an episode was downloaded / added into the app.
+ * Prioritizes:
+ *  1. `created_at` (Cloud Space creation timestamp or GitHub release creation timestamp)
+ *  2. `published_at` (GitHub release publish/ingest timestamp)
+ *  3. Fallback to `getEpisodeRecordedDate(release)` when neither is valid
+ */
+export function getEpisodeDownloadedDate(release?: {
+  body?: string | null;
+  tag_name?: string;
+  name?: string;
+  published_at?: string;
+  created_at?: string;
+  episode_date?: string;
+} | null): EpisodeDateInfo {
+  const rel = release || {};
+  const raw = (rel.created_at || rel.published_at || '').trim();
+  if (raw) {
+    const parsed = new Date(raw);
+    if (!isNaN(parsed.getTime())) {
+      const y = parsed.getUTCFullYear();
+      const m = parsed.getUTCMonth();
+      const d = parsed.getUTCDate();
+      return {
+        dateObj: parsed,
+        timestampMs: parsed.getTime(),
+        displayDate: `${MONTH_NAMES[m] ?? '???'} ${d}, ${y}`,
+        rawDateStr: `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+      };
+    }
+  }
+  return getEpisodeRecordedDate(rel);
+}
+
+/**
+ * Sorts an array of releases by the date they were downloaded/added into the app (newest first by default).
+ */
+export function sortReleasesByDownloadedDate<T extends {
+  body?: string | null;
+  tag_name?: string;
+  name?: string;
+  published_at?: string;
+  created_at?: string;
+  episode_date?: string;
+}>(releases: T[], order: 'desc' | 'asc' = 'desc'): T[] {
+  if (!Array.isArray(releases)) return [];
+  return [...releases].sort((a, b) => {
+    const diff = getEpisodeDownloadedDate(b).timestampMs - getEpisodeDownloadedDate(a).timestampMs;
+    if (diff !== 0) {
+      return order === 'desc' ? diff : -diff;
+    }
+    const airedDiff = getEpisodeRecordedDate(b).timestampMs - getEpisodeRecordedDate(a).timestampMs;
+    if (airedDiff !== 0) {
+      return order === 'desc' ? airedDiff : -airedDiff;
+    }
+    return (b.tag_name || '').localeCompare(a.tag_name || '');
+  });
+}
+
+/**
+ * Sorts releases either by original air date ('aired') or by download/ingest date ('downloaded').
+ */
+export function sortReleasesByDateField<T extends {
+  body?: string | null;
+  tag_name?: string;
+  name?: string;
+  published_at?: string;
+  created_at?: string;
+  episode_date?: string;
+}>(
+  releases: T[],
+  sortBy: EpisodeDateSortField = 'aired',
+  order: 'desc' | 'asc' = 'desc'
+): T[] {
+  return sortBy === 'downloaded'
+    ? sortReleasesByDownloadedDate(releases, order)
+    : sortReleasesByRecordedDate(releases, order);
+}
+
 /**
  * Sorts an array of releases by true recorded air date (newest first by default).
  */
@@ -143,6 +224,7 @@ export function sortReleasesByRecordedDate<T extends {
   name?: string;
   published_at?: string;
   created_at?: string;
+  episode_date?: string;
 }>(releases: T[], order: 'desc' | 'asc' = 'desc'): T[] {
   if (!Array.isArray(releases)) return [];
   return [...releases].sort((a, b) => {

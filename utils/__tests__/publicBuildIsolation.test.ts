@@ -10,9 +10,9 @@ describe('Public Web Launch Isolation & Edge Proxy Security', () => {
       'vox-studio',
       'avatar-studio',
       'investigative-radar',
-      'montage',
       'voice-profiles',
       'ai-copilot',
+      'site-analytics',
       'file:.github/workflows/ingest.yml',
     ];
     for (const panel of mustBlock) {
@@ -27,6 +27,7 @@ describe('Public Web Launch Isolation & Edge Proxy Security', () => {
       'library',
       'transcripts',
       'clips',
+      'montage',
       'submit-space',
       'rss-preview',
       'github',

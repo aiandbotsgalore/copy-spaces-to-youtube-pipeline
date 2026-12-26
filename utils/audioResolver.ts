@@ -3,6 +3,7 @@ import { fetchSummaryIndex, findEpisodeInSummary } from './transcriptData';
 import { isPlaceholderAudioUrl } from './audioUrl';
 import { ANGELA_MASTER_CUTS } from './masterClipsSeed';
 import type { PreCutClip } from './masterClipsSeed';
+import { fetchLocalPreCutManifest } from './montageClipSources';
 
 export type { PreCutClip };
 
@@ -354,13 +355,10 @@ export function findPreCutClipMatch(
  */
 export async function getOrFetchPreCutClips(): Promise<PreCutClip[]> {
   if (__PUBLIC_BUILD__) return cachedPreCutClips;
-  try {
-    const res = await fetch('/clips/angela/manifest.json');
-    if (res.ok) {
-      const data: PreCutClip[] = await res.json();
-      registerPreCutClips(data);
-    }
-  } catch {}
+  const data = await fetchLocalPreCutManifest();
+  if (data.length > 0) {
+    registerPreCutClips(data);
+  }
   return cachedPreCutClips;
 }
 

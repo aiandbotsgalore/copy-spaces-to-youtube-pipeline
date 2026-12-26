@@ -9,7 +9,12 @@
  */
 import type { ClipLike } from './directorTypes';
 import { DIRECTOR_TEXT_MAX_CHARS } from './directorProfile';
-import { truncateText } from './directorCandidates';
+
+function truncateText(raw: string, maxChars: number): { text: string; truncated: boolean } {
+  const clean = (raw || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return { text: clean, truncated: false };
+  return { text: clean.slice(0, Math.max(0, maxChars - 1)).trimEnd() + '…', truncated: true };
+}
 
 export const SORT_MAX_CLIPS = 100;
 export const SORT_MIN_CLIPS = 3;

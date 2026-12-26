@@ -92,6 +92,7 @@ export interface Release {
   name: string;
   body: string | null;
   published_at: string;
+  created_at?: string;
   html_url: string;
   assets: ReleaseAsset[];
   draft: boolean;

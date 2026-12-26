@@ -10,7 +10,7 @@ import {
   formatDuration,
   EmbeddingManifest,
 } from '../../scripts/generateTranscriptEmbeddings';
-import { getEpisodeEmbeddings } from '../../server/transcriptSearchService';
+import { getActiveEmbeddingModelConfig, getEpisodeEmbeddings } from '../../server/transcriptSearchService';
 
 describe('Hardened Archive Embedding Generator (Phase 1)', () => {
   let tempDir: string;
@@ -308,12 +308,13 @@ describe('Hardened Archive Embedding Generator (Phase 1)', () => {
   describe('6. Compatibility with Runtime Vector Search Loader', () => {
     it('ensures generated manifests and binaries are readable by getEpisodeEmbeddings', () => {
       const tag = '20260202_1770117309';
+      const expectedDims = getActiveEmbeddingModelConfig().dims;
       // Test with one of the real archive embeddings in .cache/transcripts
       const entry = getEpisodeEmbeddings(tag);
       expect(entry).not.toBeNull();
-      expect(entry?.manifest.dims).toBe(384);
+      expect(entry?.manifest.dims).toBe(expectedDims);
       expect(entry?.manifest.episodeTag).toBe(tag);
-      expect(entry?.vectors.length).toBe(entry!.manifest.segmentCount * 384);
+      expect(entry?.vectors.length).toBe(entry!.manifest.segmentCount * expectedDims);
     });
   });
 });

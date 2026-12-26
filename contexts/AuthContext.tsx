@@ -131,3 +131,7 @@ export function useCloudAuth(): AuthContextValue {
   }
   return ctx;
 }
+
+export function useOptionalCloudAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
+}

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useMontage, HARD_EXCLUDE_PHRASE, getCategoryEscalationWeight } from '../contexts/MontageContext';
 import type { MontageClipItem } from '../contexts/MontageContext';
+import { useOptionalCloudAuth } from '../contexts/AuthContext';
 import { generateCuts, refineTimeline } from '../utils/directorRuntime';
 import type { GenerateAllResult } from '../utils/directorRuntime';
 import { browserRuntimeDeps, LAST_PROMPT_KEY } from '../utils/directorBrowser';
@@ -13,12 +14,19 @@ import { fetchDirectorStatus } from '../utils/directorClient';
 import { loadDirectorKey, loadDirectorPrefs } from '../utils/storage';
 import { ARCHETYPES, CUT_IDS, STATIC_PILLS, targetForCut } from '../utils/directorProfile';
 import { buildSequencePlan, formatClock } from '../utils/sequencePlan';
-import type { CutId, DirectorErrorCode } from '../utils/directorTypes';
+import type { CutId, DirectorErrorCode, DirectorStatus } from '../utils/directorTypes';
 import { extractQuotesFromPrompt, isExactQuotesPrompt } from '../utils/quoteExtractor';
 import type { ExtractedQuote } from '../utils/quoteExtractor';
 import { matchAllQuotes } from '../utils/quoteMatcher';
 import type { QuoteMatchResult } from '../utils/quoteMatcher';
 import { buildExactTimeline } from '../utils/exactTimelineBuilder';
+import {
+  MONTAGE_CREATIVE_PLACEHOLDER,
+  MONTAGE_EXACT_EMPTY_HINT,
+  MONTAGE_EXACT_EXAMPLE_PROMPT,
+  MONTAGE_EXACT_PLACEHOLDER,
+  MONTAGE_IS_PUBLIC_EDITION,
+} from '../utils/montageClipSources';
 import { DirectorSettings } from './DirectorSettings';
 
 interface LogEntry {
@@ -40,14 +48,17 @@ const REFINE_PILLS = [
 ];
 
 const HINTS: Partial<Record<UiError['code'], string>> = {
-  NO_KEY: 'Add an API key to continue.',
-  UNAUTHORIZED: 'Check the key in settings.',
-  RATE_LIMIT: 'Wait a moment, then try again.',
+  NO_KEY: MONTAGE_IS_PUBLIC_EDITION ? 'The built-in AI Director is temporarily unavailable.' : 'Add an API key to continue.',
+  AUTH_REQUIRED: 'Sign in with your Google account to unlock the built-in AI Director.',
+  UNAUTHORIZED: MONTAGE_IS_PUBLIC_EDITION ? 'AI service authentication failed on the server.' : 'Check the key in settings.',
+  RATE_LIMIT: 'Daily or burst limit reached. Wait a moment or try again after midnight UTC.',
   TIMEOUT: 'The model took too long. Try again or choose a shorter target.',
   UPSTREAM: 'The gateway had a problem. Try again shortly.',
   MODEL_NOT_FOUND: 'Pick another model in settings.',
   BAD_OUTPUT: 'The model returned something unusable. Try again.',
-  SERVER_UNAVAILABLE: 'Start the app with npm run dev.',
+  SERVER_UNAVAILABLE: MONTAGE_IS_PUBLIC_EDITION
+    ? 'Could not reach the cloud AI Director endpoint.'
+    : 'Start the app with npm run dev.',
   FORBIDDEN_ORIGIN: 'The Director only accepts requests from this computer.',
 };
 
@@ -67,6 +78,10 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
     stopAudition,
   } = useMontage();
 
+  const auth = useOptionalCloudAuth();
+  const cloudUser = auth?.cloudUser ?? null;
+  const openAuthModal = auth?.openAuthModal ?? (() => {});
+  const [directorStatus, setDirectorStatus] = useState<DirectorStatus | null>(null);
   const [open, setOpen] = useState(true);
   const [prompt, setPrompt] = useState(() => {
     try {
@@ -94,6 +109,30 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
   const draftsRef = useRef<Partial<Record<CutId, MontageClipItem[]>>>({});
   const generatedPromptRef = useRef('');
   const busy = phase !== 'idle';
+
+  const refreshStatus = () => {
+    void fetchDirectorStatus(true).then(st => setDirectorStatus(st)).catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshStatus();
+  }, [cloudUser?.id]);
+
+  // Abort in-flight AI work and clear drafts whenever the signed-in account changes
+  useEffect(() => {
+    ctrlRef.current?.abort();
+    ctrlRef.current = null;
+    draftsRef.current = {};
+    setResult(null);
+    setActive(null);
+    setError(null);
+    setWarnings([]);
+    setLogs({});
+    setSnapshot(null);
+    setExactMontageNotice(null);
+    setPhase('idle');
+    setProgress('');
+  }, [cloudUser?.id]);
 
   useEffect(() => () => ctrlRef.current?.abort(), []);
 
@@ -180,8 +219,30 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
 
   const preflight = async (): Promise<UiError | null> => {
     const st = await fetchDirectorStatus(true);
-    if (!st) return { code: 'SERVER_UNAVAILABLE', message: 'The Director needs the app server; a static build has no AI endpoint.' };
-    if (!st.keyConfigured && !loadDirectorKey()) return { code: 'NO_KEY', message: 'No API key is configured for the Director.' };
+    setDirectorStatus(st);
+    if (!st) {
+      return {
+        code: 'SERVER_UNAVAILABLE',
+        message: MONTAGE_IS_PUBLIC_EDITION
+          ? 'Could not reach the built-in AI Director endpoint right now.'
+          : 'The Director needs the app server; a static build has no AI endpoint.',
+      };
+    }
+    if (st.authRequired && !st.signedIn) {
+      return {
+        code: 'AUTH_REQUIRED',
+        message: 'Sign in with Google to use the built-in AI Director.',
+      };
+    }
+    if (st.publicCloud && typeof st.remainingToday === 'number' && st.remainingToday <= 0) {
+      return {
+        code: 'RATE_LIMIT',
+        message: `You've used all ${st.dailyLimit ?? 30} AI Director calls for today. Resets at midnight UTC.`,
+      };
+    }
+    if (!st.keyConfigured && (MONTAGE_IS_PUBLIC_EDITION || !loadDirectorKey())) {
+      return { code: 'NO_KEY', message: 'No API key is configured for the Director.' };
+    }
     return null;
   };
 
@@ -253,6 +314,7 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
       setPhase('idle');
       setProgress('');
       ctrlRef.current = null;
+      refreshStatus();
     }
   };
 
@@ -337,6 +399,7 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
       setPhase('idle');
       setProgress('');
       ctrlRef.current = null;
+      refreshStatus();
     }
   };
 
@@ -358,7 +421,28 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
           <Wand2 size={15} className="text-indigo-400" />
           AI Prompt Director
         </button>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {directorStatus?.publicCloud && directorStatus.signedIn && typeof directorStatus.remainingToday === 'number' && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-mono border ${
+                directorStatus.remainingToday <= 3
+                  ? 'bg-amber-950/60 border-amber-500/40 text-amber-300'
+                  : 'bg-slate-900 border-slate-700 text-slate-300'
+              }`}
+              title="Built-in AI Director daily allowance (resets at midnight UTC)"
+            >
+              {directorStatus.remainingToday}/{directorStatus.dailyLimit ?? 30} AI calls left
+            </span>
+          )}
+          {directorStatus?.publicCloud && !directorStatus.signedIn && (
+            <button
+              type="button"
+              onClick={openAuthModal}
+              className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+            >
+              Sign in for AI
+            </button>
+          )}
           <button
             onClick={undo}
             disabled={!canUndo || busy}
@@ -450,8 +534,8 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
             rows={activeMode === 'exact' && extractedQuotes.length > 2 ? 4 : 2}
             placeholder={
               activeMode === 'exact'
-                ? 'Paste your quotes here, e.g. “People sat in spaces fantasizing about different ways to murder me.” “Coming from a man who said he wanted to bash my skull in.”'
-                : 'Describe the montage you want, e.g. “90 seconds, chronological, from the first trust-building statements to the public reversal”.'
+                ? MONTAGE_EXACT_PLACEHOLDER
+                : MONTAGE_CREATIVE_PLACEHOLDER
             }
             className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-y disabled:opacity-60"
           />
@@ -537,9 +621,7 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                     <span className="font-semibold text-amber-200">
                       {matchedCount === 0 ? 'None of these quotes are in the pre-cut clips library.' : `${extractedQuotes.length - matchedCount} quote(s) could not be matched.`}
                     </span>{' '}
-                    <span>
-                      If these quotes are from raw space episodes (e.g. Sept 30 Space), use the <strong>Transcript Search</strong> panel to locate the spoken turns and click <em>"Send to Montage"</em> to create audio clips. Exact Quotes Mode only pulls from indexed audio clips in your library.
-                    </span>
+                    <span>{MONTAGE_EXACT_EMPTY_HINT}</span>
                   </div>
                 </div>
               )}
@@ -550,10 +632,10 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
           <div className={`flex flex-wrap gap-1.5 ${result || (activeMode === 'exact' && prompt.trim()) ? 'hidden' : ''}`}>
             {activeMode === 'exact' && !prompt.trim() ? (
               <button
-                onClick={() => setPrompt('BUILD A MONTAGE USING THESE QUOTES\n“People sat in spaces fantasizing about different ways to murder me.”\n“Coming from a man who said he wanted to bash my skull in.”\n“You don\'t get to step on my neck.”\n“I won\'t give an inch.”\n“I\'ve already filed. I\'m not afraid.”\n“I\'m declaring war.”')}
+                onClick={() => setPrompt(MONTAGE_EXACT_EXAMPLE_PROMPT)}
                 className="px-2.5 py-1 rounded-full bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-700/50 text-[11px] text-emerald-300 cursor-pointer"
               >
-                Load example 6-quotes prompt
+                Load example quotes prompt
               </button>
             ) : (
               pills.map(p => (
@@ -662,14 +744,23 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                 <div>{error.message}</div>
                 {HINTS[error.code] && <div className="text-rose-300/80 mt-0.5">{HINTS[error.code]}</div>}
               </div>
-              {(error.code === 'NO_KEY' || error.code === 'UNAUTHORIZED' || error.code === 'MODEL_NOT_FOUND') && (
+              {error.code === 'AUTH_REQUIRED' && (
                 <button
-                  onClick={() => setShowSettings(true)}
-                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-semibold cursor-pointer"
+                  onClick={openAuthModal}
+                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold cursor-pointer flex-shrink-0"
                 >
-                  {error.code === 'MODEL_NOT_FOUND' ? 'Pick model' : 'Add key'}
+                  Sign in with Google
                 </button>
               )}
+              {!MONTAGE_IS_PUBLIC_EDITION &&
+                (error.code === 'NO_KEY' || error.code === 'UNAUTHORIZED' || error.code === 'MODEL_NOT_FOUND') && (
+                  <button
+                    onClick={() => setShowSettings(true)}
+                    className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-semibold cursor-pointer"
+                  >
+                    {error.code === 'MODEL_NOT_FOUND' ? 'Pick model' : 'Add key'}
+                  </button>
+                )}
             </div>
           )}
 

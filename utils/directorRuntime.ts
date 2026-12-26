@@ -7,6 +7,9 @@ import type {
   CutId,
   DirectorCandidate,
   DirectorErrorCode,
+  DirectorFail,
+  DirectorGenerateAllRequest,
+  DirectorGenerateAllResponse,
   DirectorRequest,
   DirectorResult,
   DirectorUsage,
@@ -21,6 +24,7 @@ import type { TrimDeps } from './trimResolver';
 
 export interface RuntimeDeps {
   call: (req: DirectorRequest, signal?: AbortSignal) => Promise<DirectorResult>;
+  callAll?: (req: DirectorGenerateAllRequest, signal?: AbortSignal) => Promise<DirectorGenerateAllResponse | DirectorFail>;
   probe: (url: string) => Promise<number | null>;
   trim: TrimDeps;
 }
@@ -85,6 +89,55 @@ export async function generateCuts<T extends ClipLike>(
     return { ok: false, code: 'NO_CANDIDATES', message: describeNoCandidates(prep.stats), stats: prep.stats };
   }
   const promptHash = hashPrompt(args.userPrompt);
+
+  if (deps.callAll) {
+    const batchRes = await deps.callAll(
+      {
+        userPrompt: args.userPrompt,
+        targetWindowSec: args.targetSec,
+        candidates: prep.candidates,
+        model: args.model,
+      },
+      args.signal
+    );
+    if (batchRes.ok === false) {
+      return { ok: false, code: batchRes.code, message: batchRes.message, stats: prep.stats };
+    }
+    const outcomes = {} as Record<CutId, CutOutcome<T>>;
+    await Promise.all(
+      CUT_IDS.map(async cutId => {
+        const res = batchRes.outcomes?.[cutId];
+        if (!res) {
+          outcomes[cutId] = { ok: false, cutId, code: 'BAD_OUTPUT', message: 'Missing cut outcome.' };
+          return;
+        }
+        if (res.ok === false) {
+          outcomes[cutId] = { ok: false, cutId, code: res.code, message: res.message };
+          return;
+        }
+        const targetSec = targetForCut(cutId, args.targetSec);
+        const { clips, notes } = await cutToClips(res.cut, prep.byId, { cutId, model: res.model, promptHash }, deps.trim);
+        if (clips.length === 0) {
+          outcomes[cutId] = { ok: false, cutId, code: 'BAD_OUTPUT', message: 'The cut contained no usable clips.' };
+          return;
+        }
+        const runtimeSec = buildSequencePlan(clips, args.defaultGapSec).totalSec;
+        outcomes[cutId] = {
+          ok: true,
+          cutId,
+          title: res.cut.title || ARCHETYPES[cutId].title,
+          tagline: res.cut.tagline,
+          clips,
+          runtimeSec,
+          targetSec,
+          warnings: [...res.warnings, ...notes],
+          model: res.model,
+          usage: res.usage,
+        };
+      })
+    );
+    return { ok: true, outcomes, byId: prep.byId, candidates: prep.candidates, stats: prep.stats, promptHash };
+  }
 
   const results = await Promise.all(
     CUT_IDS.map(async (cutId): Promise<CutOutcome<T>> => {

@@ -1,5 +1,5 @@
 /** Browser wiring for the Director runtime (network client, duration probe, audio decode for silence snapping). */
-import { callDirector } from './directorClient';
+import { callDirector, callDirectorGenerateAll } from './directorClient';
 import { probeFileDuration } from './clipProbe';
 import { decodeAudioUrl, getSharedAudioContext } from './sequencePlayer';
 import { getCachedAudioUrl } from './audioCache';
@@ -10,6 +10,7 @@ export const LAST_PROMPT_KEY = 'spacepipe_director_last_prompt_v1';
 export function browserRuntimeDeps(): RuntimeDeps {
   return {
     call: callDirector,
+    ...(typeof __PUBLIC_BUILD__ !== 'undefined' && __PUBLIC_BUILD__ ? { callAll: callDirectorGenerateAll } : {}),
     probe: url => probeFileDuration(url),
     trim: {
       // Segment boundaries are intentionally not wired: clips cannot be reliably mapped to episode transcripts.

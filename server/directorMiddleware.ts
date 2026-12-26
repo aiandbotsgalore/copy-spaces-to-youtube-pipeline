@@ -343,6 +343,7 @@ export function isValidModelId(id: string): boolean {
 
 const STATUS_FOR: Record<DirectorErrorCode, number> = {
   NO_KEY: 401,
+  AUTH_REQUIRED: 401,
   UNAUTHORIZED: 401,
   RATE_LIMIT: 429,
   TIMEOUT: 504,

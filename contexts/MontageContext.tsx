@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { MONTAGE_EDITORIAL_CONFIG } from '../config/montageEditorial';
 import { audioBufferToWav, sliceAudioBuffer, stitchAudioBuffers, normalizeBroadcastLoudness, applyAntiClickFades, MIN_CLIP_SEC } from '../utils/wavEncoder';
-import { getCachedAudioUrl } from '../utils/audioCache';
+import { clearAllAudioCache, getCachedAudioUrl } from '../utils/audioCache';
 import { buildPlayablePlan } from '../utils/sequencePlan';
 import { createSequencePlayer, getSharedAudioContext, decodeAudioUrl } from '../utils/sequencePlayer';
 import type { SequencePlayer } from '../utils/sequencePlayer';
 import { mapLimit, probeFileDuration, reconcileWindow } from '../utils/clipProbe';
-import { toFetchableUrl, toSliceableUrl } from '../utils/audioUrl';
+import { isSameOriginCloudMediaUrl, toFetchableUrl, toSliceableUrl } from '../utils/audioUrl';
+import { isStandaloneClipUrl } from '../components/clips/clipUtils';
 import { sanitizeMontageClip, getOrFetchSummaryIndex, getOrFetchPreCutClips } from '../utils/audioResolver';
 import type { DirectorProvenance } from '../utils/directorTypes';
 import { createMachine } from '../utils/stateMachine';
@@ -161,15 +162,37 @@ export const getCategoryEscalationWeight = (cat?: string): number => {
 
 const MontageProgressContext = createContext<AuditionProgress | null>(null);
 
-export const MontageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [clips, setClips] = useState<MontageClipItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+function scopedKey(base: string, scope?: string): string {
+  return scope ? `${base}:${scope}` : base;
+}
+
+function loadScopedClips(scope?: string): MontageClipItem[] {
+  try {
+    const saved = localStorage.getItem(scopedKey(STORAGE_KEY, scope));
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadScopedBlacklist(scope?: string): string[] {
+  const defaultList = HARD_EXCLUDE_PHRASE ? ['AQ-0269'] : [];
+  try {
+    const saved = localStorage.getItem(scopedKey(BLACKLIST_KEY, scope));
+    const parsed: string[] = saved ? JSON.parse(saved) : [...defaultList];
+    if (HARD_EXCLUDE_PHRASE && !parsed.includes('AQ-0269')) parsed.push('AQ-0269');
+    return parsed;
+  } catch {
+    return defaultList;
+  }
+}
+
+export const MontageProvider: React.FC<{ children: React.ReactNode; storageScope?: string }> = ({
+  children,
+  storageScope,
+}) => {
+  const activeScopeRef = useRef<string | undefined>(storageScope);
+  const [clips, setClips] = useState<MontageClipItem[]>(() => loadScopedClips(storageScope));
 
   const [gapSeconds, setGapSecondsState] = useState<number>(() => {
     try {
@@ -207,17 +230,9 @@ export const MontageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   });
 
-  const [blacklistedQuoteIds, setBlacklistedQuoteIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(BLACKLIST_KEY);
-      const parsed = saved ? JSON.parse(saved) : [];
-      // Always ensure the hard excluded phrase/ID is in blacklist
-      if (!parsed.includes('AQ-0269')) parsed.push('AQ-0269');
-      return parsed;
-    } catch {
-      return ['AQ-0269'];
-    }
-  });
+  const [blacklistedQuoteIds, setBlacklistedQuoteIds] = useState<string[]>(() =>
+    loadScopedBlacklist(storageScope)
+  );
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [auditionState, setAuditionState] = useState<MontageAuditionState>('idle');
@@ -286,20 +301,56 @@ export const MontageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Save to localStorage
+  // On account switch or logout (storageScope changes), wipe all in-memory timeline state,
+  // playback, history, and cached audio blobs before loading the new account's saved state.
   useEffect(() => {
+    if (activeScopeRef.current === storageScope) return;
+    activeScopeRef.current = storageScope;
+
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(clips));
+      playerRef.current?.stop();
+    } catch {}
+    playerRef.current = null;
+    setIsAuditioning(false);
+    setAuditionState('idle');
+    setCurrentAuditionIndex(0);
+    setAuditionProgress(null);
+    setAuditionStatus('');
+    setExportNotice(null);
+    setExportProgress('');
+    setIsExporting(false);
+    setExportState('idle');
+
+    historyRef.current = { past: [], future: [] };
+    unverifiableRef.current = new Set();
+    probingRef.current = new Set();
+    setUnverifiableClipIds([]);
+    void clearAllAudioCache();
+
+    const nextClips = loadScopedClips(storageScope);
+    suppressHistoryRef.current = true;
+    lastClipsRef.current = nextClips;
+    setClips(nextClips);
+    setBlacklistedQuoteIds(loadScopedBlacklist(storageScope));
+    setHistoryTick(t => t + 1);
+  }, [storageScope]);
+
+  // Save to localStorage (namespaced per account in public mode)
+  useEffect(() => {
+    if (activeScopeRef.current !== storageScope) return;
+    try {
+      localStorage.setItem(scopedKey(STORAGE_KEY, storageScope), JSON.stringify(clips));
     } catch (e) {
       console.warn('Failed to save montage clips:', e);
     }
-  }, [clips]);
+  }, [clips, storageScope]);
 
   useEffect(() => {
+    if (activeScopeRef.current !== storageScope) return;
     try {
-      localStorage.setItem(BLACKLIST_KEY, JSON.stringify(blacklistedQuoteIds));
+      localStorage.setItem(scopedKey(BLACKLIST_KEY, storageScope), JSON.stringify(blacklistedQuoteIds));
     } catch {}
-  }, [blacklistedQuoteIds]);
+  }, [blacklistedQuoteIds, storageScope]);
 
   useEffect(() => {
     if (lastClipsRef.current === clips) return;
@@ -391,7 +442,7 @@ export const MontageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const isBlacklisted = useCallback((key: string) => {
     if (!key) return false;
     const lower = key.toLowerCase();
-    if (lower.includes(HARD_EXCLUDE_PHRASE.toLowerCase())) return true;
+    if (HARD_EXCLUDE_PHRASE && lower.includes(HARD_EXCLUDE_PHRASE.toLowerCase())) return true;
     return blacklistedQuoteIds.includes(key);
   }, [blacklistedQuoteIds]);
 
@@ -518,7 +569,7 @@ export const MontageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // Filter out blacklisted and hard-excluded clips
     const validPool = availablePool.filter(c => {
-      if (c.quote && c.quote.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase())) return false;
+      if (HARD_EXCLUDE_PHRASE && c.quote && c.quote.toLowerCase().includes(HARD_EXCLUDE_PHRASE.toLowerCase())) return false;
       if (c.quoteId && isBlacklisted(c.quoteId)) return false;
       if (c.id && isBlacklisted(c.id)) return false;
       if (c.isExcluded) return false;
@@ -815,6 +866,19 @@ export const MontageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const c = it.clip;
         setExportProgress(`[${i + 1}/${plan.items.length}] Slicing & fetching: ${c.title || c.speaker || 'Clip'}…`);
         const key = c.audioUrl as string;
+        const isCloudMedia = isSameOriginCloudMediaUrl(key);
+        const isStandaloneCloudClip = c.id.startsWith('cloud_clip_') || isStandaloneClipUrl(key);
+        const isLongUnextractedM4a =
+          isCloudMedia &&
+          !isStandaloneCloudClip &&
+          key.toLowerCase().includes('.m4a') &&
+          (c.sourceDurationSec || 0) > 180;
+        if (isLongUnextractedM4a) {
+          skipped.push(
+            `"${c.title || c.speaker || 'Clip'}" (long Space recording — save as a standalone clip first before WAV export)`
+          );
+          continue;
+        }
         const cacheKey = `${key}_${c.startSec}_${c.endSec}`;
         let full = fileCache.get(cacheKey);
         if (full) {
@@ -822,14 +886,16 @@ export const MontageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         } else {
           try {
             const fetchUrl = (await getCachedAudioUrl(key)) || key;
-            const finalUrl = toSliceableUrl(fetchUrl, c.startSec, c.endSec, c.sourceDurationSec);
-            let res = await fetch(finalUrl);
+            const finalUrl = isStandaloneCloudClip && isCloudMedia
+              ? toFetchableUrl(fetchUrl)
+              : toSliceableUrl(fetchUrl, c.startSec, c.endSec, c.sourceDurationSec);
+            let res = await fetch(finalUrl, { credentials: 'same-origin' });
             if (!res.ok) {
               // Graceful fallback: try direct fetchable URL before giving up on this clip
               const fallbackUrl = toFetchableUrl(fetchUrl);
               if (fallbackUrl !== finalUrl) {
                 try {
-                  const retryRes = await fetch(fallbackUrl);
+                  const retryRes = await fetch(fallbackUrl, { credentials: 'same-origin' });
                   if (retryRes.ok) {
                     res = retryRes;
                   }

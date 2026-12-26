@@ -36,5 +36,8 @@ const wranglerArgs = fs.existsSync(localWrangler)
   ? ['pages', 'deploy', 'dist-public', '--project-name', 'spacepipe-studio', '--branch', 'main', '--commit-dirty=true']
   : ['wrangler', 'pages', 'deploy', 'dist-public', '--project-name', 'spacepipe-studio', '--branch', 'main', '--commit-dirty=true'];
 
-run(process.execPath, ['scripts/build_public.mjs']);
+const skipBuild = process.argv.includes('--skip-build');
+if (!skipBuild) {
+  run(process.execPath, ['scripts/build_public.mjs']);
+}
 run(wranglerCmd, wranglerArgs);

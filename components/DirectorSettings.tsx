@@ -13,6 +13,7 @@ import {
 import type { DirectorPrefs } from '../utils/storage';
 import type { DirectorStatus } from '../utils/directorTypes';
 import { DEFAULT_DIRECTOR_MODEL } from '../utils/directorProfile';
+import { MONTAGE_IS_PUBLIC_EDITION } from '../utils/montageClipSources';
 
 export const DirectorSettings: React.FC<{ onClose: () => void; onChanged?: () => void }> = ({ onClose, onChanged }) => {
   const [status, setStatus] = useState<DirectorStatus | null | undefined>(undefined);
@@ -46,7 +47,8 @@ export const DirectorSettings: React.FC<{ onClose: () => void; onChanged?: () =>
     };
   }, [status, backupSaved]);
 
-  const effectiveModel = model || status?.model || DEFAULT_DIRECTOR_MODEL;
+  const isPublicCloud = MONTAGE_IS_PUBLIC_EDITION || Boolean(status?.publicCloud);
+  const effectiveModel = isPublicCloud ? (status?.model || DEFAULT_DIRECTOR_MODEL) : (model || status?.model || DEFAULT_DIRECTOR_MODEL);
 
   const saveKey = async () => {
     if (!keyInput.trim()) return;
@@ -99,78 +101,113 @@ export const DirectorSettings: React.FC<{ onClose: () => void; onChanged?: () =>
           </button>
         </div>
 
-        {/* Key status */}
-        <div className="text-xs space-y-2">
-          <div className="text-[11px] uppercase font-semibold text-slate-400">API key</div>
-          {status === undefined ? (
-            <div className="text-slate-400 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> Checking…</div>
-          ) : status === null ? (
-            <div className="flex items-start gap-2 text-amber-300">
-              <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
-              <span>The Director endpoint is not reachable. It only exists while the app server is running (<code>npm run dev</code>).</span>
-            </div>
-          ) : status.keyConfigured ? (
-            <div className="flex items-center gap-2 text-emerald-300">
-              <Check size={14} /> Key loaded from <code>.env.local</code> on the server. The in-app backup is not used.
-            </div>
-          ) : backupSaved ? (
-            <div className="flex items-center gap-2 text-emerald-300">
-              <Check size={14} /> Using the backup key saved in this browser.
-            </div>
-          ) : (
-            <div className="text-slate-300">
-              No key found. Set <code>DIRECTOR_API_KEY</code> in <code>.env.local</code> and restart, or save a backup key below.
-            </div>
-          )}
-
-          <div className="flex gap-2 pt-1">
-            <input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={keyInput}
-              onChange={e => setKeyInput(e.target.value)}
-              placeholder={backupSaved ? 'Backup key saved (enter a new one to replace)' : 'Backup key (stored in this browser only)'}
-              className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-            />
-            <button
-              onClick={saveKey}
-              disabled={!keyInput.trim()}
-              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold disabled:opacity-40 cursor-pointer"
-            >
-              Save
-            </button>
-            {backupSaved && (
-              <button onClick={removeKey} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs cursor-pointer">
-                Remove
-              </button>
+        {/* Key / Cloud Quota Status */}
+        {isPublicCloud ? (
+          <div className="text-xs space-y-2">
+            <div className="text-[11px] uppercase font-semibold text-slate-400">Built-in Cloud AI</div>
+            {status === undefined ? (
+              <div className="text-slate-400 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> Checking…</div>
+            ) : status === null ? (
+              <div className="flex items-start gap-2 text-amber-300">
+                <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
+                <span>Could not reach the built-in AI Director service right now.</span>
+              </div>
+            ) : !status.signedIn ? (
+              <div className="text-slate-300">
+                Sign in with Google to use the built-in AI Prompt Director ({status.dailyLimit ?? 30} free AI calls per day).
+              </div>
+            ) : status.keyConfigured ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 text-emerald-300">
+                  <Check size={14} /> Built-in AI Director active ({effectiveModel})
+                </div>
+                {typeof status.remainingToday === 'number' && (
+                  <div className="text-slate-300 font-mono text-[11px]">
+                    {status.remainingToday} of {status.dailyLimit ?? 30} AI calls remaining today (resets at midnight UTC)
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-amber-300">
+                The built-in AI Director is not configured on this server yet.
+              </div>
             )}
           </div>
-          <p className="text-[11px] text-slate-400">
-            A backup key lives in this browser's local storage and is sent to the local app server only when the server has no key of its own.
-          </p>
-        </div>
+        ) : (
+          <div className="text-xs space-y-2">
+            <div className="text-[11px] uppercase font-semibold text-slate-400">API key</div>
+            {status === undefined ? (
+              <div className="text-slate-400 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> Checking…</div>
+            ) : status === null ? (
+              <div className="flex items-start gap-2 text-amber-300">
+                <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
+                <span>The Director endpoint is not reachable. It only exists while the app server is running (<code>npm run dev</code>).</span>
+              </div>
+            ) : status.keyConfigured ? (
+              <div className="flex items-center gap-2 text-emerald-300">
+                <Check size={14} /> Key loaded from <code>.env.local</code> on the server. The in-app backup is not used.
+              </div>
+            ) : backupSaved ? (
+              <div className="flex items-center gap-2 text-emerald-300">
+                <Check size={14} /> Using the backup key saved in this browser.
+              </div>
+            ) : (
+              <div className="text-slate-300">
+                No key found. Set <code>DIRECTOR_API_KEY</code> in <code>.env.local</code> and restart, or save a backup key below.
+              </div>
+            )}
 
-        {/* Model */}
-        <div className="text-xs space-y-1.5">
-          <div className="text-[11px] uppercase font-semibold text-slate-400">Model</div>
-          <input
-            list="director-models"
-            value={model}
-            onChange={e => {
-              setModel(e.target.value);
-              saveDirectorModel(e.target.value.trim());
-            }}
-            placeholder={status?.model || DEFAULT_DIRECTOR_MODEL}
-            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-          />
-          <datalist id="director-models">
-            {models.map(m => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-          <p className="text-[11px] text-slate-400">Leave empty for the default ({status?.model || DEFAULT_DIRECTOR_MODEL}). Active: {effectiveModel}.</p>
-        </div>
+            <div className="flex gap-2 pt-1">
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={keyInput}
+                onChange={e => setKeyInput(e.target.value)}
+                placeholder={backupSaved ? 'Backup key saved (enter a new one to replace)' : 'Backup key (stored in this browser only)'}
+                className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+              <button
+                onClick={saveKey}
+                disabled={!keyInput.trim()}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold disabled:opacity-40 cursor-pointer"
+              >
+                Save
+              </button>
+              {backupSaved && (
+                <button onClick={removeKey} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs cursor-pointer">
+                  Remove
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              A backup key lives in this browser's local storage and is sent to the local app server only when the server has no key of its own.
+            </p>
+          </div>
+        )}
+
+        {/* Model (local override only; public cloud uses locked server model) */}
+        {!isPublicCloud && (
+          <div className="text-xs space-y-1.5">
+            <div className="text-[11px] uppercase font-semibold text-slate-400">Model</div>
+            <input
+              list="director-models"
+              value={model}
+              onChange={e => {
+                setModel(e.target.value);
+                saveDirectorModel(e.target.value.trim());
+              }}
+              placeholder={status?.model || DEFAULT_DIRECTOR_MODEL}
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+            <datalist id="director-models">
+              {models.map(m => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            <p className="text-[11px] text-slate-400">Leave empty for the default ({status?.model || DEFAULT_DIRECTOR_MODEL}). Active: {effectiveModel}.</p>
+          </div>
+        )}
 
         {/* Prefs */}
         <div className="text-xs space-y-2">

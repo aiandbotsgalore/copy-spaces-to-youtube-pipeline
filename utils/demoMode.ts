@@ -32,7 +32,6 @@ export const PUBLIC_DEMO_HIDDEN_PANELS = new Set<string>([
   'vox-studio',
   'avatar-studio',
   'investigative-radar',
-  'montage',
   'voice-profiles',
   'ai-copilot',
   'site-analytics',

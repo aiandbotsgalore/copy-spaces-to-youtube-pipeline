@@ -34,6 +34,7 @@ function normalizeText(str: string): string {
 function cleanTokens(str: string): string[] {
   return str
     .toLowerCase()
+    .replace(/['’]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter(t => t.length > 2);
