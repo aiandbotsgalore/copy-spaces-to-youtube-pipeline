@@ -213,7 +213,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
       ? config.watchedHosts
       : (__PUBLIC_BUILD__
           ? []
-          : ['TurtleOfTime12', 'UFOkimball', 'Gabe_Trust', 'Kaalos_', 'shdw_nxs', 'DecipheringTV', 'RedPandaKoala', 'tupacabra', 'GodSawUs', 'StopTehMadness', 'YOIMSTEVE_']);
+          : ['TurtleOfTime12', 'UFOkimball', 'Gabe_Trust', 'Kaalos_', 'UNTITLED2X2X2', 'shdw_nxs', 'DecipheringTV', 'RedPandaKoala', 'tupacabra', 'GodSawUs', 'StopTehMadness', 'YOIMSTEVE_']);
     const seedHandles = __PUBLIC_BUILD__
       ? [targetHandle, ...watched].filter(Boolean)
       : ['AngelaMaggard3', 'txrrxstrxxl', targetHandle, ...watched];

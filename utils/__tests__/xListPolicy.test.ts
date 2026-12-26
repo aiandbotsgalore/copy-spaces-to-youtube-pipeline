@@ -223,4 +223,43 @@ describe('Public X List & sweetnsavvvy recording policy', () => {
     expect(decision.isUnrecordableEnded).toBe(true);
     expect(decision.reason).toBe('expired_replay_over_32d');
   });
+
+  it('defers live Spaces with replay enabled and force-records unrecorded live Spaces for UNTITLED2X2X2 and Kaalos_', () => {
+    for (const handle of ['UNTITLED2X2X2', 'Kaalos_']) {
+      const liveRecorded = evaluateSpaceRecordingPolicy({
+        audioMeta: {
+          ok: true,
+          state: 'Running',
+          liveStatus: 'is_live',
+          uploaderId: handle,
+          uploader: handle,
+          title: `${handle} Recorded Space`,
+          isReplayAvailable: true,
+          participantHandles: [handle.toLowerCase()],
+        },
+        space: { foundVia: handle, tweetText: '' },
+        profiles,
+      });
+      expect(liveRecorded.shouldDeferLive).toBe(true);
+      expect(liveRecorded.shouldRecordLive).toBe(false);
+
+      const liveUnrecorded = evaluateSpaceRecordingPolicy({
+        audioMeta: {
+          ok: true,
+          state: 'Running',
+          liveStatus: 'is_live',
+          uploaderId: handle,
+          uploader: handle,
+          title: `${handle} Unrecorded Space`,
+          isReplayAvailable: false,
+          participantHandles: [handle.toLowerCase()],
+        },
+        space: { foundVia: handle, tweetText: '' },
+        profiles,
+      });
+      expect(liveUnrecorded.isApproved).toBe(true);
+      expect(liveUnrecorded.shouldRecordLive).toBe(true);
+      expect(liveUnrecorded.reason).toBe('watched_host_live_not_recording');
+    }
+  });
 });

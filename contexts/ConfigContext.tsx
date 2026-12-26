@@ -78,6 +78,7 @@ export const DEFAULT_CONFIG: EnhancedConfig = __PUBLIC_BUILD__
         'UFOkimball',
         'Gabe_Trust',
         'Kaalos_',
+        'UNTITLED2X2X2',
         'shdw_nxs',
         'DecipheringTV',
         'RedPandaKoala',

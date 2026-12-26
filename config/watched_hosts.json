@@ -165,6 +165,20 @@
       "color": "blue",
       "isCoreHost": false,
       "priority": false,
+      "forceLiveIfUnrecorded": true,
+      "watchSources": ["x-timeline"],
+      "pollSchedule": "Hourly (Cron :13)"
+    },
+    {
+      "id": "untitled2x2x2",
+      "handle": "UNTITLED2X2X2",
+      "displayName": "UNTITLED2X2X2",
+      "role": "Space Host / Participant",
+      "avatarEmoji": "🎙️",
+      "color": "slate",
+      "isCoreHost": false,
+      "priority": false,
+      "forceLiveIfUnrecorded": true,
       "watchSources": ["x-timeline"],
       "pollSchedule": "Hourly (Cron :13)"
     },
