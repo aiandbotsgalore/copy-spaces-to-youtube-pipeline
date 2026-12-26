@@ -178,40 +178,59 @@ def extract_relevant_excerpt(rel_path: str, job_type: str, error_message: str, m
                 "def _transcode_to_faststart_m4a",
                 "def ingest_space",
             ]
+    elif clean_rel == "functions/_shared/cloudRetry.ts":
+        anchors = [
+            "export function sanitizeUserFacingError",
+            "export function computeNextRetryIso",
+            "export async function processSelfHealingRetries",
+        ]
+
+    def _snap_to_lines(raw_start: int, raw_end: int) -> tuple[int, int]:
+        s = text.rfind("\n", 0, max(0, raw_start))
+        s = 0 if s == -1 else s + 1
+        e = text.find("\n", min(len(text), raw_end))
+        e = len(text) if e == -1 else e
+        return s, e
 
     chunks: list[str] = []
     used_ranges: list[tuple[int, int]] = []
     per_anchor_window = max(2400, min(4200, max_chars // max(1, len(anchors) or 2)))
 
-    # Prioritize windows around specific error tokens first so exact failing lines are always included
+    # Prioritize windows around specific error tokens (scan all identifiers, match up to 3)
     err_tokens = [
         t
         for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]{4,}", error_message)
         if t.lower() not in ("error", "failed", "exception", "transcription", "download", "runtimeerror", "valueerror")
     ]
-    for tok in err_tokens[:3]:
+    matched_tokens = 0
+    for tok in err_tokens:
+        if matched_tokens >= 3:
+            break
         idx = text.find(tok)
         if idx != -1 and not any(s <= idx <= e for s, e in used_ranges):
-            start = max(0, idx - 800)
-            end = min(len(text), idx + 2000)
+            start, end = _snap_to_lines(idx - 800, idx + 2200)
             used_ranges.append((start, end))
             chunks.append(text[start:end])
+            matched_tokens += 1
 
     for anchor in anchors:
         idx = text.find(anchor)
         if idx == -1:
             continue
-        start = max(0, idx - 150)
-        end = min(len(text), idx + per_anchor_window)
+        start, end = _snap_to_lines(idx - 150, idx + per_anchor_window)
         if any(s <= idx <= e for s, e in used_ranges):
             continue
         used_ranges.append((start, end))
         chunks.append(text[start:end])
 
     if not chunks:
-        return text[:max_chars]
+        _, end = _snap_to_lines(0, max_chars)
+        return text[:end]
     combined = "\n\n# --- SECTION ---\n\n".join(chunks)
-    return combined[:max_chars]
+    if len(combined) > max_chars:
+        cut = combined.rfind("\n", 0, max_chars)
+        return combined[: cut if cut > 0 else max_chars]
+    return combined
 
 
 def _has_d1_config() -> bool:
@@ -346,25 +365,27 @@ def call_ai_diagnosis(
     error_message: str,
     candidate_snippets: dict[str, str],
     prefer_provider: str = "",
+    retry_feedback: str = "",
 ) -> dict[str, Any]:
     system = (
         "You are SpacePipe's conservative auto-healing engineer. "
         "Propose the smallest surgical fix ONLY inside the provided files. "
-        "Each 'find' string must match a unique verbatim block in the file and must differ from 'replace'. "
+        "Each 'find' string MUST be copied character-for-character verbatim (exact indentation, quotes, and newlines) "
+        "from the provided excerpts so it matches a unique block in the file, and must differ from 'replace'. "
         "Respond strictly with JSON: "
         '{"diagnosis": "...", "safe_to_auto_deploy": true/false, "edits": [{"path": "...", "find": "...", "replace": "..."}]}. '
         "If the error is an external outage (e.g. X.com down), transient network noise, or requires schema/auth/billing changes, "
         'return {"diagnosis": "...", "safe_to_auto_deploy": false, "edits": []}.'
     )
-    user = json.dumps(
-        {
-            "job_type": job_type,
-            "error_message": redact_secrets(error_message, 1200),
-            "allowed_files": sorted(SAFE_AUTO_FIX_FILES),
-            "excerpts": candidate_snippets,
-        },
-        ensure_ascii=False,
-    )
+    payload_obj: dict[str, Any] = {
+        "job_type": job_type,
+        "error_message": redact_secrets(error_message, 1200),
+        "allowed_files": sorted(SAFE_AUTO_FIX_FILES),
+        "excerpts": candidate_snippets,
+    }
+    if retry_feedback:
+        payload_obj["previous_attempt_validation_error"] = retry_feedback
+    user = json.dumps(payload_obj, ensure_ascii=False)
 
     errors: list[str] = []
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
@@ -773,7 +794,7 @@ def main() -> int:
 
     snippets: dict[str, str] = {}
     primary_files = (
-        [("scripts/modal_public_ingest.py", 11500), ("functions/_shared/cloudRetry.ts", 4500)]
+        [("scripts/modal_public_ingest.py", 10500), ("functions/_shared/cloudRetry.ts", 6000)]
         if raw_job_type in ("transcribe", "url_ingest")
         else [("functions/_shared/cloudRetry.ts", 11500)]
     )
@@ -782,48 +803,69 @@ def main() -> int:
         if ex:
             snippets[rel] = ex
 
-    try:
-        plan = call_ai_diagnosis(raw_job_type, error_message, snippets, prefer_provider=prefer_provider)
-    except Exception as exc:
-        if not dry_run:
-            record_event(sig, "auto_heal", "diagnose", "failed", str(exc))
-        print(f"[auto-healer] Diagnosis failed: {redact_secrets(exc, 400)}")
-        return 1
+    diagnosis = ""
+    safe_flag = False
+    prepared_edits: list[tuple[str, str, str]] = []
+    touched_modal = False
+    sim_texts: dict[str, str] = {}
+    retry_feedback = ""
 
-    diagnosis = redact_secrets(plan.get("diagnosis") or "", 400)
-    edits = list(plan.get("edits") or [])
-    safe_flag = bool(plan.get("safe_to_auto_deploy"))
-    print(f"[auto-healer] Diagnosis: {diagnosis}")
-    print(f"[auto-healer] Proposed edits: {len(edits)}, safe_to_auto_deploy={safe_flag}")
+    for attempt_idx in range(2):
+        try:
+            plan = call_ai_diagnosis(
+                raw_job_type,
+                error_message,
+                snippets,
+                prefer_provider=prefer_provider,
+                retry_feedback=retry_feedback,
+            )
+        except Exception as exc:
+            if not dry_run:
+                record_event(sig, "auto_heal", "diagnose", "failed", str(exc))
+            print(f"[auto-healer] Diagnosis failed: {redact_secrets(exc, 400)}")
+            return 1
 
-    if not edits:
-        if not dry_run:
-            record_event(sig, "auto_heal", "no_patch", "skipped", diagnosis)
-        write_github_outputs({"has_patch": "false", "sig": sig})
-        return 0
+        diagnosis = redact_secrets(plan.get("diagnosis") or "", 400)
+        edits = list(plan.get("edits") or [])
+        safe_flag = bool(plan.get("safe_to_auto_deploy"))
+        print(f"[auto-healer] Attempt {attempt_idx + 1} diagnosis: {diagnosis}")
+        print(f"[auto-healer] Proposed edits: {len(edits)}, safe_to_auto_deploy={safe_flag}")
 
-    try:
-        prepared_edits, touched_modal = validate_and_prepare_edits(edits)
-        sim_texts: dict[str, str] = {}
-        for clean_rel, find_s, rep_s in prepared_edits:
-            cur = sim_texts.get(clean_rel)
-            if cur is None:
-                cur = (ROOT / clean_rel).read_text(encoding="utf-8")
-            sim_texts[clean_rel] = apply_single_unique_replacement(cur, find_s, rep_s, clean_rel)
-    except PermissionError as exc:
-        msg = redact_secrets(exc, 300)
-        if not dry_run:
-            record_event(sig, "auto_heal", "policy_reject", "blocked", msg)
-        print(f"[auto-healer] {msg}")
-        write_github_outputs({"has_patch": "false", "sig": sig})
-        return 0
-    except ValueError as exc:
-        msg = redact_secrets(exc, 300)
-        if not dry_run:
-            record_event(sig, "auto_heal", "invalid_patch", "skipped", msg)
-        print(f"[auto-healer] {msg}")
-        write_github_outputs({"has_patch": "false", "sig": sig})
-        return 0
+        if not edits:
+            if not dry_run:
+                record_event(sig, "auto_heal", "no_patch", "skipped", diagnosis)
+            write_github_outputs({"has_patch": "false", "sig": sig})
+            return 0
+
+        try:
+            prepared_edits, touched_modal = validate_and_prepare_edits(edits)
+            sim_texts = {}
+            for clean_rel, find_s, rep_s in prepared_edits:
+                cur = sim_texts.get(clean_rel)
+                if cur is None:
+                    cur = (ROOT / clean_rel).read_text(encoding="utf-8")
+                sim_texts[clean_rel] = apply_single_unique_replacement(cur, find_s, rep_s, clean_rel)
+            break
+        except PermissionError as exc:
+            msg = redact_secrets(exc, 300)
+            if not dry_run:
+                record_event(sig, "auto_heal", "policy_reject", "blocked", msg)
+            print(f"[auto-healer] {msg}")
+            write_github_outputs({"has_patch": "false", "sig": sig})
+            return 0
+        except ValueError as exc:
+            msg = redact_secrets(exc, 300)
+            print(f"[auto-healer] Attempt {attempt_idx + 1} patch validation error: {msg}")
+            if attempt_idx == 0:
+                retry_feedback = (
+                    f"{msg}. Copy the exact verbatim lines directly from the provided excerpt "
+                    "without reformatting quotes, whitespace, or line breaks."
+                )
+                continue
+            if not dry_run:
+                record_event(sig, "auto_heal", "invalid_patch", "skipped", msg)
+            write_github_outputs({"has_patch": "false", "sig": sig})
+            return 0
 
     if dry_run:
         print(
