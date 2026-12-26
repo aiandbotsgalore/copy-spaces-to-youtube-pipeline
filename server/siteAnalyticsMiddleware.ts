@@ -702,76 +702,105 @@ export function createSiteAnalyticsMiddleware(rootDir: string) {
         );
 
         for (const sp of dlSpaces) {
-          const rawId = String(sp.source_id || '').replace(/^xspace:/i, '').trim();
-          const probe = rawId ? await probeSpaceZeroCookie(rawId) : null;
-          if (probe?.ok && (probe.liveStatus === 'is_live' || probe.liveStatus === 'is_upcoming')) {
+          try {
+            if (sp.source_id) {
+              const dupCheck = await runD1Query(
+                token,
+                accountId,
+                d1Id,
+                `SELECT id, title, status FROM spaces WHERE user_id = ? AND source_id = ? AND id != ? AND status NOT IN ('failed', 'deleting') LIMIT 1`,
+                [sp.user_id, sp.source_id, sp.id]
+              );
+              if (dupCheck.length) {
+                results.push({
+                  spaceId: String(sp.id),
+                  title: String(sp.title),
+                  action: 'skip',
+                  ok: true,
+                  detail: `Already ${String(dupCheck[0].status || 'active')} as "${String(dupCheck[0].title || dupCheck[0].id)}"`,
+                });
+                continue;
+              }
+            }
+            const rawId = String(sp.source_id || '').replace(/^xspace:/i, '').trim();
+            const probe = rawId ? await probeSpaceZeroCookie(rawId) : null;
+            if (probe?.ok && (probe.liveStatus === 'is_live' || probe.liveStatus === 'is_upcoming')) {
+              const jobId = crypto.randomUUID();
+              const nextPoll = new Date(nowMs + LIVE_WAIT_POLL_MINUTES * 60 * 1000).toISOString();
+              const waitUntil = new Date(nowMs + LIVE_WAIT_MAX_HOURS * 60 * 60 * 1000).toISOString();
+              await runD1Query(
+                token,
+                accountId,
+                d1Id,
+                `UPDATE spaces SET status = 'queued', error_message = NULL, live_wait_until = ?, updated_at = ? WHERE id = ?`,
+                [waitUntil, nowIso, sp.id]
+              );
+              await runD1Query(
+                token,
+                accountId,
+                d1Id,
+                `INSERT INTO ingest_jobs (id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, failure_category, next_retry_at, attempts, max_attempts, created_at)
+                 VALUES (?, ?, ?, 'url_ingest', 'queued', 'Space is live on X — waiting to auto-save when it ends…', 5, 0, 'live_wait', ?, 1, 3, ?)`,
+                [jobId, sp.user_id, sp.id, nextPoll, nowIso]
+              );
+              results.push({ spaceId: String(sp.id), title: String(sp.title), action: 'live_wait', ok: true, detail: 'Still live — switched to auto-wait' });
+              continue;
+            }
+            if (probe?.ok && ((probe.liveStatus === 'was_live' || probe.liveStatus === 'post_live') && probe.isReplayAvailable === false)) {
+              results.push({ spaceId: String(sp.id), title: String(sp.title), action: 'skip', ok: false, detail: 'Replay turned off by host' });
+              continue;
+            }
             const jobId = crypto.randomUUID();
-            const nextPoll = new Date(nowMs + LIVE_WAIT_POLL_MINUTES * 60 * 1000).toISOString();
-            const waitUntil = new Date(nowMs + LIVE_WAIT_MAX_HOURS * 60 * 60 * 1000).toISOString();
             await runD1Query(
               token,
               accountId,
               d1Id,
-              `UPDATE spaces SET status = 'queued', error_message = NULL, live_wait_until = ?, updated_at = ? WHERE id = ?`,
-              [waitUntil, nowIso, sp.id]
+              `UPDATE spaces SET status = 'queued', error_message = NULL, updated_at = ? WHERE id = ?`,
+              [nowIso, sp.id]
             );
             await runD1Query(
               token,
               accountId,
               d1Id,
-              `INSERT INTO ingest_jobs (id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, failure_category, next_retry_at, attempts, max_attempts, created_at)
-               VALUES (?, ?, ?, 'url_ingest', 'queued', 'Space is live on X — waiting to auto-save when it ends…', 5, 0, 'live_wait', ?, 1, 3, ?)`,
-              [jobId, sp.user_id, sp.id, nextPoll, nowIso]
+              `INSERT INTO ingest_jobs (id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, attempts, max_attempts, created_at)
+               VALUES (?, ?, ?, 'url_ingest', 'queued', 'Retrying download…', 8, 0, 1, 3, ?)`,
+              [jobId, sp.user_id, sp.id, nowIso]
             );
-            results.push({ spaceId: String(sp.id), title: String(sp.title), action: 'live_wait', ok: true, detail: 'Still live — switched to auto-wait' });
-            continue;
+            const payload = JSON.stringify({
+              job_id: jobId,
+              space_id: sp.id,
+              user_id: sp.user_id,
+              source_url: sp.source_url,
+              max_allowed_bytes: 524288000 * 4,
+              callback_url: callbackUrl,
+            });
+            const ts = String(Math.floor(Date.now() / 1000));
+            const sig = await signHmacSha256(workerSecret, ts, payload);
+            const resp = await fetch(workerUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-SpacePipe-Timestamp': ts,
+                'X-SpacePipe-Signature': `sha256=${sig}`,
+              },
+              body: payload,
+            });
+            results.push({
+              spaceId: String(sp.id),
+              title: String(sp.title),
+              action: 'url_ingest',
+              ok: resp.ok || resp.status === 202,
+              detail: resp.ok || resp.status === 202 ? 'Dispatched download retry' : `HTTP ${resp.status}`,
+            });
+          } catch (itemErr) {
+            results.push({
+              spaceId: String(sp.id),
+              title: String(sp.title),
+              action: 'url_ingest',
+              ok: false,
+              detail: (itemErr as Error)?.message || 'Retry item failed',
+            });
           }
-          if (probe?.ok && ((probe.liveStatus === 'was_live' || probe.liveStatus === 'post_live') && probe.isReplayAvailable === false)) {
-            results.push({ spaceId: String(sp.id), title: String(sp.title), action: 'skip', ok: false, detail: 'Replay turned off by host' });
-            continue;
-          }
-          const jobId = crypto.randomUUID();
-          await runD1Query(
-            token,
-            accountId,
-            d1Id,
-            `UPDATE spaces SET status = 'queued', error_message = NULL, updated_at = ? WHERE id = ?`,
-            [nowIso, sp.id]
-          );
-          await runD1Query(
-            token,
-            accountId,
-            d1Id,
-            `INSERT INTO ingest_jobs (id, user_id, space_id, job_type, status, stage_label, progress_pct, reserved_bytes, attempts, max_attempts, created_at)
-             VALUES (?, ?, ?, 'url_ingest', 'queued', 'Retrying download…', 8, 0, 1, 3, ?)`,
-            [jobId, sp.user_id, sp.id, nowIso]
-          );
-          const payload = JSON.stringify({
-            job_id: jobId,
-            space_id: sp.id,
-            user_id: sp.user_id,
-            source_url: sp.source_url,
-            max_allowed_bytes: 524288000 * 4,
-            callback_url: callbackUrl,
-          });
-          const ts = String(Math.floor(Date.now() / 1000));
-          const sig = await signHmacSha256(workerSecret, ts, payload);
-          const resp = await fetch(workerUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-SpacePipe-Timestamp': ts,
-              'X-SpacePipe-Signature': `sha256=${sig}`,
-            },
-            body: payload,
-          });
-          results.push({
-            spaceId: String(sp.id),
-            title: String(sp.title),
-            action: 'url_ingest',
-            ok: resp.ok || resp.status === 202,
-            detail: resp.ok || resp.status === 202 ? 'Dispatched download retry' : `HTTP ${resp.status}`,
-          });
         }
 
         res.statusCode = 200;
