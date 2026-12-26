@@ -141,6 +141,21 @@ jobs:
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           PRE_STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
           echo "[*] Pre-push Kaggle kernel status: $PRE_STATUS"
+          python3 - << 'QEOF' || true
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          api = KaggleApi()
+          api.authenticate()
+          if hasattr(api, "quota_view_cli"):
+              print("[*] Live Kaggle GPU/TPU quota:")
+              api.quota_view_cli()
+          QEOF
+
+          # Guard against clogging Kaggle's 2-session cap: never stack a 2nd push on top of an already QUEUED/RUNNING kernel
+          if echo "$PRE_STATUS" | grep -qiE "QUEUED|RUNNING"; then
+            echo "push_rejected=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Kaggle kernel $KERNEL_ID is already active ($PRE_STATUS); skipping duplicate push so we do not clog Kaggle's 2-session GPU limit."
+            exit 1
+          fi
 
           WHEEL_DATASET="loganblackjbjb/spacepipe-gpu-wheels"
           WHEEL_STATUS=$(kaggle datasets status "$WHEEL_DATASET" 2>&1 | tr -d '\r' || true)
@@ -205,7 +220,7 @@ jobs:
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           HAS_STARTED=false
           QUEUED_POLLS=0
-          MAX_QUEUED_POLLS=12  # 3 minutes max (12 * 15s) waiting in QUEUED before escalating immediately to Modal Multi-GPU
+          MAX_QUEUED_POLLS=24  # 6 minutes max (24 * 15s) waiting in QUEUED before escalating to Modal Multi-GPU
           echo "kaggle_ran=false" >> "$GITHUB_OUTPUT"
           echo "queued_timeout=false" >> "$GITHUB_OUTPUT"
 
