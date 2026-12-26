@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-26T04:43:32.506592+00:00",
+  "timestamp": "2026-12-26T12:30:30.736266+00:00",
   "overall_status": "DEGRADED",
   "voice_profiles": {
     "total": 60,
@@ -7,9 +7,9 @@
     "status": "healthy"
   },
   "transcript_coverage": {
-    "on_disk_transcripts": 1068,
-    "indexed_transcripts": 1068,
-    "expected_releases_live": 1137,
+    "on_disk_transcripts": 1070,
+    "indexed_transcripts": 1070,
+    "expected_releases_live": 1139,
     "gap_estimate": 69
   },
   "transcript_quality": {
@@ -42,6 +42,14 @@
     ],
     "diarization_collapsed_episodes": [],
     "speaker_explosion_episodes": [
+      {
+        "episode": "20261226_1AMNgqNabQqBmZ",
+        "generic_speakers": 111
+      },
+      {
+        "episode": "20261226_1AMNgjzWyOrmmy",
+        "generic_speakers": 424
+      },
       {
         "episode": "20261225_1zkqkQpMVXyqLB",
         "generic_speakers": 502
@@ -87,8 +95,8 @@
         "generic_speakers": 299
       }
     ],
-    "recent_automated_label_changes": 43289,
-    "recent_human_labels_protected": 20
+    "recent_automated_label_changes": 42763,
+    "recent_human_labels_protected": 202
   },
   "four_areas": {
     "tracking": {
@@ -102,25 +110,28 @@
       "why": "Recent Space downloads succeeded."
     },
     "transcribing": {
-      "status": "warning",
-      "what_broke": "1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (479.6h).",
-      "why": "A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old."
+      "status": "ok",
+      "what_broke": "",
+      "why": "Transcription healthy (1070 transcripts on disk)."
     },
     "speaker_labels": {
       "status": "warning",
-      "what_broke": "1 recent episode(s) have 0 named speakers where voice matching was expected; 11 recent episode(s) split into >20 generic Speaker labels.",
+      "what_broke": "1 recent episode(s) have 0 named speakers where voice matching was expected; 13 recent episode(s) split into >20 generic Speaker labels.",
       "why": "Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected."
     }
   },
-  "stuck_release_locks": [
-    {
-      "tag": "20261205_1BlWJmpqLPWAKB",
-      "age_hours": 479.62,
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/tag/20261205_1BlWJmpqLPWAKB"
-    }
-  ],
-  "recent_failures_count": 6,
+  "stuck_release_locks": [],
+  "recent_failures_count": 5,
   "triaged_failures": [
+    {
+      "run_id": 51939784286,
+      "name": "Clips missing (15 episodes)",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51939784286",
+      "root_cause": "Transient Network / Rate Limit or Timeout",
+      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
+      "is_transient": true,
+      "action": "auto_retried"
+    },
     {
       "run_id": 51890402543,
       "name": "Transcript Workbench Validation",
@@ -128,19 +139,10 @@
       "root_cause": "Transient Network / Rate Limit or Timeout",
       "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
       "is_transient": true,
-      "action": "auto_retried"
-    },
-    {
-      "run_id": 51885048444,
-      "name": "Clips missing (15 episodes)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/51885048444",
-      "root_cause": "Transient Network / Rate Limit or Timeout",
-      "advice": "Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry.",
-      "is_transient": true,
-      "action": "auto_retried"
+      "action": "retry_recommended"
     }
   ],
-  "auto_retried_count": 2,
+  "auto_retried_count": 1,
   "quarantined_count": 0,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-26 04:43:32 UTC_\n\n## What Broke and Why\n- **Transcribing (NEEDS ATTENTION):** 1 episode(s) have a stuck 'in progress' claim: 20261205_1BlWJmpqLPWAKB (479.6h). \u2014 _A transcription job stopped without cleaning up its claim, so retries skip these episodes until the claim is removed or reaches 4 hours old._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) have 0 named speakers where voice matching was expected; 11 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Transcript Workbench Validation):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 43289 automated turn change(s) logged, 20 human-corrected turn(s) protected from overwrite.\n"
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 DEGRADED\n_Updated: 2026-12-26 12:30:30 UTC_\n\n## What Broke and Why\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) have 0 named speakers where voice matching was expected; 13 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (2 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Clips missing (15 episodes)):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n- **Workflow failed (Transcript Workbench Validation):** Transient Network / Rate Limit or Timeout \u2014 _Upstream service returned 429, 5xx, connection reset, or timeout. Auto-remediation with exponential backoff will resolve this on retry._\n\n**Working fine:** Tracking, Downloading, Transcribing.\n**Speaker protection log:** 42763 automated turn change(s) logged, 202 human-corrected turn(s) protected from overwrite.\n"
 }
