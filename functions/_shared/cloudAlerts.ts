@@ -32,20 +32,37 @@ const CATEGORY_LABELS: Record<FailureAlertCategory, string> = {
   system: 'System',
 };
 
-const SECRET_PATTERNS: RegExp[] = [
-  /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-  /\bgithub_pat_[A-Za-z0-9_]{12,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-  /\b(?:gsk|sk|rk|pk|whsec|re|ghp|gho|ghu|ghs)_[A-Za-z0-9_-]{8,}\b/g,
-  /\b(?:ak|as)-[A-Za-z0-9]{16,}\b/g,
-  /GOCSPX-[A-Za-z0-9_-]{8,}/g,
-  /([?&](?:key|api_key|token|access_token|secret|signature|X-Amz-Signature)=)[^&\s#]+/gi,
+const SECRET_PATTERNS: Array<{ re: RegExp; repl: string }> = [
+  { re: /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, repl: '[REDACTED]' },
+  { re: /\bgithub_pat_[A-Za-z0-9_]{12,}\b/g, repl: '[REDACTED]' },
+  { re: /\bAIza[0-9A-Za-z_-]{20,}\b/g, repl: '[REDACTED]' },
+  { re: /\bhf_[A-Za-z0-9]{16,}\b/g, repl: '[REDACTED]' },
+  { re: /\bAKIA[0-9A-Z]{16}\b/g, repl: '[REDACTED]' },
+  { re: /\b(?:gsk|sk|rk|pk|whsec|re|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_-]{8,}\b/g, repl: '[REDACTED]' },
+  { re: /\b(?:ak|as)-[A-Za-z0-9]{16,}\b/g, repl: '[REDACTED]' },
+  { re: /GOCSPX-[A-Za-z0-9_-]{8,}/g, repl: '[REDACTED]' },
+  {
+    re: /(https:\/\/(?:discord\.com|discordapp\.com|ptb\.discord\.com|canary\.discord\.com)\/api\/webhooks\/\d+\/)[A-Za-z0-9_-]+/gi,
+    repl: '$1[REDACTED]',
+  },
+  {
+    re: /((?:x-goog-api-key|x-spacepipe-signature)\s*[:=]\s*)(?:sha256=)?[A-Za-z0-9._~+/=-]{8,}/gi,
+    repl: '$1[REDACTED]',
+  },
+  {
+    re: /\b([A-Za-z0-9_]*(?:SECRET|TOKEN|API_KEY|PASSWORD|ACCESS_KEY)[A-Za-z0-9_]*\s*=\s*)['"]?[A-Za-z0-9._~+/=-]{8,}['"]?/gi,
+    repl: '$1[REDACTED]',
+  },
+  {
+    re: /([?&](?:key|api_key|token|access_token|secret|signature|X-Amz-Signature)=)[^&\s#]+/gi,
+    repl: '$1[REDACTED]',
+  },
 ];
 
 export function redactAlertText(input: string, maxLen = 400): string {
   let clean = String(input || '').trim();
-  for (const re of SECRET_PATTERNS) {
-    clean = clean.replace(re, (_match, prefix) => (typeof prefix === 'string' && prefix.startsWith('?') || typeof prefix === 'string' && prefix.startsWith('&') ? `${prefix}[REDACTED]` : '[REDACTED]'));
+  for (const { re, repl } of SECRET_PATTERNS) {
+    clean = clean.replace(re, repl);
   }
   if (clean.length > maxLen) {
     return `${clean.slice(0, maxLen - 1)}…`;

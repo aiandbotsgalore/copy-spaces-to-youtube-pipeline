@@ -162,9 +162,10 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
 
   for (const s of deletingSpaces.results || []) {
     try {
-      const [partsRes, clipsRes] = await Promise.all([
+      const [partsRes, clipsRes, reservedRow] = await Promise.all([
         db.prepare('SELECT r2_key, size_bytes FROM space_parts WHERE space_id = ?').bind(s.id).all<Pick<CloudSpacePartRow, 'r2_key' | 'size_bytes'>>(),
         db.prepare('SELECT r2_key, size_bytes FROM clips WHERE space_id = ?').bind(s.id).all<Pick<CloudClipRow, 'r2_key' | 'size_bytes'>>(),
+        db.prepare('SELECT COALESCE(SUM(reserved_bytes), 0) AS total_reserved FROM ingest_jobs WHERE space_id = ?').bind(s.id).first<{ total_reserved: number }>(),
       ]);
       const keys: string[] = [];
       let freed = 0;
@@ -179,12 +180,14 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
       if (s.transcript_r2_key) keys.push(s.transcript_r2_key);
       if (keys.length > 0) await r2.delete(keys);
 
+      const reservedToRefund = Math.max(0, Math.floor(Number(reservedRow?.total_reserved || 0)));
       await db.batch([
         db.prepare('DELETE FROM clips WHERE space_id = ?').bind(s.id),
         db.prepare('DELETE FROM space_parts WHERE space_id = ?').bind(s.id),
         db.prepare('DELETE FROM ingest_jobs WHERE space_id = ?').bind(s.id),
         db.prepare('DELETE FROM spaces WHERE id = ?').bind(s.id),
       ]);
+      if (reservedToRefund > 0) await releaseReservedQuotaAtomic(db, s.user_id, reservedToRefund);
       if (freed > 0) await decrementUsedQuotaAtomic(db, s.user_id, freed);
     } catch (err) {
       console.error(`[public-cleanup] Stuck space delete failed for ${s.id}:`, err);

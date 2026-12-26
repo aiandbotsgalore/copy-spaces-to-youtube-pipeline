@@ -9,6 +9,8 @@ import {
 import { rollbackPagesToPreviousHealthy } from '../../functions/_shared/cloudRollback';
 import { signHmacSha256 } from '../../functions/_shared/cloudCrypto';
 import { onRequestPost as onJobCallbackPost } from '../../functions/api/cloud/internal/job-callback';
+import { onRequestDelete as onSpaceDelete } from '../../functions/api/cloud/spaces/[id]';
+import * as cloudAuth from '../../functions/_shared/cloudAuth';
 import * as watcherCore from '../../functions/_shared/cloudWatcherCore';
 
 describe('cloudRetry', () => {
@@ -57,6 +59,29 @@ describe('cloudRetry', () => {
         'url_ingest'
       )
     ).toBe('We hit a temporary download issue. Try again in a moment or upload an .mp3/.m4a file.');
+
+    // Idempotency: re-sanitizing stored user-facing messages on GET /api/cloud/spaces or GET /api/cloud/jobs
+    // must NEVER overwrite specific permanent messages like "did not contain any decodable speech"
+    const samples: Array<[string, 'url_ingest' | 'local_upload' | 'transcribe', string | undefined]> = [
+      ['Audio contained no decodable speech.', 'transcribe', 'permanent'],
+      ['This Space is still live on X.', 'url_ingest', 'live_wait'],
+      ['Storage limit reached while finishing download. Delete an older Space to free up room.', 'url_ingest', 'quota'],
+      ['This Space was canceled by the host.', 'url_ingest', 'permanent'],
+      ['This Space replay is disabled on X.', 'url_ingest', 'permanent'],
+      ['Space not found.', 'url_ingest', 'permanent'],
+      ['Space stayed live longer than 36 hours.', 'url_ingest', 'permanent'],
+      ['Transcription timed out before finishing.', 'transcribe', 'transient'],
+      ['Download timed out before finishing.', 'url_ingest', 'transient'],
+      ['RuntimeError: internal stack trace', 'transcribe', 'transient'],
+    ];
+    for (const [raw, jt, cat] of samples) {
+      const once = sanitizeUserFacingError(raw, jt, cat);
+      const twice = sanitizeUserFacingError(once, jt);
+      expect(twice).toBe(once);
+    }
+    expect(sanitizeUserFacingError('Audio contained no decodable speech.', 'transcribe', 'permanent')).toBe(
+      'This audio file did not contain any decodable speech.'
+    );
   });
 
   it('follows the +2m -> +10m -> +30m -> null retry schedule', () => {
@@ -243,11 +268,111 @@ describe('cloudRetry', () => {
     expect(res.rolledBack).toBe(true);
     expect(res.deploymentId).toBe('prod_healthy_1');
     expect(calls.some(u => u.endsWith('/deployments/prod_healthy_1/rollback'))).toBe(true);
+
+    // Must NEVER roll forward back to a newer broken deployment (`prod_broken_2` at index 0)
+    // when `canonical_deployment` is already on `prod_healthy_1` (index 1)
+    const noForwardFlip = await rollbackPagesToPreviousHealthy(
+      {
+        CF_ROLLBACK_API_TOKEN: 'cf_tok',
+        CF_ACCOUNT_ID: 'acc_1',
+        CF_PAGES_PROJECT: 'spacepipe-studio',
+      },
+      'd1 blip after rollback',
+      (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/pages/projects/spacepipe-studio')) {
+          return new Response(
+            JSON.stringify({ result: { canonical_deployment: { id: 'prod_healthy_1' } } }),
+            { status: 200 }
+          );
+        }
+        if (url.includes('/deployments?')) {
+          return new Response(
+            JSON.stringify({
+              result: [
+                { id: 'prod_broken_2', environment: 'production', latest_stage: { status: 'success' } },
+                { id: 'prod_healthy_1', environment: 'production', latest_stage: { status: 'success' } },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        throw new Error('Must not call rollback onto newer broken deployment!');
+      }) as typeof fetch
+    );
+    expect(noForwardFlip.rolledBack).toBe(false);
+    expect(noForwardFlip.message).toMatch(/No previous successful production deployment/);
+  });
+
+  it('releases pending ingest_jobs.reserved_bytes when a user deletes a queued/live-wait Space', async () => {
+    vi.spyOn(cloudAuth, 'getAuthenticatedUser').mockResolvedValue({
+      id: 'u1',
+      email: 'u1@example.com',
+    } as any);
+
+    const batchedSql: string[] = [];
+    const fakeDb: any = {
+      prepare(sql: string) {
+        const stmt = {
+          sql,
+          bind() {
+            return stmt;
+          },
+          async first() {
+            if (sql.includes('SELECT * FROM spaces')) {
+              return { id: 'sp_queued_1', user_id: 'u1', status: 'queued', transcript_r2_key: null };
+            }
+            if (sql.includes('SUM(reserved_bytes)')) {
+              return { total_reserved: 52_428_800 };
+            }
+            return null;
+          },
+          async all() {
+            return { results: [], success: true };
+          },
+          async run() {
+            return { results: [], success: true };
+          },
+        };
+        return stmt;
+      },
+      async batch(stmts: any[]) {
+        for (const s of stmts) batchedSql.push(s.sql);
+        return stmts.map(() => ({ results: [], success: true }));
+      },
+    };
+
+    const res = await onSpaceDelete({
+      request: new Request('https://spacepipe.app/api/cloud/spaces/sp_queued_1', { method: 'DELETE' }),
+      env: { CLOUD_DB: fakeDb, CLOUD_R2: { delete: async () => {} } as any },
+      params: { id: 'sp_queued_1' },
+      waitUntil: () => {},
+    });
+    expect(res.status).toBe(200);
+    expect(batchedSql.some(s => s.includes('storage_bytes_reserved = MAX(0, storage_bytes_reserved - ?)'))).toBe(true);
   });
 
   it('deduplicates dispatchAutoHealWorkflow in D1 and sends GitHub API version headers with redacted errors', async () => {
     const sig = await computeAutoHealSignature('url_ingest', 'Failed on /tmp/sp_abc_123 for 987654');
     expect(sig).toMatch(/^url-ingest-[0-9a-f]{12}$/);
+
+    // Exact cross-language SHA-256 parity with scripts/ai_auto_healer.py normalize_signature
+    const { redactAlertText } = await import('../../functions/_shared/cloudAlerts');
+    expect(
+      await computeAutoHealSignature(
+        'url_ingest',
+        redactAlertText('Failed on /tmp/sp_abc_123 for 987654 with key=AIzaSyDummyKey123456789012345', 600)
+      )
+    ).toBe('url-ingest-f6b364a9179a');
+    expect(
+      await computeAutoHealSignature(
+        'transcribe_long_job_name',
+        redactAlertText('RuntimeError: UUID 123e4567-e89b-12d3-a456-426614174000 hf_abcdefghijklmnopqrstuvwxyz1234', 600)
+      )
+    ).toBe('transcribe-long-91c2e8f1bae1');
+    expect(await computeAutoHealSignature('123456789012345_x', 'Simple error 20261226')).toBe(
+      '123456789012345-11cc346072d2'
+    );
 
     let recentDispatches = 0;
     const sentRequests: Array<{ url: string; headers: Record<string, string>; body: any }> = [];

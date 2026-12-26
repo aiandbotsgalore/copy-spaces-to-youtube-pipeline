@@ -7,9 +7,13 @@
  * deduplicating syndication list fetches and AudioSpaceById probes across users.
  */
 import type { CloudEnv, CloudWatcherRow } from '../../../functions/_shared/cloudTypes';
-import { processSelfHealingRetries } from '../../../functions/_shared/cloudRetry';
+import {
+  DEFAULT_TICK_SUBREQUEST_BUDGET,
+  processSelfHealingRetries,
+  type SubrequestBudget,
+} from '../../../functions/_shared/cloudRetry';
 import { runPublicHealthWatchdog } from '../../../functions/_shared/cloudRollback';
-import { scanWatchersBatch } from '../../../functions/_shared/cloudWatcherCore';
+import { MAX_WATCHER_SUBREQUESTS_PER_TICK, scanWatchersBatch } from '../../../functions/_shared/cloudWatcherCore';
 
 interface PublicWatcherEnv extends CloudEnv {
   PUBLIC_APP_ORIGIN?: string;
@@ -24,7 +28,8 @@ interface WorkerCtxLike {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-async function runPublicWatcherTick(env: PublicWatcherEnv): Promise<void> {
+async function runPublicWatcherTick(env: PublicWatcherEnv, maxSubrequests: number): Promise<void> {
+  if (maxSubrequests < 4) return;
   const db = env.CLOUD_DB;
   if (!db) {
     console.warn('[public-watcher] Missing CLOUD_DB binding; skipping.');
@@ -50,16 +55,29 @@ async function runPublicWatcherTick(env: PublicWatcherEnv): Promise<void> {
   if (watchers.length === 0) return;
 
   const origin = (env.PUBLIC_APP_ORIGIN || 'https://spacepipe.app').replace(/\/+$/, '');
-  const summary = await scanWatchersBatch(env, watchers, origin);
+  const summary = await scanWatchersBatch(env, watchers, origin, maxSubrequests);
   console.log('[public-watcher] scan complete:', JSON.stringify(summary));
 }
 
 async function runScheduledTick(event: ScheduledEventLike, env: PublicWatcherEnv): Promise<void> {
   const origin = (env.PUBLIC_APP_ORIGIN || 'https://spacepipe.app').replace(/\/+$/, '');
 
-  // 1. Every 2 minutes: process live-Space auto-wait checks & scheduled transient retries
+  // 1. Every 2 minutes: run health watchdog FIRST so site health & 3s rollback always have guaranteed subrequest headroom
   try {
-    const retrySummary = await processSelfHealingRetries(env, origin);
+    const health = await runPublicHealthWatchdog(env, origin);
+    if (!health.healthy) {
+      console.warn('[public-watcher] health watchdog alert:', JSON.stringify(health));
+    }
+  } catch (err) {
+    console.error('[public-watcher] health watchdog error:', err);
+  }
+
+  // Shared budget keeps total external fetch() calls strictly under Cloudflare Workers' 50-subrequest limit
+  const tickBudget: SubrequestBudget = { used: 0, limit: DEFAULT_TICK_SUBREQUEST_BUDGET };
+
+  // 2. Every 2 minutes: process live-Space auto-wait checks, transient retries & stuck-job recovery
+  try {
+    const retrySummary = await processSelfHealingRetries(env, origin, tickBudget);
     if (
       retrySummary.retriedDownloads ||
       retrySummary.retriedTranscripts ||
@@ -73,20 +91,14 @@ async function runScheduledTick(event: ScheduledEventLike, env: PublicWatcherEnv
     console.error('[public-watcher] self-healing retry error:', err);
   }
 
-  // 2. Every 2 minutes: health watchdog + 3-second rollback if configured
-  try {
-    const health = await runPublicHealthWatchdog(env, origin);
-    if (!health.healthy) {
-      console.warn('[public-watcher] health watchdog alert:', JSON.stringify(health));
-    }
-  } catch (err) {
-    console.error('[public-watcher] health watchdog error:', err);
-  }
-
-  // 3. Every 10 minutes: scan Public X List watchers
+  // 3. Every 10 minutes: scan Public X List watchers using remaining subrequest budget
   const minute = new Date(event.scheduledTime || Date.now()).getUTCMinutes();
   if (minute % 10 === 0) {
-    await runPublicWatcherTick(env);
+    const remainingBudget = Math.min(
+      MAX_WATCHER_SUBREQUESTS_PER_TICK,
+      Math.max(0, tickBudget.limit - tickBudget.used)
+    );
+    await runPublicWatcherTick(env, remainingBudget);
   }
 }
 

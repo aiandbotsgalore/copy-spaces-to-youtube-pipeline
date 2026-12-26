@@ -27,7 +27,7 @@ const TECHNICAL_ERROR_RE =
   /array is too big|soundfile|libcublas|cudnn|yt-dlp|ffmpeg|ffprobe|boto3|botocore|whisper|pyannote|speechbrain|torch|numpy|modal|sqlite|d1_error|r2_error|command\s+'\[|traceback|deserializ|cuda|out of memory|sigkill|enomem|errno|\brc=\d+|\b[A-Z][A-Za-z0-9_]*(?:Error|Exception|Warning)\b|http\s*[45]\d\d|module\s+'[^']+'\s+is not available|remote exception|\/tmp\/|\/app\/|\/opt\/|\/models\/|[A-Za-z]:\\|\bat\s+async\b|file\s+"[^"]+",\s+line\s+\d+|\[REDACTED\]/i;
 
 const SAFE_PASSTHROUGH_ERROR_RE =
-  /^(?:Only https:\/\/ links are allowed\.|URLs with credentials are not allowed\.|Link must be a direct X Space URL\.|Unsupported host:[A-Za-z0-9._ -]{1,80}|This Space was canceled by the host\.|Storage limit reached[^]{0,120}|Auto-watcher could not reach cloud downloader\.|Download timed out[^]{0,100}|Transcription timed out[^]{0,100})$/i;
+  /^(?:Only https:\/\/ links are allowed\.|URLs with credentials are not allowed\.|Link must be a direct X Space URL\.|Unsupported host:[A-Za-z0-9._ -]{1,80}|This Space was canceled by the host\.|This audio file did not contain any decodable speech\.|Storage limit reached[^]{0,120}|Auto-watcher could not reach cloud downloader\.|Download timed out[^]{0,100}|Transcription timed out[^]{0,100})$/i;
 
 export function sanitizeUserFacingError(
   rawError: string | null | undefined,
@@ -58,7 +58,7 @@ export function sanitizeUserFacingError(
   if (/stayed live longer than/i.test(raw)) {
     return 'Space stayed live longer than 36 hours. Paste the link again once it finishes.';
   }
-  if (/no decodable speech/i.test(raw)) {
+  if (/no decodable speech|not contain any decodable speech/i.test(raw)) {
     return 'This audio file did not contain any decodable speech.';
   }
   if (/only available to subscribers/i.test(raw) || /protected account/i.test(raw)) {
@@ -101,7 +101,8 @@ export async function computeAutoHealSignature(jobType: string, errorMessage: st
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 16) || 'job';
+      .slice(0, 16)
+      .replace(/-+$/g, '') || 'job';
   const cleaned = String(errorMessage || '')
     .toLowerCase()
     .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/g, '<uuid>')
@@ -225,13 +226,21 @@ interface PendingRetryRow extends CloudIngestJobRow {
   space_duration_sec: number;
 }
 
+export interface SubrequestBudget {
+  used: number;
+  limit: number;
+}
+
+export const DEFAULT_TICK_SUBREQUEST_BUDGET = 38;
+
 /**
  * Processes due `live_wait` checks and scheduled `transient` auto-retries.
  * Designed to run every 2 minutes inside `cloudflare/public-watcher-worker`.
  */
 export async function processSelfHealingRetries(
   env: CloudEnv,
-  callbackOrigin: string
+  callbackOrigin: string,
+  budget: SubrequestBudget = { used: 0, limit: DEFAULT_TICK_SUBREQUEST_BUDGET }
 ): Promise<SelfHealingSummary> {
   const summary: SelfHealingSummary = {
     retriedDownloads: 0,
@@ -261,6 +270,8 @@ export async function processSelfHealingRetries(
          JOIN spaces s ON s.id = j.space_id
          JOIN users u ON u.id = j.user_id
         WHERE j.status = 'queued'
+          AND s.status != 'deleting'
+          AND u.status = 'active'
           AND j.failure_category = 'live_wait'
           AND j.next_retry_at IS NOT NULL
           AND j.next_retry_at <= ?
@@ -271,6 +282,7 @@ export async function processSelfHealingRetries(
     .all<PendingLiveWaitRow>();
 
   for (const row of liveRows.results || []) {
+    if (budget.used >= budget.limit) break;
     const expired = Boolean(row.live_wait_until && Date.parse(row.live_wait_until) < nowMs);
     if (expired) {
       await releaseReservedQuotaAtomic(db, row.user_id, row.reserved_bytes || 0).catch(() => {});
@@ -305,8 +317,11 @@ export async function processSelfHealingRetries(
       continue;
     }
 
-    const probe = await probeSpaceZeroCookie(rawSpaceId);
+    const probe = await probeSpaceZeroCookie(rawSpaceId, count => {
+      budget.used += count;
+    });
     if (probe.ok && (probe.liveStatus === 'was_live' || probe.liveStatus === 'post_live') && probe.isReplayAvailable) {
+      if (budget.used >= budget.limit) break;
       const userQuota = Math.max(DEFAULT_USER_QUOTA_BYTES, Number(row.storage_quota_bytes || 0));
       const userUsed = Number(row.storage_bytes_used || 0);
       const userReserved = Number(row.storage_bytes_reserved || 0);
@@ -324,6 +339,7 @@ export async function processSelfHealingRetries(
       const sig = await signHmacSha256(workerSecret, ts, rawPayload);
 
       try {
+        budget.used++;
         const res = await fetch(ingestEndpoint, {
           method: 'POST',
           headers: {
@@ -415,7 +431,10 @@ export async function processSelfHealingRetries(
       `SELECT j.*, s.source_url, s.duration_sec AS space_duration_sec
          FROM ingest_jobs j
          JOIN spaces s ON s.id = j.space_id
+         JOIN users u ON u.id = j.user_id
         WHERE j.status = 'queued'
+          AND s.status != 'deleting'
+          AND u.status = 'active'
           AND j.failure_category = 'transient'
           AND j.next_retry_at IS NOT NULL
           AND j.next_retry_at <= ?
@@ -426,6 +445,7 @@ export async function processSelfHealingRetries(
     .all<PendingRetryRow>();
 
   for (const job of retryRows.results || []) {
+    if (budget.used >= budget.limit) break;
     const nextAttempt = (job.attempts || 1) + 1;
     const maxAttempts = job.max_attempts || DEFAULT_MAX_ATTEMPTS;
 
@@ -457,6 +477,7 @@ export async function processSelfHealingRetries(
         const rawPayload = JSON.stringify(payload);
         const ts = String(Math.floor(Date.now() / 1000));
         const sig = await signHmacSha256(workerSecret, ts, rawPayload);
+        budget.used++;
         const res = await fetch(transcribeEndpoint, {
           method: 'POST',
           headers: {
@@ -504,6 +525,7 @@ export async function processSelfHealingRetries(
         const rawPayload = JSON.stringify(payload);
         const ts = String(Math.floor(Date.now() / 1000));
         const sig = await signHmacSha256(workerSecret, ts, rawPayload);
+        budget.used++;
         const res = await fetch(ingestEndpoint, {
           method: 'POST',
           headers: {
@@ -574,8 +596,9 @@ export async function processSelfHealingRetries(
             : []),
         ]);
         const followups: Promise<unknown>[] = [];
-        if (alertsSentThisTick < 2) {
+        if (alertsSentThisTick < 2 && budget.used + 2 <= budget.limit) {
           alertsSentThisTick++;
+          budget.used += 2;
           followups.push(
             sendFailureAlert(env, {
               category: job.job_type === 'transcribe' ? 'transcription' : 'download',
@@ -587,8 +610,9 @@ export async function processSelfHealingRetries(
             })
           );
         }
-        if (!isPermanent && autoHealsDispatchedThisTick < 1) {
+        if (!isPermanent && autoHealsDispatchedThisTick < 1 && budget.used + 1 <= budget.limit) {
           autoHealsDispatchedThisTick++;
+          budget.used += 1;
           followups.push(
             dispatchAutoHealWorkflow(env, {
               jobId: job.id,
@@ -610,7 +634,9 @@ export async function processSelfHealingRetries(
     .prepare(
       `SELECT j.*
          FROM ingest_jobs j
+         JOIN spaces s ON s.id = j.space_id
         WHERE j.next_retry_at IS NULL
+          AND s.status != 'deleting'
           AND COALESCE(j.failure_category, '') != 'live_wait'
           AND (
             (j.status = 'queued' AND COALESCE(j.started_at, j.created_at) <= ?)
@@ -690,8 +716,9 @@ export async function processSelfHealingRetries(
             ]),
       ]);
       const followups: Promise<unknown>[] = [];
-      if (alertsSentThisTick < 2) {
+      if (alertsSentThisTick < 2 && budget.used + 2 <= budget.limit) {
         alertsSentThisTick++;
+        budget.used += 2;
         followups.push(
           sendFailureAlert(env, {
             category: stuck.job_type === 'transcribe' ? 'transcription' : 'download',
@@ -703,8 +730,9 @@ export async function processSelfHealingRetries(
           })
         );
       }
-      if (canRetry && autoHealsDispatchedThisTick < 1) {
+      if (canRetry && autoHealsDispatchedThisTick < 1 && budget.used + 1 <= budget.limit) {
         autoHealsDispatchedThisTick++;
+        budget.used += 1;
         followups.push(
           dispatchAutoHealWorkflow(env, {
             jobId: stuck.id,

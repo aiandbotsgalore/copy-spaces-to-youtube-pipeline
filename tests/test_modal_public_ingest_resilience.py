@@ -1,5 +1,6 @@
 import array
 import importlib.util
+import json
 import math
 import shutil
 import subprocess
@@ -241,13 +242,20 @@ class TestModalPublicIngestResilience(unittest.TestCase):
 
         leaked = (
             "URL https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSyDummySecretKey1234567890 "
-            "and github_pat_11ABCDEF0123456789_secret and Bearer eyJhbGciOiJIUzI1NiJ9 and ak-1234567890abcdef12"
+            "and github_pat_11ABCDEF0123456789_secret and Bearer eyJhbGciOiJIUzI1NiJ9 and ak-1234567890abcdef12 "
+            "and hf_abcdefghijklmnopqrstuvwxyz1234 and INGEST_WORKER_SECRET=supersecretvalue999 "
+            "and https://discord.com/api/webhooks/123456789/WebhookSecretTokenXYZ "
+            "and x-goog-api-key: MyGoogleHeaderSecret12345"
         )
         redacted = healer.redact_secrets(leaked)
         self.assertNotIn("AIzaSyDummySecretKey", redacted)
         self.assertNotIn("github_pat_11ABCDEF", redacted)
         self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", redacted)
         self.assertNotIn("ak-1234567890abcdef12", redacted)
+        self.assertNotIn("hf_abcdefghijklmnop", redacted)
+        self.assertNotIn("supersecretvalue999", redacted)
+        self.assertNotIn("WebhookSecretTokenXYZ", redacted)
+        self.assertNotIn("MyGoogleHeaderSecret12345", redacted)
 
     def test_llm_fence_parsing_and_unique_patch_validation(self):
         healer = self.healer
@@ -256,6 +264,17 @@ class TestModalPublicIngestResilience(unittest.TestCase):
         parsed = healer.parse_llm_json_object(fenced)
         self.assertEqual(parsed["diagnosis"], "ok")
         self.assertEqual(parsed["edits"], [])
+
+        # Multi-fence prose + backticks inside JSON string values must not confuse parser
+        multi_fenced = (
+            'Broken snippet:\n```\n{"example": 1}\n```\n'
+            'Fix JSON:\n```json\n'
+            '{"diagnosis": "strip ``` fences", "safe_to_auto_deploy": true, '
+            '"edits": [{"path": "functions/_shared/cloudRetry.ts", "find": "a", "replace": "b"}]}\n```'
+        )
+        parsed_multi = healer.parse_llm_json_object(multi_fenced)
+        self.assertEqual(parsed_multi["diagnosis"], "strip ``` fences")
+        self.assertEqual(len(parsed_multi["edits"]), 1)
 
         # Reject no-op edit
         with self.assertRaises(ValueError):
@@ -267,9 +286,31 @@ class TestModalPublicIngestResilience(unittest.TestCase):
         with self.assertRaises(ValueError):
             healer.apply_single_unique_replacement("alpha\nbeta\nalpha\n", "alpha", "gamma", "test.py")
 
-        # Preserve CRLF line endings when patching uniquely
-        updated = healer.apply_single_unique_replacement("one\r\ntwo\r\nthree\r\n", "two\n", "TWO\n", "test.py")
-        self.assertEqual(updated, "one\r\nTWO\r\nthree\r\n")
+        # Preserve exact CRLF and LF line endings ON DISK via _read_utf8_raw / _write_utf8_raw
+        tmpdir = Path(tempfile.mkdtemp(prefix="sp_crlf_disk_"))
+        try:
+            crlf_file = tmpdir / "crlf.ts"
+            lf_file = tmpdir / "lf.ts"
+            crlf_file.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+            lf_file.write_bytes(b"one\ntwo\nthree\n")
+
+            raw_crlf = healer._read_utf8_raw(crlf_file)
+            self.assertIn("\r\n", raw_crlf)
+            healer._write_utf8_raw(
+                crlf_file,
+                healer.apply_single_unique_replacement(raw_crlf, "two\n", "TWO\n", "crlf.ts"),
+            )
+            self.assertEqual(crlf_file.read_bytes(), b"one\r\nTWO\r\nthree\r\n")
+
+            raw_lf = healer._read_utf8_raw(lf_file)
+            self.assertNotIn("\r\n", raw_lf)
+            healer._write_utf8_raw(
+                lf_file,
+                healer.apply_single_unique_replacement(raw_lf, "two\n", "TWO\n", "lf.ts"),
+            )
+            self.assertEqual(lf_file.read_bytes(), b"one\nTWO\nthree\n")
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_circuit_breaker_fails_closed_on_live_d1_error(self):
         healer = self.healer
@@ -332,6 +373,45 @@ class TestModalPublicIngestResilience(unittest.TestCase):
 
             with mock.patch.object(healer, "_d1_query", side_effect=_over_quota_d1):
                 self.assertFalse(healer.replay_failed_space("sp1", "url_ingest"))
+
+            # 3. Non-202 HTTP response from Modal schedules background retry (`next_retry_at`) instead of orphaning job
+            recorded_updates: list[str] = []
+
+            def _non202_d1(sql, params=None):
+                recorded_updates.append(sql)
+                if "JOIN users u" in sql and "s.status = 'ready'" in sql:
+                    return [{"id": "sp_tr", "user_id": "u1", "duration_sec": 300}]
+                if "FROM space_parts" in sql:
+                    return [{"part_number": 1, "r2_key": "u/u1/spaces/sp_tr/part-1.m4a", "start_sec": 0, "duration_sec": 300}]
+                return []
+
+            class _FakeResp:
+                status = 204
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+
+            with mock.patch.object(healer, "_d1_query", side_effect=_non202_d1):
+                with mock.patch("urllib.request.urlopen", return_value=_FakeResp()):
+                    self.assertFalse(healer.replay_failed_space("sp_tr", "transcribe"))
+            self.assertTrue(any("SET failure_category = 'transient', next_retry_at = ?" in s for s in recorded_updates))
+
+    def test_has_existing_open_pr_queries_pulls_directly_without_search_lag(self):
+        healer = self.healer
+        sig = "url-ingest-abcdef123456"
+        pulls_payload = json.dumps(
+            [{"title": f"Auto-Heal Fix ({sig})", "head": {"ref": f"auto-fix/{sig}-9"}}]
+        ).encode("utf-8")
+
+        class _FakePullsResp:
+            def read(self): return pulls_payload
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "tok", "GITHUB_REPOSITORY": "owner/repo"}, clear=False):
+            with mock.patch("urllib.request.urlopen", return_value=_FakePullsResp()) as m_open:
+                self.assertTrue(healer.has_existing_open_pr(sig))
+                called_url = m_open.call_args[0][0].full_url
+                self.assertIn("/repos/owner/repo/pulls?state=open", called_url)
 
 
 if __name__ == "__main__":

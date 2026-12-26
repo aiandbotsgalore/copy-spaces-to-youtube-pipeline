@@ -69,17 +69,50 @@ DEFAULT_GLOBAL_QUOTA_BYTES = 109_951_162_777_600
 DEFAULT_INGEST_RESERVATION_BYTES = 52_428_800
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), "[REDACTED]"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{12,}\b"), "[REDACTED]"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"), "[REDACTED]"),
-    (re.compile(r"\b(?:gsk|sk|rk|pk|whsec|re|ghp|gho|ghu|ghs)_[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+    (re.compile(r"\bhf_[A-Za-z0-9]{16,}\b"), "[REDACTED]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
+    (re.compile(r"\b(?:gsk|sk|rk|pk|whsec|re|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
     (re.compile(r"\b(?:ak|as)-[A-Za-z0-9]{16,}\b"), "[REDACTED]"),
     (re.compile(r"GOCSPX-[A-Za-z0-9_-]{8,}"), "[REDACTED]"),
+    (
+        re.compile(
+            r"(https://(?:discord\.com|discordapp\.com|ptb\.discord\.com|canary\.discord\.com)/api/webhooks/\d+/)[A-Za-z0-9_-]+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"((?:x-goog-api-key|x-spacepipe-signature)\s*[:=]\s*)(?:sha256=)?[A-Za-z0-9._~+/=-]{8,}",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"\b([A-Za-z0-9_]*(?:SECRET|TOKEN|API_KEY|PASSWORD|ACCESS_KEY)[A-Za-z0-9_]*\s*=\s*)['\"]?[A-Za-z0-9._~+/=-]{8,}['\"]?",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
     (
         re.compile(r"([?&](?:key|api_key|token|access_token|secret|signature|X-Amz-Signature)=)[^&\s#]+", re.IGNORECASE),
         r"\1[REDACTED]",
     ),
 )
+
+
+def _read_utf8_raw(fp: Path) -> str:
+    """Reads UTF-8 file text preserving exact on-disk CRLF vs LF line endings."""
+    return fp.read_bytes().decode("utf-8")
+
+
+def _write_utf8_raw(fp: Path, content: str) -> None:
+    """Writes UTF-8 file text preserving exact CRLF vs LF line endings without os.linesep mangling."""
+    fp.write_bytes(content.encode("utf-8"))
 
 
 def utc_iso_now(offset_seconds: float = 0.0) -> str:
@@ -97,15 +130,16 @@ def redact_secrets(text: Any, max_len: int = 800) -> str:
 
 
 def sanitize_job_type(job_type: str) -> str:
-    safe = re.sub(r"[^a-z0-9]+", "-", str(job_type or "job").lower()).strip("-")[:16]
+    safe = re.sub(r"[^a-z0-9]+", "-", str(job_type or "job").lower(), flags=re.ASCII).strip("-")[:16].rstrip("-")
     return safe or "job"
 
 
 def normalize_signature(job_type: str, error_message: str) -> str:
     safe_job = sanitize_job_type(job_type)
-    cleaned = re.sub(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", "<uuid>", str(error_message or "").lower())
-    cleaned = re.sub(r"/tmp/sp_[a-z0-9_]+", "/tmp/<tmp>", cleaned)
-    cleaned = re.sub(r"\b\d{4,}\b", "<num>", cleaned)
+    redacted = redact_secrets(error_message, 600)
+    cleaned = re.sub(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", "<uuid>", redacted.lower(), flags=re.ASCII)
+    cleaned = re.sub(r"/tmp/sp_[a-z0-9_]+", "/tmp/<tmp>", cleaned, flags=re.ASCII)
+    cleaned = re.sub(r"\b\d{4,}\b", "<num>", cleaned, flags=re.ASCII)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()[:240]
     digest = hashlib.sha256(f"{safe_job}:{cleaned}".encode("utf-8")).hexdigest()[:12]
     return f"{safe_job}-{digest}"
@@ -159,7 +193,7 @@ def extract_relevant_excerpt(rel_path: str, job_type: str, error_message: str, m
     fp = ROOT / clean_rel
     if not fp.is_file():
         return ""
-    text = fp.read_text(encoding="utf-8")
+    text = _read_utf8_raw(fp)
     if len(text) <= max_chars:
         return text
 
@@ -291,9 +325,9 @@ def has_existing_open_pr(sig: str) -> bool:
     if not (gh_tok and repo and re.fullmatch(r"[^/\s]+/[^/\s]+", repo)):
         return False
     try:
-        q = urllib.parse.quote(f'repo:{repo} is:pr is:open "Auto-Heal Fix ({sig})" in:title')
+        # Query /pulls directly (zero GitHub Search indexing lag right after PR creation)
         req = urllib.request.Request(
-            f"https://api.github.com/search/issues?q={q}&per_page=1",
+            f"https://api.github.com/repos/{repo}/pulls?state=open&per_page=100",
             headers={
                 "Authorization": f"Bearer {gh_tok}",
                 "Accept": "application/vnd.github+json",
@@ -301,9 +335,20 @@ def has_existing_open_pr(sig: str) -> bool:
                 "User-Agent": USER_AGENT,
             },
         )
+        expected_title = f"Auto-Heal Fix ({sig})"
+        expected_branch_prefix = f"auto-fix/{sig}-"
         with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return int(data.get("total_count") or 0) > 0
+            pulls = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(pulls, list):
+                return False
+            for pr in pulls:
+                if not isinstance(pr, dict):
+                    continue
+                title = str(pr.get("title") or "")
+                head_ref = str((pr.get("head") or {}).get("ref") or "")
+                if expected_title in title or head_ref.startswith(expected_branch_prefix):
+                    return True
+            return False
     except Exception:
         return False
 
@@ -329,23 +374,43 @@ def record_event(sig: str, category: str, action: str, status: str, details: str
 
 def parse_llm_json_object(raw_text: str) -> dict[str, Any]:
     """
-    Parses a JSON diagnosis response robustly, stripping optional ```json ... ``` fences
-    and validating required top-level schema types.
+    Parses a JSON diagnosis response robustly, supporting raw JSON, single or multiple
+    ```json ... ``` markdown fences, and code snippets containing triple backticks.
     """
     cleaned = str(raw_text or "").strip()
     if not cleaned:
         raise ValueError("Empty LLM response body.")
 
-    fence_match = re.search(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", cleaned, re.IGNORECASE)
-    if fence_match:
-        cleaned = fence_match.group(1).strip()
-    elif not cleaned.startswith("{"):
-        first_brace = cleaned.find("{")
-        last_brace = cleaned.rfind("}")
-        if first_brace != -1 and last_brace > first_brace:
-            cleaned = cleaned[first_brace : last_brace + 1]
+    parsed: Any = None
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        decoder = json.JSONDecoder()
+        candidates: list[dict[str, Any]] = []
+        idx = 0
+        while True:
+            brace = cleaned.find("{", idx)
+            if brace == -1:
+                break
+            try:
+                obj, end_idx = decoder.raw_decode(cleaned, brace)
+                if isinstance(obj, dict):
+                    candidates.append(obj)
+                    idx = end_idx
+                    continue
+            except json.JSONDecodeError:
+                pass
+            idx = brace + 1
+        # Prefer the candidate object matching our diagnosis schema ("diagnosis" or "edits")
+        for cand in reversed(candidates):
+            if "diagnosis" in cand or "edits" in cand:
+                parsed = cand
+                break
+        if parsed is None and candidates:
+            parsed = candidates[-1]
+        if parsed is None:
+            raise ValueError("Could not locate a valid JSON object in LLM response.")
 
-    parsed = json.loads(cleaned)
     if not isinstance(parsed, dict):
         raise ValueError("LLM response must be a JSON object.")
 
@@ -660,7 +725,7 @@ def replay_failed_space(space_id: str, job_type: str) -> bool:
         )
         try:
             _d1_query(
-                "UPDATE spaces SET status = 'queued', error_message = NULL, updated_at = ? WHERE id = ?",
+                "UPDATE spaces SET status = 'queued', error_message = NULL, internal_error = NULL, live_wait_until = NULL, updated_at = ? WHERE id = ?",
                 [now_iso, space_id],
             )
             _d1_query(
@@ -709,7 +774,9 @@ def replay_failed_space(space_id: str, job_type: str) -> bool:
     )
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.status in (200, 202)
+            if resp.status not in (200, 202):
+                raise RuntimeError(f"Worker returned HTTP {resp.status}")
+            return True
     except Exception as exc:
         retry_iso = utc_iso_now(offset_seconds=120)
         _d1_query(
@@ -792,16 +859,35 @@ def main() -> int:
         write_github_outputs({"has_patch": "false", "sig": sig})
         return 0
 
+    norm_job = "transcribe" if sanitize_job_type(raw_job_type) == "transcribe" else (
+        "url_ingest" if sanitize_job_type(raw_job_type) in ("url-ingest", "ingest") else raw_job_type.lower()
+    )
     snippets: dict[str, str] = {}
-    primary_files = (
+    primary_files: list[tuple[str, int]] = []
+    err_lower = error_message.lower()
+    for candidate in sorted(SAFE_AUTO_FIX_FILES):
+        stem = Path(candidate).stem.lower()
+        if candidate.lower() in err_lower or stem in err_lower:
+            primary_files.append((candidate, 8000))
+
+    default_files = (
         [("scripts/modal_public_ingest.py", 10500), ("functions/_shared/cloudRetry.ts", 6000)]
-        if raw_job_type in ("transcribe", "url_ingest")
+        if norm_job in ("transcribe", "url_ingest")
         else [("functions/_shared/cloudRetry.ts", 11500)]
     )
+    for rel, budget in default_files:
+        if not any(existing_rel == rel for existing_rel, _ in primary_files):
+            primary_files.append((rel, budget))
+
+    remaining_chars = 16500
     for rel, char_budget in primary_files:
-        ex = extract_relevant_excerpt(rel, raw_job_type, error_message, max_chars=char_budget)
+        if remaining_chars < 1500:
+            break
+        cap = min(char_budget, remaining_chars)
+        ex = extract_relevant_excerpt(rel, norm_job, error_message, max_chars=cap)
         if ex:
             snippets[rel] = ex
+            remaining_chars -= len(ex)
 
     diagnosis = ""
     safe_flag = False
@@ -843,7 +929,7 @@ def main() -> int:
             for clean_rel, find_s, rep_s in prepared_edits:
                 cur = sim_texts.get(clean_rel)
                 if cur is None:
-                    cur = (ROOT / clean_rel).read_text(encoding="utf-8")
+                    cur = _read_utf8_raw(ROOT / clean_rel)
                 sim_texts[clean_rel] = apply_single_unique_replacement(cur, find_s, rep_s, clean_rel)
             break
         except PermissionError as exc:
@@ -879,27 +965,29 @@ def main() -> int:
     try:
         for clean_rel, find_s, rep_s in prepared_edits:
             fp = ROOT / clean_rel
-            current_text = fp.read_text(encoding="utf-8")
+            current_text = _read_utf8_raw(fp)
             if fp not in originals_by_path:
                 originals_by_path[fp] = current_text
                 patched_rel_paths.append(clean_rel)
             updated_text = apply_single_unique_replacement(current_text, find_s, rep_s, clean_rel)
-            fp.write_text(updated_text, encoding="utf-8")
+            _write_utf8_raw(fp, updated_text)
 
         ok, gate_msg = run_verification_suite()
         if not ok:
             for fp, orig in originals_by_path.items():
-                fp.write_text(orig, encoding="utf-8")
+                _write_utf8_raw(fp, orig)
             record_event(sig, "auto_heal", "verify_failed", "rolled_back", gate_msg)
             print(f"[auto-healer] Verification failed; reverted changes.\n{gate_msg}")
             return 1
 
+        touched_watcher = any(rel.startswith("functions/_shared/") for rel in patched_rel_paths)
         record_event(sig, "auto_heal", "patch_verified", "ok", diagnosis)
         write_github_outputs(
             {
                 "sig": sig,
                 "safe_to_auto_deploy": "true" if safe_flag else "false",
                 "touched_modal": "true" if touched_modal else "false",
+                "touched_watcher": "true" if touched_watcher else "false",
                 "patched_files": " ".join(patched_rel_paths),
                 "has_patch": "true",
             }
@@ -908,7 +996,7 @@ def main() -> int:
         return 0
     except Exception as exc:
         for fp, orig in originals_by_path.items():
-            fp.write_text(orig, encoding="utf-8")
+            _write_utf8_raw(fp, orig)
         err_msg = redact_secrets(exc, 400)
         record_event(sig, "auto_heal", "apply_failed", "rolled_back", err_msg)
         print(f"[auto-healer] Failed applying patch: {err_msg}")

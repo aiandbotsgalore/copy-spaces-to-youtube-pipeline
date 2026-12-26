@@ -120,7 +120,13 @@ export async function rollbackPagesToPreviousHealthy(
         String(d?.latest_stage?.status || '').toLowerCase() === 'success'
     );
     const currentId = canonicalId || (successful[0]?.id ? String(successful[0].id) : '');
-    const prev = successful.find(d => d?.id && String(d.id) !== currentId) || null;
+    const currentIdx = currentId ? successful.findIndex(d => String(d?.id || '') === currentId) : -1;
+    // Strictly select an OLDER deployment (after currentIdx in created_on DESC order) so we never roll forward to a newer broken deploy
+    const olderCandidates =
+      currentIdx >= 0
+        ? successful.slice(currentIdx + 1)
+        : successful.filter(d => d?.id && String(d.id) !== currentId);
+    const prev = olderCandidates.find(d => d?.id && String(d.id) !== currentId) || null;
     if (!prev?.id) {
       return {
         attempted: true,

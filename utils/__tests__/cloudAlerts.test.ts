@@ -21,6 +21,13 @@ describe('cloudAlerts', () => {
     ).toBe(
       'Gemini https://generativelanguage.googleapis.com/v1beta/models?key=[REDACTED] & [REDACTED] and [REDACTED]'
     );
+    expect(
+      redactAlertText(
+        'HF hf_abcdefghijklmnopqrstuvwxyz1234 webhook https://discord.com/api/webhooks/999/SecretHookTok and INGEST_WORKER_SECRET=mysecret12345'
+      )
+    ).toBe(
+      'HF [REDACTED] webhook https://discord.com/api/webhooks/999/[REDACTED] and INGEST_WORKER_SECRET=[REDACTED]'
+    );
   });
 
   it('no-ops cleanly when no alert channels are configured', async () => {

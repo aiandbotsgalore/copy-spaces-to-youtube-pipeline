@@ -204,7 +204,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
               SET status = 'ready', stage_label = 'Transcribed', progress_pct = 100,
                   audio_duration_sec = CASE WHEN ? > 0 THEN ? ELSE audio_duration_sec END,
                   completion_id = ?, failure_category = NULL, next_retry_at = NULL,
-                  error_message = NULL, finished_at = ?
+                  error_message = NULL, internal_error = NULL, finished_at = ?
             WHERE id = ?`
         )
         .bind(finalDur, finalDur, body.completion_id || null, nowIso, job.id),
@@ -446,6 +446,8 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
                 duration_sec = ?,
                 status = 'ready',
                 error_message = NULL,
+                internal_error = NULL,
+                live_wait_until = NULL,
                 total_bytes = ?,
                 updated_at = ?
           WHERE id = ?`
@@ -466,7 +468,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         `UPDATE ingest_jobs
             SET status = 'ready', stage_label = 'Ready', progress_pct = 100,
                 reserved_bytes = 0, completion_id = ?, failure_category = NULL,
-                next_retry_at = NULL, error_message = NULL, finished_at = ?
+                next_retry_at = NULL, error_message = NULL, internal_error = NULL, finished_at = ?
           WHERE id = ?`
       )
       .bind(body.completion_id || null, nowIso, job.id),

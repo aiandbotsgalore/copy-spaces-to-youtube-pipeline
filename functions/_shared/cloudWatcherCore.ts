@@ -73,10 +73,15 @@ export interface ListFetchResult {
   spaces: DiscoveredListSpace[];
 }
 
-export async function fetchSpacesFromPublicList(listId: string): Promise<ListFetchResult> {
+export async function fetchSpacesFromPublicList(
+  listId: string,
+  onSubrequest?: (count: number) => void
+): Promise<ListFetchResult> {
   const url = `https://syndication.twitter.com/srv/timeline-list/list-id/${encodeURIComponent(listId)}`;
+  onSubrequest?.(1);
   let res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
   if (res.status === 429) {
+    onSubrequest?.(1);
     res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
   }
   if (!res.ok) {
@@ -149,11 +154,15 @@ export async function fetchSpacesFromPublicList(listId: string): Promise<ListFet
   };
 }
 
-async function getXGuestToken(forceRefresh = false): Promise<string> {
+async function getXGuestToken(
+  forceRefresh = false,
+  onSubrequest?: (count: number) => void
+): Promise<string> {
   const now = Date.now();
   if (!forceRefresh && cachedGuestToken && now - cachedGuestTokenAt < 10 * 60 * 1000) {
     return cachedGuestToken;
   }
+  onSubrequest?.(1);
   const res = await fetch('https://api.x.com/1.1/guest/activate.json', {
     method: 'POST',
     headers: { authorization: X_PUBLIC_BEARER, 'user-agent': X_WEB_UA },
@@ -188,7 +197,10 @@ function mapState(state: string): ProbedSpaceMeta['liveStatus'] {
   return 'unknown';
 }
 
-export async function probeSpaceZeroCookie(spaceId: string): Promise<ProbedSpaceMeta> {
+export async function probeSpaceZeroCookie(
+  spaceId: string,
+  onSubrequest?: (count: number) => void
+): Promise<ProbedSpaceMeta> {
   const call = async (token: string) => {
     const vars = encodeURIComponent(
       JSON.stringify({ id: spaceId, isMetatagsQuery: false, withReplays: true, withListeners: true })
@@ -200,6 +212,7 @@ export async function probeSpaceZeroCookie(spaceId: string): Promise<ProbedSpace
         responsive_web_edit_tweet_api_enabled: true,
       })
     );
+    onSubrequest?.(1);
     return fetch(
       `https://x.com/i/api/graphql/${AUDIOSPACE_BY_ID_HASH}/AudioSpaceById?variables=${vars}&features=${feats}`,
       { headers: { authorization: X_PUBLIC_BEARER, 'x-guest-token': token, 'user-agent': X_WEB_UA } }
@@ -207,10 +220,10 @@ export async function probeSpaceZeroCookie(spaceId: string): Promise<ProbedSpace
   };
 
   try {
-    let token = await getXGuestToken(false);
+    let token = await getXGuestToken(false, onSubrequest);
     let res = await call(token);
     if (res.status === 401 || res.status === 403 || res.status === 429) {
-      token = await getXGuestToken(true);
+      token = await getXGuestToken(true, onSubrequest);
       res = await call(token);
     }
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
@@ -423,8 +436,10 @@ export async function scanWatchersBatch(
 
     let listRes = listCache.get(w.list_id);
     if (!listRes) {
-      subrequestsUsed++;
-      listRes = await fetchSpacesFromPublicList(w.list_id);
+      if (subrequestsUsed + 2 > maxSubrequests) break;
+      listRes = await fetchSpacesFromPublicList(w.list_id, count => {
+        subrequestsUsed += count;
+      });
       listCache.set(w.list_id, listRes);
     }
 
@@ -446,8 +461,10 @@ export async function scanWatchersBatch(
 
       let probe = probeCache.get(space.spaceId);
       if (!probe) {
-        subrequestsUsed += 2; // guest token + AudioSpaceById worst-case allowance
-        probe = await probeSpaceZeroCookie(space.spaceId);
+        if (subrequestsUsed + 4 > maxSubrequests) break;
+        probe = await probeSpaceZeroCookie(space.spaceId, count => {
+          subrequestsUsed += count;
+        });
         probeCache.set(space.spaceId, probe);
       }
       if (!isEligibleRecordedReplay(probe)) continue;
