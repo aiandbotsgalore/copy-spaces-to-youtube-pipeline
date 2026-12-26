@@ -259,8 +259,8 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
               Sign in with Google to unlock {featureLabel}.
             </p>
             <p className="text-xs text-slate-300 leading-relaxed">
-              <span className="text-slate-100 font-medium">No GitHub needed — free cloud storage, speaker-labeled transcripts, and hands-free podcast publishing.</span>{' '}
-              Paste your personal RSS link into YouTube, Apple Podcasts, or Spotify once, and every Space you save goes live as a podcast episode automatically (even 12+ hour marathons).
+              <span className="text-slate-100 font-medium">No GitHub needed — turn any X Space into speaker-labeled transcripts, AI-edited highlight reels in Montage Studio, and hands-free podcast episodes.</span>{' '}
+              Stitch your best moments into shareable clips in seconds, or paste your personal RSS link once into YouTube, Spotify, or Apple Podcasts to auto-publish every Space (even 12+ hour marathons).
             </p>
           </div>
         </div>
