@@ -305,7 +305,7 @@ export function searchTurns(params: {
     if (mentionKeywords.length > 0) {
       const mentionParts = mentionKeywords.map(() => "LOWER(text) LIKE ? ESCAPE '\\'");
       for (const kw of mentionKeywords) bind.push(`%${escapeLikePattern(kw)}%`);
-      if (mentionId === 'LOGAN') {
+      if (!__PUBLIC_BUILD__ && mentionId === 'LOGAN') {
         mentionParts.push("(LOWER(episode_id) LIKE '%logansavdeaconangelaargue%' AND LOWER(TRIM(speaker)) = 'angela')");
       }
       clause += ` AND (${mentionParts.join(' OR ')})`;

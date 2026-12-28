@@ -28,12 +28,36 @@ export interface ParsedUtterance {
   words?: UtteranceWord[];
 }
 
+export interface BorderlineSpeakerReview {
+  speaker_label: string;
+  source_cluster?: string;
+  candidate_speaker: string;
+  candidate_score: number;
+  runner_up_speaker?: string | null;
+  runner_up_score?: number | null;
+  margin?: number | null;
+  status?: string;
+  reason?: string;
+  model?: string | null;
+}
+
+export interface VoiceMatchingMetadata {
+  status?: string;
+  model?: string;
+  diarization_model?: string;
+  checked_profiles?: number;
+  matched_speakers?: string[];
+  borderline_speakers?: BorderlineSpeakerReview[];
+}
+
 export interface TranscriptMetadata {
   model?: string;
   language?: string;
   confidence?: number | null;
   audioDurationSec?: number | null;
   transcriptId?: string;
+  voiceMatching?: VoiceMatchingMetadata;
+  borderlineSpeakers?: BorderlineSpeakerReview[];
 }
 
 export interface ParsedTranscriptPayload {
@@ -296,6 +320,15 @@ export function readTimestampSeconds(segment: any, key: 'start' | 'end', scale: 
   if (typeof value === 'number' && Number.isFinite(value)) return value / scale;
   if (typeof value === 'string') return parseTimeToSeconds(value);
   return null;
+}
+
+export function isGenericSpeakerLabel(value: unknown): boolean {
+  const name = String(value ?? '').trim();
+  if (!name) return true;
+  return (
+    /^(?:(?:C\d+_|chunk\d+_)?(?:Speaker|SPEAKER|UNKNOWN|Unknown)(?:[\s_-]*\d+|[\s_-]+[A-Z])?)$/i.test(name) ||
+    /^(?:Multiple speakers|Unknown|Unidentified|SPEAKER_UNASSIGNED|C\d+_SPEAKER_UNASSIGNED)$/i.test(name)
+  );
 }
 
 export function normalizeSpeakerLabel(value: unknown): string {
@@ -612,12 +645,12 @@ export function getSpeakerTheme(displayName: string, savedSpeakers: SavedSpeaker
     return { ...SPEAKER_COLOR_MAP[defaultMatch.color], emoji: defaultMatch.avatarEmoji, role: defaultMatch.role, avatarUrl: undefined };
   }
 
-  // Handle "Speaker 1", "Speaker 2", "Speaker_1", etc.
-  const numMatch = cleanName.match(/^Speaker[\s_]+(\d+)$/i);
+  // Handle "Speaker 1", "Speaker 2", "Speaker_1", "UNKNOWN_00", "SPEAKER_01", etc.
+  const numMatch = cleanName.match(/^(?:Speaker|SPEAKER|UNKNOWN)[\s_]+(\d+)$/i);
   if (numMatch) {
     const num = parseInt(numMatch[1], 10);
-    // 1-indexed: Speaker 1 -> DYNAMIC_COLOR_ORDER[0] (emerald), Speaker 2 -> DYNAMIC_COLOR_ORDER[1] (amber), etc.
-    const colorIdx = (num > 0 ? num - 1 : 0) % DYNAMIC_COLOR_ORDER.length;
+    const isZeroIndexed = /^(?:UNKNOWN|SPEAKER)_/i.test(cleanName);
+    const colorIdx = (isZeroIndexed ? num : (num > 0 ? num - 1 : 0)) % DYNAMIC_COLOR_ORDER.length;
     const colorKey = DYNAMIC_COLOR_ORDER[colorIdx];
     return { ...SPEAKER_COLOR_MAP[colorKey], emoji: undefined, role: undefined, avatarUrl: undefined };
   }
@@ -1027,18 +1060,63 @@ export async function fetchSearchIndex(owner?: string, repo?: string): Promise<S
   }));
 }
 
+function parseBorderlineSpeakers(raw: unknown): BorderlineSpeakerReview[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned: BorderlineSpeakerReview[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const speakerLabel = String(rec.speaker_label ?? '').trim();
+    const candidateSpeaker = String(rec.candidate_speaker ?? '').trim();
+    const candidateScore = typeof rec.candidate_score === 'number' && Number.isFinite(rec.candidate_score)
+      ? rec.candidate_score
+      : null;
+    if (!speakerLabel || !candidateSpeaker || candidateScore === null) continue;
+    cleaned.push({
+      speaker_label: speakerLabel,
+      ...(typeof rec.source_cluster === 'string' ? { source_cluster: rec.source_cluster } : {}),
+      candidate_speaker: candidateSpeaker,
+      candidate_score: candidateScore,
+      ...(rec.runner_up_speaker !== undefined ? { runner_up_speaker: rec.runner_up_speaker ? String(rec.runner_up_speaker) : null } : {}),
+      ...(typeof rec.runner_up_score === 'number' && Number.isFinite(rec.runner_up_score) ? { runner_up_score: rec.runner_up_score } : {}),
+      ...(typeof rec.margin === 'number' && Number.isFinite(rec.margin) ? { margin: rec.margin } : {}),
+      ...(typeof rec.status === 'string' ? { status: rec.status } : {}),
+      ...(typeof rec.reason === 'string' ? { reason: rec.reason } : {}),
+      ...(typeof rec.model === 'string' ? { model: rec.model } : {}),
+    });
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export function extractTranscriptMetadata(json: any, scale?: 1 | 1000): TranscriptMetadata {
   if (!json || typeof json !== 'object') return {};
   const durationRaw = json.audio_duration ?? json.audio_duration_seconds ?? json.duration_seconds ?? json.duration;
   const duration = typeof durationRaw === 'number' && Number.isFinite(durationRaw)
     ? (scale === 1000 || (scale === undefined && durationRaw > 500_000) ? durationRaw / 1000 : durationRaw)
     : null;
+  const vmRaw = json.voice_matching && typeof json.voice_matching === 'object' ? json.voice_matching : undefined;
+  const borderlineSpeakers = parseBorderlineSpeakers(json.borderline_speakers)
+    ?? parseBorderlineSpeakers(vmRaw?.borderline_speakers);
+  const voiceMatching: VoiceMatchingMetadata | undefined = vmRaw
+    ? {
+        ...(typeof vmRaw.status === 'string' ? { status: vmRaw.status } : {}),
+        ...(typeof vmRaw.model === 'string' ? { model: vmRaw.model } : {}),
+        ...(typeof vmRaw.diarization_model === 'string' ? { diarization_model: vmRaw.diarization_model } : {}),
+        ...(typeof vmRaw.checked_profiles === 'number' ? { checked_profiles: vmRaw.checked_profiles } : {}),
+        ...(Array.isArray(vmRaw.matched_speakers)
+          ? { matched_speakers: vmRaw.matched_speakers.map((s: unknown) => String(s)).filter(Boolean) }
+          : {}),
+        ...(borderlineSpeakers ? { borderline_speakers: borderlineSpeakers } : {}),
+      }
+    : undefined;
   return {
     model: json.speech_model ?? json.model ?? json.model_id,
     language: json.language_code ?? json.language ?? json.detected_language,
     confidence: typeof json.confidence === 'number' ? json.confidence : null,
     audioDurationSec: duration,
     transcriptId: json.id ?? json.transcript_id,
+    ...(voiceMatching ? { voiceMatching } : {}),
+    ...(borderlineSpeakers ? { borderlineSpeakers } : {}),
   };
 }
 

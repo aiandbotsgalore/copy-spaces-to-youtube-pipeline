@@ -30,26 +30,30 @@ export const PAGE_TOOLTIPS: Record<string, RichTooltipInfo> = {
     description: 'Curated highlight soundbites and viral moments extracted from recorded Spaces.',
     how: 'Preview clips instantly, filter by speaker or topic, or send clips straight into Montage Studio.',
   },
-  'investigative-radar': {
-    title: 'Investigative Radar',
-    description: 'Cross-episode timeline and entity tracker for spotting recurring claims and contradictions.',
-    how: 'Select a person or theme to trace every mention and jump straight to the underlying recording.',
-  },
-  logan: {
-    title: 'Logan Timeline',
-    description: 'Chronological feed of every time Logan is mentioned across archived Twitter/X Spaces.',
-    how: 'Click any timestamped mention to open the full transcript and hear the original audio.',
-  },
-  'voice-profiles': {
-    title: 'Voice Profiles',
-    description: 'Saved voice fingerprints that help the transcriber recognize recurring speakers automatically.',
-    how: 'Enroll clean voice samples here so future episodes label known speakers by name instead of "Speaker 1".',
-  },
-  'ai-copilot': {
-    title: 'AI Copilot',
-    description: 'Built-in assistant that searches your transcripts, builds outlines, and helps run pipeline tasks.',
-    how: 'Ask questions in plain English—like "find every Space where X was discussed"—and click any cited clip.',
-  },
+  ...(__PUBLIC_BUILD__
+    ? {}
+    : {
+        'investigative-radar': {
+          title: 'Investigative Radar',
+          description: 'Cross-episode timeline and entity tracker for spotting recurring claims and contradictions.',
+          how: 'Select a person or theme to trace every mention and jump straight to the underlying recording.',
+        },
+        logan: {
+          title: 'Logan Timeline',
+          description: 'Chronological feed of every time Logan is mentioned across archived Twitter/X Spaces.',
+          how: 'Click any timestamped mention to open the full transcript and hear the original audio.',
+        },
+        'voice-profiles': {
+          title: 'Voice Profiles',
+          description: 'Saved voice fingerprints that help the transcriber recognize recurring speakers automatically.',
+          how: 'Enroll clean voice samples here so future episodes label known speakers by name instead of "Speaker 1".',
+        },
+        'ai-copilot': {
+          title: 'AI Copilot',
+          description: 'Built-in assistant that searches your transcripts, builds outlines, and helps run pipeline tasks.',
+          how: 'Ask questions in plain English—like "find every Space where X was discussed"—and click any cited clip.',
+        },
+      }),
   'submit-space': {
     title: 'Ingest',
     description: 'Download new Twitter/X Spaces, submit batches of URLs, or monitor the live ingest queue.',
@@ -60,21 +64,25 @@ export const PAGE_TOOLTIPS: Record<string, RichTooltipInfo> = {
     description: 'Assemble multiple audio clips into a polished documentary sequence or highlight reel.',
     how: 'Add turns from Transcripts or Best Clips, reorder them on the timeline, trim edges, and export audio.',
   },
-  'script-studio': {
-    title: 'Script Studio',
-    description: 'Draft, review, and refine documentary narration scripts linked directly to real archival audio.',
-    how: 'Write or iterate on script scenes while keeping every archival quote anchored to its source timestamp.',
-  },
-  'vox-studio': {
-    title: 'Vox Studio',
-    description: 'Generate voice narration and pickup lines using neural voice synthesis (VoxCPM-2).',
-    how: 'Choose a voice profile, enter narration text, audition takes, and save clean audio files.',
-  },
-  'avatar-studio': {
-    title: 'Avatar Studio',
-    description: 'Animate talking-head video clips synced to your audio recordings (LivePortrait).',
-    how: 'Pair a portrait image with any sliced audio clip to render lip-synced video shorts.',
-  },
+  ...(__PUBLIC_BUILD__
+    ? {}
+    : {
+        'script-studio': {
+          title: 'Script Studio',
+          description: 'Draft, review, and refine documentary narration scripts linked directly to real archival audio.',
+          how: 'Write or iterate on script scenes while keeping every archival quote anchored to its source timestamp.',
+        },
+        'vox-studio': {
+          title: 'Vox Studio',
+          description: 'Generate voice narration and pickup lines using neural voice synthesis (VoxCPM-2).',
+          how: 'Choose a voice profile, enter narration text, audition takes, and save clean audio files.',
+        },
+        'avatar-studio': {
+          title: 'Avatar Studio',
+          description: 'Animate talking-head video clips synced to your audio recordings (LivePortrait).',
+          how: 'Pair a portrait image with any sliced audio clip to render lip-synced video shorts.',
+        },
+      }),
   github: {
     title: 'GitHub Connection',
     description: 'Connect your GitHub Personal Access Token so the studio can save edits and run workflows.',

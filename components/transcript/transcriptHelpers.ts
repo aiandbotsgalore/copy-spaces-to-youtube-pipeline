@@ -1,5 +1,11 @@
 import type { ExtractedClip } from '../../types';
-import type { ParsedUtterance, UtteranceWord } from '../../utils/transcriptData';
+import type {
+  BorderlineSpeakerReview,
+  ParsedUtterance,
+  TranscriptMetadata,
+  UtteranceWord,
+  VoiceMatchingMetadata,
+} from '../../utils/transcriptData';
 import type { SpeakerAssignments } from '../../utils/voiceProfiles';
 import { makeTurnOverrideKey } from './turnOverrides';
 
@@ -79,6 +85,60 @@ export function buildTranscriptExportSegments(
       ...(u.confidence !== undefined ? { confidence: u.confidence } : {}),
     };
   });
+}
+
+export interface ExportTranscriptPayload {
+  episode: string;
+  tag: string;
+  published_at?: string;
+  voice_matching?: VoiceMatchingMetadata;
+  borderline_speakers?: BorderlineSpeakerReview[];
+  segments: ExportSegmentPayload[];
+}
+
+export function buildTranscriptExportPayload(params: {
+  episode: string;
+  tag: string;
+  published_at?: string;
+  utterances: ParsedUtterance[];
+  speakerMap: Record<string, string>;
+  speakerAssignments: SpeakerAssignments;
+  turnSpeakerAssignments: SpeakerAssignments;
+  metadata?: TranscriptMetadata;
+}): ExportTranscriptPayload {
+  const segments = buildTranscriptExportSegments(
+    params.utterances,
+    params.speakerMap,
+    params.speakerAssignments,
+    params.turnSpeakerAssignments,
+  );
+  const unresolvedLabels = new Set(
+    segments
+      .filter((s) => !s.speaker_verified)
+      .map((s) => s.speaker),
+  );
+  const rawBorderline =
+    params.metadata?.borderlineSpeakers ?? params.metadata?.voiceMatching?.borderline_speakers;
+  const preservedBorderline = rawBorderline?.filter((entry) => unresolvedLabels.has(entry.speaker_label));
+  const voiceMatching: VoiceMatchingMetadata | undefined = params.metadata?.voiceMatching
+    ? {
+        ...params.metadata.voiceMatching,
+        ...(preservedBorderline && preservedBorderline.length > 0
+          ? { borderline_speakers: preservedBorderline }
+          : { borderline_speakers: [] }),
+      }
+    : undefined;
+
+  return {
+    episode: params.episode,
+    tag: params.tag,
+    ...(params.published_at !== undefined ? { published_at: params.published_at } : {}),
+    ...(voiceMatching ? { voice_matching: voiceMatching } : {}),
+    ...(preservedBorderline && preservedBorderline.length > 0
+      ? { borderline_speakers: preservedBorderline }
+      : {}),
+    segments,
+  };
 }
 
 export function formatTranscriptPlainText(utterances: ParsedUtterance[]): string {

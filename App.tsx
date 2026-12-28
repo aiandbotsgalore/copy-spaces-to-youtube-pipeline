@@ -340,9 +340,10 @@ function AppContent() {
 
   useEffect(() => {
     const handleHashChange = () => {
+      const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
       const raw = getActivePanelFromHash() as Panel;
       const p: Panel = isPanelVisibleInCurrentMode(raw, demoMode) ? raw : 'dashboard';
-      if (p !== raw) {
+      if (rawHash && p !== rawHash) {
         syncHashWithPanel(p);
       }
       if (p === activePanelRef.current) return;
@@ -763,7 +764,7 @@ function AppContent() {
           </div>
 
           {/* GROUP 2 — INVESTIGATE (Local Studio Only) */}
-          {!demoMode && (
+          {!__PUBLIC_BUILD__ && !demoMode && (
             <div>
               {!isSidebarRail ? (
                 <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Investigate</p>
@@ -837,7 +838,7 @@ function AppContent() {
                 collapsed={isSidebarRail}
                 tooltip={PAGE_TOOLTIPS.montage}
               />
-              {!demoMode && (
+              {!__PUBLIC_BUILD__ && !demoMode && (
                 <>
                   <NavItem
                     icon={<FileText size={15} />}
@@ -1302,11 +1303,11 @@ function AppContent() {
           <MontageStudio config={config} />
         )}
 
-        {activePanel === 'script-studio' && (
+        {!__PUBLIC_BUILD__ && activePanel === 'script-studio' && (
           <ScriptStudio onOpenMontage={() => setActivePanel('montage')} />
         )}
 
-        {activePanel === 'logan' && (
+        {!__PUBLIC_BUILD__ && activePanel === 'logan' && (
           <LoganMentionsPanel
             config={config}
             onOpenTranscript={(id, seconds) => {
@@ -1316,7 +1317,7 @@ function AppContent() {
           />
         )}
 
-        {activePanel === 'investigative-radar' && (
+        {!__PUBLIC_BUILD__ && activePanel === 'investigative-radar' && (
           <InvestigativeRadar
             config={config}
             onOpenTranscript={(id, seconds) => {
@@ -1330,7 +1331,7 @@ function AppContent() {
           <SiteAnalyticsPanel />
         )}
 
-        {activePanel === 'voice-profiles' && (
+        {!__PUBLIC_BUILD__ && activePanel === 'voice-profiles' && (
           <VoiceProfileLibrary
             config={config}
             onOpenTranscript={(id, seconds) => {
@@ -1340,15 +1341,15 @@ function AppContent() {
           />
         )}
 
-        {activePanel === 'vox-studio' && (
+        {!__PUBLIC_BUILD__ && activePanel === 'vox-studio' && (
           <VoxStudio config={config} />
         )}
 
-        {activePanel === 'avatar-studio' && (
+        {!__PUBLIC_BUILD__ && activePanel === 'avatar-studio' && (
           <AvatarStudio config={config} />
         )}
 
-        {activePanel === 'ai-copilot' && (
+        {!__PUBLIC_BUILD__ && activePanel === 'ai-copilot' && (
           <AICopilotPanel />
         )}
         </Suspense>

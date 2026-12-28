@@ -176,11 +176,11 @@ function loadScopedClips(scope?: string): MontageClipItem[] {
 }
 
 function loadScopedBlacklist(scope?: string): string[] {
-  const defaultList = HARD_EXCLUDE_PHRASE ? ['AQ-0269'] : [];
+  const defaultList = !__PUBLIC_BUILD__ && HARD_EXCLUDE_PHRASE ? ['AQ-0269'] : [];
   try {
     const saved = localStorage.getItem(scopedKey(BLACKLIST_KEY, scope));
     const parsed: string[] = saved ? JSON.parse(saved) : [...defaultList];
-    if (HARD_EXCLUDE_PHRASE && !parsed.includes('AQ-0269')) parsed.push('AQ-0269');
+    if (!__PUBLIC_BUILD__ && HARD_EXCLUDE_PHRASE && !parsed.includes('AQ-0269')) parsed.push('AQ-0269');
     return parsed;
   } catch {
     return defaultList;

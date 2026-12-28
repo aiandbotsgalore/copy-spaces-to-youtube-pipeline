@@ -249,7 +249,7 @@
         "20261120_1JQXedaRjYqEpY"
       ],
       "total_turns": 114,
-      "total_duration_sec": 1594.0,
+      "total_duration_sec": 1594,
       "sample_clips": [
         {
           "episode_tag": "20261120_1JQXedaRjYqEpY",
@@ -385,7 +385,7 @@
         "20260217_1OdKrzNyemqKX"
       ],
       "total_turns": 74,
-      "total_duration_sec": 309.0,
+      "total_duration_sec": 309,
       "sample_clips": [
         {
           "episode_tag": "20260217_1OdKrzNyemqKX",
@@ -757,7 +757,7 @@
         "20260217_1MnxnpZoPajGO"
       ],
       "total_turns": 13,
-      "total_duration_sec": 224.0,
+      "total_duration_sec": 224,
       "sample_clips": [
         {
           "episode_tag": "20260217_1MnxnpZoPajGO",
@@ -927,7 +927,7 @@
         "20261215_1lgLkaKjbpKbly"
       ],
       "total_turns": 7,
-      "total_duration_sec": 39.0,
+      "total_duration_sec": 39,
       "sample_clips": [
         {
           "episode_tag": "20261215_1lgLkaKjbpKbly",
@@ -1168,7 +1168,7 @@
         "20261109_1pekbQaYqvKQBQ"
       ],
       "total_turns": 2,
-      "total_duration_sec": 4.0,
+      "total_duration_sec": 4,
       "sample_clips": []
     },
     {
@@ -1258,7 +1258,7 @@
         "20260218_1vOxwMlBaOrGB"
       ],
       "total_turns": 11862,
-      "total_duration_sec": 57159.0,
+      "total_duration_sec": 57159,
       "sample_clips": [
         {
           "episode_tag": "20260218_1vOxwMlBaOrGB",
@@ -1346,7 +1346,7 @@
           "episode_tag": "20260217_1PlKQpqOreMxE",
           "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260217_1PlKQpqOreMxE/20260217_1PlKQpqOreMxE_UFO_ZONE_OF_CONFUSION.mp3",
           "start": 73.44,
-          "end": 79.0,
+          "end": 79,
           "snippet": "Oh, back. That really fucking sucks."
         }
       ]
@@ -1520,6 +1520,17 @@
           "snippet": "and like, and then Pontiff was, Ponti was in the room and then Astro, like there was like, I don't know, just the few of"
         }
       ]
+    },
+    {
+      "id": "cand_20261225_1RebeJobWvbaYq_Speaker_2",
+      "scope": "cluster",
+      "episode_id": "20261225_1RebeJobWvbaYq",
+      "raw_speaker": "Speaker 2",
+      "resolved_name": "Chase",
+      "status": "human_verified",
+      "confidence": 1,
+      "acoustic_conflict": false,
+      "updated_at": "2026-12-26T11:26:46.745Z"
     }
   ]
 }

@@ -99,9 +99,11 @@ export function getEpisodeRecordedDate(release?: {
     }
   }
 
-  // 3. Check release title/name for date
+  // 3. Check release title/name for date (YYYY-MM-DD, YYYY/MM/DD, or leading YYYYMMDD)
   if (rel.name) {
-    const nameMatch = rel.name.match(/\b(\d{4})[-/](\d{2})[-/](\d{2})\b/);
+    const nameMatch =
+      rel.name.match(/\b(\d{4})[-/](\d{2})[-/](\d{2})\b/) ||
+      rel.name.match(/^\s*(\d{4})(\d{2})(\d{2})(?:[\s_-]|$)/);
     if (nameMatch) {
       const year = parseInt(nameMatch[1], 10);
       const month = parseInt(nameMatch[2], 10) - 1;

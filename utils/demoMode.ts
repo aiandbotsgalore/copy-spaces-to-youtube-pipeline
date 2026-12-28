@@ -24,21 +24,46 @@ export function isPublicDemoMode(): boolean {
 }
 
 /**
- * Panels excluded from the public website v1 launch.
+ * Panels explicitly allowed on the public website (`spacepipe.app`).
+ * Using a compile-time allowlist in `__PUBLIC_BUILD__` ensures future local-only
+ * panels are excluded by default and no private panel IDs ship in `dist-public/`.
  */
-export const PUBLIC_DEMO_HIDDEN_PANELS = new Set<string>([
-  'logan',
-  'script-studio',
-  'vox-studio',
-  'avatar-studio',
-  'investigative-radar',
-  'voice-profiles',
-  'ai-copilot',
-  'site-analytics',
+export const PUBLIC_ALLOWED_PANELS = new Set<string>([
+  'dashboard',
+  'library',
+  'transcripts',
+  'clips',
+  'submit-space',
+  'batch',
+  'live-queue',
+  'montage',
+  'config',
+  'features',
+  'rss-preview',
+  'run-history',
+  'github',
+  'deploy',
 ]);
+
+/**
+ * Panels excluded when previewing demo mode locally (`?demo=1`).
+ */
+export const PUBLIC_DEMO_HIDDEN_PANELS = __PUBLIC_BUILD__
+  ? new Set<string>()
+  : new Set<string>([
+      'logan',
+      'script-studio',
+      'vox-studio',
+      'avatar-studio',
+      'investigative-radar',
+      'voice-profiles',
+      'ai-copilot',
+      'site-analytics',
+    ]);
 
 export function isPanelVisibleInCurrentMode(panelId: string, demoMode = isPublicDemoMode()): boolean {
   if (!demoMode) return true;
   if (panelId.startsWith('file:')) return false;
+  if (__PUBLIC_BUILD__) return PUBLIC_ALLOWED_PANELS.has(panelId);
   return !PUBLIC_DEMO_HIDDEN_PANELS.has(panelId);
 }

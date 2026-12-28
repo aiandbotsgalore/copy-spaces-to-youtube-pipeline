@@ -6,6 +6,7 @@ import {
   isNormalizedSpeakerMatch,
   type ParsedSpeakerQuery,
 } from '../utils/transcriptSearch';
+import { TranscriptFtsIndex, buildFtsQueryPlan, type FtsRow, type FtsSource } from './transcriptFtsIndex';
 
 export {
   extractSpeakerPrefix,
@@ -152,7 +153,10 @@ export function registerEpisodeSegments(
       fs.mkdirSync(cacheDir, { recursive: true });
     }
     const targetPath = path.join(cacheDir, `${tag}.json`);
-    if (!fs.existsSync(targetPath)) {
+    // Never write a (possibly partial) copy when a real transcript for this episode already exists:
+    // that copy would otherwise replace the full transcript in keyword search.
+    const alreadyOnDisk = Boolean(getTagToFileMap().get(tag));
+    if (!alreadyOnDisk && !fs.existsSync(targetPath)) {
       fs.writeFileSync(targetPath, JSON.stringify({ releaseTag: tag, segments }, null, 2), 'utf8');
       if (tagToFileMap) {
         tagToFileMap.set(tag, targetPath);
@@ -204,6 +208,12 @@ export function getTagToFileMap(): Map<string, string> {
   if (tagToFileMap) return tagToFileMap;
   tagToFileMap = new Map();
   try {
+    // One transcript per episode tag: the full one wins over truncated cache copies.
+    for (const [tag, src] of resolveTranscriptSources()) {
+      tagToFileMap.set(tag, src.filePath);
+    }
+
+    // Keep the raw file names resolvable too (e.g. "<tag>_<releaseId>"), as before.
     const cacheDir = resolvePath('.cache', 'transcripts');
     if (fs.existsSync(cacheDir)) {
       const files = fs.readdirSync(cacheDir).filter(f => f.endsWith('.json') && !f.endsWith('.embeddings.json'));
@@ -213,9 +223,9 @@ export function getTagToFileMap(): Map<string, string> {
         const parts = nameWithoutExt.split('_');
         if (parts.length >= 2) {
           const tag = parts.slice(0, -1).join('_');
-          tagToFileMap.set(tag, fullPath);
+          if (!tagToFileMap.has(tag)) tagToFileMap.set(tag, fullPath);
         }
-        tagToFileMap.set(nameWithoutExt, fullPath);
+        if (!tagToFileMap.has(nameWithoutExt)) tagToFileMap.set(nameWithoutExt, fullPath);
       }
     }
 
@@ -253,6 +263,212 @@ export function getTagToFileMap(): Map<string, string> {
     console.warn('[TranscriptSearchService] Failed to read transcripts map:', err);
   }
   return tagToFileMap;
+}
+
+/**
+ * Picks which file to treat as THE transcript for an episode. The app can leave a short partial
+ * copy in `.cache/transcripts`, so: use the public (canonical) file unless a cache copy is more
+ * than twice its size. (Cache copies store accents as \uXXXX escapes, so they run a bit larger.)
+ */
+export function pickPreferredTranscriptSource(
+  publicSrc: FtsSource | undefined,
+  cacheSrcs: FtsSource[]
+): FtsSource | undefined {
+  const biggestCache = cacheSrcs.reduce<FtsSource | undefined>((best, c) => (!best || c.size > best.size ? c : best), undefined);
+  if (publicSrc && (!biggestCache || publicSrc.size * 2 >= biggestCache.size)) return publicSrc;
+  return biggestCache ?? publicSrc;
+}
+
+/** Cache files are named "<tag>" or "<tag>_<releaseId>"; both belong to the same episode tag. */
+function tagFromCacheFileName(nameWithoutExt: string): string {
+  const m = nameWithoutExt.match(/^(\d{8}_[A-Za-z0-9]+)_\d+$/);
+  return m ? m[1] : nameWithoutExt;
+}
+
+/** The one transcript file to use for each episode tag (fresh directory scan, ~1,100 stat calls). */
+export function resolveTranscriptSources(): Map<string, FtsSource> {
+  const publicBy = new Map<string, FtsSource>();
+  const cacheBy = new Map<string, FtsSource[]>();
+
+  const stat = (tag: string, filePath: string): FtsSource | null => {
+    try {
+      const st = fs.statSync(filePath);
+      return { tag, filePath, size: st.size, mtimeMs: st.mtimeMs };
+    } catch {
+      return null;
+    }
+  };
+
+  const episodesDir = resolvePath('public', 'transcripts', 'episodes');
+  if (fs.existsSync(episodesDir)) {
+    for (const f of fs.readdirSync(episodesDir)) {
+      if (!f.endsWith('.json') || f.endsWith('.words.json') || f.endsWith('.embeddings.json')) continue;
+      const tag = f.slice(0, -'.json'.length);
+      const src = stat(tag, path.join(episodesDir, f));
+      if (src) publicBy.set(tag, src);
+    }
+  }
+
+  const cacheDir = resolvePath('.cache', 'transcripts');
+  if (fs.existsSync(cacheDir)) {
+    for (const f of fs.readdirSync(cacheDir)) {
+      if (!f.endsWith('.json') || f.endsWith('.embeddings.json')) continue;
+      const tag = tagFromCacheFileName(f.slice(0, -'.json'.length));
+      const src = stat(tag, path.join(cacheDir, f));
+      if (!src) continue;
+      const list = cacheBy.get(tag);
+      if (list) list.push(src); else cacheBy.set(tag, [src]);
+    }
+  }
+
+  const chosen = new Map<string, FtsSource>();
+  for (const tag of new Set([...publicBy.keys(), ...cacheBy.keys()])) {
+    const pick = pickPreferredTranscriptSource(publicBy.get(tag), cacheBy.get(tag) ?? []);
+    if (pick) chosen.set(tag, pick);
+  }
+  return chosen;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fast keyword search (SQLite FTS5). Built once in the background; until it is ready, keyword
+// search quietly uses the slower file-scanning path below.
+// ---------------------------------------------------------------------------------------------
+const FTS_REFRESH_MS = 30_000;
+let ftsIndex: TranscriptFtsIndex | null = null;
+let ftsSyncPromise: Promise<void> | null = null;
+let ftsLastSyncAt = 0;
+let ftsUnavailable = false;
+let summaryByTagCache: { src: EpisodeSummaryItem[]; map: Map<string, EpisodeSummaryItem> } | null = null;
+
+function ftsAllowed(): boolean {
+  if (ftsUnavailable || process.env.SPACEPIPE_DISABLE_FTS === '1') return false;
+  // Unit tests run against fixtures; they must not start a 470 MB background build.
+  return !(process.env.VITEST || process.env.NODE_ENV === 'test');
+}
+
+/** Starts (or refreshes) the keyword index in the background. Safe to call any time. */
+export function warmTranscriptSearchIndex(): void {
+  if (!ftsAllowed() || ftsSyncPromise) return;
+  try {
+    if (!ftsIndex) {
+      ftsIndex = TranscriptFtsIndex.open(resolvePath('.cache', 'transcript_fts.sqlite'));
+      if (!ftsIndex) {
+        ftsUnavailable = true;
+        console.warn('[TranscriptSearchService] node:sqlite is unavailable; keyword search will use the slower file scan.');
+        return;
+      }
+    }
+    const index = ftsIndex;
+    const wasBuilt = index.isBuilt();
+    const startedAt = Date.now();
+    ftsLastSyncAt = startedAt;
+    ftsSyncPromise = index
+      .sync(Array.from(resolveTranscriptSources().values()))
+      .then(r => {
+        if (!wasBuilt || r.indexed > 0 || r.removed > 0) {
+          const s = index.stats();
+          console.info(
+            `[TranscriptSearchService] Keyword index ready in ${((Date.now() - startedAt) / 1000).toFixed(1)}s: ` +
+            `${r.indexed} indexed, ${r.removed} removed, ${r.failed} failed (${s.episodes} episodes, ${s.turns} turns).`
+          );
+        }
+      })
+      .catch(err => console.warn('[TranscriptSearchService] Keyword index sync failed:', err))
+      .finally(() => { ftsSyncPromise = null; });
+  } catch (err) {
+    ftsUnavailable = true;
+    console.warn('[TranscriptSearchService] Could not start keyword index:', err);
+  }
+}
+
+function getReadyFtsIndex(): TranscriptFtsIndex | null {
+  if (!ftsAllowed()) return null;
+  if (!ftsIndex) warmTranscriptSearchIndex();
+  if (!ftsIndex || !ftsIndex.isBuilt()) return null;
+  if (!ftsSyncPromise && Date.now() - ftsLastSyncAt > FTS_REFRESH_MS) warmTranscriptSearchIndex();
+  return ftsIndex;
+}
+
+function summariesByTag(): Map<string, EpisodeSummaryItem> {
+  const src = loadSummaries();
+  if (!summaryByTagCache || summaryByTagCache.src !== src) {
+    summaryByTagCache = { src, map: new Map(src.map(s => [s.release_tag, s])) };
+  }
+  return summaryByTagCache.map;
+}
+
+function parseJsonOrUndefined<T>(raw: string | null): T | undefined {
+  if (!raw) return undefined;
+  try { return JSON.parse(raw) as T; } catch { return undefined; }
+}
+
+/** Keyword search through the FTS index. Returns null when the index is not ready (caller falls back). */
+function searchLexicalViaFts(query: string, options: SearchOptions): TranscriptSearchResult[] | null {
+  const index = getReadyFtsIndex();
+  if (!index) return null;
+  const plan = buildFtsQueryPlan(query);
+  if (plan.primary.length === 0) return null;
+
+  try {
+    const max = options.maxResults || 15;
+    const targetSpeaker = normalizeSpeakerName(options.speaker);
+    const targetTag = options.episodeTag?.trim() || undefined;
+    const filtered = Boolean(targetSpeaker || options.maxDurationSec || options.excludeMetaCommentary || options.sourceType || options.sourceClassification);
+    const pool = filtered ? 4000 : Math.max(max * 3, 60);
+    const byTag = summariesByTag();
+
+    const accepted: Array<{ row: FtsRow; tier: number; sourceType: string; sourceClassification: string }> = [];
+    const seen = new Set<number>();
+    const runTier = (match: string, tier: number) => {
+      for (const row of index.search(match, pool, targetTag)) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        const sum = byTag.get(row.tag);
+        const sourceType = row.srcType || row.fileSrcType || sum?.source_type || 'space_transcript';
+        const sourceClassification = row.srcClass || row.fileSrcClass || sum?.source_classification || 'primary_record';
+        if (options.sourceType && sourceType !== options.sourceType) continue;
+        if (options.sourceClassification && sourceClassification !== options.sourceClassification) continue;
+        if (targetSpeaker && !isNormalizedSpeakerMatch(row.speaker || 'Unknown Speaker', targetSpeaker)) continue;
+        if (options.maxDurationSec && row.end - row.start > options.maxDurationSec) continue;
+        if (options.excludeMetaCommentary && META_CLIP_COMMENTARY_REGEX.test(row.text)) continue;
+        accepted.push({ row, tier, sourceType, sourceClassification });
+      }
+    };
+
+    plan.primary.forEach((match, i) => { if (accepted.length < pool) runTier(match, i); });
+    if (accepted.length === 0) plan.fallback.forEach((match, i) => { if (accepted.length === 0) runTier(match, plan.primary.length + i); });
+
+    return accepted.slice(0, max).map(({ row, tier, sourceType, sourceClassification }) => {
+      const sum = byTag.get(row.tag);
+      const dialogueWindow: DialogueTurn[] = index.window(row.tag, row.idx - 2, row.idx + 2).map(w => ({
+        speaker: w.speaker || 'Unknown Speaker',
+        text: w.text,
+        start: w.start,
+        end: w.end,
+      }));
+      return {
+        episodeTitle: sum?.title || row.tag,
+        releaseTag: row.tag,
+        audioUrl: sum?.audio_url,
+        episodeDate: sum?.episode_date,
+        speaker: row.speaker || 'Unknown Speaker',
+        startSec: row.start,
+        endSec: row.end,
+        text: row.text,
+        dialogueWindow,
+        relevanceScore: 150 - tier * 30 + Math.min(25, Math.max(0, -row.score)),
+        matchType: 'lexical' as const,
+        chunkId: row.chunkId || `${row.tag}#seg-${row.idx}`,
+        sourceType: sourceType as TranscriptSearchResult['sourceType'],
+        sourceClassification: sourceClassification as TranscriptSearchResult['sourceClassification'],
+        contentNature: (row.nature || row.fileNature || 'verbatim_statement') as TranscriptSearchResult['contentNature'],
+        documentLocation: parseJsonOrUndefined<DocumentLocation>(row.docLoc ?? row.fileDocLoc),
+      };
+    });
+  } catch (err) {
+    console.warn('[TranscriptSearchService] Keyword index query failed; using file scan:', err);
+    return null;
+  }
 }
 
 export function getArchiveStats(): {
@@ -594,11 +810,17 @@ export async function searchTranscriptLexical(
   const max = options.maxResults || 15;
   const targetSpeaker = normalizeSpeakerName(options.speaker);
   const targetTag = options.episodeTag?.trim();
-  const qClean = query.toLowerCase().trim();
+  // Quote marks are search syntax ("exact phrase"), not part of what people actually said.
+  const qClean = query.replace(/["“”]/g, '').toLowerCase().trim();
 
   const results: TranscriptSearchResult[] = [];
   if (!qClean && !targetSpeaker && !targetTag && (!options.activeSegments || options.activeSegments.length === 0)) {
     return results;
+  }
+
+  if (qClean && !(options.activeSegments && options.activeSegments.length > 0)) {
+    const fast = searchLexicalViaFts(query, options);
+    if (fast) return fast;
   }
 
   const queryTokens = qClean.split(/\s+/).filter(t => t.length > 2);

@@ -5,7 +5,7 @@ import { useTranscriptLayout } from './transcript/useTranscriptLayout';
 import type { TranscriptLayoutPreset } from './transcript/useTranscriptLayout';
 import './transcript/ApprovedTranscript.css';
 import {
-  FileText, RefreshCw, AlertCircle, Search, ChevronDown, Loader,
+  FileText, RefreshCw, AlertCircle, Search, ChevronDown, ChevronUp, ArrowUpDown, Loader,
   ExternalLink, Play, Pause, Volume2, Copy, Check, Download,
   SlidersHorizontal, ArrowDownCircle, Sparkles, Pencil, Users, X, RotateCcw,
   Save, CheckCircle2, Star, Plus, User, Clock,
@@ -38,6 +38,11 @@ import { FixOverlapModal, type FixOverlapTarget, type MappedOverlapTurn } from '
 import { syncSavedEpisodeTranscript } from '../utils/overlapFixApi';
 import { isPublicDemoMode } from '../utils/demoMode';
 import { getEpisodeWorkProgress, hasAnyActiveEpisodeWork } from '../utils/episodeProgress';
+import {
+  getGlobalResultAirDate,
+  sortGlobalSearchResults,
+  type GlobalSearchSortMode,
+} from '../utils/globalSearchSort';
 import EpisodeProgressBar from './EpisodeProgressBar';
 import { formatHostLabel, matchesHostQuery, resolveHostDisplayName } from '../utils/speakerDirectory';
 import { makeTurnOverrideKey, resolveUtteranceSpeaker, RenameScope } from './transcript/turnOverrides';
@@ -45,7 +50,7 @@ import {
   getCssHighlightsRegistry,
   getErrorMessage,
   findActiveWordIndex,
-  buildTranscriptExportSegments,
+  buildTranscriptExportPayload,
   formatTranscriptPlainText,
   buildClipMatcher,
 } from './transcript/transcriptHelpers';
@@ -73,6 +78,7 @@ import {
   prefetchEpisodeTranscript,
   fetchEpisodeWordsSidecar,
   parseTranscriptPayload,
+  isGenericSpeakerLabel,
   isAuxiliaryTranscriptFile,
   resolvePartForGlobalSec,
   computePartSliceBounds,
@@ -205,11 +211,13 @@ function pickAudioMp3Asset(release?: Release | null): Release['assets'][number] 
   return pickFullEpisodeMp3Asset(release.assets) ?? release.assets.find(a => /\.(m4a|wav|aac)$/i.test(a.name));
 }
 
-const POPULAR_SEARCH_TOPICS = [
-  'aliens', 'Windex', 'bidet', 'Casper', 'psyop', 'Logan',
-  'queen', 'conscious culprit', 'James Blunt', 'red panda',
-  'masturbation', 'Spanish', 'crucible', 'Tunica'
-];
+const POPULAR_SEARCH_TOPICS = __PUBLIC_BUILD__
+  ? ['Whisper', 'RSS', 'diarization', 'marathon', 'chapters', 'browser', 'audio']
+  : [
+      'aliens', 'Windex', 'bidet', 'Casper', 'psyop', 'Logan',
+      'queen', 'conscious culprit', 'James Blunt', 'red panda',
+      'masturbation', 'Spanish', 'crucible', 'Tunica'
+    ];
 
 function highlightMatch(text: string, query: string): React.ReactNode {
   return renderTranscriptMatch(text, query);
@@ -1069,14 +1077,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       }
     }
 
-    const isGenericSpeaker = (name: string) =>
-      /^Speaker\s*(\d+|[A-Z]+)$/i.test(name) || /^(Multiple speakers|Unknown|Unidentified)$/i.test(name);
-
     return Array.from(map.values())
       .map(entry => ({ name: entry.name, episodeCount: entry.episodeTags.size }))
       .sort((a, b) => {
-        const aGen = isGenericSpeaker(a.name);
-        const bGen = isGenericSpeaker(b.name);
+        const aGen = isGenericSpeakerLabel(a.name);
+        const bGen = isGenericSpeakerLabel(b.name);
         if (aGen !== bGen) return aGen ? 1 : -1;
         return b.episodeCount - a.episodeCount || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
       });
@@ -2310,9 +2315,11 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       speakers: new Set<string>(),
     }));
 
-    const mentionKeywords = selectedMentionTarget !== 'ALL'
-      ? (MENTION_TARGETS.find(t => t.id === selectedMentionTarget)?.keywords || ['logan'])
-      : ['logan', 'lawsuit', 'dox', 'police', 'predator', 'court', 'bankrupt'];
+    const mentionKeywords = __PUBLIC_BUILD__
+      ? ['whisper', 'rss', 'audio', 'transcript']
+      : selectedMentionTarget !== 'ALL'
+        ? (MENTION_TARGETS.find(t => t.id === selectedMentionTarget)?.keywords || ['logan'])
+        : ['logan', 'lawsuit', 'dox', 'police', 'predator', 'court', 'bankrupt'];
 
     utterances.forEach(u => {
       const bIdx = Math.min(numBuckets - 1, Math.floor(u.startSec / bucketDuration));
@@ -2347,7 +2354,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     if (globalIndex) {
       return globalIndex.reduce((acc, ep) => acc + (ep.segment_count || ep.segments?.length || 0), 0);
     }
-    return 359134;
+    return 0;
   }, [summaryIndex, globalIndex]);
 
   const deferredSearch = useDeferredValue(search);
@@ -2396,10 +2403,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         episodeCount: data.episodes.size,
       }))
       .sort((a, b) => {
-        if (a.name.toLowerCase() === 'angela') return -1;
-        if (b.name.toLowerCase() === 'angela') return 1;
-        const aIsGeneric = /^Speaker\s*\d+$/i.test(a.name);
-        const bIsGeneric = /^Speaker\s*\d+$/i.test(b.name);
+        if (!__PUBLIC_BUILD__) {
+          if (a.name.toLowerCase() === 'angela') return -1;
+          if (b.name.toLowerCase() === 'angela') return 1;
+        }
+        const aIsGeneric = isGenericSpeakerLabel(a.name);
+        const bIsGeneric = isGenericSpeakerLabel(b.name);
         if (aIsGeneric && !bIsGeneric) return 1;
         if (!aIsGeneric && bIsGeneric) return -1;
         return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
@@ -2418,6 +2427,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   }, [selectedGlobalSpeaker, summaryIndex, globalIndex]);
 
   const angelaEpisodeCount = useMemo(() => {
+    if (__PUBLIC_BUILD__) return 0;
     if (summaryIndex && summaryIndex.length > 0) {
       const count = summaryIndex.filter(ep => ep.speakers && ep.speakers.some(s => s.toLowerCase() === 'angela')).length;
       return Math.max(49, count);
@@ -2780,9 +2790,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
             if (!catObj.keywords.some(kw => segTextLower.includes(kw))) continue;
           }
           if (mentionObj && mentionObj.keywords.length > 0) {
-            const isDirectArgue = ep.release_tag.includes('loganSavDeaconAngelaArgue');
+            const isDirectArgue = !__PUBLIC_BUILD__ && ep.release_tag.includes('loganSavDeaconAngelaArgue');
             const matchesMention = mentionObj.keywords.some(kw => segTextLower.includes(kw)) ||
-              (mentionObj.id === 'LOGAN' && isDirectArgue && seg.speaker.toLowerCase() === 'angela');
+              (!__PUBLIC_BUILD__ && mentionObj.id === 'LOGAN' && isDirectArgue && seg.speaker.toLowerCase() === 'angela');
             if (!matchesMention) continue;
           }
           if (hasActiveDeferredSearch) {
@@ -2838,16 +2848,34 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   }, [globalAllMatches]);
 
   const [globalDisplayLimit, setGlobalDisplayLimit] = useState<number>(200);
+  const [globalResultSort, setGlobalResultSort] = useState<GlobalSearchSortMode>('relevance');
+  const [globalSearchBarCollapsed, setGlobalSearchBarCollapsed] = useState<boolean>(false);
 
-  // Reset display limit when query or filters change
+  const effectiveReleaseByTag = useMemo(() => {
+    const map = new Map<string, Release>();
+    for (const rel of effectiveReleases) {
+      if (rel.tag_name) map.set(rel.tag_name, rel);
+    }
+    return map;
+  }, [effectiveReleases]);
+
+  // Reset display limit when query, filters, or sort order change
   useEffect(() => {
     setGlobalDisplayLimit(200);
-  }, [deferredSearch, selectedGlobalHost, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
+  }, [deferredSearch, selectedGlobalHost, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget, globalResultSort]);
+
+  const sortedGlobalAllMatches = useMemo((): GlobalSearchResult[] => {
+    return sortGlobalSearchResults(
+      globalAllMatches,
+      globalResultSort,
+      item => getGlobalResultAirDate(item, summaryIndexMap, effectiveReleaseByTag).timestampMs
+    );
+  }, [globalAllMatches, globalResultSort, summaryIndexMap, effectiveReleaseByTag]);
 
   // Final paginated / sliced results for DOM performance
   const globalSearchResults = useMemo((): GlobalSearchResult[] => {
-    return globalAllMatches.slice(0, globalDisplayLimit);
-  }, [globalAllMatches, globalDisplayLimit]);
+    return sortedGlobalAllMatches.slice(0, globalDisplayLimit);
+  }, [sortedGlobalAllMatches, globalDisplayLimit]);
 
   // Auto-reset episode tag filter if it's no longer present in matching episodes
   useEffect(() => {
@@ -3010,12 +3038,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const baseName = (selectedRelease.name || selectedRelease.tag_name).replace(/[^a-zA-Z0-9_-]/g, '_');
     let blob: Blob, filename: string;
     if (format === 'json') {
-      const data = {
+      const data = buildTranscriptExportPayload({
         episode: selectedRelease.name || selectedRelease.tag_name,
         tag: selectedRelease.tag_name,
         published_at: selectedRelease.published_at,
-        segments: buildTranscriptExportSegments(utterances, speakerMap, speakerAssignments, turnSpeakerAssignments),
-      };
+        utterances,
+        speakerMap,
+        speakerAssignments,
+        turnSpeakerAssignments,
+        metadata: transcriptMetadata,
+      });
       blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       filename = `${baseName}_transcript.json`;
     } else {
@@ -3241,8 +3273,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     play(nowPlaying, 0);
   }, [play]);
 
-  const handleDownloadSpeakerAudioZip = useCallback(async (targetSpeaker: string = 'Angela') => {
-    const spk = (targetSpeaker || selectedGlobalSpeaker).trim();
+  const handleDownloadSpeakerAudioZip = useCallback(async (targetSpeaker?: string) => {
+    const spk = (targetSpeaker || selectedGlobalSpeaker || (__PUBLIC_BUILD__ ? '' : 'Angela')).trim();
     setAudioZipLoading(true);
     setAudioZipError(null);
     setAudioZipSuccess(null);
@@ -3341,12 +3373,20 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setSaveGitHubError('');
     try {
       const text = formatTranscriptPlainText(sourceList);
-      const jsonData = JSON.stringify({
-        episode: selectedRelease.name || selectedRelease.tag_name,
-        tag: selectedRelease.tag_name,
-        published_at: selectedRelease.published_at,
-        segments: buildTranscriptExportSegments(sourceList, speakerMap, speakerAssignments, turnSpeakerAssignments),
-      }, null, 2);
+      const jsonData = JSON.stringify(
+        buildTranscriptExportPayload({
+          episode: selectedRelease.name || selectedRelease.tag_name,
+          tag: selectedRelease.tag_name,
+          published_at: selectedRelease.published_at,
+          utterances: sourceList,
+          speakerMap,
+          speakerAssignments,
+          turnSpeakerAssignments,
+          metadata: transcriptMetadata,
+        }),
+        null,
+        2,
+      );
       await updateReleaseTranscriptAssets(config.githubToken, owner, repo, selectedRelease, text, jsonData);
       const syncResult = await syncSavedEpisodeTranscript({
         releaseTag: selectedRelease.tag_name,
@@ -4161,12 +4201,29 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   <button
                     type="button"
                     onClick={() => updateLayout({ episodeOpen: true, inspectorOpen: false })}
-                    className="inline-flex items-center gap-1.5 px-2.5 min-h-[38px] rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer shrink-0"
                   >
                     <PanelLeftOpen size={14} className="text-indigo-400" />
                     <span>Episodes</span>
                   </button>
-                  <span className="text-xs font-semibold text-slate-300 truncate">Search All Transcripts</span>
+                  <span className="text-xs font-semibold text-slate-300 truncate">
+                    {globalSearchBarCollapsed && search.trim()
+                      ? `"${search.trim()}" (${globalAllMatches.length.toLocaleString()})`
+                      : 'Search All Transcripts'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGlobalSearchBarCollapsed(prev => !prev)}
+                    aria-expanded={!globalSearchBarCollapsed}
+                    className={`inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-lg text-xs font-semibold border cursor-pointer shrink-0 transition-colors ${
+                      globalSearchBarCollapsed
+                        ? 'bg-indigo-600/25 border-indigo-500/50 text-indigo-200 hover:bg-indigo-600/35'
+                        : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    <span>{globalSearchBarCollapsed ? 'Show bar' : 'Hide bar'}</span>
+                    {globalSearchBarCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  </button>
                 </div>
                 {/* Global Search Header / Filter Bar */}
                 <TranscriptSearchBar
@@ -4209,19 +4266,23 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   handleDownloadSpeakerZip={handleDownloadSpeakerZip}
                   handleDownloadSpeakerAudioZip={handleDownloadSpeakerAudioZip}
                   onClearAllFilters={clearAllGlobalFilters}
+                  resultSort={globalResultSort}
+                  setResultSort={setGlobalResultSort}
+                  collapsed={globalSearchBarCollapsed}
+                  onToggleCollapse={() => setGlobalSearchBarCollapsed(prev => !prev)}
                 />
 
-                {(
-                  (search.trim().toLowerCase().includes('angela') && selectedGlobalSpeaker !== 'Angela') ||
+                {!globalSearchBarCollapsed && (
+                  (!__PUBLIC_BUILD__ && search.trim().toLowerCase().includes('angela') && selectedGlobalSpeaker !== 'Angela') ||
                   speakerZipProgress || speakerZipSuccess || speakerZipError ||
                   audioZipProgress || audioZipSuccess || audioZipError ||
-                  (selectedGlobalSpeaker.toLowerCase() === 'angela' && extractedAudioClips.length > 0) ||
+                  (!__PUBLIC_BUILD__ && selectedGlobalSpeaker.toLowerCase() === 'angela' && extractedAudioClips.length > 0) ||
                   (isGlobalFilteringActive && activeResultsView === 'turns' && (globalResultEpisodeCounts.length > 1 || selectedGlobalTag !== 'ALL'))
                 ) && (
                 <div className="px-4 md:px-6 py-2 bg-slate-900/90 border-b border-slate-800/80 space-y-2.5 flex-shrink-0">
 
                   {/* Smart Banner if searching for 'angela' while not filtered to Angela */}
-                  {search.trim().toLowerCase().includes('angela') && selectedGlobalSpeaker !== 'Angela' && (
+                  {!__PUBLIC_BUILD__ && search.trim().toLowerCase().includes('angela') && selectedGlobalSpeaker !== 'Angela' && (
                     <div className="flex items-center justify-between p-2.5 px-3.5 bg-emerald-950/40 border border-emerald-500/30 rounded-xl text-xs text-emerald-200 shadow-sm gap-2">
                       <div className="flex items-center gap-2">
                         <Users size={13} className="text-emerald-400 flex-shrink-0" />
@@ -4272,7 +4333,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   />
 
                   {/* Results View Mode Toggle (All Spoken Turns vs Master Audio Clips Archive) */}
-                  {selectedGlobalSpeaker.toLowerCase() === 'angela' && extractedAudioClips.length > 0 && (
+                  {!__PUBLIC_BUILD__ && selectedGlobalSpeaker.toLowerCase() === 'angela' && extractedAudioClips.length > 0 && (
                     <div className="flex items-center justify-between gap-3 p-2 bg-slate-950/80 border border-emerald-500/30 rounded-xl flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
@@ -4448,7 +4509,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                           {/* Angela Highlight Card (Local Studio Only) */}
-                          {!demoMode && (
+                          {!__PUBLIC_BUILD__ && !demoMode && (
                             <div className="p-3.5 bg-slate-900 border border-emerald-500/40 rounded-xl space-y-2.5 hover:border-emerald-400 transition-colors">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-bold text-emerald-100 text-sm flex items-center gap-1.5">
@@ -4505,9 +4566,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           {/* Top Other Speakers — sorted by episode count descending */}
                           {[...allArchiveSpeakers]
                             .filter(s =>
-                              (demoMode || s.name.toLowerCase() !== 'angela') &&
-                              !/^Speaker\s*(\d+|[A-Z]+)$/i.test(s.name) &&
-                              !/^(Multiple speakers|Unknown|Unidentified)$/i.test(s.name) &&
+                              (__PUBLIC_BUILD__ || demoMode || s.name.toLowerCase() !== 'angela') &&
+                              !isGenericSpeakerLabel(s.name) &&
                               s.name.trim().length > 2
                             )
                             .sort((a, b) => b.episodeCount - a.episodeCount || b.count - a.count)
@@ -4710,6 +4770,19 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           )}
                         </div>
                         <div className="flex items-center gap-2 ml-auto flex-shrink-0 flex-wrap">
+                          <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-[11px] text-slate-300">
+                            <ArrowUpDown size={11} className="text-indigo-400 flex-shrink-0" />
+                            <select
+                              aria-label="Sort results by original episode air date"
+                              value={globalResultSort}
+                              onChange={e => setGlobalResultSort(e.target.value as GlobalSearchSortMode)}
+                              className="bg-transparent text-[11px] text-slate-200 focus:outline-none cursor-pointer"
+                            >
+                              <option value="relevance" className="bg-slate-900 text-white">Relevance</option>
+                              <option value="air-date-desc" className="bg-slate-900 text-white">Air Date: Newest</option>
+                              <option value="air-date-asc" className="bg-slate-900 text-white">Air Date: Oldest</option>
+                            </select>
+                          </label>
                           <button
                             type="button"
                             onClick={clearAllGlobalFilters}
@@ -4895,10 +4968,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    {/* Episode badge */}
+                                    {/* Episode badge + original air date */}
                                     <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-800/90 text-slate-300 text-[11px] font-semibold border border-slate-700/60 max-w-xs truncate">
                                       <Radio size={10} className="text-indigo-400 flex-shrink-0" />
                                       <span className="truncate">{res.title}</span>
+                                    </span>
+                                    <span
+                                      className="text-[11px] text-slate-400 font-medium"
+                                      title="Original episode air date"
+                                    >
+                                      {getGlobalResultAirDate(res, summaryIndexMap, effectiveReleaseByTag).displayDate}
                                     </span>
 
                                     {/* Speaker pill */}

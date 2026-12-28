@@ -2,10 +2,16 @@ import { describe, it, expect } from 'vitest';
 import {
   findActiveWordIndex,
   buildTranscriptExportSegments,
+  buildTranscriptExportPayload,
   formatTranscriptPlainText,
   buildClipMatcher,
   getErrorMessage,
 } from '../transcriptHelpers';
+import {
+  isGenericSpeakerLabel,
+  parseTranscriptPayload,
+  getSpeakerTheme,
+} from '../../../utils/transcriptData';
 import type { ParsedUtterance } from '../../../utils/transcriptData';
 import type { ExtractedClip } from '../../../types';
 
@@ -102,5 +108,141 @@ describe('transcriptHelpers', () => {
     expect(getErrorMessage(new Error('boom'))).toBe('boom');
     expect(getErrorMessage('string error')).toBe('string error');
     expect(getErrorMessage(null, 'fallback')).toBe('fallback');
+  });
+
+  it('recognizes both legacy Speaker N and new UNKNOWN_XX generic labels and preserves review suggestions across save/reopen', () => {
+    expect(isGenericSpeakerLabel('Speaker 1')).toBe(true);
+    expect(isGenericSpeakerLabel('UNKNOWN_00')).toBe(true);
+    expect(isGenericSpeakerLabel('UNKNOWN_01')).toBe(true);
+    expect(isGenericSpeakerLabel('SPEAKER_02')).toBe(true);
+    expect(isGenericSpeakerLabel('Logan')).toBe(false);
+    expect(isGenericSpeakerLabel('Sav')).toBe(false);
+
+    // Consecutive UNKNOWN_XX labels get distinct high-contrast colors
+    expect(getSpeakerTheme('UNKNOWN_00').dot).not.toBe(getSpeakerTheme('UNKNOWN_01').dot);
+
+    const rawSaved = {
+      title: 'Test Episode',
+      release_tag: '20261228_test',
+      voice_matching: {
+        status: 'completed',
+        model: 'redimnet2-b6',
+        checked_profiles: 60,
+        matched_speakers: ['Logan'],
+        borderline_speakers: [
+          {
+            speaker_label: 'UNKNOWN_00',
+            candidate_speaker: 'Angela',
+            candidate_score: 0.64,
+            runner_up_speaker: 'Sav',
+            runner_up_score: 0.51,
+            margin: 0.13,
+            status: 'needs_review',
+            reason: 'borderline_similarity',
+            model: 'redimnet2-b6',
+          },
+          {
+            speaker_label: 'UNKNOWN_01',
+            candidate_speaker: 'Shane',
+            candidate_score: 0.62,
+            margin: 0.11,
+            status: 'needs_review',
+            reason: 'borderline_similarity',
+            model: 'redimnet2-b6',
+          },
+        ],
+      },
+      borderline_speakers: [
+        {
+          speaker_label: 'UNKNOWN_00',
+          candidate_speaker: 'Angela',
+          candidate_score: 0.64,
+          margin: 0.13,
+          status: 'needs_review',
+          reason: 'borderline_similarity',
+          model: 'redimnet2-b6',
+        },
+        {
+          speaker_label: 'UNKNOWN_01',
+          candidate_speaker: 'Shane',
+          candidate_score: 0.62,
+          margin: 0.11,
+          status: 'needs_review',
+          reason: 'borderline_similarity',
+          model: 'redimnet2-b6',
+        },
+      ],
+      segments: [
+        {
+          start: 0.0,
+          end: 4.5,
+          speaker: 'UNKNOWN_00',
+          raw_speaker: 'UNKNOWN_00',
+          attribution: {
+            method: 'diarization',
+            status: 'needs_review',
+            candidate_speaker: 'Angela',
+            candidate_score: 0.64,
+          },
+          text: 'Borderline speaker turn one.',
+        },
+        {
+          start: 5.0,
+          end: 9.0,
+          speaker: 'UNKNOWN_01',
+          raw_speaker: 'UNKNOWN_01',
+          attribution: {
+            method: 'diarization',
+            status: 'needs_review',
+            candidate_speaker: 'Shane',
+            candidate_score: 0.62,
+          },
+          text: 'Borderline speaker turn two.',
+        },
+        {
+          start: 10.0,
+          end: 13.0,
+          speaker: 'Speaker 1',
+          raw_speaker: 'Speaker 1',
+          text: 'Legacy speaker label.',
+        },
+      ],
+    };
+
+    // 1. Parse initial payload: speaker stays UNKNOWN_00 (never candidate name) & metadata preserved
+    const parsed = parseTranscriptPayload(rawSaved);
+    expect(parsed.utterances.map((u) => u.speaker)).toEqual(['UNKNOWN_00', 'UNKNOWN_01', 'Speaker 1']);
+    expect(parsed.metadata.borderlineSpeakers).toHaveLength(2);
+    expect(parsed.metadata.voiceMatching?.model).toBe('redimnet2-b6');
+
+    // Plain-text export uses assigned label UNKNOWN_00, never unconfirmed candidate name 'Angela'
+    const plain = formatTranscriptPlainText(parsed.utterances);
+    expect(plain).toContain('UNKNOWN_00: Borderline speaker turn one.');
+    expect(plain).not.toContain('Angela');
+
+    // 2. Simulate user manually verifying UNKNOWN_01 -> 'Shane', leaving UNKNOWN_00 unresolved
+    const editedUtterances = parsed.utterances.map((u) =>
+      u.rawSpeaker === 'UNKNOWN_01' ? { ...u, speaker: 'Shane' } : u,
+    );
+    const savedPayload = buildTranscriptExportPayload({
+      episode: 'Test Episode',
+      tag: '20261228_test',
+      utterances: editedUtterances,
+      speakerMap: { UNKNOWN_01: 'Shane' },
+      speakerAssignments: { UNKNOWN_01: { name: 'Shane', profileId: 'shane_vp' } },
+      turnSpeakerAssignments: {},
+      metadata: parsed.metadata,
+    });
+
+    // 3. Reopen saved JSON: unresolved UNKNOWN_00 review survives; resolved UNKNOWN_01 pruned; manual lock preserved
+    const reopened = parseTranscriptPayload(JSON.stringify(savedPayload));
+    expect(reopened.utterances[0].speaker).toBe('UNKNOWN_00');
+    expect(reopened.utterances[0].attribution?.candidate_speaker).toBe('Angela');
+    expect(reopened.utterances[1].speaker).toBe('Shane');
+    expect(reopened.utterances[1].speakerVerified).toBe(true);
+    expect(reopened.utterances[2].speaker).toBe('Speaker 1');
+    expect(reopened.metadata.borderlineSpeakers).toHaveLength(1);
+    expect(reopened.metadata.borderlineSpeakers?.[0].speaker_label).toBe('UNKNOWN_00');
+    expect(reopened.metadata.borderlineSpeakers?.[0].candidate_speaker).toBe('Angela');
   });
 });

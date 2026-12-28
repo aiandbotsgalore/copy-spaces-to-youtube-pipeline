@@ -9,11 +9,12 @@
 
 ## Overview of Organized Categories
 
-### 📁 `01_PRIMARY_EVIDENCE_DMS_AND_CHATS/` (11 files)
+### 📁 `01_PRIMARY_EVIDENCE_DMS_AND_CHATS/` (12 files)
 *Direct message exports, raw HTML Discord chats, text message logs, and communication analyses between Angela, Sav, and Logan.*
 
 | File Name | Size | Format | Description / Content |
 | :--- | :--- | :--- | :--- |
+| `HeyOcean_Group_Chat_Angela_Maggard_and_Sav.txt` | ~29 KB | TXT | **CRITICAL PRIMARY EVIDENCE** — Recovered HeyOcean group-chat exchange between Angela Maggard and Sav (through Ocean's read-only lock), including Angela's statements on recordings, CPS/mandatory reporting, discovery/lawsuit threats, restraining orders, and how she obtained Logan's address |
 | `Sav Testimony.txt` | 4,133 B | TXT | **CRITICAL PRIMARY EVIDENCE** — Sav's direct first-person testimony on Lin image, welfare check, family contacts, and screenshot leaks |
 | `Angela DMhistory-1_part00_transcript.txt` | 82,880 B | TXT | Primary evidence document |
 | `Angela_DMhistory_part00_CLEANED.txt` | 59,558 B | TXT | Primary evidence document |

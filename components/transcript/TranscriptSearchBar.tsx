@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import {
   Search, SlidersHorizontal, AlertCircle, X, Loader, Globe, FileText,
   Layers, Radio, Users, ShieldAlert, Headphones, Tag, User, AtSign,
-  ChevronDown, Crosshair, Scale, AlertTriangle, Network, Shield, ListFilter
+  ChevronDown, ChevronUp, ArrowUpDown, Crosshair, Scale, AlertTriangle, Network, Shield, ListFilter
 } from 'lucide-react';
 import { Release } from '../../types';
+import type { GlobalSearchSortMode } from '../../utils/globalSearchSort';
 import {
   THEMATIC_CATEGORIES,
   MENTION_TARGETS,
@@ -68,6 +69,10 @@ export interface TranscriptSearchBarProps {
   handleDownloadSpeakerZip: (speaker: string) => void;
   handleDownloadSpeakerAudioZip: (speaker: string) => void;
   onClearAllFilters: () => void;
+  resultSort?: GlobalSearchSortMode;
+  setResultSort?: (mode: GlobalSearchSortMode) => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 function getThemeIcon(categoryId: string) {
@@ -128,6 +133,10 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
   handleDownloadSpeakerZip,
   handleDownloadSpeakerAudioZip,
   onClearAllFilters,
+  resultSort = 'relevance',
+  setResultSort,
+  collapsed = false,
+  onToggleCollapse,
 }) => {
   const [themesExpanded, setThemesExpanded] = useState(false);
   const demoMode = isPublicDemoMode();
@@ -144,12 +153,59 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
     ? THEMATIC_CATEGORIES.find(c => c.id === selectedCategory)
     : null;
 
+  if (collapsed) {
+    return (
+      <div
+        data-testid="global-search-bar-collapsed"
+        className="hidden sm:flex px-4 py-2 md:px-6 bg-slate-900/95 border-b border-slate-800/80 items-center justify-between gap-2 flex-shrink-0"
+      >
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/90 hover:bg-slate-800 border border-slate-800 text-left transition-colors cursor-pointer"
+          aria-expanded={false}
+          title="Expand search and filter controls"
+        >
+          <Search size={13} className="text-indigo-400 flex-shrink-0" />
+          <span className="text-xs text-white font-medium truncate">
+            {search.trim() ? `"${search.trim()}"` : `All Transcripts (${totalIndexedEpisodes})`}
+          </span>
+          {isGlobalFilteringActive && !globalIndexLoading && (
+            <span className="text-[11px] text-amber-300 font-medium flex-shrink-0">
+              · {matchCount.toLocaleString()} match{matchCount !== 1 ? 'es' : ''}
+            </span>
+          )}
+          {activeFilterCount > 0 && (
+            <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[10.5px] font-medium flex-shrink-0">
+              {activeFilterCount} filter{activeFilterCount !== 1 ? 's' : ''}
+            </span>
+          )}
+        </button>
+        {onToggleCollapse && (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-expanded={false}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 hover:text-white text-xs font-semibold transition-colors cursor-pointer flex-shrink-0"
+            title="Show search & filter bar"
+          >
+            <span>Show bar</span>
+            <ChevronDown size={13} />
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="px-4 py-3 md:px-6 bg-slate-900/95 border-b border-slate-800/80 space-y-2.5 flex-shrink-0">
+    <div
+      data-testid="global-search-bar-expanded"
+      className="px-3 py-2.5 sm:px-4 md:px-6 sm:py-3 bg-slate-900/95 border-b border-slate-800/80 space-y-2 sm:space-y-2.5 flex-shrink-0"
+    >
       {/* Row 1: Scope Switcher & Live Status */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="inline-flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+          <div className="inline-flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800 max-w-full">
             <button
               type="button"
               onClick={() => { setSearchScope('all'); loadGlobalIndex(); }}
@@ -169,14 +225,14 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
               <button
                 type="button"
                 onClick={() => setSearchScope('current')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer min-w-0 ${
                   searchScope === 'current'
                     ? 'bg-indigo-600 text-white'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <FileText size={13} />
-                <span className="truncate max-w-[180px]">{selectedRelease.name || selectedRelease.tag_name}</span>
+                <FileText size={13} className="flex-shrink-0" />
+                <span className="truncate max-w-[130px] sm:max-w-[180px]">{selectedRelease.name || selectedRelease.tag_name}</span>
               </button>
             )}
           </div>
@@ -190,15 +246,15 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
           </div>
         </div>
 
-        {/* Right status */}
-        <div className="flex items-center gap-2">
+        {/* Right status + Hide bar button */}
+        <div className="flex items-center gap-2 ml-auto">
           {globalIndexLoading && (
             <span className="flex items-center gap-1.5 text-xs text-indigo-400 font-medium">
               <Loader size={12} className="animate-spin" /> Loading index…
             </span>
           )}
           {isGlobalFilteringActive && !globalIndexLoading && (
-            <span className="text-xs text-amber-300 font-medium px-2.5 py-1 bg-amber-500/10 border border-amber-500/30 rounded-lg inline-flex items-center gap-1.5">
+            <span className="text-xs text-amber-300 font-medium px-2 py-1 bg-amber-500/10 border border-amber-500/30 rounded-lg inline-flex items-center gap-1.5">
               <span>
                 {matchCount.toLocaleString()} match{matchCount !== 1 ? 'es' : ''}
                 {episodeMatchCount > 0 && ` in ${episodeMatchCount} space${episodeMatchCount !== 1 ? 's' : ''}`}
@@ -207,6 +263,18 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
                 <Loader size={11} className="animate-spin text-indigo-400" />
               )}
             </span>
+          )}
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-expanded={true}
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-white text-xs font-medium transition-colors cursor-pointer flex-shrink-0"
+              title="Hide search & filter bar to see more results"
+            >
+              <span>Hide bar</span>
+              <ChevronUp size={13} />
+            </button>
           )}
         </div>
       </div>
@@ -229,17 +297,26 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
         </div>
       )}
 
-      {/* Row 2: Primary Search Input + Retrieval Mode */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[240px]">
+      {/* Row 2: Primary Search Input + Retrieval Mode + Sort */}
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="relative flex-1 min-w-[200px]">
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-indigo-400 pointer-events-none" />
           <input
             type="text"
             autoFocus
             aria-label="Search all transcripts"
-            placeholder={`Search across ${totalIndexedEpisodes || 'all'} transcripts (e.g. aliens, speaker:Angela, "exact phrase")…`}
+            placeholder={
+              __PUBLIC_BUILD__
+                ? `Search across ${totalIndexedEpisodes || 'all'} transcripts (e.g. Whisper, speaker:Maya, "exact phrase")…`
+                : `Search across ${totalIndexedEpisodes || 'all'} transcripts (e.g. aliens, speaker:Angela, "exact phrase")…`
+            }
             value={search}
             onChange={e => setSearch(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && typeof window !== 'undefined' && window.innerWidth < 640) {
+                e.currentTarget.blur();
+              }
+            }}
             className="w-full pl-10 pr-24 py-2 bg-slate-950 border border-slate-700/80 focus:border-indigo-500 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 transition-colors"
           />
           {(workerSearching || serverSearching) && (
@@ -263,7 +340,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
 
         {/* Search Engine Retrieval Mode */}
         <div
-          className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-2 transition-colors"
+          className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-1.5 sm:py-2 transition-colors"
           title="Search retrieval algorithm"
         >
           <SlidersHorizontal size={13} className={searchEngineMode === 'rerank' ? 'text-amber-400' : 'text-slate-400'} />
@@ -279,13 +356,37 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
             <option value="vector" className="bg-slate-900 text-white">Semantic Only</option>
           </select>
         </div>
+
+        {/* Result Sort by Original Episode Air Date */}
+        {setResultSort && (
+          <div
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 sm:py-2 border transition-colors ${
+              resultSort !== 'relevance'
+                ? 'bg-indigo-950/60 border-indigo-500/60 text-white'
+                : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
+            }`}
+            title="Sort search results by relevance or original episode air date"
+          >
+            <ArrowUpDown size={13} className={resultSort !== 'relevance' ? 'text-indigo-300' : 'text-slate-400'} />
+            <select
+              aria-label="Sort search results"
+              value={resultSort}
+              onChange={e => setResultSort(e.target.value as GlobalSearchSortMode)}
+              className="bg-transparent text-xs focus:outline-none cursor-pointer"
+            >
+              <option value="relevance" className="bg-slate-900 text-white">Sort: Relevance</option>
+              <option value="air-date-desc" className="bg-slate-900 text-white">Air Date: Newest</option>
+              <option value="air-date-asc" className="bg-slate-900 text-white">Air Date: Oldest</option>
+            </select>
+          </div>
+        )}
       </div>
 
-      {/* Row 3: Unified Filter Rail (Hosts, Speakers, Episodes, Mentions, Themes) */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Row 3: Unified Filter Rail (2-column compact grid on mobile, flex-wrap on desktop) */}
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
         {/* Host Filter */}
         <div
-          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 border transition-colors ${
+          className={`flex items-center gap-1.5 min-w-0 rounded-lg px-2.5 py-1.5 border transition-colors ${
             selectedGlobalHost !== 'ALL'
               ? 'bg-indigo-950/60 border-indigo-500/60 text-white'
               : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
@@ -299,7 +400,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
               setSelectedGlobalHost(e.target.value);
               if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
             }}
-            className="bg-transparent text-xs focus:outline-none cursor-pointer max-w-[175px] truncate"
+            className="w-full min-w-0 sm:w-auto bg-transparent text-xs focus:outline-none cursor-pointer sm:max-w-[175px] truncate"
             title="Filter by who hosted the Space"
           >
             <option value="ALL" className="bg-slate-900 text-white">
@@ -315,7 +416,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
 
         {/* Speaker Filter */}
         <div
-          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 border transition-colors ${
+          className={`flex items-center gap-1.5 min-w-0 rounded-lg px-2.5 py-1.5 border transition-colors ${
             selectedGlobalSpeaker !== 'ALL'
               ? 'bg-emerald-950/50 border-emerald-500/60 text-white'
               : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
@@ -329,7 +430,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
               setSelectedGlobalSpeaker(e.target.value);
               if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
             }}
-            className="bg-transparent text-xs focus:outline-none cursor-pointer max-w-[175px] truncate"
+            className="w-full min-w-0 sm:w-auto bg-transparent text-xs focus:outline-none cursor-pointer sm:max-w-[175px] truncate"
             title="Filter by speaker across episodes"
           >
             <option value="ALL" className="bg-slate-900 text-white">
@@ -346,7 +447,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
         {/* Episode Filter (cascades with selected Host) */}
         {filteredGlobalEpisodes.length > 0 && (
           <div
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 border transition-colors ${
+            className={`flex items-center gap-1.5 min-w-0 rounded-lg px-2.5 py-1.5 border transition-colors ${
               selectedGlobalTag !== 'ALL'
                 ? 'bg-indigo-950/60 border-indigo-500/60 text-white'
                 : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
@@ -357,7 +458,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
               aria-label="Filter by episode"
               value={selectedGlobalTag}
               onChange={e => setSelectedGlobalTag(e.target.value)}
-              className="bg-transparent text-xs focus:outline-none cursor-pointer max-w-[180px] truncate"
+              className="w-full min-w-0 sm:w-auto bg-transparent text-xs focus:outline-none cursor-pointer sm:max-w-[180px] truncate"
               title="Filter by specific Space"
             >
               <option value="ALL" className="bg-slate-900 text-white">
@@ -377,7 +478,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
         {/* Mentions Filter (Local Studio Only) */}
         {!demoMode && (
           <div
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 border transition-colors ${
+            className={`flex items-center gap-1.5 min-w-0 rounded-lg px-2.5 py-1.5 border transition-colors ${
               selectedMentionTarget !== 'ALL'
                 ? 'bg-amber-950/50 border-amber-500/60 text-amber-200'
                 : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
@@ -391,7 +492,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
                 setSelectedMentionTarget(e.target.value);
                 if (!globalIndex && !globalIndexLoading) loadGlobalIndex();
               }}
-              className="bg-transparent text-xs focus:outline-none cursor-pointer max-w-[165px] truncate"
+              className="w-full min-w-0 sm:w-auto bg-transparent text-xs focus:outline-none cursor-pointer sm:max-w-[165px] truncate"
               title="Filter turns mentioning a specific person or topic"
             >
               {MENTION_TARGETS.map(m => (
@@ -437,7 +538,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
               <FileText size={12} className="text-emerald-400" />
               <span>{speakerZipLoading ? 'Zipping…' : `Transcripts (${selectedSpeakerEpisodeCount})`}</span>
             </button>
-            {!demoMode && selectedGlobalSpeaker.toLowerCase() === 'angela' && (
+            {!__PUBLIC_BUILD__ && !demoMode && selectedGlobalSpeaker.toLowerCase() === 'angela' && (
               <button
                 type="button"
                 onClick={() => handleDownloadSpeakerAudioZip('Angela')}

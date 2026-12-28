@@ -9,6 +9,8 @@ import {
   formatCitation,
   detectFilterConflict,
   exportBookmarksMarkdown,
+  exportMentionsText,
+  buildMentionsExportFilename,
   isThreadStarred,
   type LoganThread,
   type LoganAiTag,
@@ -253,5 +255,110 @@ describe('loganMentions utilities', () => {
     );
     expect(md).toContain('2026-07-14 • 00:00:10 — Angela');
     expect(md).toContain('Key moment');
+  });
+
+  it('exports all visible mentions as structured plain text with context, summaries, notes, and speaker overrides', () => {
+    const episodes: Record<string, LoganEpisodeMeta> = {
+      ep1: {
+        t: 'Late Night Space',
+        p: '2026-07-14T20:00:00Z',
+        a: 'https://example.com/1.mp3',
+        r: 'absent_named_roster',
+        n: 50,
+      },
+    };
+    const threads: LoganThread[] = [
+      {
+        id: 'ep1:10000',
+        ep: 'ep1',
+        m: '2026-07',
+        p: '2026-07-14T20:00:00Z',
+        r: 'absent_named_roster',
+        s: 10,
+        e: 25,
+        sp: ['Speaker 1', 'Logan'],
+        sf: false,
+        gr: false,
+        apx: true,
+        px: [{ i: 3, s: 7, e: 9.5, sp: 'Sav', tx: 'Remember the fundraiser?' }],
+        nx: [{ i: 6, s: 26, e: 29, sp: 'Sav', tx: 'That is wild.' }],
+        h: [
+          { k: 'ep1:10000', i: 4, s: 10, e: 18, sp: 'Speaker 1', tx: 'Logan never replied to anyone.', sf: false },
+          { k: 'ep1:19000', i: 5, s: 19, e: 25, sp: 'Logan', tx: 'I am Logan and I did.', sf: true },
+        ],
+      },
+    ];
+    const tags: Record<string, LoganAiTag> = {
+      'ep1:10000': {
+        v: 2,
+        r: 'about_logan',
+        t: 'accusation',
+        ref: 'direct_logan',
+        c: ['allegation_accusation'],
+        s: 'Angela claims Logan never replied.',
+        hk: ['ep1:10000'],
+      },
+    };
+    const lookup = buildAiHitLookup(tags);
+    const bookmarks: Record<string, LoganBookmark> = {
+      'ep1:10000': {
+        hitKey: 'ep1:10000',
+        episodeTag: 'ep1',
+        startSec: 10,
+        speaker: 'Speaker 1',
+        quote: 'Logan never replied to anyone.',
+        note: 'Check timestamps',
+        savedAt: '2026-12-10T00:00:00Z',
+      },
+    };
+
+    const fixedDate = new Date('2026-12-26T18:00:00.000Z');
+    const txtThreads = exportMentionsText({
+      threads,
+      filters: { ...BASE_FILTERS, viewMode: 'threads' },
+      episodes,
+      aiTags: tags,
+      aiHitLookup: lookup,
+      bookmarks,
+      resolveSpeaker: (_ep, raw) => (raw === 'Speaker 1' ? 'Angela' : raw),
+      exportedAt: fixedDate,
+    });
+
+    expect(txtThreads).toContain('LOGAN TIMELINE — EXPORTED MENTIONS');
+    expect(txtThreads).toContain('1 conversations · 2 mentions');
+    expect(txtThreads).toContain('Episode: Late Night Space (ep1)');
+    expect(txtThreads).toContain('[Approximate timing]');
+    expect(txtThreads).toContain('Before — Sav: Remember the fundraiser?');
+    expect(txtThreads).toContain('> [00:00:10] Angela: Logan never replied to anyone.');
+    expect(txtThreads).toContain('> [00:00:19] Logan: I am Logan and I did.');
+    expect(txtThreads).toContain('After — Sav: That is wild.');
+    expect(txtThreads).toContain('Summary: Angela claims Logan never replied.');
+    expect(txtThreads).toContain('Topics: Allegation / Accusation');
+    expect(txtThreads).toContain('Note: Check timestamps');
+
+    const txtLines = exportMentionsText({
+      threads,
+      filters: { ...BASE_FILTERS, viewMode: 'lines', hideSelf: true },
+      episodes,
+      aiTags: tags,
+      aiHitLookup: lookup,
+      bookmarks,
+      resolveSpeaker: (_ep, raw) => (raw === 'Speaker 1' ? 'Angela' : raw),
+      exportedAt: fixedDate,
+    });
+
+    expect(txtLines).toContain('1 mention lines across 1 conversations');
+    expect(txtLines).toContain('> [00:00:10] Angela: Logan never replied to anyone.');
+    expect(txtLines).not.toContain('I am Logan and I did.');
+
+    expect(buildMentionsExportFilename(BASE_FILTERS, fixedDate)).toBe(
+      'logan-timeline-not-in-speaker-list-2026-12-26.txt'
+    );
+    expect(
+      buildMentionsExportFilename(
+        { ...BASE_FILTERS, search: 'eviction fundraiser!', speaker: 'Angela' },
+        fixedDate
+      )
+    ).toBe('logan-timeline-eviction-fundraiser-angela-2026-12-26.txt');
   });
 });

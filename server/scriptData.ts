@@ -99,7 +99,8 @@ export function speakerStats(utts: Utterance[], names: Record<string, string>) {
     talk.set(n, (talk.get(n) || 0) + d);
     total += d;
   }
-  const isUnnamed = (n: string) => /^speaker[\s_-]*\d+$/i.test(n) || /^SPEAKER_\d+$/i.test(n) || n === 'Unknown';
+  const isUnnamed = (n: string) =>
+    /^speaker[\s_-]*\d+$/i.test(n) || /^SPEAKER_\d+$/i.test(n) || /^UNKNOWN_\d+$/i.test(n) || /^unknown$/i.test(n);
   const unnamed = [...talk.entries()].filter(([n]) => isUnnamed(n)).sort((a, b) => b[1] - a[1]);
   const unnamedSec = unnamed.reduce((s, [, d]) => s + d, 0);
   return {

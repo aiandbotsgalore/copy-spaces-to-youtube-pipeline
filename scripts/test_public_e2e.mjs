@@ -320,6 +320,29 @@ async function runSuiteForBrowser(browserName, browserType, baseUrl) {
         fail('Clicking first transcript episode did not render transcript turns');
       });
 
+      // Open Search All Transcripts and verify zero private search topics, placeholders, or banners leak
+      const globalSearchBtn = page.getByRole('button', { name: /Search All Transcripts/i }).first();
+      if ((await globalSearchBtn.count()) > 0) {
+        await globalSearchBtn.click();
+        await page.waitForTimeout(300);
+        const searchInput = page.getByLabel('Search all transcripts');
+        const placeholder = (await searchInput.getAttribute('placeholder')) || '';
+        if (/angela|logan/i.test(placeholder)) {
+          fail(`Public search placeholder leaked private name: "${placeholder}"`);
+        }
+        const visibleText = await page.evaluate(() => document.body.innerText || '');
+        if (/conscious culprit|masturbation|Windex|Tunica|Looking for Angela|359,134/i.test(visibleText)) {
+          fail('Public Search All Transcripts rendered private suggested search or archive count');
+        }
+        await searchInput.fill('angela');
+        await page.waitForTimeout(250);
+        const afterFillText = await page.evaluate(() => document.body.innerText || '');
+        if (/Looking for Angela|Filter all 49 spaces/i.test(afterFillText)) {
+          fail('Typing "angela" in public search triggered private Angela banner');
+        }
+        await searchInput.fill('');
+      }
+
       for (const e of [...pageErrors, ...consoleErrors, ...serverErrors]) fail(e);
     }, page);
 
@@ -502,6 +525,11 @@ async function runSuiteForBrowser(browserName, browserType, baseUrl) {
 
 async function main() {
   const startedAt = new Date().toISOString();
+
+  // Clear stale screenshots from previous runs so only current failures appear
+  try {
+    fs.rmSync(SCREENSHOT_DIR, { recursive: true, force: true });
+  } catch {}
 
   if (!externalUrl && !skipBuild) {
     console.log('[public-e2e] Building clean public bundle + running privacy leak scan...');

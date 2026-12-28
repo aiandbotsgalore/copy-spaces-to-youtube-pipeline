@@ -49,7 +49,8 @@ export const AvatarModal: React.FC<AvatarModalProps> = ({
   // Catalog speaker lists are not schema checked: they can be missing, hold nulls or placeholders,
   // and the worker caps the stage too, so the cast preview has to match what will be rendered.
   const stageSpeakers = cleanClipSpeakers(clip.speakers);
-  const speakersList = (stageSpeakers.length > 0 ? stageSpeakers : ['Logan', 'Guest']).slice(0, MAX_STAGE_SPEAKERS);
+  const fallbackSpeakers = __PUBLIC_BUILD__ ? ['Host', 'Guest'] : ['Logan', 'Guest'];
+  const speakersList = (stageSpeakers.length > 0 ? stageSpeakers : fallbackSpeakers).slice(0, MAX_STAGE_SPEAKERS);
   const dispatchFailed = Boolean(avatarDispatchStatus && avatarDispatchStatus.startsWith('error'));
   const dispatchSucceeded = Boolean(avatarDispatchStatus && avatarDispatchStatus.startsWith('success'));
   const dispatchNote = dispatchSucceeded && avatarDispatchStatus ? avatarDispatchStatus.replace(/^success:?\s*/, '') : '';

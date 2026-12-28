@@ -545,3 +545,266 @@ export function exportBookmarksMarkdown(
   }
   return lines.join('\n');
 }
+
+export interface ExportMentionsOptions {
+  threads: LoganThread[];
+  filters: LoganFilterState;
+  episodes: Record<string, LoganEpisodeMeta>;
+  aiTags: Record<string, LoganAiTag>;
+  aiHitLookup: Map<string, LoganAiTag>;
+  bookmarks: Record<string, LoganBookmark>;
+  idAliases?: Record<string, string>;
+  resolveSpeaker?: (epTag: string, rawSpeaker: string, segIdx?: number) => string;
+  exportedAt?: Date;
+  loadingProgress?: { loaded: number; total: number } | null;
+}
+
+function sanitizeFilenameSlug(value: string, maxLen = 36): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLen);
+}
+
+export function buildMentionsExportFilename(
+  filters: LoganFilterState,
+  exportedAt: Date = new Date()
+): string {
+  const dateStamp = exportedAt.toISOString().slice(0, 10);
+  const parts = ['logan-timeline'];
+
+  if (filters.search.trim()) {
+    const slug = sanitizeFilenameSlug(filters.search.trim(), 28);
+    if (slug) parts.push(slug);
+  } else if (filters.month === 'PRIORITY') {
+    parts.push('not-in-speaker-list');
+  } else if (filters.month === 'ALL') {
+    parts.push('all-months');
+  } else {
+    const slug = sanitizeFilenameSlug(filters.month, 20);
+    if (slug) parts.push(slug);
+  }
+
+  if (filters.speaker !== 'ALL') {
+    const slug = sanitizeFilenameSlug(filters.speaker, 24);
+    if (slug) parts.push(slug);
+  }
+
+  parts.push(dateStamp);
+  return `${parts.join('-')}.txt`;
+}
+
+function describeActiveFilters(filters: LoganFilterState): string[] {
+  const summary: string[] = [];
+  const isGlobalSearch = Boolean(filters.search.trim() && filters.searchAllArchive);
+
+  if (isGlobalSearch) {
+    summary.push('Scope: All Archive (global search)');
+  } else if (filters.month === 'PRIORITY') {
+    summary.push('Slice: Not in Speaker List');
+  } else if (filters.month === 'ALL') {
+    summary.push('Slice: All Months');
+  } else {
+    summary.push(`Month: ${filters.month}`);
+  }
+
+  if (filters.room !== 'all') {
+    summary.push(`Speaker Presence: ${ROOM_LABELS[filters.room].label}`);
+  }
+  if (filters.category !== 'all') {
+    summary.push(`Topic: ${CATEGORY_LABELS[filters.category]}`);
+  }
+  if (filters.refType !== 'all') {
+    summary.push(`Reference Type: ${REF_TYPE_LABELS[filters.refType]}`);
+  }
+  if (filters.speaker !== 'ALL') {
+    summary.push(`Speaker: ${filters.speaker}`);
+  }
+  if (filters.dateFrom || filters.dateTo) {
+    summary.push(`Date Range: ${filters.dateFrom || 'Start'} to ${filters.dateTo || 'End'}`);
+  }
+  if (filters.search.trim()) {
+    summary.push(`Search: "${filters.search.trim()}"`);
+  }
+  summary.push(`View: ${filters.viewMode === 'threads' ? 'Conversations' : 'All lines'}`);
+  summary.push(`Sort: ${filters.sortOrder === 'oldest' ? 'Oldest first' : 'Newest first'}`);
+
+  const toggles: string[] = [];
+  if (filters.hideSelf) toggles.push('Hide self-mentions');
+  if (filters.hideGreetings) toggles.push('Hide short greetings');
+  if (filters.starredOnly) toggles.push('Starred only');
+  if (toggles.length > 0) {
+    summary.push(`Options: ${toggles.join(', ')}`);
+  }
+
+  return summary;
+}
+
+export function exportMentionsText(opts: ExportMentionsOptions): string {
+  const {
+    threads,
+    filters,
+    episodes,
+    aiTags,
+    aiHitLookup,
+    bookmarks,
+    idAliases,
+    resolveSpeaker,
+    exportedAt = new Date(),
+    loadingProgress,
+  } = opts;
+
+  const getSpeaker = (epTag: string, rawSpk: string, segIdx?: number): string =>
+    resolveSpeaker ? resolveSpeaker(epTag, rawSpk, segIdx) : rawSpk;
+
+  const divider = '='.repeat(80);
+  const itemDivider = '-'.repeat(80);
+
+  if (filters.viewMode === 'lines') {
+    const flatItems: Array<{ thread: LoganThread; hit: LoganHit }> = [];
+    for (const th of threads) {
+      for (const hit of th.h) {
+        if (filters.hideSelf && hit.sf) continue;
+        flatItems.push({ thread: th, hit });
+      }
+    }
+
+    const lines: string[] = [
+      'LOGAN TIMELINE — EXPORTED MENTIONS (ALL LINES)',
+      `Exported: ${exportedAt.toISOString()}`,
+      `Results: ${flatItems.length.toLocaleString()} mention lines across ${threads.length.toLocaleString()} conversations`,
+      ...describeActiveFilters(filters),
+    ];
+    if (loadingProgress) {
+      lines.push(
+        `Note: ${loadingProgress.loaded}/${loadingProgress.total} archive slices were loaded at export time.`
+      );
+    }
+    lines.push(divider, '');
+
+    flatItems.forEach(({ thread, hit }, index) => {
+      const epMeta = episodes[thread.ep];
+      const epTitle = epMeta?.t || thread.ep;
+      const dateStr = (thread.p || '').slice(0, 10) || 'Unknown-Date';
+      const speaker = getSpeaker(thread.ep, hit.sp, hit.i);
+      const roomLabel = ROOM_LABELS[thread.r]?.label || thread.r;
+      const approxTag = hit.apx ? ' [Approximate timing]' : '';
+      const aiTag = resolveThreadAiTag(thread, aiTags, aiHitLookup, idAliases);
+      const cleanSummary = getDisplayAiSummary(aiTag);
+      const aiCategories = aiTag ? getThreadCategories(aiTag) : [];
+      const savedNote =
+        findBookmarkForHit(hit, bookmarks, idAliases)?.note?.trim() ||
+        getThreadBookmarkNote(thread, bookmarks, idAliases).trim();
+
+      lines.push(`[${index + 1}] ${dateStr} | ${formatSecClock(hit.s)}${approxTag} | ${speaker} | ${roomLabel}`);
+      lines.push(`Episode: ${epTitle} (${thread.ep})`);
+
+      if (thread.px && thread.px.length > 0) {
+        for (const px of thread.px) {
+          lines.push(`  Before — ${getSpeaker(thread.ep, px.sp, px.i)}: ${px.tx}`);
+        }
+      }
+
+      lines.push(`> [${formatSecClock(hit.s)}] ${speaker}: ${hit.tx}`);
+
+      if (thread.nx && thread.nx.length > 0) {
+        for (const nx of thread.nx) {
+          lines.push(`  After — ${getSpeaker(thread.ep, nx.sp, nx.i)}: ${nx.tx}`);
+        }
+      }
+
+      if (cleanSummary) {
+        lines.push(`Summary: ${cleanSummary}`);
+      }
+      if (aiCategories.length > 0) {
+        lines.push(`Topics: ${aiCategories.map(c => CATEGORY_LABELS[c]).join(', ')}`);
+      }
+      if (aiTag?.ref && aiTag.ref !== 'direct_logan') {
+        lines.push(`Reference: ${REF_TYPE_LABELS[aiTag.ref]}`);
+      }
+      if (savedNote) {
+        lines.push(`Note: ${savedNote}`);
+      }
+
+      lines.push('', itemDivider, '');
+    });
+
+    return lines.join('\n');
+  }
+
+  const totalMentions = threads.reduce((sum, th) => sum + th.h.length, 0);
+  const lines: string[] = [
+    'LOGAN TIMELINE — EXPORTED MENTIONS',
+    `Exported: ${exportedAt.toISOString()}`,
+    `Results: ${threads.length.toLocaleString()} conversations · ${totalMentions.toLocaleString()} mentions`,
+    ...describeActiveFilters(filters),
+  ];
+  if (loadingProgress) {
+    lines.push(
+      `Note: ${loadingProgress.loaded}/${loadingProgress.total} archive slices were loaded at export time.`
+    );
+  }
+  lines.push(divider, '');
+
+  threads.forEach((thread, index) => {
+    const epMeta = episodes[thread.ep];
+    const epTitle = epMeta?.t || thread.ep;
+    const dateStr = (thread.p || '').slice(0, 10) || 'Unknown-Date';
+    const primaryHit = thread.h[0];
+    const startClock = formatSecClock(primaryHit?.s ?? thread.s);
+    const roomLabel = ROOM_LABELS[thread.r]?.label || thread.r;
+    const approxTag = thread.apx ? ' [Approximate timing]' : '';
+
+    const resolvedSpeakers = Array.from(
+      new Set(
+        thread.h.length > 0
+          ? thread.h.map(h => getSpeaker(thread.ep, h.sp, h.i))
+          : thread.sp.map(sp => getSpeaker(thread.ep, sp))
+      )
+    );
+    const speakerSummary = resolvedSpeakers.join(', ') || 'Unknown';
+
+    const aiTag = resolveThreadAiTag(thread, aiTags, aiHitLookup, idAliases);
+    const cleanSummary = getDisplayAiSummary(aiTag);
+    const aiCategories = aiTag ? getThreadCategories(aiTag) : [];
+    const savedNote = getThreadBookmarkNote(thread, bookmarks, idAliases).trim();
+
+    lines.push(`[${index + 1}] ${dateStr} | ${startClock}${approxTag} | ${speakerSummary} | ${roomLabel}`);
+    lines.push(`Episode: ${epTitle} (${thread.ep})`);
+
+    if (thread.px && thread.px.length > 0) {
+      for (const px of thread.px) {
+        lines.push(`  Before — ${getSpeaker(thread.ep, px.sp, px.i)}: ${px.tx}`);
+      }
+    }
+
+    for (const hit of thread.h) {
+      const hitSpeaker = getSpeaker(thread.ep, hit.sp, hit.i);
+      lines.push(`> [${formatSecClock(hit.s)}] ${hitSpeaker}: ${hit.tx}`);
+    }
+
+    if (thread.nx && thread.nx.length > 0) {
+      for (const nx of thread.nx) {
+        lines.push(`  After — ${getSpeaker(thread.ep, nx.sp, nx.i)}: ${nx.tx}`);
+      }
+    }
+
+    if (cleanSummary) {
+      lines.push(`Summary: ${cleanSummary}`);
+    }
+    if (aiCategories.length > 0) {
+      lines.push(`Topics: ${aiCategories.map(c => CATEGORY_LABELS[c]).join(', ')}`);
+    }
+    if (aiTag?.ref && aiTag.ref !== 'direct_logan') {
+      lines.push(`Reference: ${REF_TYPE_LABELS[aiTag.ref]}`);
+    }
+    if (savedNote) {
+      lines.push(`Note: ${savedNote}`);
+    }
+
+    lines.push('', itemDivider, '');
+  });
+
+  return lines.join('\n');
+}

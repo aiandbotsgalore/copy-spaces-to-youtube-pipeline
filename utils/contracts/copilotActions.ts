@@ -331,11 +331,14 @@ export const SynthesizeVoxParamsSchema = z.object({
   speaker: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
   speed: z.preprocess(v => (v !== undefined ? Number(v) : undefined), z.number().min(0.5).max(2.0).optional()),
   sceneId: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),
-}).transform(data => ({
-  ...data,
-  speaker: data.speaker || data.voiceId || 'Logan',
-  voiceId: data.voiceId || data.speaker || 'Logan',
-}));
+}).transform(data => {
+  const defaultSpeaker = __PUBLIC_BUILD__ ? 'Host' : 'Logan';
+  return {
+    ...data,
+    speaker: data.speaker || data.voiceId || defaultSpeaker,
+    voiceId: data.voiceId || data.speaker || defaultSpeaker,
+  };
+});
 
 export const RenderAvatarParamsSchema = z.object({
   clipId: z.preprocess(v => (v ? String(v).trim() : undefined), z.string().optional()),

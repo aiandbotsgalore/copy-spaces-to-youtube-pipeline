@@ -17,7 +17,7 @@ export interface StageTurn { speaker: string; start: number; end: number }
 export interface AvatarStagePlan { speakers: string[]; segments: StageTurn[] }
 
 export const MAX_STAGE_SPEAKERS = 8;          // the worker renders at most 8 tiles
-const DEFAULT_SPEAKERS = ['Logan', 'Guest'];
+const DEFAULT_SPEAKERS = __PUBLIC_BUILD__ ? ['Host', 'Guest'] : ['Logan', 'Guest'];
 
 const normTitle = (s: unknown) => String(s ?? '').toLowerCase().replace(/_/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const baseName = (url: unknown) => String(url ?? '').split(/[\\/]/).pop()!.replace(/\.[a-z0-9]{2,4}$/i, '');

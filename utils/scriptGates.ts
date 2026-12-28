@@ -115,14 +115,14 @@ export function runtimeWithin(estimatedSec: number, targetSec: number, tol = RUN
 
 export const ATTRIBUTION_RE = /\b(according to|alleg(e|es|ed|ing|ation|ations)|claim(s|ed|ing)?|said|says|told|accus(e|es|ed|ing)|assert(s|ed)?|insist(s|ed)?|maintain(s|ed)?|in (his|her|their) (words|telling|account))\b/i;
 
-// Raw diarization label regex: Speaker 1, Speaker_1, Speaker 01, Speaker-1, SPEAKER 2, etc.
-export const RAW_SPEAKER_LABEL_RE = /\bSpeaker[_\-\s]+\d+\b/i;
+// Raw diarization label regex: Speaker 1, Speaker_1, Speaker 01, SPEAKER 2, UNKNOWN_00, etc.
+export const RAW_SPEAKER_LABEL_RE = /\b(?:Speaker|UNKNOWN)[_\-\s]+\d+\b/i;
 
-/** Normalizes raw speaker label e.g. "Speaker_1", "Speaker-01", "SPEAKER  1" -> "speaker 1" */
+/** Normalizes raw speaker label e.g. "Speaker_1" -> "speaker 1", "UNKNOWN_01" -> "unknown 1" */
 export function normalizeSpeakerLabel(label: string): string {
-  const m = (label || '').trim().match(/^Speaker[_\-\s]+(\d+)$/i);
+  const m = (label || '').trim().match(/^(Speaker|UNKNOWN)[_\-\s]+(\d+)$/i);
   if (!m) return (label || '').trim().toLowerCase();
-  return `speaker ${parseInt(m[1], 10)}`;
+  return `${m[1].toLowerCase()} ${parseInt(m[2], 10)}`;
 }
 
 /**

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Scissors, Play, Pause, Download, Plus, X, RotateCcw,
   Volume2, ShieldAlert, Sparkles, Clock, Check, Loader2, Music
@@ -6,7 +6,7 @@ import {
 import { useMontage } from '../contexts/MontageContext';
 import { audioBufferToWav, sliceAudioBuffer } from '../utils/wavEncoder';
 import { getCachedAudioUrl } from '../utils/audioCache';
-import { toSliceableUrl, resolveAudioSliceTarget, mapEpisodeRangeToBufferRange } from '../utils/audioUrl';
+import { resolveAudioSliceTarget, mapEpisodeRangeToBufferRange } from '../utils/audioUrl';
 import { createMachine } from '../utils/stateMachine';
 import { appDialog } from '../contexts/DialogContext';
 
@@ -60,6 +60,7 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
   const [startSec, setStartSec] = useState<number>(0);
   const [endSec, setEndSec] = useState<number>(10);
   const [slicerStatus, setSlicerStatus] = useState<SlicerStatus>('idle');
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isPlayingSlice, setIsPlayingSlice] = useState(false);
   const [currentPreviewSec, setCurrentPreviewSec] = useState<number | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -74,9 +75,9 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
         initial: 'idle',
         states: {
           idle: { DECODE_START: 'decoding', PLAY_PREVIEW: 'previewing', EXPORT_START: 'exporting' },
-          decoding: { DECODE_SUCCESS: 'ready', ERROR: 'error', RESET: 'idle' },
+          decoding: { DECODE_SUCCESS: 'ready', PLAY_PREVIEW: 'previewing', ERROR: 'error', RESET: 'idle' },
           ready: { PLAY_PREVIEW: 'previewing', EXPORT_START: 'exporting', DECODE_START: 'decoding', RESET: 'idle' },
-          previewing: { PAUSE_PREVIEW: 'ready', EXPORT_START: 'exporting', RESET: 'idle', ERROR: 'error' },
+          previewing: { PAUSE_PREVIEW: 'ready', DECODE_START: 'decoding', EXPORT_START: 'exporting', RESET: 'idle', ERROR: 'error' },
           exporting: { EXPORT_SUCCESS: 'exported', ERROR: 'error', RESET: 'idle' },
           exported: { PLAY_PREVIEW: 'previewing', EXPORT_START: 'exporting', RESET: 'idle' },
           error: { DECODE_START: 'decoding', PLAY_PREVIEW: 'previewing', EXPORT_START: 'exporting', RESET: 'idle' },
@@ -90,14 +91,43 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
   // Waveform visualization state
   const [waveformPeaks, setWaveformPeaks] = useState<Float32Array | null>(null);
   const [isDecodingWaveform, setIsDecodingWaveform] = useState(false);
-  const [viewWindow, setViewWindow] = useState<{ start: number; end: number }>({ start: 0, end: 30 });
+  const [waveformError, setWaveformError] = useState<string | null>(null);
+  const [viewWindow, setViewWindow] = useState<{ start: number; end: number; key: string }>({ start: 0, end: 30, key: '' });
   const [draggingHandle, setDraggingHandle] = useState<'start' | 'end' | 'scrub' | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const previewRequestIdRef = useRef(0);
+  const previewCleanupRef = useRef<(() => void) | null>(null);
+  const previewBoundsRef = useRef<{ startSec: number; endSec: number }>({ startSec: 0, endSec: 10 });
+  const loadedPreviewRef = useRef<{ audioUrl: string; playUrl: string; sliceOriginSec: number; startSec: number; endSec: number } | null>(null);
+
+  const targetKey = target ? `${target.audioUrl ?? ''}|${target.startSec}|${target.endSec ?? ''}` : '';
+
+  useEffect(() => {
+    previewBoundsRef.current = { startSec, endSec };
+  }, [startSec, endSec]);
+
+  const stopPreview = useCallback((resetPlayhead = false, sendPause = true) => {
+    previewRequestIdRef.current += 1;
+    previewCleanupRef.current?.();
+    previewCleanupRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    setIsLoadingPreview(false);
+    setIsPlayingSlice(false);
+    if (resetPlayhead) setCurrentPreviewSec(null);
+    if (sendPause) slicerMachineRef.current.send('PAUSE_PREVIEW');
+  }, []);
 
   // Initialize bounds when target changes
   useEffect(() => {
+    stopPreview(true, false);
+    loadedPreviewRef.current = null;
+    setWaveformPeaks(null);
+    setWaveformError(null);
+
     if (target) {
       const s = Math.max(0, target.startSec - 0.5); // 0.5s pre-roll by default
       const e = target.endSec !== null && target.endSec > target.startSec
@@ -111,7 +141,7 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
       // Set viewing window with 4s padding around target
       const winStart = Math.max(0, Math.floor(roundedStart - 4));
       const winEnd = Math.ceil(roundedEnd + 4);
-      setViewWindow({ start: winStart, end: winEnd });
+      setViewWindow({ start: winStart, end: winEnd, key: targetKey });
 
       // Auto-detect category from quote keywords
       const quoteVal = target.text || target.quote || '';
@@ -132,18 +162,18 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
         setCategory('character');
         setSeverity(7);
       }
-      setIsPlayingSlice(false);
-      setCurrentPreviewSec(null);
       setExportSuccess(false);
     }
-  }, [target]);
+  }, [target, targetKey, stopPreview]);
 
   // Decode audio and extract waveform peaks for current window
   useEffect(() => {
-    if (!target?.audioUrl || !isOpen) return;
+    if (!target?.audioUrl || !isOpen || !viewWindow.key || viewWindow.key !== targetKey) return;
 
     let cancelled = false;
+    const controller = new AbortController();
     setIsDecodingWaveform(true);
+    setWaveformError(null);
     slicerMachineRef.current.send('DECODE_START');
 
     let activeCtx: AudioContext | null = null;
@@ -161,12 +191,14 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
           fetchUrl = plan.url;
           sliceOriginSec = plan.sliceOriginSec;
         }
+        if (cancelled) return;
 
         const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
         activeCtx = audioCtx;
-        const res = await fetch(fetchUrl);
+        const res = await fetch(fetchUrl, { signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const arrayBuf = await res.arrayBuffer();
+        if (cancelled) return;
         const fullBuffer = await audioCtx.decodeAudioData(arrayBuf);
         if (cancelled) return;
 
@@ -197,8 +229,10 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
 
         setWaveformPeaks(peaks);
         slicerMachineRef.current.send('DECODE_SUCCESS');
-      } catch (err) {
+      } catch (err: any) {
+        if (cancelled || err?.name === 'AbortError') return;
         console.warn('Could not extract waveform peaks:', err);
+        setWaveformError('Waveform unavailable');
         slicerMachineRef.current.send('ERROR');
       } finally {
         activeCtx?.close().catch(() => {});
@@ -208,8 +242,9 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [target?.audioUrl, isOpen, viewWindow.start, viewWindow.end]);
+  }, [target?.audioUrl, target?.audioDurationSec, targetKey, isOpen, viewWindow.start, viewWindow.end, viewWindow.key]);
 
   // Render Canvas Waveform
   useEffect(() => {
@@ -321,7 +356,16 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
 
   // Handle stop on unmount or close
   useEffect(() => {
+    if (!isOpen) {
+      stopPreview(true, false);
+    }
+  }, [isOpen, stopPreview]);
+
+  useEffect(() => {
     return () => {
+      previewRequestIdRef.current += 1;
+      previewCleanupRef.current?.();
+      previewCleanupRef.current = null;
       if (audioRef.current) {
         audioRef.current.pause();
       }
@@ -356,11 +400,13 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
       // Scrub playhead to this point
       const clickedSec = viewWindow.start + (x / canvas.width) * winDuration;
       setCurrentPreviewSec(clickedSec);
-      if (audioRef.current) {
+      if (audioRef.current && audioRef.current.readyState >= 1) {
         const previewOffset = audioRef.current.dataset.sliceOriginSec
           ? parseFloat(audioRef.current.dataset.sliceOriginSec) || 0
           : 0;
-        audioRef.current.currentTime = Math.max(0, clickedSec - previewOffset);
+        const rawTarget = Math.max(0, clickedSec - previewOffset);
+        const maxDur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : rawTarget;
+        audioRef.current.currentTime = Math.min(maxDur, rawTarget);
       }
     }
   };
@@ -396,57 +442,181 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
       return;
     }
 
-    if (isPlayingSlice && audioRef.current) {
-      audioRef.current.pause();
-      setIsPlayingSlice(false);
-      slicerMachineRef.current.send('PAUSE_PREVIEW');
-      setCurrentPreviewSec(null);
+    if (isPlayingSlice || isLoadingPreview) {
+      stopPreview(true);
       return;
     }
 
-    let playUrl = target.audioUrl;
-    const cached = await getCachedAudioUrl(target.audioUrl);
-    if (cached) {
-      playUrl = cached;
-    } else {
-      playUrl = toSliceableUrl(target.audioUrl, startSec, endSec, target.audioDurationSec ?? undefined);
+    if (endSec <= startSec) {
+      appDialog.toast('Clip end must be after clip start.', 'warning');
+      return;
     }
+
+    const reqId = ++previewRequestIdRef.current;
+    previewCleanupRef.current?.();
+    previewCleanupRef.current = null;
+    setIsLoadingPreview(true);
+    setCurrentPreviewSec(startSec);
 
     if (!audioRef.current) {
       audioRef.current = new Audio();
+      audioRef.current.preload = 'auto';
     }
     const audio = audioRef.current;
-    const isSliced = playUrl !== target.audioUrl && (playUrl.includes('/slice?') || (playUrl.includes('/api/montage/audio') && playUrl.includes('start=')));
-    audio.dataset.sliceOriginSec = isSliced ? String(startSec) : '0';
-    audio.src = playUrl;
-    audio.currentTime = isSliced ? 0 : Math.max(0, startSec);
-    setCurrentPreviewSec(startSec);
 
-    audio.oncanplay = () => {
-      audio.play().catch(e => console.warn('Slice preview error:', e));
+    const existing = loadedPreviewRef.current;
+    const canReuseExisting =
+      existing &&
+      existing.audioUrl === target.audioUrl &&
+      existing.startSec === startSec &&
+      existing.endSec === endSec &&
+      audio.readyState >= 1;
+
+    let playUrl: string;
+    let sliceOriginSec = 0;
+
+    if (canReuseExisting) {
+      playUrl = existing.playUrl;
+      sliceOriginSec = existing.sliceOriginSec;
+    } else {
+      const cached = await getCachedAudioUrl(target.audioUrl);
+      if (reqId !== previewRequestIdRef.current) return;
+      if (cached) {
+        playUrl = cached;
+        sliceOriginSec = 0;
+      } else {
+        const plan = resolveAudioSliceTarget(target.audioUrl, startSec, endSec, {
+          durationSec: target.audioDurationSec ?? undefined,
+        });
+        playUrl = plan.url;
+        sliceOriginSec = plan.sliceOriginSec;
+      }
+    }
+
+    if (reqId !== previewRequestIdRef.current) return;
+
+    const getLocalStart = () => Math.max(0, previewBoundsRef.current.startSec - sliceOriginSec);
+    const localStart = getLocalStart();
+
+    const seekToLoopStart = () => {
+      const targetLocal = getLocalStart();
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), targetLocal);
+      } else {
+        audio.currentTime = targetLocal;
+      }
+      setCurrentPreviewSec(previewBoundsRef.current.startSec);
+    };
+
+    const handlePlaying = () => {
+      if (reqId !== previewRequestIdRef.current) return;
+      setIsLoadingPreview(false);
       setIsPlayingSlice(true);
       slicerMachineRef.current.send('PLAY_PREVIEW');
     };
 
     const handleTimeUpdate = () => {
-      const current = isSliced ? (startSec + audio.currentTime) : audio.currentTime;
+      if (reqId !== previewRequestIdRef.current) return;
+      const bounds = previewBoundsRef.current;
+      const current = sliceOriginSec + audio.currentTime;
       setCurrentPreviewSec(current);
-      if (current >= endSec) {
-        audio.pause();
-        audio.currentTime = isSliced ? 0 : startSec;
-        setCurrentPreviewSec(startSec);
-        setIsPlayingSlice(false);
-        slicerMachineRef.current.send('PAUSE_PREVIEW');
-        audio.removeEventListener('timeupdate', handleTimeUpdate);
+      if (current >= bounds.endSec) {
+        seekToLoopStart();
+        if (audio.paused) {
+          audio.play().catch(err => {
+            if (reqId !== previewRequestIdRef.current) return;
+            console.warn('Slice loop replay error:', err);
+            stopPreview(true, false);
+            slicerMachineRef.current.send('ERROR');
+            appDialog.toast(`Could not loop audio: ${err?.message || 'Playback error.'}`, 'error');
+          });
+        }
       }
     };
-    audio.ontimeupdate = handleTimeUpdate;
 
-    audio.onended = () => {
-      setIsPlayingSlice(false);
-      slicerMachineRef.current.send('PAUSE_PREVIEW');
-      setCurrentPreviewSec(null);
+    const handleEnded = () => {
+      if (reqId !== previewRequestIdRef.current) return;
+      seekToLoopStart();
+      audio.play().catch(err => {
+        if (reqId !== previewRequestIdRef.current) return;
+        console.warn('Slice loop end replay error:', err);
+        stopPreview(true, false);
+        slicerMachineRef.current.send('ERROR');
+        appDialog.toast(`Could not loop audio: ${err?.message || 'Playback error.'}`, 'error');
+      });
     };
+
+    const handleError = () => {
+      if (reqId !== previewRequestIdRef.current) return;
+      const mediaErr = audio.error;
+      console.warn('Slice preview media error:', mediaErr);
+      stopPreview(true, false);
+      slicerMachineRef.current.send('ERROR');
+      appDialog.toast(
+        mediaErr?.message
+          ? `Audio slice error: ${mediaErr.message}`
+          : 'Could not load this audio slice. Try again in a moment.',
+        'error'
+      );
+    };
+
+    const handleLoadedMetadata = () => {
+      if (reqId !== previewRequestIdRef.current) return;
+      if (localStart > 0) {
+        seekToLoopStart();
+      }
+    };
+
+    audio.addEventListener('playing', handlePlaying);
+    audio.addEventListener('timeupdate', handleTimeUpdate);
+    audio.addEventListener('ended', handleEnded);
+    audio.addEventListener('error', handleError);
+    if (!canReuseExisting && localStart > 0) {
+      audio.addEventListener('loadedmetadata', handleLoadedMetadata, { once: true });
+    }
+
+    previewCleanupRef.current = () => {
+      audio.removeEventListener('playing', handlePlaying);
+      audio.removeEventListener('timeupdate', handleTimeUpdate);
+      audio.removeEventListener('ended', handleEnded);
+      audio.removeEventListener('error', handleError);
+      audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
+    };
+
+    audio.dataset.sliceOriginSec = String(sliceOriginSec);
+    loadedPreviewRef.current = { audioUrl: target.audioUrl, playUrl, sliceOriginSec, startSec, endSec };
+
+    if (canReuseExisting) {
+      seekToLoopStart();
+    } else {
+      audio.src = playUrl;
+      if (localStart === 0) {
+        audio.currentTime = 0;
+      }
+    }
+
+    try {
+      await audio.play();
+      if (reqId !== previewRequestIdRef.current) {
+        audio.pause();
+        return;
+      }
+      setIsLoadingPreview(false);
+      setIsPlayingSlice(true);
+      slicerMachineRef.current.send('PLAY_PREVIEW');
+    } catch (err: any) {
+      if (reqId !== previewRequestIdRef.current) return;
+      if (err?.name === 'AbortError') return;
+      console.warn('Slice preview play error:', err);
+      stopPreview(true, false);
+      slicerMachineRef.current.send('ERROR');
+      appDialog.toast(
+        err?.name === 'NotAllowedError'
+          ? 'Browser blocked audio playback. Click Audition Slice Loop again.'
+          : `Could not play audio slice: ${err?.message || 'Playback failed.'}`,
+        'error'
+      );
+    }
   };
 
   // Quick word snapping helper
@@ -621,6 +791,9 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
                   <span className="flex items-center gap-1 text-[11px] text-indigo-400">
                     <Loader2 size={11} className="animate-spin" /> Decoding audio…
                   </span>
+                )}
+                {!isDecodingWaveform && waveformError && (
+                  <span className="text-[11px] text-amber-400">{waveformError}</span>
                 )}
               </div>
               <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400">
@@ -823,15 +996,26 @@ export const AudioSlicerModal: React.FC<AudioSlicerModalProps> = ({ isOpen, onCl
         {/* Footer actions */}
         <div className="p-5 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between gap-3 flex-wrap">
           <button
+            type="button"
             onClick={togglePlaySlice}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               isPlayingSlice
                 ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg'
+                : isLoadingPreview
+                ? 'bg-indigo-600/80 hover:bg-indigo-600 text-white border border-indigo-400/50'
                 : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
             }`}
           >
-            {isPlayingSlice ? <Pause size={14} /> : <Play size={14} />}
-            <span>{isPlayingSlice ? 'Stop Preview' : 'Audition Slice Loop'}</span>
+            {isLoadingPreview ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : isPlayingSlice ? (
+              <Pause size={14} />
+            ) : (
+              <Play size={14} />
+            )}
+            <span>
+              {isLoadingPreview ? 'Loading Slice…' : isPlayingSlice ? 'Stop Preview' : 'Audition Slice Loop'}
+            </span>
           </button>
 
           <div className="flex items-center gap-2">

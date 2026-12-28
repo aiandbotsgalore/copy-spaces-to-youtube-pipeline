@@ -56,6 +56,7 @@ import {
   loadSummaries,
   handleSearchTranscripts,
   registerEpisodeSegments,
+  warmTranscriptSearchIndex,
   formatTimestamp,
   type TranscriptMatch,
 } from './transcriptSearchService';
@@ -1829,6 +1830,8 @@ async function runCopilot(
 
 export function createDirectorMiddleware(opts: DirectorMiddlewareOptions) {
   const limiter = new Limiter(MAX_CONCURRENT);
+  // Build the fast keyword index in the background so the first real search is already quick.
+  warmTranscriptSearchIndex();
 
   const resolveConfig = (req: IncomingMessage) => {
     const env = opts.getEnv();

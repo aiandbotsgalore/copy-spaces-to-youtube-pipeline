@@ -69,6 +69,8 @@ import {
   filterAndSortThreads,
   detectFilterConflict,
   exportBookmarksMarkdown,
+  exportMentionsText,
+  buildMentionsExportFilename,
 } from '../utils/loganMentions';
 import { loganAudioManager, type ClipRequest } from '../utils/loganAudioCache';
 import type { WorkerInMessage, WorkerOutMessage } from '../workers/loganMentionsWorker';
@@ -391,6 +393,7 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
   const [searchInput, setSearchInput] = useState<string>(() => persistedSession.searchInput);
   const [bookmarks, setBookmarks] = useState<Record<string, LoganBookmark>>(loadBookmarksFromStorage);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [exportedTxt, setExportedTxt] = useState(false);
   const [refreshingTags, setRefreshingTags] = useState(false);
 
   // Layout rails & popovers
@@ -1285,8 +1288,45 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
     a.href = url;
     a.download = `logan-mentions-bookmarks-${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [manifest, bookmarks]);
+
+  const handleExportVisibleText = useCallback(() => {
+    if (!manifest || displayItems.length === 0) return;
+    const exportedAt = new Date();
+    const txt = exportMentionsText({
+      threads: matchedThreads,
+      filters,
+      episodes: manifest.episodes || {},
+      aiTags,
+      aiHitLookup,
+      bookmarks,
+      idAliases,
+      resolveSpeaker: resolveLiveSpeaker,
+      exportedAt,
+      loadingProgress: loadingShardsProgress,
+    });
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = buildMentionsExportFilename(filters, exportedAt);
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setExportedTxt(true);
+    window.setTimeout(() => setExportedTxt(false), 1800);
+  }, [
+    manifest,
+    displayItems.length,
+    matchedThreads,
+    filters,
+    aiTags,
+    aiHitLookup,
+    bookmarks,
+    idAliases,
+    resolveLiveSpeaker,
+    loadingShardsProgress,
+  ]);
 
   const handleRefreshAiTags = useCallback(async () => {
     setRefreshingTags(true);
@@ -1719,14 +1759,39 @@ export const LoganMentionsPanel: React.FC<LoganMentionsPanelProps> = ({ config, 
             <RefreshCw className={`w-4 h-4 ${refreshingTags ? 'animate-spin text-orange-400' : ''}`} />
           </button>
 
+          <button
+            type="button"
+            onClick={handleExportVisibleText}
+            disabled={displayItems.length === 0}
+            data-testid="logan-export-txt-btn"
+            title={
+              displayItems.length === 0
+                ? 'No visible results to download'
+                : `Download all ${displayItems.length.toLocaleString()} shown ${
+                    filters.viewMode === 'threads' ? 'conversations' : 'mentions'
+                  } as .txt`
+            }
+            aria-label="Download all shown Logan mentions as .txt"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-orange-500/15 border border-orange-400/40 text-orange-200 hover:bg-orange-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          >
+            {exportedTxt ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden md:inline">{exportedTxt ? 'Saved .txt' : 'Download .txt'}</span>
+          </button>
+
           {bookmarkCount > 0 && (
             <button
               type="button"
               onClick={handleExportBookmarks}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-orange-500/15 border border-orange-400/40 text-orange-200 hover:bg-orange-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+              title={`Export ${bookmarkCount} starred bookmark${bookmarkCount === 1 ? '' : 's'} as Markdown (.md)`}
+              aria-label={`Export ${bookmarkCount} starred bookmarks as Markdown`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-amber-500/12 border border-amber-400/35 text-amber-200 hover:bg-amber-500/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Export ({bookmarkCount})</span>
+              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+              <span className="hidden md:inline">Starred ({bookmarkCount})</span>
             </button>
           )}
         </div>

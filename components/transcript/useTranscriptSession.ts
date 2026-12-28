@@ -594,7 +594,7 @@ export function useTranscriptSession({
           const parsed = JSON.parse(singleText);
           const segs = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.segments) ? parsed.segments : []);
           if (segs && segs.length > 0) {
-            setTranscriptRaw(JSON.stringify({ segments: segs }));
+            setTranscriptRaw(Array.isArray(parsed) ? JSON.stringify({ segments: segs }) : singleText);
             setTranscriptError('');
             setTranscriptLoading(false);
             return;
@@ -633,7 +633,7 @@ export function useTranscriptSession({
           const parsed = JSON.parse(singleText);
           const segs = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.segments) ? parsed.segments : []);
           if (segs && segs.length > 0) {
-            setTranscriptRaw(JSON.stringify({ segments: segs }));
+            setTranscriptRaw(Array.isArray(parsed) ? JSON.stringify({ segments: segs }) : singleText);
             setTranscriptError('');
             setTranscriptLoading(false);
             return;
@@ -654,7 +654,7 @@ export function useTranscriptSession({
           const parsed = JSON.parse(singleText);
           const segs = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.segments) ? parsed.segments : []);
           if (segs && segs.length > 0) {
-            setTranscriptRaw(JSON.stringify({ segments: segs }));
+            setTranscriptRaw(Array.isArray(parsed) ? JSON.stringify({ segments: segs }) : singleText);
             setTranscriptError('');
             return;
           }

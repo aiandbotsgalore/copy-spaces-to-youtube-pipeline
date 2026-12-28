@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-25T10:26:14.161Z",
+  "updated_at": "2026-12-26T11:26:46.747Z",
   "episodes": {
     "20260918_1AxRnZMeZNYxl": {
       "clusters": {},
@@ -55,6 +55,13 @@
           "speaker": "Tom Delonge"
         }
       ]
+    },
+    "20261225_1RebeJobWvbaYq": {
+      "clusters": {
+        "Speaker 2": "Chase"
+      },
+      "segments": {},
+      "timestamps": []
     }
   }
 }
