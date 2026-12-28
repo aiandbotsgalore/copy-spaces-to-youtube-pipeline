@@ -22,8 +22,8 @@ High-throughput architecture:
   3. `transcribe_space` orchestrates parallel multi-GPU transcription:
      - Slices audio into 15-minute 16 kHz mono FLAC chunks in a single 8-core FFmpeg pass
      - Fans chunks out simultaneously across up to 32 NVIDIA A10G / L4 GPU containers
-     - Each GPU runs TF32-accelerated PyAnnote 3.1 (batch=32) + `BatchedInferencePipeline`
-       (`large-v3-turbo`, batch=24) + SpeechBrain ECAPA speaker centroid extraction
+     - Each GPU runs TF32-accelerated PyAnnote Community-1 (`pyannote.audio 4.x`, batch=32) + `BatchedInferencePipeline`
+       (`large-v3-turbo`, batch=24) + speaker centroid extraction
      - Reconciles speaker identities seamlessly across all chunks via cosine clustering
        and streams live progress callbacks back to Cloudflare D1.
 """
@@ -100,12 +100,12 @@ transcribe_gpu_image = (
         "nvidia-cudnn-cu12",
         "faster-whisper>=1.1.0",
         "ctranslate2>=4.5.0",
-        "pyannote.audio>=3.3.0,<4.0.0",
+        "pyannote.audio>=4.0.0",
         "speechbrain>=1.0.0",
         "scikit-learn>=1.3.0",
         "soundfile>=0.12.1",
         "boto3>=1.35.0",
-        "huggingface_hub>=0.24.0,<1.0.0",
+        "huggingface_hub>=0.24.0",
     )
     .run_commands(
         "python -c \"import pathlib, site; "
@@ -1189,18 +1189,19 @@ def transcribe_chunk_gpu(
 
         hf_token = os.environ.get("HF_TOKEN", "").strip()
         diar_pipeline = _PUBLIC_GPU_MODELS.get("diar_pipeline")
+        diar_model_id = os.environ.get("SPACEPIPE_DIARIZATION_MODEL", "pyannote/speaker-diarization-community-1")
         if diar_pipeline is None and hf_token and not _PUBLIC_GPU_MODELS.get("diar_failed"):
             try:
                 from pyannote.audio import Pipeline
 
                 try:
                     diar_pipeline = Pipeline.from_pretrained(
-                        "pyannote/speaker-diarization-3.1",
+                        diar_model_id,
                         token=hf_token,
                     )
                 except TypeError:
                     diar_pipeline = Pipeline.from_pretrained(
-                        "pyannote/speaker-diarization-3.1",
+                        diar_model_id,
                         use_auth_token=hf_token,
                     )
                 if diar_pipeline is not None:
@@ -1216,7 +1217,7 @@ def transcribe_chunk_gpu(
                 _PUBLIC_GPU_MODELS["diar_failed"] = True
                 diar_pipeline = None
 
-        diar_engine = "pyannote-3.1" if diar_pipeline is not None else "none"
+        diar_engine = "pyannote-community-1" if diar_pipeline is not None else "none"
 
         ecapa_encoder = _PUBLIC_GPU_MODELS.get("ecapa_encoder")
         if ecapa_encoder is None and not _PUBLIC_GPU_MODELS.get("ecapa_failed"):
@@ -1246,7 +1247,13 @@ def transcribe_chunk_gpu(
             try:
                 waveform = torch.from_numpy(wav_np).unsqueeze(0)
                 diarization = diar_pipeline({"waveform": waveform, "sample_rate": int(wav_sr)})
-                for turn, _, spk in diarization.itertracks(yield_label=True):
+                # Use exclusive_speaker_diarization (pyannote 4.x community-1) for non-overlapping word alignment
+                ann = (
+                    getattr(diarization, "exclusive_speaker_diarization", None)
+                    or getattr(diarization, "speaker_diarization", None)
+                    or diarization
+                )
+                for turn, _, spk in ann.itertracks(yield_label=True):
                     turns_local.append((float(turn.start), float(turn.end), str(spk)))
             except Exception as dr_err:
                 print(f"[chunk {chunk_index}] pyannote run failed: {dr_err}", flush=True)

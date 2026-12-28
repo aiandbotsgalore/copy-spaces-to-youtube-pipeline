@@ -163,3 +163,146 @@ def test_evidence_enhancement_cache_invalidation_and_dual_diff(tmp_path: Path):
     )
     assert diff_agree["meaningful_disagreement_detected"] is False
     assert diff_agree["audio_review_required"] is True
+
+
+def test_three_tier_matcher_margin_guard_and_cross_model_rejection():
+    # Construct unit vectors with exact cosine similarities:
+    # A = [1, 0, 0], B = [cos(a), sin(a), 0]
+    # Test: query has sim 0.71 to Angela and 0.70 to Sav -> margin 0.01 < 0.06 -> MUST stay unnamed/borderline!
+    q_ambig = np.array([0.71, 0.7042, 0.0], dtype=np.float32)
+    q_ambig /= np.linalg.norm(q_ambig)
+    p_angela = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    # Find unit vector p_sav with dot(q_ambig, p_sav) == 0.70
+    p_sav = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    # Check actual cosine sims: dot(q_ambig, p_angela) ~= 0.71, dot(q_ambig, p_sav) ~= 0.7042 (margin ~0.0058 < 0.06)
+
+    q_clean = np.array([0.95, 0.0, 0.3122], dtype=np.float32)
+    q_clean /= np.linalg.norm(q_clean)
+    q_border = np.array([0.62, 0.0, 0.7846], dtype=np.float32)
+    q_border /= np.linalg.norm(q_border)
+    q_unknown = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+
+    profiles = {
+        "Angela": {"identity_verified": True, "model_version": "redimnet2-b6", "embedding": p_angela.tolist()},
+        "Sav": {"identity_verified": True, "model_version": "redimnet2-b6", "embedding": p_sav.tolist()},
+        # Mismatched model with identical 3-dim vector MUST be strictly rejected!
+        "LegacyEcapaOnly": {
+            "identity_verified": True,
+            "embedding_model": "speechbrain/spkrec-ecapa-voxceleb",
+            "embedding": q_unknown.tolist(),
+        },
+    }
+
+    # 1. Ambiguous 0.71 vs 0.704 MUST NOT auto-assign; goes to borderline with reason='insufficient_margin'
+    res_ambig = core.match_biometrics_detailed(
+        {"c_ambig": q_ambig},
+        profiles,
+        min_similarity=0.70,
+        review_min_similarity=0.55,
+        min_margin=0.06,
+        expected_embedding_model="redimnet2-b6",
+    )
+    assert "c_ambig" not in res_ambig["matches"]
+    assert res_ambig["borderline"]["c_ambig"]["candidate_speaker"] == "Angela"
+    assert res_ambig["borderline"]["c_ambig"]["reason"] == "insufficient_margin"
+
+    # 2. Clean >= 0.70 with margin >= 0.06 assigns 1-to-1; 0.55-0.69 flags borderline; < 0.55 stays unknown;
+    #    and LegacyEcapaOnly (same dim, exact match to q_unknown!) is strictly rejected!
+    res = core.match_biometrics_detailed(
+        {"c_clean": q_clean, "c_border": q_border, "c_unk": q_unknown},
+        profiles,
+        min_similarity=0.70,
+        review_min_similarity=0.55,
+        min_margin=0.06,
+        expected_embedding_model="redimnet2-b6",
+    )
+    assert res["matches"] == {"c_clean": "Angela"}
+    assert "c_border" not in res["matches"]
+    assert res["borderline"]["c_border"]["candidate_speaker"] == "Angela"
+    assert res["borderline"]["c_border"]["reason"] == "borderline_similarity"
+    assert "c_unk" not in res["matches"]
+    assert "c_unk" not in res["borderline"]
+
+
+def test_cluster_embedding_extraction_strips_overlaps_and_short_segments():
+    sr = 16000
+    t = np.linspace(0, 12.0, 12 * sr, endpoint=False, dtype=np.float32)
+    audio = 0.2 * np.sin(2.0 * np.pi * 220.0 * t)
+    # Regular timeline:
+    # SPEAKER_00: 0-6s (overlapped by SPEAKER_01 on 3-6s -> clean 0-3s = 3.0s >= 2.0s!)
+    # SPEAKER_01: 3-7.5s (overlapped 3-6s -> clean 6-7.5s = 1.5s < 2.0s -> MUST be dropped!)
+    # SPEAKER_02: 8-11.5s (no overlap -> clean 3.5s >= 2.0s!)
+    regular_turns = [
+        {"start": 0.0, "end": 6.0, "speaker": "SPEAKER_00"},
+        {"start": 3.0, "end": 7.5, "speaker": "SPEAKER_01"},
+        {"start": 8.0, "end": 11.5, "speaker": "SPEAKER_02"},
+    ]
+    seen_lengths = []
+
+    def fake_embed(sl: np.ndarray):
+        seen_lengths.append(round(len(sl) / float(sr), 2))
+        return np.array([1.0, 2.0, 2.0], dtype=np.float32)
+
+    centroids, stats = core.extract_cluster_embeddings_from_diarization(
+        audio_16k=audio,
+        regular_turns=regular_turns,
+        embed_fn=fake_embed,
+        sample_rate=sr,
+        min_duration_sec=2.0,
+        max_segments_per_cluster=8,
+    )
+    assert "SPEAKER_00" in centroids
+    assert "SPEAKER_01" not in centroids  # Only 1.5s clean left after subtracting overlap!
+    assert "SPEAKER_02" in centroids
+    assert abs(float(np.linalg.norm(centroids["SPEAKER_00"])) - 1.0) < 1e-5
+    assert all(d >= 2.0 for d in seen_lengths)
+    assert stats["SPEAKER_00"]["clean_segments_used"] == 1
+
+
+def test_stable_unknown_labels_and_chunk_merger_compatibility():
+    import cloud_gpu_worker as worker
+
+    segs = [
+        {"start": 0.0, "end": 3.0, "speaker": "C1_SPEAKER_02", "raw_speaker": "C1_SPEAKER_02", "text": "Hi"},
+        {"start": 3.5, "end": 7.0, "speaker": "Logan", "raw_speaker": "C1_SPEAKER_00", "text": "Hey"},
+        {
+            "start": 7.5,
+            "end": 10.0,
+            "speaker": "Speaker 9",
+            "raw_speaker": "Speaker 9",
+            "speaker_verified": True,
+            "attribution": {"method": "human_verified"},
+            "text": "Locked turn",
+        },
+        {"start": 10.5, "end": 14.0, "speaker": "C2_SPEAKER_00", "raw_speaker": "C2_SPEAKER_00", "text": "Borderline"},
+    ]
+    borderline = {
+        "C2_SPEAKER_00": {
+            "candidate_speaker": "Angela",
+            "candidate_score": 0.64,
+            "margin": 0.12,
+            "reason": "borderline_similarity",
+            "model": "redimnet2-b6",
+        }
+    }
+    updated, review_list = core.assign_stable_unknown_labels(segs, borderline_by_cluster=borderline, prefix="UNKNOWN")
+    assert updated[0]["speaker"] == "UNKNOWN_00"
+    assert updated[1]["speaker"] == "Logan"
+    assert updated[2]["speaker"] == "Speaker 9"  # Human-verified lock NEVER touched
+    assert updated[3]["speaker"] == "UNKNOWN_01"  # Borderline stays unnamed on segment
+    assert updated[3]["attribution"]["candidate_speaker"] == "Angela"
+    assert len(review_list) == 1
+    assert review_list[0]["speaker_label"] == "UNKNOWN_01"
+    assert review_list[0]["candidate_speaker"] == "Angela"
+
+    # Multi-part renumbering supports UNKNOWN_XX without colliding across parts
+    p1_renum, next_n = worker._renumber_part_generic_speakers(
+        [{"speaker": "UNKNOWN_00", "text": "a"}, {"speaker": "Logan", "text": "b"}], 1
+    )
+    p2_renum, next_n2 = worker._renumber_part_generic_speakers(
+        [{"speaker": "UNKNOWN_00", "text": "c"}, {"speaker": "UNKNOWN_01", "text": "d"}], next_n
+    )
+    assert [s["speaker"] for s in p1_renum] == ["UNKNOWN_00", "Logan"]
+    assert [s["speaker"] for s in p2_renum] == ["UNKNOWN_01", "UNKNOWN_02"]
+    assert next_n2 == 4
+

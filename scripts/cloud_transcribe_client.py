@@ -563,7 +563,7 @@ def is_checkpoint_compatible(
     return True
 
 
-_GENERIC_CLUSTER_RE = re.compile(r"^Speaker\s+\d+$")
+_GENERIC_CLUSTER_RE = re.compile(r"^(?:Speaker\s+|UNKNOWN_|SPEAKER_)\d+$", re.IGNORECASE)
 
 
 def reconcile_multipart_speakers(
@@ -1063,8 +1063,27 @@ def fetch_release_audio_url(repo: str, tag: str, token: Optional[str] = None) ->
     return fetch_release_details(repo, tag, token).get("audio_url")
 
 
-def load_verified_voice_profiles() -> Dict[str, Any]:
-    """Loads verified 192-dim ECAPA-TDNN voice profiles from voice_profiles.json."""
+def load_verified_voice_profiles(expected_embedding_model: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Loads verified voice profiles from voice_profiles.json matching `expected_embedding_model`
+    (defaults to config/pipeline_models.json's active `voiceprints.default_model`, falling back
+    to `speechbrain/spkrec-ecapa-voxceleb`). Strictly rejects cross-model embeddings even when
+    vector dimensions match.
+    """
+    from spacepipe_transcribe_core import (
+        ECAPA_MODEL_ID,
+        extract_profile_embedding,
+        load_pipeline_model_config,
+    )
+
+    if not expected_embedding_model:
+        cfg = load_pipeline_model_config()
+        expected_embedding_model = (
+            os.environ.get("VOICEPRINT_MODEL")
+            or (cfg.get("voiceprints") or {}).get("default_model")
+            or ECAPA_MODEL_ID
+        )
+
     for candidate in (
         Path("voice_profiles.json"),
         Path(__file__).resolve().parent.parent / "voice_profiles.json",
@@ -1074,21 +1093,27 @@ def load_verified_voice_profiles() -> Dict[str, Any]:
             try:
                 raw = json.loads(candidate.read_text(encoding="utf-8"))
                 profiles = raw.get("profiles", {}) if isinstance(raw, dict) else {}
-                return {
-                    name: p
-                    for name, p in profiles.items()
-                    if isinstance(p, dict)
-                    and p.get("identity_verified") is True
-                    and p.get("suggestions_paused") is not True
-                    and p.get("embedding_model") == "speechbrain/spkrec-ecapa-voxceleb"
-                    and isinstance(p.get("embedding"), list)
-                    and len(p["embedding"]) == 192
-                    and bool(
+                out: Dict[str, Any] = {}
+                for name, p in profiles.items():
+                    if not isinstance(p, dict):
+                        continue
+                    if p.get("identity_verified") is not True or p.get("suggestions_paused") is True:
+                        continue
+                    if not (
                         p.get("sample_audio_url_cdn")
                         or p.get("sample_audio_path")
+                        or p.get("sample_audio_url")
                         or p.get("samples")
+                    ):
+                        continue
+                    vec = extract_profile_embedding(
+                        p,
+                        expected_embedding_model=expected_embedding_model,
+                        require_verified=True,
                     )
-                }
+                    if vec is not None:
+                        out[name] = p
+                return out
             except Exception as e:
                 print(f"[Warning] Could not parse {candidate}: {e}")
     return {}

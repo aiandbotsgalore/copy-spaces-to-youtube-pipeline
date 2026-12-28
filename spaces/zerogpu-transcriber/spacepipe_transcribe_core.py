@@ -203,32 +203,131 @@ def compute_cosine_similarity(vec1: np.ndarray, vec2: np.ndarray) -> float:
     return float(np.dot(vec1, vec2) / (n1 * n2))
 
 
-def match_biometrics_1to1(
+ECAPA_MODEL_ID = "speechbrain/spkrec-ecapa-voxceleb"
+REDIMNET2_DEFAULT_VARIANT = "b6"
+REDIMNET2_PINNED_TRAIN_TYPE = "lm"
+REDIMNET2_PINNED_DATASET = "vox2"
+REDIMNET2_PREPROCESSING_SPEC = {
+    "sample_rate": 16000,
+    "mono": True,
+    "peak_normalize": True,
+    "min_segment_sec": 2.0,
+    "max_segment_sec": 12.0,
+    "max_segments_per_cluster": 8,
+}
+
+GENERIC_SPEAKER_LABEL_RE = re.compile(
+    r"^(?:(?:C\d+_|chunk\d+_)?(?:SPEAKER|Speaker|UNKNOWN|Unknown)(?:[\s_-]*\d+|[\s_-]+[A-Z])?|"
+    r"Multiple speakers|Unidentified|SPEAKER_UNASSIGNED|C\d+_SPEAKER_UNASSIGNED)$",
+    re.IGNORECASE,
+)
+
+
+def is_generic_speaker_label(name: Any) -> bool:
+    """Returns True for unnamed diarization labels (Speaker 1, SPEAKER_00, UNKNOWN_00, Unknown)."""
+    s = str(name or "").strip()
+    if not s:
+        return True
+    return bool(GENERIC_SPEAKER_LABEL_RE.match(s))
+
+
+def redimnet2_model_version(variant: str = REDIMNET2_DEFAULT_VARIANT) -> str:
+    """Canonical model_version tag for a ReDimNet2 variant (e.g., 'redimnet2-b6')."""
+    clean = str(variant or REDIMNET2_DEFAULT_VARIANT).strip().lower()
+    clean = clean.replace("redimnet2_", "").replace("redimnet2-", "")
+    if not clean:
+        clean = REDIMNET2_DEFAULT_VARIANT
+    return f"redimnet2-{clean}"
+
+
+def canonicalize_embedding_model_id(model_id: Optional[str]) -> str:
+    """Normalizes embedding model identifiers so cross-model mismatches are always caught."""
+    raw = str(model_id or "").strip().lower()
+    if not raw:
+        return ""
+    if raw in ("ecapa", "ecapa-tdnn", "speechbrain", "speechbrain/spkrec-ecapa-voxceleb"):
+        return ECAPA_MODEL_ID
+    if raw.startswith("redimnet2-"):
+        return raw
+    if raw.startswith("redimnet2_"):
+        return "redimnet2-" + raw.split("redimnet2_", 1)[1]
+    if raw == "redimnet2":
+        return "redimnet2"
+    return raw
+
+
+def extract_profile_embedding(
+    p_data: Any,
+    expected_embedding_model: str = ECAPA_MODEL_ID,
+    require_verified: bool = True,
+) -> Optional[np.ndarray]:
+    """
+    Safely extracts a unit-normalized profile embedding ONLY when the profile's
+    model_version / embedding_model strictly matches `expected_embedding_model`.
+    Rejects cross-model comparisons even when both models share the same vector dimension (e.g. 192).
+    """
+    expected_canon = canonicalize_embedding_model_id(expected_embedding_model)
+    if not expected_canon:
+        return None
+
+    if not isinstance(p_data, dict):
+        if require_verified:
+            return None
+        return valid_embedding(p_data)
+
+    if require_verified and p_data.get("identity_verified") is not True:
+        return None
+
+    # 1. Check multi-model map first (exact or canonical key match)
+    by_model = p_data.get("embeddings_by_model")
+    if isinstance(by_model, dict):
+        for k, m_entry in by_model.items():
+            if canonicalize_embedding_model_id(k) == expected_canon:
+                emb = m_entry.get("embedding") if isinstance(m_entry, dict) else m_entry
+                return valid_embedding(emb)
+
+    # 2. Fall back to top-level `embedding` ONLY when declared model_version / embedding_model matches
+    declared_raw = p_data.get("model_version") or p_data.get("embedding_model") or ""
+    declared_canon = canonicalize_embedding_model_id(declared_raw)
+    if declared_canon and declared_canon == expected_canon:
+        return valid_embedding(p_data.get("embedding"))
+
+    # Explicitly reject missing or mismatched model tags to prevent silent cross-model cosine scoring
+    return None
+
+
+def match_biometrics_detailed(
     cluster_centroids: Dict[str, Any],
     enrolled_profiles: Dict[str, Any],
     talk_times: Optional[Dict[str, float]] = None,
-    min_similarity: float = 0.54,
+    min_similarity: float = 0.70,
+    review_min_similarity: float = 0.55,
     min_margin: float = 0.06,
     require_verified: bool = True,
-    expected_embedding_model: str = "speechbrain/spkrec-ecapa-voxceleb",
-) -> Dict[str, str]:
+    expected_embedding_model: str = ECAPA_MODEL_ID,
+) -> Dict[str, Any]:
     """
-    Assigns enrolled profiles to cluster centroids using 1-to-1 bipartite matching.
-    
-    Guarantees:
-    - 1-to-1 Bipartite: Each enrolled speaker (e.g. Logan) can be assigned to at most ONE cluster.
-    - Margin Guard: Best similarity must exceed the second-best candidate by at least `min_margin`.
-    - No Talk-Time Bias: Talk-time cannot override acoustic thresholds or assign identities.
-    - Multi-Model Safe: Reads `embeddings_by_model[expected_embedding_model]` when present,
-      otherwise falls back to top-level `embedding` only when `embedding_model` matches.
-    
-    Returns:
-        Dict[cluster_id, enrolled_speaker_name]
+    Three-tier biometric voiceprint matcher with strict cross-model isolation, margin guard,
+    and 1-to-1 bipartite assignment:
+      - >= `min_similarity` AND margin >= `min_margin`: Auto-assign known speaker (1-to-1).
+      - `review_min_similarity <= score < min_similarity` (or >= `min_similarity` failing margin/1-to-1):
+        Leave speaker unnamed (`UNKNOWN_XX`) and record top candidate + score in `borderline`.
+      - < `review_min_similarity`: Keep unnamed (`UNKNOWN_XX`), not flagged as borderline.
+
+    Never compares vectors across mismatched embedding models even when both are 192-dim.
     """
+    empty = {
+        "matches": {},
+        "match_scores": {},
+        "borderline": {},
+        "rejected": {},
+        "model": canonicalize_embedding_model_id(expected_embedding_model),
+    }
     if not cluster_centroids or not enrolled_profiles:
-        return {}
+        return empty
 
     candidate_pairs: List[Dict[str, Any]] = []
+    cluster_rankings: Dict[str, List[Tuple[str, float]]] = {}
 
     for cid, centroid in cluster_centroids.items():
         c_vec = valid_embedding(centroid)
@@ -237,25 +336,11 @@ def match_biometrics_1to1(
         sims: List[Tuple[str, float]] = []
 
         for name, p_data in enrolled_profiles.items():
-            emb = None
-            if isinstance(p_data, dict):
-                if require_verified and p_data.get("identity_verified") is not True:
-                    continue
-                by_model = p_data.get("embeddings_by_model")
-                if isinstance(by_model, dict) and expected_embedding_model in by_model:
-                    m_entry = by_model[expected_embedding_model]
-                    emb = m_entry.get("embedding") if isinstance(m_entry, dict) else m_entry
-                elif p_data.get("embedding_model") == expected_embedding_model or not require_verified:
-                    emb = p_data.get("embedding")
-                else:
-                    continue
-            else:
-                if require_verified:
-                    continue
-                emb = p_data
-            if emb is None:
-                continue
-            p_vec = valid_embedding(emb)
+            p_vec = extract_profile_embedding(
+                p_data,
+                expected_embedding_model=expected_embedding_model,
+                require_verified=require_verified,
+            )
             if p_vec is None or p_vec.shape != c_vec.shape:
                 continue
             sim = compute_cosine_similarity(c_vec, p_vec)
@@ -265,37 +350,224 @@ def match_biometrics_1to1(
             continue
 
         sims.sort(key=lambda x: x[1], reverse=True)
+        cluster_rankings[cid] = sims
         best_name, best_sim = sims[0]
-        second_sim = sims[1][1] if len(sims) > 1 else 0.0
+        second_name, second_sim = sims[1] if len(sims) > 1 else ("", 0.0)
         margin = best_sim - second_sim
 
-        best_profile = enrolled_profiles[best_name]
+        best_profile = enrolled_profiles.get(best_name)
         if isinstance(best_profile, dict) and best_profile.get("suggestions_paused") is True:
+            # Paused best match MUST leave cluster unassigned (never fall through to runner-up)
             continue
+
         if best_sim >= min_similarity and margin >= min_margin:
             candidate_pairs.append({
                 "cluster_id": cid,
                 "profile_name": best_name,
                 "similarity": best_sim,
                 "margin": margin,
+                "runner_up": second_name,
+                "runner_up_similarity": second_sim,
             })
 
-    # Sort globally by similarity descending for greedy 1-to-1 bipartite assignment
-    candidate_pairs.sort(key=lambda x: x["similarity"], reverse=True)
+    # Greedy 1-to-1 bipartite assignment ordered by similarity descending
+    candidate_pairs.sort(key=lambda x: (x["similarity"], x["margin"]), reverse=True)
 
     assigned_clusters = set()
     assigned_profiles = set()
     matches: Dict[str, str] = {}
+    match_scores: Dict[str, Dict[str, Any]] = {}
+    borderline: Dict[str, Dict[str, Any]] = {}
+    rejected: Dict[str, Dict[str, Any]] = {}
+    model_tag = canonicalize_embedding_model_id(expected_embedding_model)
 
     for pair in candidate_pairs:
         cid = pair["cluster_id"]
         pname = pair["profile_name"]
         if cid not in assigned_clusters and pname not in assigned_profiles:
             matches[cid] = pname
+            match_scores[cid] = {
+                "speaker": pname,
+                "score": round(float(pair["similarity"]), 4),
+                "margin": round(float(pair["margin"]), 4),
+                "runner_up": pair["runner_up"] or None,
+                "runner_up_score": round(float(pair["runner_up_similarity"]), 4) if pair["runner_up"] else None,
+                "model": model_tag,
+            }
             assigned_clusters.add(cid)
             assigned_profiles.add(pname)
 
-    return matches
+    # Classify all unassigned clusters into borderline review vs unknown
+    for cid, sims in cluster_rankings.items():
+        if cid in matches:
+            continue
+        best_name, best_sim = sims[0]
+        best_profile = enrolled_profiles.get(best_name)
+        if isinstance(best_profile, dict) and best_profile.get("suggestions_paused") is True:
+            continue
+        second_name, second_sim = sims[1] if len(sims) > 1 else ("", 0.0)
+        margin = best_sim - second_sim
+        if best_sim >= review_min_similarity:
+            if best_sim >= min_similarity and margin < min_margin:
+                reason = "insufficient_margin"
+            elif best_sim >= min_similarity and best_name in assigned_profiles:
+                reason = "profile_already_assigned"
+            else:
+                reason = "borderline_similarity"
+            borderline[cid] = {
+                "cluster_id": cid,
+                "candidate_speaker": best_name,
+                "candidate_score": round(float(best_sim), 4),
+                "runner_up_speaker": second_name or None,
+                "runner_up_score": round(float(second_sim), 4) if second_name else None,
+                "margin": round(float(margin), 4),
+                "status": "needs_review",
+                "reason": reason,
+                "model": model_tag,
+            }
+        else:
+            rejected[cid] = {
+                "cluster_id": cid,
+                "top_candidate": best_name,
+                "top_score": round(float(best_sim), 4),
+                "margin": round(float(margin), 4),
+                "model": model_tag,
+            }
+
+    return {
+        "matches": matches,
+        "match_scores": match_scores,
+        "borderline": borderline,
+        "rejected": rejected,
+        "model": model_tag,
+    }
+
+
+def match_biometrics_1to1(
+    cluster_centroids: Dict[str, Any],
+    enrolled_profiles: Dict[str, Any],
+    talk_times: Optional[Dict[str, float]] = None,
+    min_similarity: float = 0.54,
+    min_margin: float = 0.06,
+    require_verified: bool = True,
+    expected_embedding_model: str = ECAPA_MODEL_ID,
+) -> Dict[str, str]:
+    """
+    Assigns enrolled profiles to cluster centroids using 1-to-1 bipartite matching.
+
+    Guarantees:
+    - 1-to-1 Bipartite: Each enrolled speaker (e.g. Logan) can be assigned to at most ONE cluster.
+    - Margin Guard: Best similarity must exceed the second-best candidate by at least `min_margin`.
+    - No Talk-Time Bias: Talk-time cannot override acoustic thresholds or assign identities.
+    - Multi-Model Safe: Strictly matches `expected_embedding_model` and rejects cross-model vectors.
+
+    Returns:
+        Dict[cluster_id, enrolled_speaker_name]
+    """
+    detailed = match_biometrics_detailed(
+        cluster_centroids=cluster_centroids,
+        enrolled_profiles=enrolled_profiles,
+        talk_times=talk_times,
+        min_similarity=min_similarity,
+        review_min_similarity=min(min_similarity, 0.55),
+        min_margin=min_margin,
+        require_verified=require_verified,
+        expected_embedding_model=expected_embedding_model,
+    )
+    return detailed["matches"]
+
+
+def assign_stable_unknown_labels(
+    segments: List[Dict[str, Any]],
+    borderline_by_cluster: Optional[Dict[str, Dict[str, Any]]] = None,
+    prefix: str = "UNKNOWN",
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Assigns stable episode-level `UNKNOWN_00`, `UNKNOWN_01`, ... labels to all remaining
+    unmatched generic speaker clusters ordered by first appearance after chunk merging.
+
+    Preserves:
+    - All human-verified (`speaker_verified=True` or `attribution.method == 'human_verified'`) turns
+    - All matched known speaker names (e.g., 'Logan', 'Angela')
+    - Keeps borderline candidate names strictly inside review metadata (`attribution` and returned
+      `borderline_speakers` list), never overwriting the segment's assigned `speaker` label.
+    """
+    if not segments:
+        return [], []
+
+    borderline_in = borderline_by_cluster or {}
+    generic_map: Dict[str, str] = {}
+    next_idx = 0
+
+    # First pass: discover unnamed speakers in chronological first-appearance order
+    for seg in segments:
+        if seg.get("speaker_verified") is True or (
+            isinstance(seg.get("attribution"), dict) and seg["attribution"].get("method") == "human_verified"
+        ):
+            continue
+        spk = str(seg.get("speaker") or "").strip()
+        if not spk or is_generic_speaker_label(spk):
+            key = spk or "SPEAKER_UNASSIGNED"
+            if key not in generic_map:
+                generic_map[key] = f"{prefix}_{next_idx:02d}"
+                next_idx += 1
+
+    updated: List[Dict[str, Any]] = []
+    borderline_list: List[Dict[str, Any]] = []
+    seen_borderline_labels = set()
+
+    for seg in segments:
+        s_copy = copy.deepcopy(seg)
+        is_verified = s_copy.get("speaker_verified") is True or (
+            isinstance(s_copy.get("attribution"), dict) and s_copy["attribution"].get("method") == "human_verified"
+        )
+        if is_verified:
+            updated.append(s_copy)
+            continue
+
+        orig_spk = str(s_copy.get("speaker") or "").strip() or "SPEAKER_UNASSIGNED"
+        raw_spk = str(s_copy.get("raw_speaker") or orig_spk).strip()
+        if orig_spk in generic_map:
+            new_label = generic_map[orig_spk]
+            s_copy["speaker"] = new_label
+            s_copy["raw_speaker"] = new_label
+            if isinstance(s_copy.get("words"), list):
+                for w in s_copy["words"]:
+                    if isinstance(w, dict):
+                        w["speaker"] = new_label
+
+            # Attach borderline review info (without ever setting speaker = candidate_speaker)
+            review_entry = borderline_in.get(orig_spk) or borderline_in.get(raw_spk)
+            if review_entry:
+                attr = dict(s_copy.get("attribution") or {})
+                attr.update({
+                    "method": "diarization",
+                    "status": "needs_review",
+                    "identity_verified": False,
+                    "candidate_speaker": review_entry["candidate_speaker"],
+                    "candidate_score": review_entry["candidate_score"],
+                    "margin": review_entry.get("margin"),
+                    "reason": review_entry.get("reason", "borderline_similarity"),
+                    "model": review_entry.get("model"),
+                })
+                s_copy["attribution"] = attr
+                if new_label not in seen_borderline_labels:
+                    seen_borderline_labels.add(new_label)
+                    borderline_list.append({
+                        "speaker_label": new_label,
+                        "source_cluster": orig_spk,
+                        "candidate_speaker": review_entry["candidate_speaker"],
+                        "candidate_score": review_entry["candidate_score"],
+                        "runner_up_speaker": review_entry.get("runner_up_speaker"),
+                        "runner_up_score": review_entry.get("runner_up_score"),
+                        "margin": review_entry.get("margin"),
+                        "status": "needs_review",
+                        "reason": review_entry.get("reason", "borderline_similarity"),
+                        "model": review_entry.get("model"),
+                    })
+        updated.append(s_copy)
+
+    return updated, borderline_list
 
 
 def compute_transcript_text_hash(segments: List[Dict[str, Any]]) -> str:
@@ -1333,17 +1605,52 @@ def transcribe_pcm_parakeet_vad(
     return segments
 
 
+class _OnnxRedimNet2Wrapper:
+    """Lightweight ONNX Runtime wrapper for ReDimNet2 fallback inference."""
+
+    def __init__(self, onnx_path: str, providers: Optional[List[str]] = None):
+        import onnxruntime as ort
+
+        prov = providers or ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        self.session = ort.InferenceSession(str(onnx_path), providers=prov)
+        self.input_name = self.session.get_inputs()[0].name
+        self.onnx_path = str(onnx_path)
+        self.is_onnx = True
+
+    def encode_numpy(self, wav_16k: np.ndarray) -> np.ndarray:
+        arr = np.asarray(wav_16k, dtype=np.float32)
+        if arr.ndim == 1:
+            arr = arr[np.newaxis, :]
+        out = self.session.run(None, {self.input_name: arr})[0]
+        return np.asarray(out, dtype=np.float32).squeeze()
+
+
 def load_redimnet2_encoder(
-    variant: str = "b2",
-    train_type: str = "lm",
-    dataset: str = "vox2",
+    variant: Optional[str] = None,
+    train_type: str = REDIMNET2_PINNED_TRAIN_TYPE,
+    dataset: str = REDIMNET2_PINNED_DATASET,
     device: str = "cuda",
+    onnx_path: Optional[str] = None,
 ):
-    """Loads a PalabraAI ReDimNet2 speaker embedding encoder via torch.hub."""
+    """
+    Loads a pinned PalabraAI ReDimNet2 speaker embedding encoder via torch.hub
+    (default 'b6' on GPU; configurable to 'b2'/'b3'/'b0' via variant or SPACEPIPE_REDIMNET2_VARIANT,
+    or ONNX Runtime fallback via onnx_path / SPACEPIPE_REDIMNET2_ONNX_PATH).
+    """
+    resolved_onnx = onnx_path or os.environ.get("SPACEPIPE_REDIMNET2_ONNX_PATH", "").strip() or None
+    if resolved_onnx:
+        providers = (
+            ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            if device == "cuda"
+            else ["CPUExecutionProvider"]
+        )
+        return _OnnxRedimNet2Wrapper(resolved_onnx, providers=providers)
+
     import torch
 
-    clean_var = variant.replace("ReDimNet2_", "").replace("redimnet2_", "").lower()
-    dev = device if (device == "cuda" and torch.cuda.is_available()) else "cpu"
+    raw_var = variant or os.environ.get("SPACEPIPE_REDIMNET2_VARIANT") or REDIMNET2_DEFAULT_VARIANT
+    clean_var = str(raw_var).replace("ReDimNet2_", "").replace("redimnet2_", "").replace("redimnet2-", "").lower()
+    dev = device if (str(device).startswith("cuda") and torch.cuda.is_available()) else "cpu"
     model = torch.hub.load(
         "PalabraAI/redimnet2",
         "redimnet2",
@@ -1358,21 +1665,134 @@ def load_redimnet2_encoder(
     return model
 
 
-def extract_redimnet2_embedding(model: Any, wav_16k: np.ndarray, device: str = "cuda") -> Optional[np.ndarray]:
-    """Extracts an L2-normalized speaker embedding vector from 16kHz float32 audio using ReDimNet2."""
-    import torch
-
+def preprocess_wav_for_voiceprint(
+    wav_16k: np.ndarray,
+    peak_normalize: bool = True,
+) -> np.ndarray:
+    """Pinned 16kHz mono float32 preprocessing shared identically across enrollment and inference."""
     arr = np.asarray(wav_16k, dtype=np.float32)
     if arr.ndim > 1:
         arr = arr.mean(axis=-1)
-    if arr.size < 4000:  # < 0.25s too short for reliable verification
+    if arr.size == 0:
+        return arr
+    if peak_normalize:
+        peak = float(np.max(np.abs(arr)))
+        if peak > 1e-6:
+            arr = arr / peak
+    return arr
+
+
+def extract_redimnet2_embedding(
+    model: Any,
+    wav_16k: np.ndarray,
+    device: str = "cuda",
+    peak_normalize: bool = True,
+    min_samples: int = 4000,
+    use_fp16: bool = False,
+) -> Optional[np.ndarray]:
+    """Extracts an L2-normalized float32 speaker embedding from 16kHz mono audio using ReDimNet2."""
+    arr = preprocess_wav_for_voiceprint(wav_16k, peak_normalize=peak_normalize)
+    if arr.size < int(min_samples):
         return None
-    dev = next(model.parameters()).device
-    tensor = torch.from_numpy(arr).unsqueeze(0).to(dev)
-    with torch.no_grad():
-        emb = model(tensor)
-    vec = emb.squeeze().detach().cpu().numpy().astype(np.float32)
+
+    if getattr(model, "is_onnx", False):
+        vec = model.encode_numpy(arr)
+    else:
+        import torch
+
+        dev = next(model.parameters()).device
+        tensor = torch.from_numpy(arr).unsqueeze(0).to(dev)
+        with torch.inference_mode():
+            if use_fp16 and dev.type == "cuda":
+                with torch.amp.autocast("cuda", dtype=torch.float16):
+                    emb = model(tensor)
+            else:
+                emb = model(tensor)
+        vec = emb.squeeze().detach().float().cpu().numpy().astype(np.float32)
+
     norm = float(np.linalg.norm(vec))
     if not np.isfinite(norm) or norm < 1e-6:
         return None
-    return vec / norm
+    return (vec / norm).astype(np.float32)
+
+
+def extract_cluster_embeddings_from_diarization(
+    audio_16k: np.ndarray,
+    regular_turns: List[Dict[str, Any]],
+    embed_fn: Any,
+    sample_rate: int = 16000,
+    min_duration_sec: float = 2.0,
+    max_segment_sec: float = 12.0,
+    max_segments_per_cluster: int = 8,
+) -> Tuple[Dict[str, np.ndarray], Dict[str, Dict[str, Any]]]:
+    """
+    Cluster-level clean voiceprint extraction:
+    1. Subtracts ALL overlapping speech intervals using the REGULAR diarization timeline
+       (never the exclusive timeline) and discards segments shorter than `min_duration_sec` (default 2.0s).
+    2. For each `SPEAKER_XX` cluster, selects up to `max_segments_per_cluster` (5-10, default 8)
+       cleanest non-overlapping segments ranked by duration and signal energy cleanliness.
+    3. Extracts L2-normalized embeddings per segment via `embed_fn(wav_slice)`, averages them,
+       and L2-normalizes the resulting cluster centroid vector.
+    """
+    if audio_16k is None or len(audio_16k) == 0 or not regular_turns:
+        return {}, {}
+
+    clean_intervals = subtract_crosstalk_intervals(regular_turns, min_duration_sec=min_duration_sec)
+    by_speaker: Dict[str, List[Dict[str, Any]]] = {}
+    for iv in clean_intervals:
+        spk = str(iv.get("speaker") or "").strip()
+        if spk:
+            by_speaker.setdefault(spk, []).append(iv)
+
+    cluster_centroids: Dict[str, np.ndarray] = {}
+    cluster_stats: Dict[str, Dict[str, Any]] = {}
+    min_samples = int(round(min_duration_sec * sample_rate))
+    max_samples = int(round(max_segment_sec * sample_rate))
+
+    for spk, ivs in by_speaker.items():
+        scored_slices: List[Tuple[float, float, np.ndarray]] = []
+        for iv in ivs:
+            s_idx = max(0, int(round(float(iv["start"]) * sample_rate)))
+            e_idx = min(len(audio_16k), int(round(float(iv["end"]) * sample_rate)))
+            if (e_idx - s_idx) < min_samples:
+                continue
+            # If segment exceeds max_segment_sec, take the centered core to avoid turn-edge bleed
+            if (e_idx - s_idx) > max_samples:
+                mid = (s_idx + e_idx) // 2
+                half = max_samples // 2
+                s_idx = max(0, mid - half)
+                e_idx = min(len(audio_16k), s_idx + max_samples)
+            sl = np.asarray(audio_16k[s_idx:e_idx], dtype=np.float32)
+            rms = float(np.sqrt(np.mean(sl * sl))) if sl.size else 0.0
+            if rms < 1e-4:
+                continue
+            dur_sec = float(sl.size) / float(sample_rate)
+            # Prefer longer clean solo segments (sweet spot 3-10s) with healthy RMS energy
+            clip_ratio = float(np.mean(np.abs(sl) >= 0.99))
+            quality_score = min(dur_sec, 10.0) * (1.0 - min(0.5, clip_ratio * 5.0)) * min(1.5, max(0.3, rms * 10.0))
+            scored_slices.append((quality_score, dur_sec, sl))
+
+        scored_slices.sort(key=lambda item: item[0], reverse=True)
+        selected = scored_slices[: max(1, int(max_segments_per_cluster))]
+
+        unit_embs: List[np.ndarray] = []
+        used_dur = 0.0
+        for _, dur_sec, sl in selected:
+            vec = embed_fn(sl)
+            unit = valid_embedding(vec)
+            if unit is not None:
+                unit_embs.append(unit)
+                used_dur += dur_sec
+
+        if unit_embs:
+            mean_vec = np.mean(np.stack(unit_embs, axis=0), axis=0)
+            centroid = valid_embedding(mean_vec)
+            if centroid is not None:
+                cluster_centroids[spk] = centroid
+        cluster_stats[spk] = {
+            "clean_intervals_found": len(ivs),
+            "clean_segments_used": len(unit_embs),
+            "clean_duration_sec": round(used_dur, 2),
+        }
+
+    return cluster_centroids, cluster_stats

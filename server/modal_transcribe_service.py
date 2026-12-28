@@ -473,6 +473,10 @@ def _run_gpu_pipeline_on_chunks(
         split_impure_chunk_clusters,
         reconcile_chunk_speakers,
         match_biometrics_1to1,
+        normalize_pyannote_diarization,
+        project_diarization_onto_segments,
+        attach_overlap_metadata,
+        subtract_crosstalk_intervals,
     )
 
     all_segments: List[Dict[str, Any]] = []
@@ -523,13 +527,26 @@ def _run_gpu_pipeline_on_chunks(
                 aligned_res["segments"], max_dur=12.0, min_pause=0.35
             )
 
-        # Diarize
+        # Diarize using Community-1 dual timelines:
+        # - exclusive_speaker_diarization for clean single-speaker word alignment
+        # - regular speaker_diarization for overlap metadata & crosstalk subtraction
         diar_turns: List[Dict[str, Any]] = []
+        regular_diar_turns: List[Dict[str, Any]] = []
         if diarize_pipeline:
             try:
-                diar_segs = diarize_pipeline(str(chunk_path))
-                diar_turns = _extract_diar_turns(diar_segs)
-                final_chunk_res = whisperx.assign_word_speakers(diar_segs, aligned_res)
+                diar_raw = diarize_pipeline(
+                    {"waveform": torch.from_numpy(audio_arr).unsqueeze(0), "sample_rate": 16000}
+                )
+                dual = normalize_pyannote_diarization(diar_raw)
+                diar_turns = dual["exclusive_turns"]
+                regular_diar_turns = dual["regular_turns"]
+                if diar_turns:
+                    projected_segs = project_diarization_onto_segments(
+                        aligned_res.get("segments", []), diar_turns
+                    )
+                    final_chunk_res = dict(aligned_res, segments=projected_segs)
+                else:
+                    final_chunk_res = aligned_res
             except Exception as e:
                 print(f"[!] PyAnnote diarization failed on chunk {c_idx}: {e}")
                 final_chunk_res = aligned_res
@@ -927,6 +944,8 @@ def enhance_passage_gpu(
 
     sys.path.insert(0, "/root")
     from spacepipe_transcribe_core import (
+        ECAPA_MODEL_ID,
+        extract_profile_embedding,
         normalize_pyannote_diarization,
         subtract_crosstalk_intervals,
         transcribe_pcm_parakeet_vad,
@@ -987,14 +1006,15 @@ def enhance_passage_gpu(
         del pipe
         torch.cuda.empty_cache()
 
-        # 3. Ranked voiceprint candidate audit
+        # 3. Ranked voiceprint candidate audit (strictly model-locked; never compares cross-model vectors)
         profiles = (voice_profiles or {}).get("profiles", voice_profiles or {})
-        sb = EncoderClassifier.from_hparams(source="speechbrain/spkrec-ecapa-voxceleb", savedir="/models/speechbrain_cache", run_opts={"device": "cuda"})
-        clean_ivs = subtract_crosstalk_intervals(dual["regular_turns"], min_duration_sec=1.5)
+        active_vp_model = ECAPA_MODEL_ID
+        sb = EncoderClassifier.from_hparams(source=active_vp_model, savedir="/models/speechbrain_cache", run_opts={"device": "cuda"})
+        clean_ivs = subtract_crosstalk_intervals(dual["regular_turns"], min_duration_sec=2.0)
         spk_embs: Dict[str, List[np.ndarray]] = {}
         for iv in clean_ivs:
             sl = audio_data[int(iv["start"] * sr): int(iv["end"] * sr)]
-            if len(sl) < int(1.5 * sr):
+            if len(sl) < int(2.0 * sr):
                 continue
             with torch.no_grad():
                 v = sb.encode_batch(torch.from_numpy(sl).unsqueeze(0).to("cuda")).squeeze().detach().cpu().numpy().astype(np.float32)
@@ -1008,15 +1028,13 @@ def enhance_passage_gpu(
             if c_norm > 1e-6 and isinstance(profiles, dict):
                 c_unit = c_vec / c_norm
                 for pname, pdata in profiles.items():
-                    if not isinstance(pdata, dict) or pdata.get("identity_verified") is not True:
-                        continue
-                    pemb = pdata.get("embedding")
-                    if not pemb:
-                        continue
-                    p_vec = np.asarray(pemb, dtype=np.float32)
-                    p_norm = float(np.linalg.norm(p_vec))
-                    if p_vec.shape == c_unit.shape and p_norm > 1e-6:
-                        ranked.append((pname, round(float(np.dot(c_unit, p_vec / p_norm)), 4)))
+                    p_unit = extract_profile_embedding(
+                        pdata,
+                        expected_embedding_model=active_vp_model,
+                        require_verified=True,
+                    )
+                    if p_unit is not None and p_unit.shape == c_unit.shape:
+                        ranked.append((pname, round(float(np.dot(c_unit, p_unit)), 4)))
             ranked.sort(key=lambda x: -x[1])
             top1 = ranked[0] if ranked else ("Unknown", 0.0)
             top2 = ranked[1] if len(ranked) > 1 else ("Unknown", 0.0)

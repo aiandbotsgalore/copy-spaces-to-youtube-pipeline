@@ -176,7 +176,7 @@ def _match_part_speakers_in_memory(
     return segments
 
 
-_GENERIC_SPEAKER_RE = re.compile(r"^Speaker\s+(\d+)$")
+_GENERIC_SPEAKER_RE = re.compile(r"^(?:Speaker\s+|UNKNOWN_|SPEAKER_)(\d+)$", re.IGNORECASE)
 
 
 def _renumber_part_generic_speakers(
@@ -184,16 +184,20 @@ def _renumber_part_generic_speakers(
     next_speaker_num: int,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """
-    Prevents unmatched generic labels ('Speaker 1', 'Speaker 2', ...) from colliding across
-    independently diarized parts by assigning non-overlapping sequential generic IDs across parts.
-    Verified biometric names (not matching 'Speaker N') are preserved identically across parts.
+    Prevents unmatched generic labels ('Speaker 1', 'UNKNOWN_00', 'SPEAKER_00', ...) from
+    colliding across independently diarized parts by assigning non-overlapping sequential
+    generic IDs across parts. Preserves the UNKNOWN_XX format when inputs use UNKNOWN_XX
+    and Speaker N format for legacy transcripts. Verified biometric names are untouched.
     """
     generic_nums: Dict[str, int] = {}
+    uses_unknown_prefix = False
     for seg in part_segs:
         spk = str(seg.get("speaker") or "").strip()
         m = _GENERIC_SPEAKER_RE.match(spk)
         if m and spk not in generic_nums:
             generic_nums[spk] = int(m.group(1))
+            if spk.upper().startswith("UNKNOWN_"):
+                uses_unknown_prefix = True
 
     if not generic_nums:
         return part_segs, next_speaker_num
@@ -201,7 +205,7 @@ def _renumber_part_generic_speakers(
     mapping: Dict[str, str] = {}
     cur_num = next_speaker_num
     for orig_label, _ in sorted(generic_nums.items(), key=lambda kv: (kv[1], kv[0])):
-        mapping[orig_label] = f"Speaker {cur_num}"
+        mapping[orig_label] = f"UNKNOWN_{cur_num - 1:02d}" if uses_unknown_prefix else f"Speaker {cur_num}"
         cur_num += 1
 
     renumbered: List[Dict[str, Any]] = []
@@ -548,7 +552,7 @@ def process_episode_gpu(
     )
     active_model_versions = {
         "asr": resolved_asr_version,
-        "diarization": os.environ.get("DIARIZATION_MODEL") or (_p_cfg.get("diarization") or {}).get("default_model") or "pyannote/speaker-diarization-3.1",
+        "diarization": os.environ.get("DIARIZATION_MODEL") or (_p_cfg.get("diarization") or {}).get("default_model") or "pyannote/speaker-diarization-community-1",
         "voiceprint": os.environ.get("VOICEPRINT_MODEL") or (_p_cfg.get("voiceprints") or {}).get("default_model") or "speechbrain/spkrec-ecapa-voxceleb",
     }
     intra_window_secs = float(

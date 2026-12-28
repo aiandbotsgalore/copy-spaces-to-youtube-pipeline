@@ -14,7 +14,7 @@ python_version: "3.12"
 
 Hugging Face ZeroGPU transcription and speaker diarization service for Twitter Spaces:
 - **Speech-to-Text:** `faster-whisper` / `whisperx` with `large-v3-turbo`
-- **Diarization:** PyAnnote Audio 3.1 (`pyannote/speaker-diarization-3.1`)
+- **Diarization:** PyAnnote Community-1 (`pyannote/speaker-diarization-community-1`, `pyannote.audio>=4.0.0`, exclusive + regular dual timelines)
 - **Biometric Profiles:** SpeechBrain ECAPA-TDNN (192-dim) with 1-to-1 bipartite matching
 - **Endpoints:**
   - `/transcribe`: End-to-end cloud transcription and diarization
