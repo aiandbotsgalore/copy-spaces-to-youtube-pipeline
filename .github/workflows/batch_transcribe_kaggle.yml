@@ -215,16 +215,19 @@ jobs:
               exit 1
             fi
           elif echo "$PRE_STATUS" | grep -qi "QUEUED"; then
-            if [ -z "$TARGET_TAGS" ] && [ "$REDIARIZE_ONLY" != "true" ] && [ "$QUEUED_AGE_MIN" -lt 20 ]; then
+            if [ -z "$TARGET_TAGS" ] && [ "$REDIARIZE_ONLY" != "true" ] && [ "$QUEUED_AGE_MIN" -ge 0 ] && [ "$QUEUED_AGE_MIN" -lt 20 ]; then
               echo "push_rejected=false" >> "$GITHUB_OUTPUT"
               echo "attached_active=true" >> "$GITHUB_OUTPUT"
               echo "deferred_active=false" >> "$GITHUB_OUTPUT"
               echo "[*] Kaggle batch kernel $KERNEL_ID is freshly QUEUED (${QUEUED_AGE_MIN}m); attaching to monitor instead of stacking another push."
               exit 0
+            elif [ "$QUEUED_AGE_MIN" -ge 30 ]; then
+              echo "::notice::Kaggle reports a stale QUEUED status (age=${QUEUED_AGE_MIN}m; likely a ghost/orphaned status if Active Events is empty). Attempting push anyway — Kaggle will reject immediately if 2 real GPU sessions are occupied."
+            else
+              echo "push_rejected=true" >> "$GITHUB_OUTPUT"
+              echo "::warning::Kaggle kernel $KERNEL_ID is already QUEUED (age=${QUEUED_AGE_MIN}m; status: $PRE_STATUS). Skipping duplicate push so we do not hit Kaggle's 2-session GPU cap. Cancel the stale session at https://www.kaggle.com/code/$KERNEL_ID if it remains queued."
+              exit 1
             fi
-            echo "push_rejected=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::Kaggle kernel $KERNEL_ID is stuck in QUEUED (age=${QUEUED_AGE_MIN}m; status: $PRE_STATUS). Skipping duplicate push so we do not hit Kaggle's 2-session GPU cap. Cancel the stale session at https://www.kaggle.com/code/$KERNEL_ID if it remains queued."
-            exit 1
           fi
 
           WHEEL_DATASET="loganblackjbjb/spacepipe-gpu-wheels"
