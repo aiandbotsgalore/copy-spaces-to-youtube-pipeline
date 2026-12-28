@@ -112,7 +112,7 @@ test('approved inspector modules and panels work against real indexed recordings
   await details.click();
 
   await page.getByRole('tab', { name: 'Speakers', exact: true }).click();
-  await expect(page.getByText(/diarized speakers/i)).toBeVisible();
+  await expect(page.getByText(/\b\d+\s+speakers?\s*·\s*click any name to edit/i)).toBeVisible();
   await page.getByRole('tab', { name: 'Details', exact: true }).click();
 
   await page.getByRole('button', { name: 'Add tag', exact: true }).click();

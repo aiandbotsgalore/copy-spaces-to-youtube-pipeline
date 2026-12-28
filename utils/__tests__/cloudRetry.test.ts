@@ -133,7 +133,7 @@ describe('cloudRetry', () => {
                     attempts: 1,
                     source_url: 'https://x.com/i/spaces/1abcDEFghiJK',
                     source_id: 'xspace:1abcDEFghiJK',
-                    live_wait_until: '2026-12-27T00:00:00.000Z',
+                    live_wait_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
                     storage_bytes_used: 0,
                     storage_bytes_reserved: 50_000_000,
                     storage_quota_bytes: 1_000_000_000,

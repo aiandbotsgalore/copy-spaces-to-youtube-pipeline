@@ -463,6 +463,63 @@ class TestModalPublicIngestResilience(unittest.TestCase):
                 self.assertTrue(res_err["should_patch"])
                 self.assertFalse(res_err["triaged"])
 
+    def test_call_ai_diagnosis_falls_back_from_groq_403_to_gemini_and_skips_thought_parts(self):
+        healer = self.healer
+        seen_requests: list[tuple[str, dict[str, str]]] = []
+        gemini_payload = json.dumps(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "Thinking through the issue first...", "thought": True},
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "diagnosis": "Handle subscriber-only Space error cleanly.",
+                                            "safe_to_auto_deploy": True,
+                                            "edits": [],
+                                        }
+                                    )
+                                },
+                            ]
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+
+        class _FakeResp:
+            def read(self): return gemini_payload
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def _fake_urlopen(req, timeout=60):
+            headers = {k.lower(): v for k, v in req.header_items()}
+            seen_requests.append((req.full_url, headers))
+            if "api.groq.com" in req.full_url:
+                raise healer.urllib.error.HTTPError(
+                    req.full_url, 403, "Forbidden", hdrs=None, fp=None
+                )
+            return _FakeResp()
+
+        with mock.patch.dict(
+            "os.environ", {"GROQ_API_KEY": "gsk_test", "GEMINI_API_KEY": "AIza_test"}, clear=False
+        ):
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                plan = healer.call_ai_diagnosis("url_ingest", "subscriber-only Space", {"a": "b"})
+
+        self.assertEqual(plan["diagnosis"], "Handle subscriber-only Space error cleanly.")
+        self.assertTrue(plan["safe_to_auto_deploy"])
+        # All Groq calls must include a non-default User-Agent header and Gemini must use x-goog-api-key header
+        groq_reqs = [h for url, h in seen_requests if "api.groq.com" in url]
+        gemini_reqs = [(url, h) for url, h in seen_requests if "generativelanguage.googleapis.com" in url]
+        self.assertGreaterEqual(len(groq_reqs), 1)
+        self.assertTrue(all(h.get("user-agent") == healer.USER_AGENT for h in groq_reqs))
+        self.assertEqual(len(gemini_reqs), 1)
+        self.assertNotIn("key=", gemini_reqs[0][0])
+        self.assertEqual(gemini_reqs[0][1].get("x-goog-api-key"), "AIza_test")
+
 
 if __name__ == "__main__":
     unittest.main()

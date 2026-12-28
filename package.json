@@ -13,13 +13,14 @@
     "deploy:public": "node scripts/deploy_public.mjs",
     "deploy:public:safe": "node scripts/test_public_e2e.mjs && node scripts/deploy_public.mjs --skip-build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p functions/tsconfig.json --noEmit",
     "verify:all": "node scripts/verify_all.mjs",
     "verify:quick": "node scripts/verify_all.mjs --quick",
     "test": "vitest run",
     "acceptance": "vitest run --config vitest.acceptance.config.ts",
     "test:fast": "vitest run --project fast",
     "test:integration": "vitest run --project integration",
+    "ledger": "node scripts/generate_ops_ledger.mjs",
     "embeddings:generate": "tsx scripts/generateTranscriptEmbeddings.ts"
   },
   "dependencies": {

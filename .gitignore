@@ -101,6 +101,8 @@ pretrained_models/
 # Test output
 test-results/
 
+# Local private operations & cost ledger reports
+reports/
 
 # System-wide skill, not part of this project
 .agents/skills/elite-coding/

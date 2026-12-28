@@ -141,19 +141,89 @@ jobs:
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           PRE_STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
           echo "[*] Pre-push Kaggle kernel status: $PRE_STATUS"
-          python3 - << 'QEOF' || true
+          QUEUED_AGE_MIN=$(python3 - << 'QEOF' 2>/dev/null || echo "-1"
+          import sys
+          from datetime import datetime, timezone
           from kaggle.api.kaggle_api_extended import KaggleApi
+
           api = KaggleApi()
           api.authenticate()
           if hasattr(api, "quota_view_cli"):
-              print("[*] Live Kaggle GPU/TPU quota:")
-              api.quota_view_cli()
+              print("[*] Live Kaggle GPU/TPU quota:", file=sys.stderr)
+              # Print quota to stderr so stdout only carries the numeric age
+              import contextlib
+              with contextlib.redirect_stdout(sys.stderr):
+                  api.quota_view_cli()
+          age_min = -1
+          try:
+              kernels = api.kernels_list(user="loganblackjbjb", search="spacepipe-transcriber-gpu")
+              for k in kernels or []:
+                  ref = str(getattr(k, "ref", "") or "")
+                  if ref.lower() == "loganblackjbjb/spacepipe-transcriber-gpu":
+                      lrt = getattr(k, "last_run_time", None) or getattr(k, "lastRunTime", None)
+                      ver = getattr(k, "current_version_number", None) or getattr(k, "currentVersionNumber", None)
+                      print(f"[*] Kaggle kernel metadata: version={ver}, last_run_time={lrt}", file=sys.stderr)
+                      if isinstance(lrt, datetime):
+                          dt = lrt if lrt.tzinfo else lrt.replace(tzinfo=timezone.utc)
+                          age_min = max(0, int((datetime.now(timezone.utc) - dt).total_seconds() // 60))
+                      elif isinstance(lrt, str) and lrt.strip():
+                          dt = datetime.fromisoformat(lrt.strip().replace("Z", "+00:00"))
+                          if not dt.tzinfo:
+                              dt = dt.replace(tzinfo=timezone.utc)
+                          age_min = max(0, int((datetime.now(timezone.utc) - dt).total_seconds() // 60))
+                      break
+          except Exception as exc:
+              print(f"[*] Could not inspect kernel last_run_time: {exc}", file=sys.stderr)
+          print(age_min)
           QEOF
+          )
+          QUEUED_AGE_MIN=$(echo "$QUEUED_AGE_MIN" | tail -n 1 | tr -dc '0-9-')
+          QUEUED_AGE_MIN="${QUEUED_AGE_MIN:--1}"
+          echo "[*] Estimated Kaggle kernel age: ${QUEUED_AGE_MIN} min"
 
-          # Guard against clogging Kaggle's 2-session cap: never stack a 2nd push on top of an already QUEUED/RUNNING kernel
-          if echo "$PRE_STATUS" | grep -qiE "QUEUED|RUNNING"; then
+          # Guard against clogging Kaggle's 2-session cap without blindly failing healthy/active sessions:
+          # - RUNNING: attach and monitor for All-Queued batches; wait briefly for explicit/rediarize runs.
+          # - QUEUED: attach and monitor if fresh (< 20 min) on All-Queued batches; fail clearly if stale.
+          if echo "$PRE_STATUS" | grep -qi "RUNNING"; then
+            if [ -z "$TARGET_TAGS" ] && [ "$REDIARIZE_ONLY" != "true" ]; then
+              echo "push_rejected=false" >> "$GITHUB_OUTPUT"
+              echo "attached_active=true" >> "$GITHUB_OUTPUT"
+              echo "deferred_active=false" >> "$GITHUB_OUTPUT"
+              echo "[*] Kaggle batch kernel $KERNEL_ID is already RUNNING; attaching to monitor active batch instead of pushing a duplicate."
+              exit 0
+            fi
+            echo "[*] Kaggle kernel $KERNEL_ID is currently RUNNING; waiting up to 4 min for slot to clear..."
+            SLOT_FREE=false
+            for w in $(seq 1 16); do
+              sleep 15
+              PRE_STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
+              echo "[wait $w/16] $PRE_STATUS"
+              if ! echo "$PRE_STATUS" | grep -qiE "QUEUED|RUNNING"; then
+                SLOT_FREE=true
+                break
+              fi
+            done
+            if [ "$SLOT_FREE" != "true" ]; then
+              if [ "$REDIARIZE_ONLY" = "true" ]; then
+                echo "push_rejected=false" >> "$GITHUB_OUTPUT"
+                echo "deferred_active=true" >> "$GITHUB_OUTPUT"
+                echo "::notice::Kaggle kernel $KERNEL_ID is still active; deferring single-episode re-diarization so we do not clog Kaggle's 2-session GPU cap. Re-run once the active batch completes."
+                exit 0
+              fi
+              echo "push_rejected=true" >> "$GITHUB_OUTPUT"
+              echo "::warning::Kaggle kernel $KERNEL_ID stayed active ($PRE_STATUS); skipping duplicate push and escalating."
+              exit 1
+            fi
+          elif echo "$PRE_STATUS" | grep -qi "QUEUED"; then
+            if [ -z "$TARGET_TAGS" ] && [ "$REDIARIZE_ONLY" != "true" ] && [ "$QUEUED_AGE_MIN" -lt 20 ]; then
+              echo "push_rejected=false" >> "$GITHUB_OUTPUT"
+              echo "attached_active=true" >> "$GITHUB_OUTPUT"
+              echo "deferred_active=false" >> "$GITHUB_OUTPUT"
+              echo "[*] Kaggle batch kernel $KERNEL_ID is freshly QUEUED (${QUEUED_AGE_MIN}m); attaching to monitor instead of stacking another push."
+              exit 0
+            fi
             echo "push_rejected=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::Kaggle kernel $KERNEL_ID is already active ($PRE_STATUS); skipping duplicate push so we do not clog Kaggle's 2-session GPU limit."
+            echo "::warning::Kaggle kernel $KERNEL_ID is stuck in QUEUED (age=${QUEUED_AGE_MIN}m; status: $PRE_STATUS). Skipping duplicate push so we do not hit Kaggle's 2-session GPU cap. Cancel the stale session at https://www.kaggle.com/code/$KERNEL_ID if it remains queued."
             exit 1
           fi
 
@@ -213,7 +283,7 @@ jobs:
 
       - name: Monitor Kaggle GPU Execution
         id: monitor_kernel
-        if: inputs.fetch_last_logs_only != true && steps.check_queue.outputs.has_items == 'true'
+        if: inputs.fetch_last_logs_only != true && steps.check_queue.outputs.has_items == 'true' && steps.push_kernel.outputs.deferred_active != 'true'
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
@@ -253,7 +323,7 @@ jobs:
               QUEUED_POLLS=$((QUEUED_POLLS + 1))
               if [ "$QUEUED_POLLS" -ge "$MAX_QUEUED_POLLS" ]; then
                 echo "queued_timeout=true" >> "$GITHUB_OUTPUT"
-                echo "::error::Kaggle GPU kernel stayed QUEUED for 3+ minutes (cluster busy or weekly free GPU quota exhausted). Escalating immediately to Modal Multi-GPU!"
+                echo "::error::Kaggle GPU kernel stayed QUEUED for 6+ minutes (cluster busy, stale session, or weekly free GPU quota exhausted). Cancel stale sessions at https://www.kaggle.com/code/$KERNEL_ID if needed."
                 exit 1
               fi
             fi
@@ -266,6 +336,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          INPUT_TAGS: ${{ inputs.tags || '' }}
           # Always use the live, lock-filtered queue computed this run (never the stale committed status file).
           TARGET_TAGS: ${{ steps.check_queue.outputs.remaining_tags || '' }}
           MODAL_PREFERRED_TAGS: ${{ steps.check_queue.outputs.modal_preferred_tags || '' }}
@@ -275,15 +346,74 @@ jobs:
             HAS_MODAL=true
           fi
 
+          # Avoid fanning out 10+ doomed Modal runs when Modal recently failed (e.g. billing spend limit reached)
+          MODAL_COOLDOWN=false
+          if [ "$HAS_MODAL" = "true" ]; then
+            MODAL_COOLDOWN=$(python3 - << 'MEOF' 2>/dev/null || echo "false"
+          import json
+          import subprocess
+          from datetime import datetime, timedelta, timezone
+
+          try:
+              res = subprocess.run(
+                  [
+                      "gh", "run", "list",
+                      "--workflow", "transcribe_episode.yml",
+                      "--limit", "10",
+                      "--json", "displayTitle,conclusion,createdAt",
+                  ],
+                  capture_output=True,
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+                  timeout=20,
+              )
+              if res.returncode != 0 or not res.stdout.strip():
+                  print("false")
+                  raise SystemExit(0)
+              runs = json.loads(res.stdout)
+              cutoff = datetime.now(timezone.utc) - timedelta(hours=6)
+              recent_modal = []
+              for r in runs:
+                  title = str(r.get("displayTitle") or "")
+                  if "via modal" not in title.lower():
+                      continue
+                  created = str(r.get("createdAt") or "")
+                  if not created:
+                      continue
+                  dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                  if dt >= cutoff and r.get("conclusion") in ("success", "failure"):
+                      recent_modal.append(r.get("conclusion"))
+              if len(recent_modal) >= 2 and recent_modal[0] == "failure" and recent_modal[1] == "failure":
+                  print("true")
+              else:
+                  print("false")
+          except Exception:
+              print("false")
+          MEOF
+            )
+          fi
+
           FALLBACK_TAGS=$(echo "$TARGET_TAGS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true)
+          DISPATCHED=0
+          MAX_BATCH_FALLBACK=3
 
           for ftag in $FALLBACK_TAGS; do
-            if [ "$HAS_MODAL" = "true" ]; then
+            if [ -z "$INPUT_TAGS" ] && [ "$DISPATCHED" -ge "$MAX_BATCH_FALLBACK" ]; then
+              echo "[*] Reached batch fallback dispatch cap ($MAX_BATCH_FALLBACK); remaining tags will be picked up next cycle."
+              break
+            fi
+            if [ "$HAS_MODAL" = "true" ] && [ "$MODAL_COOLDOWN" = "true" ]; then
+              echo "::warning::Skipping Modal fallback for $ftag because the last 2 Modal runs failed within 6h (likely Modal billing cycle spend limit reached). Clear stale Kaggle session or top up Modal credits to resume."
+              break
+            elif [ "$HAS_MODAL" = "true" ]; then
               echo "[*] Auto-fallback (Modal Multi-GPU): Kaggle stalled/rejected on $ftag — escalating directly to parallel Modal GPUs..."
               gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="modal" -f force=false || true
+              DISPATCHED=$((DISPATCHED + 1))
             else
               echo "[*] Auto-fallback (one-way, no Kaggle bounce): dispatching untranscribed episode $ftag to free ZeroGPU..."
               gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" -f allow_kaggle_fallback="false" -f force=false || true
+              DISPATCHED=$((DISPATCHED + 1))
             fi
           done
 

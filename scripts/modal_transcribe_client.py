@@ -590,8 +590,22 @@ def _transcribe_single(
     call_start = time.time()
     result = None
 
+    def _is_non_retryable_modal_error(err: BaseException) -> bool:
+        msg = str(err).lower()
+        return any(
+            needle in msg
+            for needle in (
+                "spend limit",
+                "billing cycle",
+                "payment required",
+                "insufficient credits",
+                "account is disabled",
+                "invalid token",
+            )
+        )
+
     def _call_unit(unit: Dict[str, Any]) -> Dict[str, Any]:
-        """One bounded Modal call per unit, with automatic retry on timeout or transient failure."""
+        """One bounded Modal call per unit, with automatic retry on transient failure (fail-fast on billing/auth)."""
         attempts = 1 + max(0, MODAL_UNIT_RETRIES)
         last_err: Optional[BaseException] = None
         for attempt in range(1, attempts + 1):
@@ -610,6 +624,8 @@ def _transcribe_single(
                 )
             except Exception as unit_err:
                 last_err = unit_err
+                if _is_non_retryable_modal_error(unit_err):
+                    raise RuntimeError(f"{unit['label']} aborted (non-retryable Modal error): {unit_err}") from unit_err
                 if attempt < attempts:
                     print(f"[!] {unit['label']} attempt {attempt}/{attempts} failed ({unit_err}); retrying...")
         raise RuntimeError(f"{unit['label']} failed after {attempts} attempt(s): {last_err}")

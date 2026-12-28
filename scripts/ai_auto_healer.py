@@ -514,6 +514,29 @@ def triage_error_with_decisions(job_type: str, error_message: str) -> dict[str, 
         return {"should_patch": True, "triaged": False, "reason": "triage_error_fail_open"}
 
 
+def _extract_gemini_text(data: dict[str, Any]) -> str:
+    """Extracts the response text from Gemini generateContent, skipping thinking (`thought: true`) parts."""
+    candidates = data.get("candidates") or []
+    if not candidates or not isinstance(candidates[0], dict):
+        raise ValueError("Gemini response missing candidates.")
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    non_thought = [
+        str(p.get("text") or "")
+        for p in parts
+        if isinstance(p, dict) and not p.get("thought") and isinstance(p.get("text"), str) and p.get("text").strip()
+    ]
+    if non_thought:
+        return "\n".join(non_thought)
+    all_text = [
+        str(p.get("text") or "")
+        for p in parts
+        if isinstance(p, dict) and isinstance(p.get("text"), str) and p.get("text").strip()
+    ]
+    if all_text:
+        return "\n".join(all_text)
+    raise ValueError("Gemini response contained no text parts.")
+
+
 def call_ai_diagnosis(
     job_type: str,
     error_message: str,
@@ -587,7 +610,7 @@ def call_ai_diagnosis(
                     print(f"[auto-healer] Groq call failed ({msg}); trying next model/fallback...", flush=True)
 
         elif provider == "gemini" and gemini_key:
-            for gemini_model in ("gemini-3.5-flash-lite", "gemini-helium"):
+            for gemini_model in ("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-helium"):
                 try:
                     req = urllib.request.Request(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
@@ -607,7 +630,7 @@ def call_ai_diagnosis(
                     )
                     with urllib.request.urlopen(req, timeout=60) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
-                        txt = data["candidates"][0]["content"]["parts"][0]["text"]
+                        txt = _extract_gemini_text(data)
                         return parse_llm_json_object(txt)
                 except urllib.error.HTTPError as exc:
                     err_body = exc.read().decode("utf-8", errors="ignore")[:240]
@@ -896,7 +919,16 @@ def run_verification_suite() -> tuple[bool, str]:
     ]
     for cmd in cmds:
         use_shell = os.name == "nt" and cmd[0] in ("npm", "npx")
-        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, shell=use_shell)
+        res = subprocess.run(
+            cmd,
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            shell=use_shell,
+        )
         if res.returncode != 0:
             return False, redact_secrets(f"Gate failed: {' '.join(cmd)}\n{(res.stdout + res.stderr)[:600]}", 700)
     return True, "All verification gates passed."
