@@ -613,7 +613,11 @@ function textMentionsAnyHandle(text, handleSet) {
  *   (whether as host, co-host/admin, speaker, or listener — even in an unrelated host's Space).
  * - If that Space is currently live (`is_live`), live recording mode (`shouldRecordLive = true`) is
  *   activated immediately — especially when the host is NOT recording (`isReplayAvailable === false`).
- * - Any Space hosted by an account in `watched_hosts.json` is approved.
+ * - Any Space hosted by an account in `watched_hosts.json` or directly hosted by a member of your
+ *   watched Public X List is approved.
+ * - UNIVERSAL UNRECORDED LIVE RULE: Whenever ANY watched/followed host goes live on X with
+ *   recording/replay disabled (`isReplayAvailable === false`), live recording (`shouldRecordLive = true`)
+ *   is activated immediately (and chains via seamless live-relay handoff to record the Space in full).
  * - Spaces found via or mentioning a core creator remain approved.
  *
  * @param {{ probe?: any, audioMeta?: any, space?: any, profiles?: any[] }} params
@@ -636,7 +640,9 @@ export function evaluateSpaceRecordingPolicy({ probe = null, audioMeta = null, s
   }
 
   const liveStatus = audioMeta?.ok ? audioMeta.liveStatus : (probe?.liveStatus || 'unknown');
-  const isReplayAvailable = audioMeta?.ok ? audioMeta.isReplayAvailable : null;
+  const isReplayAvailable = audioMeta?.ok
+    ? audioMeta.isReplayAvailable
+    : (typeof probe?.isReplayAvailable === 'boolean' ? probe.isReplayAvailable : null);
   const endedAt = audioMeta?.ok && audioMeta.endedAt ? Number(audioMeta.endedAt) : null;
   const isExpiredReplay =
     (liveStatus === 'was_live' || liveStatus === 'post_live') &&
@@ -760,12 +766,18 @@ export function evaluateSpaceRecordingPolicy({ probe = null, audioMeta = null, s
     Array.from(priorityHandles).some(h => participantHandles.has(h));
 
   const isWatchedHost = watchedHandles.has(uploaderIdLower) || watchedHandles.has(uploaderLower);
+  const isFromWatchedPublicList = String(space?.discoverySource || '').startsWith('public-x-list:');
+  const isListMemberHost = Boolean(
+    isFromWatchedPublicList && uploaderIdLower && foundViaLower && uploaderIdLower === foundViaLower
+  );
+  const isFollowedOrWatchedHost = isWatchedHost || isListMemberHost;
   const isCoreHost = coreHandles.has(uploaderIdLower) || coreHandles.has(uploaderLower);
   const isFoundViaCoreFeed = coreHandles.has(foundViaLower);
   const mentionsCore = Boolean(textMentionsAnyHandle(combinedText, coreHandles));
   const coreInParticipants = Array.from(coreHandles).some(h => participantHandles.has(h));
 
-  const isApproved = isWatchedHost || isCoreHost || isFoundViaCoreFeed || mentionsCore || coreInParticipants;
+  const isApproved =
+    isFollowedOrWatchedHost || isCoreHost || isFoundViaCoreFeed || mentionsCore || coreInParticipants;
 
   if (!isApproved) {
     return {
@@ -780,9 +792,9 @@ export function evaluateSpaceRecordingPolicy({ probe = null, audioMeta = null, s
   }
 
   if (liveStatus === 'is_live') {
-    // Also force live recording if a watched host is broadcasting with replay disabled!
+    // Universal rule: force live recording for ANY followed/watched host broadcasting with replay disabled!
     const hostNotRecording = isReplayAvailable === false;
-    if (isPriority || (isWatchedHost && hostNotRecording)) {
+    if (isPriority || (isFollowedOrWatchedHost && hostNotRecording)) {
       return {
         isApproved: true,
         shouldDeferLive: false,
@@ -813,6 +825,6 @@ export function evaluateSpaceRecordingPolicy({ probe = null, audioMeta = null, s
     isUpcoming: false,
     isUnrecordableEnded: false,
     matchedMustRecord: null,
-    reason: isWatchedHost ? 'watched_host_replay' : 'core_circle_replay',
+    reason: isFollowedOrWatchedHost ? 'watched_host_replay' : 'core_circle_replay',
   };
 }

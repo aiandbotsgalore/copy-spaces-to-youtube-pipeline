@@ -262,4 +262,74 @@ describe('Public X List & sweetnsavvvy recording policy', () => {
       expect(liveUnrecorded.reason).toBe('watched_host_live_not_recording');
     }
   });
+
+  it('activates live recording for EVERY watched_hosts.json profile when hosting an unrecorded live Space', () => {
+    expect(profiles.length).toBeGreaterThan(10);
+    for (const prof of profiles) {
+      expect(prof.forceLiveIfUnrecorded).toBe(true);
+      const decision = evaluateSpaceRecordingPolicy({
+        audioMeta: {
+          ok: true,
+          state: 'Running',
+          liveStatus: 'is_live',
+          uploaderId: prof.handle,
+          uploader: prof.handle,
+          title: `${prof.handle} Unrecorded Live`,
+          isReplayAvailable: false,
+          participantHandles: [prof.handle.toLowerCase()],
+        },
+        space: { foundVia: prof.handle, tweetText: '' },
+        profiles,
+      });
+      expect(decision.isApproved).toBe(true);
+      expect(decision.shouldRecordLive).toBe(true);
+      expect(decision.shouldDeferLive).toBe(false);
+    }
+  });
+
+  it('activates live recording for any followed account hosting an unrecorded live Space on the watched Public X List', () => {
+    const decision = evaluateSpaceRecordingPolicy({
+      audioMeta: {
+        ok: true,
+        state: 'Running',
+        liveStatus: 'is_live',
+        uploaderId: 'NewFollowedHost',
+        uploader: 'New Followed Host',
+        title: 'Unrecorded Late Night Room',
+        isReplayAvailable: false,
+        participantHandles: ['newfollowedhost'],
+      },
+      space: {
+        foundVia: 'NewFollowedHost',
+        discoverySource: 'public-x-list:2134478133965574304:card',
+        tweetText: '',
+      },
+      profiles,
+    });
+    expect(decision.isApproved).toBe(true);
+    expect(decision.shouldRecordLive).toBe(true);
+    expect(decision.reason).toBe('watched_host_live_not_recording');
+
+    // Retweeting a stranger's Space from the Public X List still gets skipped
+    const retweetStranger = evaluateSpaceRecordingPolicy({
+      audioMeta: {
+        ok: true,
+        state: 'Running',
+        liveStatus: 'is_live',
+        uploaderId: 'UnrelatedStranger',
+        uploader: 'Unrelated Stranger',
+        title: 'Random Room',
+        isReplayAvailable: false,
+        participantHandles: ['unrelatedstranger'],
+      },
+      space: {
+        foundVia: 'NewFollowedHost',
+        discoverySource: 'public-x-list:2134478133965574304:expanded_url',
+        tweetText: '',
+      },
+      profiles,
+    });
+    expect(retweetStranger.isApproved).toBe(false);
+    expect(retweetStranger.shouldRecordLive).toBe(false);
+  });
 });

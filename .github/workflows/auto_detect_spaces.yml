@@ -2,8 +2,8 @@ name: Auto-Detect & Ingest Spaces
 
 on:
   schedule:
-    # Continuous background fallback (hourly at :13) in case VPS daemon is offline
-    - cron: '13 * * * *'
+    # Fast 10-minute polling so unrecorded live Spaces by watched/followed hosts are caught immediately
+    - cron: '*/10 * * * *'
   workflow_dispatch:
     inputs:
       x_handles:
@@ -25,6 +25,10 @@ permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: auto-detect-spaces
+  cancel-in-progress: false
+
 jobs:
   detect-and-ingest:
     runs-on: ubuntu-latest
@@ -34,12 +38,28 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
+      - name: Determine Scan Mode (Fast List Poll every 10m, Full Timeline Scan every 30m)
+        id: scan_mode
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "list_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          MIN=$(date -u +%M | sed 's/^0*//')
+          MIN=${MIN:-0}
+          if [ $((MIN % 30)) -lt 10 ]; then
+            echo "list_only=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "list_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
       - name: Install xactions CLI
+        if: steps.scan_mode.outputs.list_only != 'true'
         run: npm install -g xactions
 
       - name: Set up Python
@@ -48,6 +68,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install Latest yt-dlp
+        if: steps.scan_mode.outputs.list_only != 'true'
         run: |
           python3 -m pip install --upgrade --no-cache-dir yt-dlp
           yt-dlp --version
@@ -60,5 +81,6 @@ jobs:
           X_HANDLES: ${{ inputs.x_handles || inputs.x_handle || '' }}
           TWEET_LIMIT: ${{ inputs.limit || '20' }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          SKIP_XACTIONS: ${{ steps.scan_mode.outputs.list_only == 'true' && '1' || '0' }}
         run: |
           node scripts/auto_detect_spaces.mjs

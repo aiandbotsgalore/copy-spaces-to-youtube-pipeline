@@ -11,9 +11,12 @@
       "color": "pink",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)",
-      "voiceProfileKey": "Angela"
+      "voiceProfileKey": "Angela",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "logan",
@@ -24,9 +27,12 @@
       "color": "indigo",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)",
-      "voiceProfileKey": "Logan"
+      "voiceProfileKey": "Logan",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "sav",
@@ -39,7 +45,10 @@
       "priority": true,
       "recordAllAppearances": true,
       "forceLiveIfUnrecorded": true,
-      "watchSources": ["x-list", "x-timeline"],
+      "watchSources": [
+        "x-list",
+        "x-timeline"
+      ],
       "pollSchedule": "Public X List + Hourly",
       "voiceProfileKey": "Sav"
     },
@@ -52,9 +61,12 @@
       "color": "amber",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)",
-      "voiceProfileKey": "Shane"
+      "voiceProfileKey": "Shane",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "mary",
@@ -65,9 +77,12 @@
       "color": "purple",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)",
-      "voiceProfileKey": "Mary"
+      "voiceProfileKey": "Mary",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "nooneyoufollow",
@@ -78,8 +93,11 @@
       "color": "indigo",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "steve",
@@ -90,8 +108,11 @@
       "color": "sky",
       "isCoreHost": true,
       "priority": true,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "god-sauce",
@@ -102,9 +123,12 @@
       "color": "amber",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)",
-      "voiceProfileKey": "God Sauce"
+      "voiceProfileKey": "God Sauce",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "eric-hecker",
@@ -115,9 +139,12 @@
       "color": "emerald",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)",
-      "voiceProfileKey": "Eric Hecker"
+      "voiceProfileKey": "Eric Hecker",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "rick-doty",
@@ -128,9 +155,12 @@
       "color": "emerald",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)",
-      "voiceProfileKey": "Rick Doty"
+      "voiceProfileKey": "Rick Doty",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "kimball",
@@ -141,8 +171,11 @@
       "color": "cyan",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "gabe",
@@ -153,8 +186,11 @@
       "color": "teal",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "kaalos",
@@ -166,7 +202,9 @@
       "isCoreHost": false,
       "priority": false,
       "forceLiveIfUnrecorded": true,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)"
     },
     {
@@ -179,7 +217,9 @@
       "isCoreHost": false,
       "priority": false,
       "forceLiveIfUnrecorded": true,
-      "watchSources": ["x-timeline"],
+      "watchSources": [
+        "x-timeline"
+      ],
       "pollSchedule": "Hourly (Cron :13)"
     },
     {
@@ -191,8 +231,11 @@
       "color": "emerald",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "red-panda-koala",
@@ -203,8 +246,11 @@
       "color": "rose",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "tupacabra",
@@ -215,8 +261,11 @@
       "color": "violet",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "stop-the-madness",
@@ -227,8 +276,12 @@
       "color": "rose",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-list", "x-timeline"],
-      "pollSchedule": "Hourly (Cron :13)"
+      "watchSources": [
+        "x-list",
+        "x-timeline"
+      ],
+      "pollSchedule": "Hourly (Cron :13)",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "student-o-mystery",
@@ -239,8 +292,12 @@
       "color": "indigo",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-list", "x-timeline"],
-      "pollSchedule": "Public X List + Hourly"
+      "watchSources": [
+        "x-list",
+        "x-timeline"
+      ],
+      "pollSchedule": "Public X List + Hourly",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "delores-cannoned",
@@ -251,8 +308,12 @@
       "color": "purple",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-list", "x-timeline"],
-      "pollSchedule": "Public X List + Hourly"
+      "watchSources": [
+        "x-list",
+        "x-timeline"
+      ],
+      "pollSchedule": "Public X List + Hourly",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "delta-waverider",
@@ -263,8 +324,12 @@
       "color": "sky",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-list", "x-timeline"],
-      "pollSchedule": "Public X List + Hourly"
+      "watchSources": [
+        "x-list",
+        "x-timeline"
+      ],
+      "pollSchedule": "Public X List + Hourly",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "high-earth-orbit",
@@ -275,8 +340,12 @@
       "color": "cyan",
       "isCoreHost": false,
       "priority": false,
-      "watchSources": ["x-list", "x-timeline"],
-      "pollSchedule": "Public X List + Hourly"
+      "watchSources": [
+        "x-list",
+        "x-timeline"
+      ],
+      "pollSchedule": "Public X List + Hourly",
+      "forceLiveIfUnrecorded": true
     },
     {
       "id": "no-fair-use",
@@ -288,7 +357,10 @@
       "isCoreHost": true,
       "priority": true,
       "forceLiveIfUnrecorded": true,
-      "watchSources": ["x-list", "x-timeline"],
+      "watchSources": [
+        "x-list",
+        "x-timeline"
+      ],
       "pollSchedule": "Public X List + Hourly"
     }
   ]
