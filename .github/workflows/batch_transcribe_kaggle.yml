@@ -42,6 +42,16 @@ on:
         required: false
         default: false
         type: boolean
+      diarization_engine:
+        description: 'Optional opt-in canary diarizer (leave blank for production default, or set pyannote-community-1)'
+        required: false
+        default: ''
+        type: string
+      voiceprint_model:
+        description: 'Optional opt-in canary voiceprint model (leave blank for production ECAPA, or set redimnet2-b6)'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: batch-transcribe-kaggle
@@ -76,6 +86,15 @@ jobs:
             echo "::error::Missing repository secret KAGGLE_API_TOKEN."
             exit 1
           fi
+          PAT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "Authorization: token $RELEASE_UPLOAD_PAT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases?per_page=1" || echo "000")
+          if [ "$PAT_CODE" = "401" ] || [ "$PAT_CODE" = "403" ]; then
+            echo "::error::RELEASE_UPLOAD_PAT returned HTTP $PAT_CODE from GitHub API (expired or revoked). Update RELEASE_UPLOAD_PAT in GitHub Actions secrets with a valid fine-grained PAT (Contents: Read & Write) — otherwise Kaggle retrieves 0 releases and exits empty."
+            exit 1
+          fi
+          echo "[✓] RELEASE_UPLOAD_PAT auth check OK (HTTP $PAT_CODE)."
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -137,6 +156,9 @@ jobs:
           TARGET_TAGS: ${{ inputs.tags != '' && steps.check_queue.outputs.remaining_tags || '' }}
           INCLUDE_LOOPS: ${{ inputs.include_music_loops || 'false' }}
           REDIARIZE_ONLY: ${{ inputs.rediarize_only || 'false' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DIARIZATION_ENGINE: ${{ inputs.diarization_engine || '' }}
+          VOICEPRINT_MODEL: ${{ inputs.voiceprint_model || '' }}
         run: |
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           PRE_STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
@@ -214,20 +236,20 @@ jobs:
               echo "::warning::Kaggle kernel $KERNEL_ID stayed active ($PRE_STATUS); skipping duplicate push and escalating."
               exit 1
             fi
+          # Never stack a 2nd push onto an already QUEUED session.
+          # Note: Kaggle's last_run_time only updates when a version finishes, NOT when it enters QUEUED,
+          # so we must not use last_run_time to bypass an active QUEUED status.
           elif echo "$PRE_STATUS" | grep -qi "QUEUED"; then
-            if [ -z "$TARGET_TAGS" ] && [ "$REDIARIZE_ONLY" != "true" ] && [ "$QUEUED_AGE_MIN" -ge 0 ] && [ "$QUEUED_AGE_MIN" -lt 20 ]; then
+            if [ -z "$TARGET_TAGS" ] && [ "$REDIARIZE_ONLY" != "true" ]; then
               echo "push_rejected=false" >> "$GITHUB_OUTPUT"
               echo "attached_active=true" >> "$GITHUB_OUTPUT"
               echo "deferred_active=false" >> "$GITHUB_OUTPUT"
-              echo "[*] Kaggle batch kernel $KERNEL_ID is freshly QUEUED (${QUEUED_AGE_MIN}m); attaching to monitor instead of stacking another push."
+              echo "[*] Kaggle batch kernel $KERNEL_ID is already QUEUED (last completed run age=${QUEUED_AGE_MIN}m); attaching to monitor instead of stacking a 2nd push into Kaggle's 2-session limit."
               exit 0
-            elif [ "$QUEUED_AGE_MIN" -ge 30 ]; then
-              echo "::notice::Kaggle reports a stale QUEUED status (age=${QUEUED_AGE_MIN}m; likely a ghost/orphaned status if Active Events is empty). Attempting push anyway — Kaggle will reject immediately if 2 real GPU sessions are occupied."
-            else
-              echo "push_rejected=true" >> "$GITHUB_OUTPUT"
-              echo "::warning::Kaggle kernel $KERNEL_ID is already QUEUED (age=${QUEUED_AGE_MIN}m; status: $PRE_STATUS). Skipping duplicate push so we do not hit Kaggle's 2-session GPU cap. Cancel the stale session at https://www.kaggle.com/code/$KERNEL_ID if it remains queued."
-              exit 1
             fi
+            echo "push_rejected=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Kaggle kernel $KERNEL_ID is already QUEUED (status: $PRE_STATUS). Skipping duplicate push so we do not fill both of Kaggle's 2 GPU session slots. Check Active Events at https://www.kaggle.com/code/$KERNEL_ID."
+            exit 1
           fi
 
           WHEEL_DATASET="loganblackjbjb/spacepipe-gpu-wheels"
@@ -263,6 +285,9 @@ jobs:
               f'os.environ["KAGGLE_TARGET_TAGS"] = {os.environ["TARGET_TAGS"]!r}',
               f'os.environ["INCLUDE_MUSIC_LOOPS"] = {os.environ["INCLUDE_LOOPS"]!r}',
               f'os.environ["REDIARIZE_ONLY"] = {os.environ["REDIARIZE_ONLY"]!r}',
+              f'os.environ["HF_TOKEN"] = {os.environ.get("HF_TOKEN", "")!r}',
+              f'os.environ["DIARIZATION_ENGINE"] = {os.environ.get("DIARIZATION_ENGINE", "")!r}',
+              f'os.environ["VOICEPRINT_MODEL"] = {os.environ.get("VOICEPRINT_MODEL", "")!r}',
               "",
           ]
           entry = pkg_dir / "transcribe_gpu.py"

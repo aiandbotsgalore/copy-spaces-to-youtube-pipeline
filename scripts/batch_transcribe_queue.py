@@ -202,6 +202,14 @@ def fetch_all_releases(repo: str, github_token: Optional[str] = None) -> List[Di
                 if len(batch) < 100:
                     break
                 page += 1
+        except urllib.error.HTTPError as e:
+            print(f"[!] Warning: HTTP release fetch stopped on page {page}: {e}")
+            if e.code in (401, 403) and page == 1 and not releases:
+                raise RuntimeError(
+                    f"GitHub REST API rejected release fetch with HTTP {e.code} ({e.reason}). "
+                    "Check that RELEASE_UPLOAD_PAT / GH_TOKEN is valid and not expired."
+                ) from e
+            break
         except Exception as e:
             print(f"[!] Warning: HTTP release fetch stopped on page {page}: {e}")
             break
