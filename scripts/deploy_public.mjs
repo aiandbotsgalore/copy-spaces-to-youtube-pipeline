@@ -11,12 +11,37 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
+function captureStdout(cmd, args) {
+  const res = spawnSync(cmd, args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  return res.status === 0 ? (res.stdout || '').trim() : '';
+}
+
+function buildDeployEnv() {
+  const env = { ...process.env, WRANGLER_HIDE_BANNER: 'true' };
+  if (!env.VITE_SENTRY_RELEASE) {
+    const sha = captureStdout('git', ['rev-parse', '--short', 'HEAD']);
+    if (sha) env.VITE_SENTRY_RELEASE = `spacepipe-web@${sha}`;
+  }
+  if (!env.SENTRY_AUTH_TOKEN) {
+    const tok = captureStdout('sentry', ['auth', 'token']);
+    if (tok) env.SENTRY_AUTH_TOKEN = tok;
+  }
+  return env;
+}
+
+const deployEnv = buildDeployEnv();
+
 function run(cmd, args) {
   const res = spawnSync(cmd, args, {
     cwd: ROOT,
     stdio: 'inherit',
     shell: process.platform === 'win32',
-    env: { ...process.env, WRANGLER_HIDE_BANNER: 'true' },
+    env: deployEnv,
   });
   if (res.status !== 0) {
     process.exit(res.status || 1);
