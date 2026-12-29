@@ -48,6 +48,29 @@ from typing import Any
 import modal
 
 APP_NAME = "spacepipe-public-ingest"
+_SENTRY_INITIALIZED = False
+
+
+def _init_sentry() -> None:
+    """Initialize Sentry only when SENTRY_DSN is set in Modal secrets."""
+    global _SENTRY_INITIALIZED
+    if _SENTRY_INITIALIZED:
+        return
+    dsn = os.environ.get("SENTRY_DSN", "").strip()
+    if not dsn:
+        return
+    try:
+        import sentry_sdk
+
+        sentry_sdk.init(
+            dsn=dsn,
+            environment=os.environ.get("SENTRY_ENVIRONMENT", "production").strip() or "production",
+            release=os.environ.get("SENTRY_RELEASE", "").strip() or None,
+            traces_sample_rate=0.2,
+        )
+        _SENTRY_INITIALIZED = True
+    except Exception:
+        pass
 ALLOWED_HOST_SET = {
     "x.com",
     "www.x.com",
@@ -86,7 +109,7 @@ PLUGIN_DIR = Path(__file__).resolve().parent / "ytdlp_plugins"
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("ffmpeg", "aria2")
-    .pip_install("yt-dlp", "boto3", "fastapi[standard]", "numpy", "scikit-learn")
+    .pip_install("yt-dlp", "boto3", "fastapi[standard]", "numpy", "scikit-learn", "sentry-sdk[fastapi]>=2.0.0")
 )
 if PLUGIN_DIR.is_dir():
     image = image.add_local_dir(str(PLUGIN_DIR), remote_path="/app/ytdlp_plugins")
@@ -106,6 +129,7 @@ transcribe_gpu_image = (
         "soundfile>=0.12.1",
         "boto3>=1.35.0",
         "huggingface_hub>=0.24.0",
+        "sentry-sdk>=2.0.0",
     )
     .run_commands(
         "python -c \"import pathlib, site; "
@@ -127,6 +151,7 @@ models_vol = modal.Volume.from_name("spacepipe-public-transcribe-models", create
 
 app = modal.App(APP_NAME, image=image)
 public_secret = modal.Secret.from_name("spacepipe-public-ingest-secrets")
+sentry_secret = modal.Secret.from_name("spacepipe-sentry-secret")
 
 
 def _verify_hmac(secret: str, timestamp_header: str, signature_header: str, raw_body: bytes) -> bool:
@@ -428,8 +453,9 @@ def _split_m4a_if_needed(src_m4a: Path, duration_sec: float, out_dir: Path) -> l
     return parts
 
 
-@app.function(timeout=5400, cpu=8.0, memory=8192, secrets=[public_secret])
+@app.function(timeout=5400, cpu=8.0, memory=8192, secrets=[public_secret, sentry_secret])
 def ingest_space(payload: dict[str, Any]) -> None:
+    _init_sentry()
     import boto3
     from boto3.s3.transfer import TransferConfig
     from botocore.config import Config
@@ -1110,7 +1136,7 @@ def _decode_audio_to_float32_mono_16k(audio_path: Path, force_ffmpeg: bool = Fal
     scaledown_window=25,
     max_containers=MAX_PARALLEL_GPU_CONTAINERS,
     volumes={"/models": models_vol},
-    secrets=[public_secret],
+    secrets=[public_secret, sentry_secret],
 )
 def transcribe_chunk_gpu(
     chunk_index: int,
@@ -1126,6 +1152,7 @@ def transcribe_chunk_gpu(
     on retries, and converts all errors to plain `RuntimeError` so GPU-only
     exception classes never break Modal RPC deserialization.
     """
+    _init_sentry()
     os.environ["HF_HOME"] = "/models/hf"
     os.environ["TORCH_HOME"] = "/models/torch"
     os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
@@ -1556,9 +1583,10 @@ _slice_audio_to_16k_flac_chunks = _slice_audio_to_16k_chunks
     cpu=8.0,
     memory=16384,
     timeout=5400,
-    secrets=[public_secret],
+    secrets=[public_secret, sentry_secret],
 )
 def transcribe_space(payload: dict[str, Any]) -> None:
+    _init_sentry()
     """
     8-core CPU coordinator that downloads R2 audio parts in parallel, slices them into
     15-min FLAC units, dispatches all units concurrently across up to 32 A10G/L4 GPUs,
@@ -1825,9 +1853,10 @@ def transcribe_space(payload: dict[str, Any]) -> None:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-@app.function(secrets=[public_secret])
+@app.function(secrets=[public_secret, sentry_secret])
 @modal.asgi_app()
 def enqueue_ingest():
+    _init_sentry()
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
 

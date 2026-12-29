@@ -4,6 +4,7 @@ import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { sentryVitePlugin } from '@sentry/vite-plugin';
 import { createDirectorMiddleware } from './server/directorMiddleware';
 import { AUDIO_PROXY_PATH, createAudioProxy } from './server/audioProxy';
 import { searchTranscriptLexical } from './server/transcriptSearchService';
@@ -442,6 +443,8 @@ export default defineConfig(({ mode }) => {
     return scriptStudioInstance(req, res);
   };
   const hmrEnabled = (env.VITE_HMR || process.env.VITE_HMR) === '1';
+  const sentryAuthToken = (env.SENTRY_AUTH_TOKEN || process.env.SENTRY_AUTH_TOKEN || '').trim();
+  const enableSentrySourcemaps = isPublicBuild && Boolean(sentryAuthToken);
   return {
     base: './',
     define: {
@@ -702,7 +705,20 @@ export class ErrorOverlay extends HTMLElement {}
           server.middlewares.use('/output', createOutputStatic(__dirname));
           server.middlewares.use('/speaker_samples', createSpeakerSamplesStatic(__dirname));
         },
-      }
+      },
+      ...(enableSentrySourcemaps
+        ? [
+            sentryVitePlugin({
+              org: env.SENTRY_ORG || process.env.SENTRY_ORG || 'spacepipe',
+              project: env.SENTRY_PROJECT || process.env.SENTRY_PROJECT || 'spacepipe-web',
+              authToken: sentryAuthToken,
+              sourcemaps: {
+                filesToDeleteAfterUpload: ['./dist-public/assets/**/*.map'],
+              },
+              telemetry: false,
+            }),
+          ]
+        : []),
     ],
     resolve: {
       alias: {
@@ -713,6 +729,7 @@ export class ErrorOverlay extends HTMLElement {}
       outDir: isPublicBuild ? 'dist-public' : 'dist',
       copyPublicDir: false,
       emptyOutDir: isPublicBuild,
+      sourcemap: enableSentrySourcemaps ? 'hidden' : false,
       chunkSizeWarningLimit: 600,
       rollupOptions: {
         output: {

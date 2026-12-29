@@ -98,6 +98,9 @@ export interface CloudEnv {
   DIRECTOR_MODEL?: string;
   DIRECTOR_DAILY_USER_LIMIT?: string;
   DIRECTOR_DAILY_GLOBAL_LIMIT?: string;
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  SENTRY_RELEASE?: string;
 }
 
 export interface PagesEventContext<E = CloudEnv, P = Record<string, string>> {

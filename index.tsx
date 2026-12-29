@@ -1,20 +1,53 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import * as Sentry from '@sentry/react';
 import './index.css';
 import App from './App';
+
+const EXTENSION_NOISE_MARKERS = [
+  'FILE_ERROR_NO_SPACE',
+  'ChromeMethodBFE',
+  '.ldb',
+  'globals-front.js',
+  'content.js',
+];
+
+function isExtensionNoise(text: string): boolean {
+  return EXTENSION_NOISE_MARKERS.some((marker) => text.includes(marker));
+}
+
+const sentryDsn = import.meta.env.VITE_SENTRY_DSN;
+if (typeof window !== 'undefined' && sentryDsn) {
+  Sentry.init({
+    dsn: sentryDsn,
+    environment: import.meta.env.VITE_SENTRY_ENVIRONMENT || (import.meta.env.MODE === 'public' ? 'production' : import.meta.env.MODE),
+    release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
+    integrations: [
+      Sentry.browserTracingIntegration(),
+      Sentry.replayIntegration(),
+    ],
+    tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? (import.meta.env.MODE === 'public' ? 0.2 : 1.0)),
+    replaysSessionSampleRate: 0.0,
+    replaysOnErrorSampleRate: 1.0,
+    beforeSend(event, hint) {
+      const err = hint?.originalException;
+      const msg =
+        (err && typeof err === 'object' && 'message' in err ? String((err as { message?: unknown }).message) : '') ||
+        event.exception?.values?.map((v) => v.value || '').join(' ') ||
+        event.message ||
+        '';
+      if (msg && isExtensionNoise(msg)) return null;
+      return event;
+    },
+  });
+}
 
 // Shield application from third-party browser extension storage/LevelDB failures
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
     const reason = event.reason;
     const msg = (reason && (reason.message || reason.stack || String(reason))) || '';
-    if (
-      msg.includes('FILE_ERROR_NO_SPACE') ||
-      msg.includes('ChromeMethodBFE') ||
-      msg.includes('.ldb') ||
-      msg.includes('globals-front.js') ||
-      msg.includes('content.js')
-    ) {
+    if (isExtensionNoise(msg)) {
       event.preventDefault();
       console.warn('[Extension Storage Handled] Suppressed third-party browser extension LevelDB storage rejection:', msg);
     }
@@ -23,12 +56,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('error', (event: ErrorEvent) => {
     const filename = event.filename || '';
     const msg = event.message || '';
-    if (
-      filename.includes('globals-front.js') ||
-      filename.includes('content.js') ||
-      msg.includes('FILE_ERROR_NO_SPACE') ||
-      msg.includes('ChromeMethodBFE')
-    ) {
+    if (isExtensionNoise(filename) || isExtensionNoise(msg)) {
       event.preventDefault();
       console.warn('[Extension Error Handled] Suppressed third-party browser extension runtime error:', msg);
     }
