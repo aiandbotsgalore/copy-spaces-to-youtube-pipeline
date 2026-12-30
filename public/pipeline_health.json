@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-30T05:03:44.776243+00:00",
+  "timestamp": "2026-12-30T13:43:56.160214+00:00",
   "overall_status": "CRITICAL",
   "voice_profiles": {
     "total": 60,
@@ -122,9 +122,18 @@
   "recent_failures_count": 13,
   "triaged_failures": [
     {
-      "run_id": 52679847759,
-      "name": "Kaggle GPU T4 x2 Batch (20261229_1ReNoomvZZVpkN_part3)",
-      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/52679847759",
+      "run_id": 52703451047,
+      "name": "Transcribe 20261229_1ReNoomvZZVpkN_part2 via modal",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/52703451047",
+      "root_cause": "Worker Credit Limit Exhausted",
+      "advice": "A cloud compute provider reported zero balance or reached its limit. Switch to Kaggle WhisperX worker or local CPU SpeechBrain/Whisper.",
+      "is_transient": false,
+      "action": "quarantined"
+    },
+    {
+      "run_id": 52702402527,
+      "name": "Kaggle GPU T4 x2 Batch (All Queued)",
+      "html_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/actions/runs/52702402527",
       "root_cause": "Worker Credit Limit Exhausted",
       "advice": "A cloud compute provider reported zero balance or reached its limit. Switch to Kaggle WhisperX worker or local CPU SpeechBrain/Whisper.",
       "is_transient": false,
@@ -132,6 +141,6 @@
     }
   ],
   "auto_retried_count": 0,
-  "quarantined_count": 1,
-  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-30 05:03:44 UTC_\n\n## What Broke and Why\n- **Transcribing (BROKEN):** The scheduled Kaggle transcription batch failed or stalled in queue. \u2014 _Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) have 0 named speakers where voice matching was expected; 13 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (20261229_1ReNoomvZZVpkN_part3)):** Worker Credit Limit Exhausted \u2014 _A cloud compute provider reported zero balance or reached its limit. Switch to Kaggle WhisperX worker or local CPU SpeechBrain/Whisper._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 42757 automated turn change(s) logged, 202 human-corrected turn(s) protected from overwrite.\n"
+  "quarantined_count": 2,
+  "plain_language_note": "# SpacePipe Pipeline Health \u2014 CRITICAL\n_Updated: 2026-12-30 13:43:56 UTC_\n\n## What Broke and Why\n- **Transcribing (BROKEN):** The scheduled Kaggle transcription batch failed or stalled in queue. \u2014 _Kaggle weekly free GPU quota may be out or the cluster stayed queued >20 min (free ZeroGPU fallback was triggered)._\n- **Speaker Labels (NEEDS ATTENTION):** 1 recent episode(s) have 0 named speakers where voice matching was expected; 13 recent episode(s) split into >20 generic Speaker labels. \u2014 _Older multi-chunk recordings over-split voices across chunks (fixed for new runs; re-diarize to clean old ones). Voice matching or diarization missed speakers on an enrolled-host recording. (1 other recent Spaces were hosted by unenrolled voices, which is normal.) Your manual corrections remain locked and protected._\n- **Workflow failed (Transcribe 20261229_1ReNoomvZZVpkN_part2 via modal):** Worker Credit Limit Exhausted \u2014 _A cloud compute provider reported zero balance or reached its limit. Switch to Kaggle WhisperX worker or local CPU SpeechBrain/Whisper._\n- **Workflow failed (Kaggle GPU T4 x2 Batch (All Queued)):** Worker Credit Limit Exhausted \u2014 _A cloud compute provider reported zero balance or reached its limit. Switch to Kaggle WhisperX worker or local CPU SpeechBrain/Whisper._\n\n**Working fine:** Tracking, Downloading.\n**Speaker protection log:** 42757 automated turn change(s) logged, 202 human-corrected turn(s) protected from overwrite.\n"
 }
