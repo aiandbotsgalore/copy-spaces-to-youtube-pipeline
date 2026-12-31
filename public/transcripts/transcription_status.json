@@ -1,16 +1,177 @@
 {
-  "last_updated": "2026-12-26T07:53:54.401506+00:00",
-  "total_episodes_with_audio": 1092,
-  "transcribed_count": 1092,
-  "untranscribed_count": 0,
+  "last_updated": "2026-12-31T11:27:52.894710+00:00",
+  "total_episodes_with_audio": 1125,
+  "transcribed_count": 1091,
+  "untranscribed_count": 34,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 0,
-  "focus_mode": "backlog",
+  "recent_untranscribed_count": 34,
+  "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 100.0,
-  "auto_chain_active": false,
-  "is_queue_complete": true,
+  "percent_complete": 97.0,
+  "auto_chain_active": true,
+  "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
-  "next_in_queue": []
+  "next_in_queue": [
+    {
+      "tag": "20261230_1OdLeEKmavpRey",
+      "name": "\ud83d\udc51\ud83d\udc3a \ud835\udfda\ud835\udfd8\ud835\udfda\ud835\udfdf: HELL WITH WOLVES \u2014  \u2728\ud835\udce3\ud835\udcf1\ud835\udcee \ud835\udcdf\ud835\udcfb\ud835\udcf8\ud835\udcf9\ud835\udcf1\ud835\udcee\ud835\udcec\ud835\udd02 \ud835\udce4\ud835\udcf7\ud835\udcef\ud835\udcf8\ud835\udcf5\ud835\udced\ud835\udcfc \ud83d\udd2e\ud83d\udd25 #ThreeKings",
+      "date": "Dec 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 309483113
+    },
+    {
+      "tag": "20261230_1POdoQMPLyWXrO",
+      "name": "\ud83d\udef8 UFO X Mind Games: Is This Community Hurting Our Mental Health? \ud83d\udc7d\ud83e\udd14 2026-12-30 22:29",
+      "date": "Dec 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 102569228
+    },
+    {
+      "tag": "20261230_1BlNjbKBBamzVA",
+      "name": "the final frontier  2026-12-30 20:59",
+      "date": "Dec 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 109814688
+    },
+    {
+      "tag": "20261230_1onjOELbqRlJpE",
+      "name": "KEAN RESPONDS 2026-12-30 20:03",
+      "date": "Dec 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 130917581
+    },
+    {
+      "tag": "20261230_1XydAeQPqkPqjJ",
+      "name": "Whats really happening with #LongCovid Clinical Trials?",
+      "date": "Dec 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 41299961
+    },
+    {
+      "tag": "20261230_1kERPKnlzOLrlq",
+      "name": "lil spaceship \ud83d\ude80  2026-12-30 19:11",
+      "date": "Dec 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 100922119
+    },
+    {
+      "tag": "20261230_1evrbYpWKOaBWY",
+      "name": "UFOx_TOTAL_HONESTY",
+      "date": "Dec 30, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 63351544
+    },
+    {
+      "tag": "20261229_1qVMEkRKVBqqBp",
+      "name": "7 hells | 7 heavens |",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 307030829
+    },
+    {
+      "tag": "20261229_1ReNoomvZZVpkN_part3",
+      "name": "Night Walker pt. 3nis 2026-12-30 03:17 (Part 3)",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 67852582
+    },
+    {
+      "tag": "20261229_1ReNoomvZZVpkN_part2",
+      "name": "Night Walker pt. 3 2026-12-29 22:02 (Part 2)",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 307968484
+    },
+    {
+      "tag": "20261229_1ReNoomvZZVpkN",
+      "name": "Night Walker pt. 3 2026-12-29 16:47 (Part 1)",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 310255101
+    },
+    {
+      "tag": "20261229_1onjmJvlERnvWN",
+      "name": "Get to know Spaces 2026-12-29 21:56",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 1555775
+    },
+    {
+      "tag": "20261229_1NgdvYKykNNajK",
+      "name": "What do you want to talk about? 2026-12-29 07:11",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 42774405
+    },
+    {
+      "tag": "20261229_1ybyeKPdNneWNp",
+      "name": "What's happening? Vol. 37 2026-12-29 04:56",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 978039
+    },
+    {
+      "tag": "20261229_1MEdlNVpolrEJd",
+      "name": "UFOx_TOXIC_HAPPY_HOUR",
+      "date": "Dec 29, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 88569686
+    },
+    {
+      "tag": "20261228_1KoNZezBeEmkMY",
+      "name": "UFO COLD COFFEE",
+      "date": "Dec 28, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 54383347
+    },
+    {
+      "tag": "20261228_1evrJgozRkJRbp",
+      "name": "MIDNIGHT SEANCE \ud83d\udc7e 2026-12-28 06:05",
+      "date": "Dec 28, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 23166653
+    },
+    {
+      "tag": "20261228_1VNdXnYkOpegyW",
+      "name": "Flat Earthers are Feds or Fools! Change my mind!!! 2026-12-28 01:32",
+      "date": "Dec 28, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 196552713
+    },
+    {
+      "tag": "20261227_1aWaMjlMWJVXnP",
+      "name": "Flat Earth Takeover 2026-12-28 01:08",
+      "date": "Dec 27, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 63116671
+    },
+    {
+      "tag": "20261227_1AMNlpnYEWLOdv",
+      "name": "UFOx_THE_EARTH_IS_A_GLOBE_2026-12-28_00_00",
+      "date": "Dec 27, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 76730385
+    }
+  ]
 }

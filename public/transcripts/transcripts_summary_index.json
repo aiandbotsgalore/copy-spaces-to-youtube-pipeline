@@ -1,5 +1,23 @@
 [
   {
+    "release_id": 504722744,
+    "release_tag": "20261231_1ReNrlqkypkNNJ",
+    "title": "UFOx_UFO_BROS_ARE_IDIOTS",
+    "published_at": "2026-12-31T00:47:38Z",
+    "episode_date": "2026-12-31",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261231_1ReNrlqkypkNNJ/20261231_1ReNrlqkypkNNJ_UFOx_UFO_BROS_ARE_IDIOTS.m4a",
+    "segment_count": 57,
+    "body": "- **Space Title:** UFOx_UFO_BROS_ARE_IDIOTS\n- **Duration:** 00:03:40\n- **Processed:** 20261231_1ReNrlqkypkNNJ\n- **Source ID:** 1ReNrlqkypkNNJ\n\n---\nMETADATA::DURATION::00:03:40\nMETADATA::SOURCE_ID::1ReNrlqkypkNNJ\nMETADATA::EPISODE_DATE::20261231\nMETADATA::HOST::\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 220,
+    "host_handle": null,
+    "speakers": [
+      "Speaker 1",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4"
+    ]
+  },
+  {
     "release_id": 498163586,
     "release_tag": "20261226_1AMNgjzWyOrmmy",
     "title": "Post Christmas  2026-12-26 02:20",
