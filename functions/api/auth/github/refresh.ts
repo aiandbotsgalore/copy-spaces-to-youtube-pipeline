@@ -13,7 +13,7 @@ function readCookie(cookieHeader: string | null, name: string): string | null {
       try {
         return decodeURIComponent(raw);
       } catch {
-        return raw;
+        return null;
       }
     }
   }
@@ -31,6 +31,12 @@ function clearRefreshCookie(isHttps: boolean): string {
   ].join('; ');
 }
 
+const JSON_HEADERS = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+};
+
 export const onRequestPost = async (context: { request: Request; env: Env }): Promise<Response> => {
   const reqUrl = new URL(context.request.url);
   const isHttps = reqUrl.protocol === 'https:';
@@ -40,7 +46,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
   if (origin && origin !== reqUrl.origin) {
     return new Response(JSON.stringify({ ok: false, error: 'Forbidden origin' }), {
       status: 403,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      headers: JSON_HEADERS,
     });
   }
 
@@ -49,18 +55,20 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
   if (!clientId || !clientSecret) {
     return new Response(JSON.stringify({ ok: false, error: 'GitHub App not configured' }), {
       status: 503,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      headers: JSON_HEADERS,
     });
   }
 
   const refreshToken = readCookie(context.request.headers.get('Cookie'), 'sp_gh_refresh');
-  if (!refreshToken) {
+  if (!refreshToken || refreshToken.length > 1024) {
     return new Response(JSON.stringify({ ok: false, error: 'No refresh session' }), {
       status: 401,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      headers: JSON_HEADERS,
     });
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10_000);
   try {
     const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
@@ -75,37 +83,45 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
       }),
+      signal: controller.signal,
     });
 
     if (!tokenRes.ok) {
+      await tokenRes.body?.cancel().catch(() => {});
       return new Response(JSON.stringify({ ok: false, error: `GitHub refresh failed (HTTP ${tokenRes.status})` }), {
         status: 502,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        headers: JSON_HEADERS,
       });
     }
 
-    const tokenJson = (await tokenRes.json()) as {
-      access_token?: string;
-      expires_in?: number;
-      refresh_token?: string;
-      refresh_token_expires_in?: number;
-      error?: string;
-      error_description?: string;
+    const rawJson = (await tokenRes.json().catch(() => null)) as unknown;
+    if (!rawJson || typeof rawJson !== 'object' || Array.isArray(rawJson)) {
+      return new Response(JSON.stringify({ ok: false, error: 'GitHub returned an invalid refresh response' }), {
+        status: 502,
+        headers: JSON_HEADERS,
+      });
+    }
+
+    const tokenJson = rawJson as {
+      access_token?: unknown;
+      expires_in?: unknown;
+      refresh_token?: unknown;
+      refresh_token_expires_in?: unknown;
+      error?: unknown;
+      error_description?: unknown;
     };
 
-    if (!tokenJson.access_token) {
-      const headers = new Headers({
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-      });
+    const accessToken =
+      typeof tokenJson.access_token === 'string' ? tokenJson.access_token.trim() : '';
+    if (!accessToken) {
+      const headers = new Headers(JSON_HEADERS);
       headers.append('Set-Cookie', clearRefreshCookie(isHttps));
-      return new Response(
-        JSON.stringify({
-          ok: false,
-          error: tokenJson.error_description || tokenJson.error || 'Refresh token expired or revoked',
-        }),
-        { status: 401, headers }
-      );
+      const errMsg = (
+        (typeof tokenJson.error_description === 'string' && tokenJson.error_description.trim()) ||
+        (typeof tokenJson.error === 'string' && tokenJson.error.trim()) ||
+        'Refresh token expired or revoked'
+      ).slice(0, 240);
+      return new Response(JSON.stringify({ ok: false, error: errMsg }), { status: 401, headers });
     }
 
     const expiresAt =
@@ -113,12 +129,10 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
         ? Date.now() + tokenJson.expires_in * 1000
         : null;
 
-    const headers = new Headers({
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-    });
+    const headers = new Headers(JSON_HEADERS);
 
-    if (tokenJson.refresh_token) {
+    if (typeof tokenJson.refresh_token === 'string' && tokenJson.refresh_token.trim()) {
+      const nextRefresh = tokenJson.refresh_token.trim();
       const maxAge =
         typeof tokenJson.refresh_token_expires_in === 'number' &&
         Number.isFinite(tokenJson.refresh_token_expires_in) &&
@@ -128,7 +142,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
       headers.append(
         'Set-Cookie',
         [
-          `sp_gh_refresh=${encodeURIComponent(tokenJson.refresh_token)}`,
+          `sp_gh_refresh=${encodeURIComponent(nextRefresh)}`,
           'HttpOnly',
           'SameSite=Lax',
           'Path=/api/auth/github',
@@ -141,15 +155,23 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
     return new Response(
       JSON.stringify({
         ok: true,
-        access_token: tokenJson.access_token,
+        access_token: accessToken,
         expires_at: expiresAt,
       }),
       { status: 200, headers }
     );
-  } catch {
-    return new Response(JSON.stringify({ ok: false, error: 'Network error while refreshing session' }), {
-      status: 502,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-    });
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return new Response(
+      JSON.stringify({
+        ok: false,
+        error: isTimeout
+          ? 'GitHub refresh timed out. Please try again.'
+          : 'Network error while refreshing session',
+      }),
+      { status: 502, headers: JSON_HEADERS }
+    );
+  } finally {
+    clearTimeout(timeoutId);
   }
 };

@@ -36,7 +36,16 @@ function buildHandoffHtml(
     ...(isHttps ? ['Secure'] : []),
   ].join('; ');
 
-  const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const normalizedPayload =
+    typeof payload.error === 'string' && payload.error.length > 240
+      ? { ...payload, error: payload.error.slice(0, 240) }
+      : payload;
+
+  const safeJson = JSON.stringify(normalizedPayload)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -73,6 +82,7 @@ function buildHandoffHtml(
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
   });
   headers.append('Set-Cookie', clearStateCookie);
 
@@ -118,6 +128,8 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     return buildHandoffHtml({ error: 'Invalid or expired sign-in state. Please try signing in again.' }, isHttps);
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10_000);
   try {
     const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
@@ -132,26 +144,36 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
         code,
         redirect_uri: `${reqUrl.origin}/api/auth/github/callback`,
       }),
+      signal: controller.signal,
     });
 
     if (!tokenRes.ok) {
+      await tokenRes.body?.cancel().catch(() => {});
       return buildHandoffHtml({ error: `GitHub token exchange failed (HTTP ${tokenRes.status}).` }, isHttps);
     }
 
-    const tokenJson = (await tokenRes.json()) as {
-      access_token?: string;
-      expires_in?: number;
-      refresh_token?: string;
-      refresh_token_expires_in?: number;
-      error?: string;
-      error_description?: string;
+    const rawJson = (await tokenRes.json().catch(() => null)) as unknown;
+    if (!rawJson || typeof rawJson !== 'object' || Array.isArray(rawJson)) {
+      return buildHandoffHtml({ error: 'GitHub returned an invalid token response.' }, isHttps);
+    }
+
+    const tokenJson = rawJson as {
+      access_token?: unknown;
+      expires_in?: unknown;
+      refresh_token?: unknown;
+      refresh_token_expires_in?: unknown;
+      error?: unknown;
+      error_description?: unknown;
     };
 
-    if (!tokenJson.access_token) {
-      return buildHandoffHtml(
-        { error: tokenJson.error_description || tokenJson.error || 'GitHub did not return an access token.' },
-        isHttps
-      );
+    const accessToken =
+      typeof tokenJson.access_token === 'string' ? tokenJson.access_token.trim() : '';
+    if (!accessToken) {
+      const errMsg =
+        (typeof tokenJson.error_description === 'string' && tokenJson.error_description.trim()) ||
+        (typeof tokenJson.error === 'string' && tokenJson.error.trim()) ||
+        'GitHub did not return an access token.';
+      return buildHandoffHtml({ error: errMsg }, isHttps);
     }
 
     const expiresAt =
@@ -159,13 +181,32 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
         ? Date.now() + tokenJson.expires_in * 1000
         : null;
 
+    const refreshToken =
+      typeof tokenJson.refresh_token === 'string' && tokenJson.refresh_token.trim()
+        ? tokenJson.refresh_token.trim()
+        : undefined;
+    const refreshTokenMaxAge =
+      typeof tokenJson.refresh_token_expires_in === 'number'
+        ? tokenJson.refresh_token_expires_in
+        : undefined;
+
     return buildHandoffHtml(
-      { token: tokenJson.access_token, expiresAt },
+      { token: accessToken, expiresAt },
       isHttps,
-      tokenJson.refresh_token,
-      tokenJson.refresh_token_expires_in
+      refreshToken,
+      refreshTokenMaxAge
     );
-  } catch {
-    return buildHandoffHtml({ error: 'Network error while completing GitHub sign-in.' }, isHttps);
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return buildHandoffHtml(
+      {
+        error: isTimeout
+          ? 'GitHub sign-in timed out. Please try again.'
+          : 'Network error while completing GitHub sign-in.',
+      },
+      isHttps
+    );
+  } finally {
+    clearTimeout(timeoutId);
   }
 };

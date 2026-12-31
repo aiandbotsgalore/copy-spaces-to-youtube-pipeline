@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -169,30 +170,77 @@ def _verify_hmac(secret: str, timestamp_header: str, signature_header: str, raw_
     return hmac.compare_digest(provided, expected)
 
 
-def _post_signed_callback(callback_url: str, secret: str, data: dict[str, Any]) -> None:
+def _is_safe_space_r2_key(r2_key: str, user_id: str, space_id: str) -> bool:
+    if not isinstance(r2_key, str) or not user_id or not space_id:
+        return False
+    if "\\" in r2_key or "\x00" in r2_key:
+        return False
+    prefix = f"u/{user_id}/spaces/{space_id}/"
+    if not r2_key.startswith(prefix) or len(r2_key) <= len(prefix):
+        return False
+    return not any(seg == ".." for seg in r2_key.split("/"))
+
+
+def _is_permanent_not_found(lower_out: str) -> bool:
+    if re.search(r"\b(?:http error 404|404:?\s*not found|space not found)\b", lower_out):
+        return True
+    return (
+        "not found" in lower_out
+        and "fragment" not in lower_out
+        and "command not found" not in lower_out
+    )
+
+
+def _post_signed_callback(
+    callback_url: str,
+    secret: str,
+    data: dict[str, Any],
+    max_attempts: int = 3,
+) -> None:
     parsed = urllib.parse.urlparse(callback_url)
     if parsed.scheme != "https" and parsed.hostname not in ("localhost", "127.0.0.1"):
         raise ValueError("Callback URL must use https://")
     body = json.dumps(data, separators=(",", ":")).encode("utf-8")
-    ts = str(int(time.time()))
-    sig = hmac.new(
-        secret.encode("utf-8"),
-        f"{ts}.".encode("utf-8") + body,
-        hashlib.sha256,
-    ).hexdigest()
-    req = urllib.request.Request(
-        callback_url,
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "X-SpacePipe-Timestamp": ts,
-            "X-SpacePipe-Signature": f"sha256={sig}",
-            "User-Agent": "SpacePipe-Public-Ingest/2.0",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        resp.read()
+    attempts = max(1, int(max_attempts))
+    for attempt in range(1, attempts + 1):
+        ts = str(int(time.time()))
+        sig = hmac.new(
+            secret.encode("utf-8"),
+            f"{ts}.".encode("utf-8") + body,
+            hashlib.sha256,
+        ).hexdigest()
+        req = urllib.request.Request(
+            callback_url,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "X-SpacePipe-Timestamp": ts,
+                "X-SpacePipe-Signature": f"sha256={sig}",
+                "User-Agent": "SpacePipe-Public-Ingest/2.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                resp.read()
+            return
+        except urllib.error.HTTPError as http_err:
+            try:
+                http_err.read()
+            except Exception:
+                pass
+            finally:
+                try:
+                    http_err.close()
+                except Exception:
+                    pass
+            retryable = http_err.code == 429 or 500 <= http_err.code < 600
+            if not retryable or attempt >= attempts:
+                raise
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if attempt >= attempts:
+                raise
+        time.sleep(1.5 * attempt)
 
 
 def _validate_url(raw_url: str) -> str:
@@ -481,6 +529,7 @@ def ingest_space(payload: dict[str, Any]) -> None:
                     "stage_label": stage_label,
                     "progress_pct": progress_pct,
                 },
+                max_attempts=1,
             )
         except Exception:
             pass
@@ -601,6 +650,17 @@ def ingest_space(payload: dict[str, Any]) -> None:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 timed_out = True
+            finally:
+                if timed_out:
+                    try:
+                        proc.wait(timeout=5)
+                    except Exception:
+                        pass
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except Exception:
+                        pass
 
             combined_out = "\n".join(out_tail)
             if timed_out:
@@ -634,7 +694,7 @@ def ingest_space(payload: dict[str, Any]) -> None:
                     internal_error=combined_out[:600],
                 )
                 return
-            if "not found" in lower_out or "404" in lower_out:
+            if _is_permanent_not_found(lower_out):
                 send_failure(
                     "Space not found. Double-check the link and try again.",
                     failure_category="permanent",
@@ -1605,6 +1665,7 @@ def transcribe_space(payload: dict[str, Any]) -> None:
     completion_id = f"tr:{job_id}:{int(time.time() * 1000)}"
 
     def send_cb(data: dict[str, Any]) -> None:
+        is_terminal = data.get("status") in ("ready", "failed")
         try:
             _post_signed_callback(
                 callback_url,
@@ -1616,6 +1677,7 @@ def transcribe_space(payload: dict[str, Any]) -> None:
                     "user_id": user_id,
                     **data,
                 },
+                max_attempts=3 if is_terminal else 1,
             )
         except Exception as cb_err:
             print(f"[transcribe_space] callback warning: {cb_err}", flush=True)
@@ -1623,7 +1685,14 @@ def transcribe_space(payload: dict[str, Any]) -> None:
     tmpdir = Path(tempfile.mkdtemp(prefix="sp_tr_coord_"))
     try:
         if not parts:
-            send_cb({"status": "failed", "completion_id": completion_id, "error_message": "No audio parts found to transcribe."})
+            send_cb(
+                {
+                    "status": "failed",
+                    "completion_id": completion_id,
+                    "failure_category": "permanent",
+                    "error_message": "No audio parts found to transcribe.",
+                }
+            )
             return
 
         r2_endpoint = os.environ["PUBLIC_R2_ENDPOINT"].strip()
@@ -1646,7 +1715,7 @@ def transcribe_space(payload: dict[str, Any]) -> None:
 
         for idx, p in enumerate(parts):
             r2_key = str(p["r2_key"])
-            if not r2_key.startswith(f"u/{user_id}/spaces/{space_id}/"):
+            if not _is_safe_space_r2_key(r2_key, user_id, space_id):
                 raise ValueError("Invalid R2 key namespace")
 
             local_audio = tmpdir / f"part_{idx + 1}.audio"
@@ -1874,6 +1943,8 @@ def enqueue_ingest():
 
         try:
             payload = json.loads(raw_body.decode("utf-8"))
+            if not isinstance(payload, dict):
+                return JSONResponse({"ok": False, "error": "Request body must be a JSON object"}, status_code=400)
             _validate_url(str(payload.get("source_url", "")))
             required = ("job_id", "space_id", "user_id", "callback_url", "max_allowed_bytes")
             for k in required:
@@ -1897,9 +1968,13 @@ def enqueue_ingest():
 
         try:
             payload = json.loads(raw_body.decode("utf-8"))
+            if not isinstance(payload, dict):
+                return JSONResponse({"ok": False, "error": "Request body must be a JSON object"}, status_code=400)
             for k in ("job_id", "space_id", "user_id", "callback_url", "parts"):
                 if k not in payload:
                     return JSONResponse({"ok": False, "error": f"Missing field: {k}"}, status_code=400)
+            if not isinstance(payload.get("parts"), list):
+                return JSONResponse({"ok": False, "error": "Field 'parts' must be an array"}, status_code=400)
         except Exception as exc:
             return JSONResponse({"ok": False, "error": f"Missing or invalid payload: {exc}"}, status_code=400)
 

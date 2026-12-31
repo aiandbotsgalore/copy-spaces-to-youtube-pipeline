@@ -520,6 +520,69 @@ class TestModalPublicIngestResilience(unittest.TestCase):
         self.assertNotIn("key=", gemini_reqs[0][0])
         self.assertEqual(gemini_reqs[0][1].get("x-goog-api-key"), "AIza_test")
 
+    def test_post_signed_callback_retries_5xx_with_fresh_sig_and_stops_on_401(self):
+        import urllib.error
+
+        seen_headers: list[tuple[str, str]] = []
+
+        class _OkResp:
+            def read(self):
+                return b'{"ok":true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        calls = {"n": 0}
+
+        def _flaky_urlopen(req, timeout=30):
+            calls["n"] += 1
+            hdrs = {k.lower(): v for k, v in req.header_items()}
+            seen_headers.append((hdrs.get("x-spacepipe-timestamp", ""), hdrs.get("x-spacepipe-signature", "")))
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(req.full_url, 503, "Service Unavailable", hdrs=None, fp=None)
+            return _OkResp()
+
+        with mock.patch("time.sleep") as m_sleep:
+            with mock.patch("time.time", side_effect=[1700000000, 1700000005]):
+                with mock.patch("urllib.request.urlopen", side_effect=_flaky_urlopen):
+                    self.mod._post_signed_callback("https://spacepipe.app/api/cb", "secret", {"status": "ready"})
+
+        self.assertEqual(calls["n"], 2)
+        m_sleep.assert_called_once()
+        self.assertNotEqual(seen_headers[0][0], seen_headers[1][0])
+        self.assertNotEqual(seen_headers[0][1], seen_headers[1][1])
+
+        calls_401 = {"n": 0}
+
+        def _auth_fail(req, timeout=30):
+            calls_401["n"] += 1
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", hdrs=None, fp=None)
+
+        with mock.patch("time.sleep") as m_sleep_401:
+            with mock.patch("urllib.request.urlopen", side_effect=_auth_fail):
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.mod._post_signed_callback("https://spacepipe.app/api/cb", "secret", {"status": "ready"})
+        self.assertEqual(calls_401["n"], 1)
+        m_sleep_401.assert_not_called()
+
+    def test_safe_space_r2_key_and_permanent_not_found_helpers(self):
+        self.assertTrue(self.mod._is_safe_space_r2_key("u/u1/spaces/s1/part-1.m4a", "u1", "s1"))
+        self.assertFalse(self.mod._is_safe_space_r2_key("u/u1/spaces/s1/", "u1", "s1"))
+        self.assertFalse(self.mod._is_safe_space_r2_key("u/u1/spaces/s1/../s2/part-1.m4a", "u1", "s1"))
+        self.assertFalse(self.mod._is_safe_space_r2_key("u/u1/spaces/s1/part\\1.m4a", "u1", "s1"))
+        self.assertFalse(self.mod._is_safe_space_r2_key("u/u1/spaces/s1/part\x00.m4a", "u1", "s1"))
+        self.assertFalse(self.mod._is_safe_space_r2_key("u/u2/spaces/s1/part-1.m4a", "u1", "s1"))
+
+        self.assertTrue(self.mod._is_permanent_not_found("error: unable to download json metadata: http error 404: not found"))
+        self.assertTrue(self.mod._is_permanent_not_found("space not found"))
+        self.assertTrue(self.mod._is_permanent_not_found("error: [twitter:spaces] 1abc: not found"))
+        self.assertFalse(self.mod._is_permanent_not_found("downloaded 1404 bytes of fragment"))
+        self.assertFalse(self.mod._is_permanent_not_found("fragment 12 not found, retrying"))
+        self.assertFalse(self.mod._is_permanent_not_found("ffmpeg: command not found"))
+
 
 if __name__ == "__main__":
     unittest.main()
