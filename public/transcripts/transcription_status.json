@@ -1,26 +1,18 @@
 {
-  "last_updated": "2026-12-31T14:20:16.641166+00:00",
+  "last_updated": "2026-12-31T14:25:14.644257+00:00",
   "total_episodes_with_audio": 1125,
-  "transcribed_count": 1094,
-  "untranscribed_count": 31,
+  "transcribed_count": 1096,
+  "untranscribed_count": 29,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 31,
+  "recent_untranscribed_count": 29,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 97.2,
+  "percent_complete": 97.4,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261230_1BlNjbKBBamzVA",
-      "name": "the final frontier  2026-12-30 20:59",
-      "date": "Dec 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 109814688
-    },
     {
       "tag": "20261230_1onjOELbqRlJpE",
       "name": "KEAN RESPONDS 2026-12-30 20:03",
@@ -28,14 +20,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 130917581
-    },
-    {
-      "tag": "20261230_1kERPKnlzOLrlq",
-      "name": "lil spaceship \ud83d\ude80  2026-12-30 19:11",
-      "date": "Dec 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 100922119
     },
     {
       "tag": "20261230_1evrbYpWKOaBWY",
@@ -172,6 +156,22 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 198993439
+    },
+    {
+      "tag": "20261227_1peaOQVzMOZVqO",
+      "name": "Buried or Planted? \ud83c\udf31\u2744\ufe0f\ud83c\udf41TaoSaturdays 6/81\u262f\ufe0f 2026-12-27 07:12",
+      "date": "Dec 27, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 150278857
+    },
+    {
+      "tag": "20261227_1NgdmvzglAYWOg",
+      "name": "WAITING ROOM 2026-12-27 03:41",
+      "date": "Dec 27, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 54235970
     }
   ]
 }
