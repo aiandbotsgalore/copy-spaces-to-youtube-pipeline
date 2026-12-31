@@ -241,6 +241,23 @@
     ]
   },
   {
+    "release_id": 503378234,
+    "release_tag": "20261230_1evrbYpWKOaBWY",
+    "title": "UFOx_TOTAL_HONESTY",
+    "published_at": "2026-12-30T03:33:43Z",
+    "episode_date": "2026-12-30",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261230_1evrbYpWKOaBWY/20261230_1evrbYpWKOaBWY_UFOx_TOTAL_HONESTY.m4a",
+    "segment_count": 264,
+    "body": "- **Space Title:** UFOx_TOTAL_HONESTY\n- **Duration:** 01:28:38\n- **Processed:** 20261230_1evrbYpWKOaBWY\n- **Source ID:** 1evrbYpWKOaBWY\n\n---\nMETADATA::DURATION::01:28:38\nMETADATA::SOURCE_ID::1evrbYpWKOaBWY\nMETADATA::EPISODE_DATE::20261230\nMETADATA::HOST::\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 5318,
+    "host_handle": null,
+    "speakers": [
+      "Gabe",
+      "Speaker 2",
+      "Speaker 3"
+    ]
+  },
+  {
     "release_id": 498163586,
     "release_tag": "20261226_1AMNgjzWyOrmmy",
     "title": "Post Christmas  2026-12-26 02:20",
