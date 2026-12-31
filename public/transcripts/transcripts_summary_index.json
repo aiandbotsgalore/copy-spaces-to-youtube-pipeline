@@ -123,6 +123,26 @@
     ]
   },
   {
+    "release_id": 504616738,
+    "release_tag": "20261230_1BlNjbKBBamzVA",
+    "title": "the final frontier  2026-12-30 20:59",
+    "published_at": "2026-12-30T22:55:54Z",
+    "episode_date": "2026-12-30",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261230_1BlNjbKBBamzVA/20261230_1BlNjbKBBamzVA_the_final_frontier_2026-12-30_20_59.m4a",
+    "segment_count": 711,
+    "body": "- **Space Title:** the final frontier  2026-12-30 20:59\n- **Duration:** 01:51:16\n- **Processed:** 20261230_1BlNjbKBBamzVA\n- **Source ID:** 1BlNjbKBBamzVA\n\n---\nMETADATA::DURATION::01:51:16\nMETADATA::SOURCE_ID::1BlNjbKBBamzVA\nMETADATA::EPISODE_DATE::20261230\nMETADATA::HOST::studentomystery\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 6676,
+    "host_handle": "studentomystery",
+    "speakers": [
+      "Lin",
+      "Oor",
+      "Sassha",
+      "Speaker 3",
+      "Speaker 5",
+      "Speaker 6"
+    ]
+  },
+  {
     "release_id": 504555088,
     "release_tag": "20261230_1XydAeQPqkPqjJ",
     "title": "Whats really happening with #LongCovid Clinical Trials?",
