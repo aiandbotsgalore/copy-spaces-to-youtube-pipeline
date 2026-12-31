@@ -45,7 +45,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
       .all<CloudSpacePartRow>(),
     db
       .prepare(
-        `SELECT space_id, job_type, status, stage_label, progress_pct, error_message, started_at, created_at
+        `SELECT space_id, job_type, status, stage_label, progress_pct, error_message, failure_category, started_at, created_at
            FROM ingest_jobs
           WHERE user_id = ?
           ORDER BY created_at DESC`
@@ -58,16 +58,19 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         stage_label: string;
         progress_pct: number;
         error_message: string | null;
+        failure_category: string | null;
         started_at: string | null;
         created_at: string;
       }>(),
   ]);
 
   type JobSummary = {
+    job_type: string;
     status: string;
     stage_label: string;
     progress_pct: number;
     error_message: string | null;
+    failure_category: string | null;
     started_at: string | null;
     created_at: string;
   };
@@ -120,18 +123,23 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
             ? 'Optimizing & saving audio…'
             : 'Downloading Space audio…';
       const defaultIngestPct = s.status === 'queued' ? 6 : s.status === 'splitting' ? 72 : 18;
+      const rawIngestPct = ingestJob?.progress_pct;
       const ingestPct = isIngestActive
-        ? Math.min(99, Math.max(5, Math.round(ingestJob?.progress_pct || defaultIngestPct)))
+        ? Math.min(99, Math.max(5, Math.round(Number.isFinite(rawIngestPct) && (rawIngestPct as number) > 0 ? (rawIngestPct as number) : defaultIngestPct)))
         : 100;
 
       const trJob = latestTrJobBySpace.get(s.id);
+      const audioCleared = Boolean(s.audio_cleared_at);
       const trActive =
         !hasTranscript &&
+        !audioCleared &&
         Boolean(
           s.status === 'transcribing' ||
             (trJob && (trJob.status === 'queued' || trJob.status === 'downloading' || trJob.status === 'splitting'))
         );
-      const trFailed = !hasTranscript && trJob?.status === 'failed';
+      const trFailed = !hasTranscript && !audioCleared && trJob?.status === 'failed';
+      const rawTrPct = trJob?.progress_pct;
+      const ingestJobType = ingestJob?.job_type === 'local_upload' ? 'local_upload' : 'url_ingest';
       return {
         id: s.id,
         sourceUrl: s.source_url,
@@ -142,7 +150,9 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         recordedAt: s.recorded_at,
         durationSec: s.duration_sec,
         status: s.status,
-        errorMessage: s.error_message ? sanitizeUserFacingError(s.error_message, 'url_ingest') : null,
+        errorMessage: s.error_message
+          ? sanitizeUserFacingError(s.error_message, ingestJobType, ingestJob?.failure_category)
+          : null,
         youtubeStatus: s.youtube_status,
         ingestStage: isIngestActive ? (ingestJob?.stage_label || defaultIngestStage) : null,
         ingestProgressPct: ingestPct,
@@ -155,15 +165,17 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         transcribeProgressPct: hasTranscript
           ? 100
           : trActive
-            ? Math.min(99, Math.max(5, Math.round(trJob?.progress_pct || 8)))
+            ? Math.min(99, Math.max(5, Math.round(Number.isFinite(rawTrPct) && (rawTrPct as number) > 0 ? (rawTrPct as number) : 8)))
             : 0,
         transcribeStartedAt: trActive ? (trJob?.started_at || trJob?.created_at || s.created_at) : null,
         transcribeError:
-          trFailed && trJob ? sanitizeUserFacingError(trJob.error_message, 'transcribe') : null,
+          trFailed && trJob
+            ? sanitizeUserFacingError(trJob.error_message, 'transcribe', trJob.failure_category)
+            : null,
         audioClearedAt: s.audio_cleared_at,
         totalBytes: s.total_bytes,
         createdAt: s.created_at,
-        parts: s.audio_cleared_at ? [] : (partsBySpace.get(s.id) || []),
+        parts: audioCleared ? [] : (partsBySpace.get(s.id) || []),
       };
     }),
   });

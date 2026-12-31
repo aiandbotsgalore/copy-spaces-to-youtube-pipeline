@@ -17,9 +17,9 @@ import type {
 
 const VALID_FEEDS = new Set<FeedKind>(['podcast.xml', 'podcast_archive.xml', 'clips.xml']);
 
-export const onRequestGet = async (
+async function handleFeedRequest(
   context: PagesEventContext<CloudEnv, { slug: string; feed: string }>
-): Promise<Response> => {
+): Promise<Response> {
   const db = context.env.CLOUD_DB;
   if (!db) {
     return new Response('Feed storage not configured', { status: 503 });
@@ -113,12 +113,19 @@ export const onRequestGet = async (
     clips,
   });
 
-  return new Response(xml, {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/rss+xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=60',
-      'Access-Control-Allow-Origin': '*',
-    },
-  });
-};
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/rss+xml; charset=utf-8',
+    'Cache-Control': 'public, max-age=60',
+    'Access-Control-Allow-Origin': '*',
+    'Content-Length': String(new TextEncoder().encode(xml).byteLength),
+  };
+
+  if (context.request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers });
+  }
+
+  return new Response(xml, { status: 200, headers });
+}
+
+export const onRequestGet = handleFeedRequest;
+export const onRequestHead = handleFeedRequest;

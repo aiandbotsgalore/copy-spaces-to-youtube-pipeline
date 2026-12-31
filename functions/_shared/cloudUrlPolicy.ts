@@ -157,3 +157,44 @@ export function isSafeScopedR2Key(key: string, expectedPrefix: string): boolean 
     !key.includes('\0')
   );
 }
+
+export interface ParsedByteRange {
+  offset: number;
+  length: number;
+  start: number;
+  end: number;
+}
+
+/**
+ * Parses an HTTP `Range` header (`bytes=...`, case-insensitive per RFC 9110)
+ * for a known resource size. Takes the first range spec when multiple are sent.
+ */
+export function parseRangeHeader(
+  rangeHeader: string | null,
+  totalSize: number
+): ParsedByteRange | null {
+  if (!rangeHeader || !Number.isFinite(totalSize) || totalSize <= 0) return null;
+  const trimmed = rangeHeader.trim();
+  if (!/^bytes=/i.test(trimmed)) return null;
+  const spec = trimmed.slice(6).split(',')[0].trim();
+  const m = spec.match(/^(\d*)-(\d*)$/);
+  if (!m) return null;
+  const [, rawStart, rawEnd] = m;
+  if (!rawStart && !rawEnd) return null;
+
+  let start = rawStart ? Number(rawStart) : 0;
+  let end = rawEnd ? Number(rawEnd) : totalSize - 1;
+
+  if (!rawStart && rawEnd) {
+    const suffixLen = Number(rawEnd);
+    if (!Number.isFinite(suffixLen) || suffixLen <= 0) return null;
+    start = Math.max(0, totalSize - suffixLen);
+    end = totalSize - 1;
+  }
+
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
+    return null;
+  }
+  end = Math.min(end, totalSize - 1);
+  return { offset: start, length: end - start + 1, start, end };
+}

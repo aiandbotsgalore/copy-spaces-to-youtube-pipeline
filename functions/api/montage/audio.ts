@@ -16,6 +16,7 @@
  */
 import { getAuthenticatedUser } from '../../_shared/cloudAuth';
 import type { CloudEnv, PagesEventContext, StoredAudioMime } from '../../_shared/cloudTypes';
+import { extensionForMime, parseRangeHeader } from '../../_shared/cloudUrlPolicy';
 import { isAllowedPublicReleaseUrl, proxyPublicReleaseStream } from '../fetch-asset';
 
 const PREROLL_SEC = 0.8;
@@ -26,34 +27,6 @@ interface OwnedMediaRow {
   mime_type: StoredAudioMime;
   size_bytes: number;
   etag: string | null;
-}
-
-function parseRangeHeader(
-  rangeHeader: string | null,
-  totalSize: number
-): { offset: number; length: number; start: number; end: number } | null {
-  if (!rangeHeader || !rangeHeader.startsWith('bytes=') || totalSize <= 0) return null;
-  const spec = rangeHeader.slice(6).split(',')[0].trim();
-  const m = spec.match(/^(\d*)-(\d*)$/);
-  if (!m) return null;
-  const [, rawStart, rawEnd] = m;
-  if (!rawStart && !rawEnd) return null;
-
-  let start = rawStart ? Number(rawStart) : 0;
-  let end = rawEnd ? Number(rawEnd) : totalSize - 1;
-
-  if (!rawStart && rawEnd) {
-    const suffixLen = Number(rawEnd);
-    if (!Number.isFinite(suffixLen) || suffixLen <= 0) return null;
-    start = Math.max(0, totalSize - suffixLen);
-    end = totalSize - 1;
-  }
-
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
-    return null;
-  }
-  end = Math.min(end, totalSize - 1);
-  return { offset: start, length: end - start + 1, start, end };
 }
 
 function privateError(message: string, status: number): Response {
@@ -140,7 +113,7 @@ async function serveAuthorizedCloudMedia(
     return privateError('Forbidden: you do not have access to this audio asset', 403);
   }
 
-  const expectedExt = media.mime_type === 'audio/mpeg' ? '.mp3' : '.m4a';
+  const expectedExt = extensionForMime(media.mime_type);
   if (expectedExt !== ext) {
     return privateError('Not found', 404);
   }
@@ -150,7 +123,7 @@ async function serveAuthorizedCloudMedia(
   if (!headObj) {
     return privateError('Audio object not found in storage', 404);
   }
-  const totalSize = headObj.size || media.size_bytes;
+  const totalSize = Number.isFinite(headObj.size) ? headObj.size : media.size_bytes;
 
   const baseHeaders = new Headers({
     'Content-Type': media.mime_type,

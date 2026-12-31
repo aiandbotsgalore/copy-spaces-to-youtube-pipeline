@@ -25,12 +25,16 @@ export const onRequestPatch = async (context: PagesEventContext<CloudEnv, { id: 
   const spaceId = (context.params.id || '').trim();
   if (!spaceId) return jsonResponse({ ok: false, error: 'Missing Space ID.' }, 400);
 
-  let body: { title?: string; description?: string; youtubeStatus?: 'approved' | 'unlisted' };
+  let rawBody: unknown;
   try {
-    body = (await context.request.json()) as typeof body;
+    rawBody = await context.request.json();
   } catch {
     return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
   }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
+  }
+  const body = rawBody as { title?: unknown; description?: unknown; youtubeStatus?: unknown };
 
   const existing = await db
     .prepare(`SELECT * FROM spaces WHERE id = ? AND user_id = ? AND status != 'deleting' LIMIT 1`)
@@ -45,14 +49,18 @@ export const onRequestPatch = async (context: PagesEventContext<CloudEnv, { id: 
     : existing.youtube_status;
   const nowIso = new Date().toISOString();
 
-  await db
+  const updateRes = await db
     .prepare(
       `UPDATE spaces
           SET title = ?, description = ?, youtube_status = ?, updated_at = ?
-        WHERE id = ? AND user_id = ?`
+        WHERE id = ? AND user_id = ? AND status != 'deleting'`
     )
     .bind(nextTitle, nextDesc, nextYt, nowIso, spaceId, user.id)
     .run();
+
+  if (typeof updateRes?.meta?.changes === 'number' && updateRes.meta.changes === 0) {
+    return jsonResponse({ ok: false, error: 'Space not found.' }, 404);
+  }
 
   return jsonResponse({
     ok: true,

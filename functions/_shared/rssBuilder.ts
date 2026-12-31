@@ -16,8 +16,12 @@ export type FeedKind = 'podcast.xml' | 'podcast_archive.xml' | 'clips.xml';
 /** Hard YouTube Podcasts safety ceiling: 11 hours 58 minutes */
 export const YOUTUBE_MAX_PART_SECONDS = 43_080;
 
+// Illegal XML 1.0 ASCII control characters (must be stripped, not escaped)
+const XML_INVALID_CTRL_RE = new RegExp('[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]', 'g');
+
 export function escapeXml(raw: string): string {
   return String(raw || '')
+    .replace(XML_INVALID_CTRL_RE, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -73,7 +77,7 @@ export function buildTriFeedRss(input: BuildRssInput): string {
   if (feed === 'clips.xml') {
     const eligibleClips = input.clips
       .filter(c => !c.audio_cleared_at && c.size_bytes > 0)
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      .sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
 
     for (const clip of eligibleClips) {
       const ext = extensionForMime(clip.mime_type);
@@ -97,15 +101,21 @@ export function buildTriFeedRss(input: BuildRssInput): string {
     const eligibleSpaces = input.spaces
       .filter(entry => entry.space.status === 'ready' && !entry.space.audio_cleared_at)
       .filter(entry => (feed === 'podcast.xml' ? entry.space.youtube_status === 'approved' : true))
-      .sort((a, b) => Date.parse(b.space.recorded_at) - Date.parse(a.space.recorded_at));
+      .sort((a, b) => (Date.parse(b.space.recorded_at) || 0) - (Date.parse(a.space.recorded_at) || 0));
 
     for (const { space, parts } of eligibleSpaces) {
       const sortedParts = [...parts].sort((a, b) => a.part_number - b.part_number);
       for (const part of sortedParts) {
         if (part.size_bytes <= 0) continue;
+        const effectiveDuration =
+          part.duration_sec > 0
+            ? part.duration_sec
+            : sortedParts.length === 1
+              ? space.duration_sec
+              : 0;
         if (feed === 'podcast.xml') {
           if (part.is_archive_only === 1) continue;
-          if (part.duration_sec > YOUTUBE_MAX_PART_SECONDS) continue;
+          if (effectiveDuration > YOUTUBE_MAX_PART_SECONDS) continue;
         }
         const ext = extensionForMime(part.mime_type);
         const mediaUrl = `${origin}/media/${encodeURIComponent(part.part_token)}${ext}`;

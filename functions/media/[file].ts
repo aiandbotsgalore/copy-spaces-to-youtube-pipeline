@@ -8,7 +8,7 @@
  *     `Accept-Ranges: bytes`, `Cross-Origin-Resource-Policy: cross-origin`, and `?download=1`.
  */
 import type { CloudEnv, PagesEventContext, StoredAudioMime } from '../_shared/cloudTypes';
-import { extensionForMime, sanitizeFilenameBase } from '../_shared/cloudUrlPolicy';
+import { extensionForMime, parseRangeHeader, sanitizeFilenameBase } from '../_shared/cloudUrlPolicy';
 
 const MEDIA_FILE_RE = /^([A-Za-z0-9_-]{16,64})(\.(?:m4a|mp3))$/;
 
@@ -18,34 +18,6 @@ interface ResolvedMediaRow {
   size_bytes: number;
   etag: string | null;
   title: string;
-}
-
-function parseRangeHeader(
-  rangeHeader: string | null,
-  totalSize: number
-): { offset: number; length: number; start: number; end: number } | null {
-  if (!rangeHeader || !rangeHeader.startsWith('bytes=') || totalSize <= 0) return null;
-  const spec = rangeHeader.slice(6).split(',')[0].trim();
-  const m = spec.match(/^(\d*)-(\d*)$/);
-  if (!m) return null;
-  const [, rawStart, rawEnd] = m;
-  if (!rawStart && !rawEnd) return null;
-
-  let start = rawStart ? Number(rawStart) : 0;
-  let end = rawEnd ? Number(rawEnd) : totalSize - 1;
-
-  if (!rawStart && rawEnd) {
-    const suffixLen = Number(rawEnd);
-    if (!Number.isFinite(suffixLen) || suffixLen <= 0) return null;
-    start = Math.max(0, totalSize - suffixLen);
-    end = totalSize - 1;
-  }
-
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
-    return null;
-  }
-  end = Math.min(end, totalSize - 1);
-  return { offset: start, length: end - start + 1, start, end };
 }
 
 async function resolveMedia(
@@ -132,7 +104,12 @@ async function resolveMedia(
   }
 
   const rangeHeader = context.request.headers.get('Range');
-  const totalSize = media.size_bytes;
+  let totalSize = Number.isFinite(media.size_bytes) && media.size_bytes > 0 ? media.size_bytes : 0;
+  if (rangeHeader && totalSize <= 0) {
+    const head = await r2.head(media.r2_key);
+    if (!head) return new Response('Not found', { status: 404 });
+    totalSize = head.size;
+  }
   const parsedRange = parseRangeHeader(rangeHeader, totalSize);
 
   if (rangeHeader && !parsedRange) {
@@ -145,8 +122,15 @@ async function resolveMedia(
       range: { offset: parsedRange.offset, length: parsedRange.length },
     });
     if (!obj || !obj.body) return new Response('Not found', { status: 404 });
-    baseHeaders.set('Content-Length', String(parsedRange.length));
-    baseHeaders.set('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${obj.size}`);
+    const actualTotal = Number.isFinite(obj.size) ? obj.size : totalSize;
+    if (actualTotal <= 0 || parsedRange.start >= actualTotal) {
+      baseHeaders.set('Content-Range', `bytes */${Math.max(0, actualTotal)}`);
+      return new Response('Range Not Satisfiable', { status: 416, headers: baseHeaders });
+    }
+    const actualEnd = Math.min(parsedRange.end, actualTotal - 1);
+    const actualLen = actualEnd - parsedRange.start + 1;
+    baseHeaders.set('Content-Length', String(actualLen));
+    baseHeaders.set('Content-Range', `bytes ${parsedRange.start}-${actualEnd}/${actualTotal}`);
     if (obj.httpEtag) baseHeaders.set('ETag', obj.httpEtag);
     return new Response(obj.body, { status: 206, headers: baseHeaders });
   }
