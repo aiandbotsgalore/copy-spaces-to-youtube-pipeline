@@ -1,26 +1,18 @@
 {
-  "last_updated": "2026-12-31T11:33:41.989122+00:00",
+  "last_updated": "2026-12-31T14:15:47.481893+00:00",
   "total_episodes_with_audio": 1125,
-  "transcribed_count": 1092,
-  "untranscribed_count": 33,
+  "transcribed_count": 1094,
+  "untranscribed_count": 31,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 33,
+  "recent_untranscribed_count": 31,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 97.1,
+  "percent_complete": 97.2,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261230_1POdoQMPLyWXrO",
-      "name": "\ud83d\udef8 UFO X Mind Games: Is This Community Hurting Our Mental Health? \ud83d\udc7d\ud83e\udd14 2026-12-30 22:29",
-      "date": "Dec 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 102569228
-    },
     {
       "tag": "20261230_1BlNjbKBBamzVA",
       "name": "the final frontier  2026-12-30 20:59",
@@ -36,14 +28,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 130917581
-    },
-    {
-      "tag": "20261230_1XydAeQPqkPqjJ",
-      "name": "Whats really happening with #LongCovid Clinical Trials?",
-      "date": "Dec 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 41299961
     },
     {
       "tag": "20261230_1kERPKnlzOLrlq",
@@ -172,6 +156,22 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 56620133
+    },
+    {
+      "tag": "20261227_1kERmqazVNAQNP",
+      "name": "AIDS vs. GrokBot: 2026-12-27 19:47",
+      "date": "Dec 27, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 118422471
+    },
+    {
+      "tag": "20261227_1OdLVaajWNMqLQ",
+      "name": "Night Walker 2026-12-27 09:53",
+      "date": "Dec 27, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 198993439
     }
   ]
 }
