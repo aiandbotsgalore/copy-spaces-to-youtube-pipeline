@@ -35,12 +35,31 @@ export const onRequestPatch = async (
   const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : existing.enabled;
   const nextLabel =
     typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 80) : existing.label;
+  const existingHandlesArr = normalizeFilterHandles(existing.filter_handles);
   const nextHandlesArr =
     body.filterHandles !== undefined
       ? normalizeFilterHandles(
           Array.isArray(body.filterHandles) ? body.filterHandles.join(',') : String(body.filterHandles)
         )
-      : normalizeFilterHandles(existing.filter_handles);
+      : existingHandlesArr;
+
+  // Safety invariant: managed watchers can only have handles removed via PATCH.
+  // Adding new @usernames must go through POST so each account is verified public and registered on X.
+  if (isManagedList && body.filterHandles !== undefined) {
+    const existingSet = new Set(existingHandlesArr);
+    const unauthorizedAdditions = nextHandlesArr.filter(h => !existingSet.has(h));
+    if (unauthorizedAdditions.length > 0) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'use_post_to_add_handles',
+          error:
+            'Add new @usernames via the Track @Username form so each account is verified and registered on the watch list.',
+        },
+        400
+      );
+    }
+  }
 
   // Safety invariant: a managed shared-list watcher must never have an empty handle filter.
   // When the user removes their last tracked @username, delete the managed watcher row cleanly.
