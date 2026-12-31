@@ -1,26 +1,18 @@
 {
-  "last_updated": "2026-12-31T14:38:19.780092+00:00",
+  "last_updated": "2026-12-31T17:51:37.799128+00:00",
   "total_episodes_with_audio": 1125,
-  "transcribed_count": 1097,
-  "untranscribed_count": 28,
+  "transcribed_count": 1099,
+  "untranscribed_count": 26,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 28,
+  "recent_untranscribed_count": 26,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 97.5,
+  "percent_complete": 97.7,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261230_1evrbYpWKOaBWY",
-      "name": "UFOx_TOTAL_HONESTY",
-      "date": "Dec 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 63351544
-    },
     {
       "tag": "20261229_1qVMEkRKVBqqBp",
       "name": "7 hells | 7 heavens |",
@@ -28,14 +20,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 307030829
-    },
-    {
-      "tag": "20261229_1ReNoomvZZVpkN_part3",
-      "name": "Night Walker pt. 3nis 2026-12-30 03:17 (Part 3)",
-      "date": "Dec 29, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 67852582
     },
     {
       "tag": "20261229_1ReNoomvZZVpkN_part2",
@@ -172,6 +156,22 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 24433489
+    },
+    {
+      "tag": "20261226_1NgdXpRaLMgelL_part2",
+      "name": "try, try again\u2026 2026-12-26 21:14 (Part 2)",
+      "date": "Dec 26, 2026",
+      "is_recent": true,
+      "mp3_count": 2,
+      "total_audio_bytes": 381581716
+    },
+    {
+      "tag": "20261226_1NgdXpRaLMgelL",
+      "name": "try, try again\u2026 2026-12-26 16:11 (Part 1)",
+      "date": "Dec 26, 2026",
+      "is_recent": true,
+      "mp3_count": 2,
+      "total_audio_bytes": 619923493
     }
   ]
 }
