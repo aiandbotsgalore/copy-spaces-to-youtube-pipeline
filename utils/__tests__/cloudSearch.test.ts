@@ -28,4 +28,19 @@ describe('buildCloudSearchUrl', () => {
       'https://spacepipe-search.example.workers.dev/search?speaker=Sav&tag=20261212_1jPXYpMXdnqpVV&category=DOXXING&mention=LOGAN&limit=300'
     );
   });
+
+  it('falls back to 200 when limit is non-finite (NaN or Infinity)', () => {
+    expect(
+      buildCloudSearchUrl('https://spacepipe-search.example.workers.dev', {
+        query: 'test',
+        limit: Number.NaN,
+      })
+    ).toBe('https://spacepipe-search.example.workers.dev/search?q=test&limit=200');
+    expect(
+      buildCloudSearchUrl('https://spacepipe-search.example.workers.dev', {
+        query: 'test',
+        limit: Number.POSITIVE_INFINITY,
+      })
+    ).toBe('https://spacepipe-search.example.workers.dev/search?q=test&limit=200');
+  });
 });

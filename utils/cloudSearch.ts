@@ -53,7 +53,9 @@ export function buildCloudSearchUrl(baseUrl: string, params: CloudSearchParams):
   }
 
   const rawLimit = params.limit ?? 200;
-  const clampedLimit = Math.min(Math.max(1, Math.floor(rawLimit)), 300);
+  const clampedLimit = Number.isFinite(rawLimit)
+    ? Math.min(Math.max(1, Math.floor(rawLimit)), 300)
+    : 200;
   qs.set('limit', String(clampedLimit));
 
   return `${cleanBase}/search?${qs.toString()}`;

@@ -5,6 +5,7 @@ import { enqueueCloudTranscription } from '../../functions/_shared/cloudTranscri
 import { onRequestDelete as deleteAccount } from '../../functions/api/cloud/account';
 import { onRequestGet as getJobs } from '../../functions/api/cloud/jobs';
 import { onRequestPost as postIngest } from '../../functions/api/cloud/spaces/ingest';
+import { onRequestPost as postTranscribe } from '../../functions/api/cloud/spaces/[id]/transcribe';
 import type { CloudEnv, D1DatabaseLike, R2BucketLike } from '../../functions/_shared/cloudTypes';
 
 function makeUser() {
@@ -187,6 +188,93 @@ describe('cloud ingest, transcribe, jobs, and account cleanup hardening', () => 
       e => e.sql.includes('UPDATE ingest_jobs') && e.sql.includes("failure_category = 'transient'")
     );
     expect(retryUpdate?.sql).toContain("AND status NOT IN ('ready', 'failed')");
+  });
+
+  it('attaches an abort signal, cancels unread response bodies, and sanitizes non-finite durations on transcribe dispatch', async () => {
+    const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    const captured: {
+      signal?: AbortSignal;
+      body?: { parts: Array<{ start_sec: number; duration_sec: number }> };
+    } = {};
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, init) => {
+      captured.signal = init?.signal ?? undefined;
+      captured.body = JSON.parse(String(init?.body || '{}')) as {
+        parts: Array<{ start_sec: number; duration_sec: number }>;
+      };
+      return {
+        ok: true,
+        status: 202,
+        body: { cancel: cancelSpy },
+      } as unknown as Response;
+    });
+    const { db, executed } = makeMockDb({ first: () => null });
+
+    const res = await enqueueCloudTranscription({
+      env: {
+        CLOUD_DB: db,
+        INGEST_WORKER_URL: 'https://modal.example',
+        INGEST_WORKER_SECRET: 'secret',
+      },
+      origin: 'https://spacepipe.app',
+      userId: 'user-1',
+      space: { id: 'sp-1', duration_sec: Number.NaN, status: 'ready', audio_cleared_at: null },
+      parts: [
+        { part_number: 1, r2_key: 'u/user-1/spaces/sp-1/part-1.m4a', start_sec: Number.NaN, duration_sec: 120 },
+        { part_number: 2, r2_key: 'u/user-1/spaces/sp-1/part-2.m4a', start_sec: 120, duration_sec: Number.POSITIVE_INFINITY },
+      ],
+    });
+
+    expect(res.ok).toBe(true);
+    expect(captured.signal).toBeDefined();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(captured.body?.parts).toEqual([
+      { part_number: 1, r2_key: 'u/user-1/spaces/sp-1/part-1.m4a', start_sec: 0, duration_sec: 120 },
+      { part_number: 2, r2_key: 'u/user-1/spaces/sp-1/part-2.m4a', start_sec: 120, duration_sec: 0 },
+    ]);
+    const insertJob = executed.find(e => e.sql.includes('INSERT INTO ingest_jobs'));
+    expect(insertJob?.params[3]).toBe(120);
+  });
+
+  it('records a plain-English timeout message when transcribe dispatch aborts', async () => {
+    const abortErr = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(abortErr);
+    const { db, executed } = makeMockDb({ first: () => null });
+
+    const res = await enqueueCloudTranscription({
+      env: {
+        CLOUD_DB: db,
+        INGEST_WORKER_URL: 'https://modal.example',
+        INGEST_WORKER_SECRET: 'secret',
+      },
+      origin: 'https://spacepipe.app',
+      userId: 'user-1',
+      space: { id: 'sp-1', duration_sec: 180, status: 'ready', audio_cleared_at: null },
+      parts: [{ part_number: 1, r2_key: 'u/user-1/spaces/sp-1/part-1.m4a', start_sec: 0, duration_sec: 180 }],
+    });
+
+    expect(res.ok).toBe(true);
+    const retryUpdate = executed.find(
+      e => e.sql.includes('UPDATE ingest_jobs') && e.sql.includes("failure_category = 'transient'")
+    );
+    expect(String(retryUpdate?.params[1])).toContain('timed out after 15s');
+  });
+
+  it('rejects blank spaceId in POST /api/cloud/spaces/:id/transcribe before querying D1', async () => {
+    vi.spyOn(cloudAuth, 'getAuthenticatedUser').mockResolvedValue(makeUser());
+    const { db, executed } = makeMockDb({ first: () => null });
+
+    const res = await postTranscribe({
+      request: new Request('https://spacepipe.app/api/cloud/spaces/%20/transcribe', { method: 'POST' }),
+      env: { CLOUD_DB: db },
+      params: { id: '   ' },
+      waitUntil: () => {},
+    });
+    const body = (await res.json()) as { ok: boolean; error: string };
+
+    expect(res.status).toBe(400);
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe('Missing Space ID.');
+    expect(executed).toHaveLength(0);
   });
 
   it('passes failure_category to sanitizeUserFacingError in GET /api/cloud/jobs', async () => {

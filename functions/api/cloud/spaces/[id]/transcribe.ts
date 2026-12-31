@@ -1,6 +1,6 @@
 /**
  * POST /api/cloud/spaces/:id/transcribe
- * Triggers GPU Whisper + Speaker Diarization for a ready Space (40 hours/day per-user limit).
+ * Triggers GPU Whisper + Speaker Diarization for a ready Space (unlimited per-user concurrency & hours).
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../../_shared/cloudAuth';
 import { enqueueCloudTranscription } from '../../../../_shared/cloudTranscribe';
@@ -16,6 +16,9 @@ export const onRequestPost = async (
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
   const spaceId = (context.params.id || '').trim();
+  if (!spaceId) {
+    return jsonResponse({ ok: false, error: 'Missing Space ID.' }, 400);
+  }
   const space = await db
     .prepare(`SELECT * FROM spaces WHERE id = ? AND user_id = ? AND status != 'deleting' LIMIT 1`)
     .bind(spaceId, user.id)

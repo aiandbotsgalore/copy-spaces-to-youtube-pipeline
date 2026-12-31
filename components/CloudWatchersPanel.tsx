@@ -65,7 +65,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
     suggestListFallback?: boolean;
   } | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts?: { preserveNotice?: boolean }) => {
     setLoading(true);
     try {
       const data = await listCloudWatchers();
@@ -74,7 +74,9 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
         setUsernameWatchEnabled(data.usernameWatchEnabled);
       }
     } catch (e) {
-      setNotice({ kind: 'error', text: (e as Error).message });
+      if (!opts?.preserveNotice) {
+        setNotice({ kind: 'error', text: (e as Error).message });
+      }
     } finally {
       setLoading(false);
     }
@@ -87,13 +89,31 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   const isListFallbackCode = (code?: string) =>
     code === 'service_not_configured' || code === 'service_cookie_expired' || code === 'list_full';
 
-  const submitHandles = async (rawInput: string) => {
+  const isWatcherBusy = (id: string) =>
+    busyWatcherId === id || Boolean(removingHandleKey?.startsWith(`${id}:`));
+
+  const mergeHandleInputs = (groups: string[]): string => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const rawItem of groups) {
+      const clean = rawItem.trim().replace(/^@+/, '').trim();
+      const key = clean.toLowerCase();
+      if (!clean || seen.has(key)) continue;
+      seen.add(key);
+      out.push(`@${clean}`);
+    }
+    return out.join(', ');
+  };
+
+  const submitHandles = async (rawInput: string, preserveHandles: string[] = []) => {
     const raw = rawInput.trim();
-    if (!raw) return;
+    if (!raw || saving) return;
     setSaving(true);
     setNotice(null);
+    let preserveNotice = false;
     try {
       const res = await createCloudWatcher({ handles: raw });
+      preserveNotice = true;
       if (res.mode === 'list') {
         setUsernameInput('');
         setNotice({
@@ -111,8 +131,8 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             : 'Watcher updated';
 
         if (failed.length > 0) {
-          // Keep only the failed handles in the input so the user can fix typos or retry cleanly.
-          setUsernameInput(failed.map(f => `@${f.handle}`).join(', '));
+          // Keep failed handles (plus any unretried handles from a previous batch) so the user can fix typos or retry cleanly.
+          setUsernameInput(mergeHandleInputs([...preserveHandles, ...failed.map(f => f.handle)]));
           setNotice({
             kind: 'warning',
             text: `${successPrefix} — ${failed.length} account${failed.length === 1 ? '' : 's'} could not be added:`,
@@ -120,17 +140,20 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             suggestListFallback: failed.some(f => isListFallbackCode(f.code)),
           });
         } else {
-          setUsernameInput('');
+          setUsernameInput(mergeHandleInputs(preserveHandles));
           setNotice({
             kind: 'success',
             text: `${successPrefix}. SpacePipe checks every 10 minutes with zero X cookies and downloads finished Spaces straight into your Library.`,
           });
         }
       }
-      await load();
+      await load({ preserveNotice });
     } catch (err) {
       const typedErr = err as Error & { code?: string; failedHandles?: FailedWatcherHandle[] };
       const failed = Array.isArray(typedErr.failedHandles) ? typedErr.failedHandles : undefined;
+      if (preserveHandles.length > 0 && failed) {
+        setUsernameInput(mergeHandleInputs([...preserveHandles, ...failed.map(f => f.handle)]));
+      }
       const suggestListFallback =
         isListFallbackCode(typedErr.code) || Boolean(failed?.some(f => isListFallbackCode(f.code)));
       setNotice({
@@ -151,7 +174,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
 
   const handleAddList = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!listUrl.trim()) return;
+    if (!listUrl.trim() || saving) return;
     setSaving(true);
     setNotice(null);
     try {
@@ -167,7 +190,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
         kind: 'success',
         text: `Public X List watcher added! Verified (${res.discoveredOnCheck} recent Space${res.discoveredOnCheck === 1 ? '' : 's'} visible). Auto-checks every 10 minutes with zero X cookies.`,
       });
-      await load();
+      await load({ preserveNotice: true });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
@@ -176,7 +199,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   };
 
   const handleToggle = async (w: CloudWatcher) => {
-    if (busyWatcherId === w.id) return;
+    if (isWatcherBusy(w.id)) return;
     setBusyWatcherId(w.id);
     setNotice(null);
     try {
@@ -190,7 +213,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   };
 
   const handleDelete = async (w: CloudWatcher) => {
-    if (busyWatcherId === w.id) return;
+    if (isWatcherBusy(w.id)) return;
     setBusyWatcherId(w.id);
     setNotice(null);
     try {
@@ -204,6 +227,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   };
 
   const handleRemoveSingleHandle = async (w: CloudWatcher, handleToRemove: string) => {
+    if (isWatcherBusy(w.id)) return;
     const key = `${w.id}:${handleToRemove}`;
     setRemovingHandleKey(key);
     setNotice(null);
@@ -223,6 +247,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   };
 
   const handleScanNow = async () => {
+    if (scanning) return;
     setScanning(true);
     setNotice(null);
     try {
@@ -237,7 +262,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
       if (summary.spacesQueued > 0) {
         onSpacesQueued?.();
       }
-      await load();
+      await load({ preserveNotice: true });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
@@ -478,7 +503,13 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() => void submitHandles(retryableHandles.map(f => `@${f.handle}`).join(', '))}
+                      onClick={() => {
+                        const unretried = failedList.filter(f => !f.retryable).map(f => f.handle);
+                        void submitHandles(
+                          retryableHandles.map(f => `@${f.handle}`).join(', '),
+                          unretried
+                        );
+                      }}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
                     >
                       <RefreshCw size={11} className={saving ? 'animate-spin' : ''} />
@@ -556,7 +587,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      disabled={busyWatcherId === w.id}
+                      disabled={isWatcherBusy(w.id)}
                       onClick={() => void handleToggle(w)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
@@ -584,10 +615,10 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                         </a>
                         <button
                           type="button"
-                          disabled={removing}
+                          disabled={isWatcherBusy(w.id)}
                           onClick={() => void handleRemoveSingleHandle(w, handle)}
                           aria-label={`Remove @${handle}`}
-                          className="p-0.5 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 transition-colors"
+                          className="p-0.5 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                         >
                           {removing ? <Loader size={11} className="animate-spin" /> : <X size={12} />}
                         </button>
@@ -622,7 +653,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                     >
                       {w.enabled ? 'Active · Every 10m' : 'Paused'}
                     </span>
-                    {w.listUrl && (
+                    {w.listUrl && /^https?:\/\//i.test(w.listUrl) && (
                       <a
                         href={w.listUrl}
                         target="_blank"
@@ -662,7 +693,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   </button>
                   <button
                     type="button"
-                    disabled={busyWatcherId === w.id}
+                    disabled={isWatcherBusy(w.id)}
                     onClick={() => void handleDelete(w)}
                     aria-label={`Remove ${w.label}`}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-colors"

@@ -7,6 +7,12 @@ import { isDeduplicatablePublicSourceId, tryCloneTranscriptFromCache } from './c
 import type { CloudEnv, CloudSpacePartRow, CloudSpaceRow } from './cloudTypes';
 
 export const DAILY_TRANSCRIBE_LIMIT_SECONDS = Number.MAX_SAFE_INTEGER;
+const TRANSCRIBE_DISPATCH_TIMEOUT_MS = 15_000;
+
+function safeNonNegativeDuration(value: unknown): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
 
 export interface EnqueueTranscribeResult {
   ok: boolean;
@@ -87,10 +93,9 @@ export async function enqueueCloudTranscription(params: {
     }
   }
 
-  const estDuration = Math.max(
-    60,
-    Math.round(space.duration_sec || parts.reduce((a, p) => a + (p.duration_sec || 0), 0))
-  );
+  const partsTotalDuration = parts.reduce((sum, p) => sum + safeNonNegativeDuration(p.duration_sec), 0);
+  const spaceDuration = safeNonNegativeDuration(space.duration_sec);
+  const estDuration = Math.max(60, Math.round(spaceDuration || partsTotalDuration));
 
   const jobId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -116,14 +121,16 @@ export async function enqueueCloudTranscription(params: {
       .map(p => ({
         part_number: p.part_number,
         r2_key: p.r2_key,
-        start_sec: p.start_sec || 0,
-        duration_sec: p.duration_sec || 0,
+        start_sec: safeNonNegativeDuration(p.start_sec),
+        duration_sec: safeNonNegativeDuration(p.duration_sec),
       })),
   };
   const rawPayload = JSON.stringify(payload);
   const ts = String(Math.floor(Date.now() / 1000));
   const sig = await signHmacSha256(workerSecret, ts, rawPayload);
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), TRANSCRIBE_DISPATCH_TIMEOUT_MS);
   try {
     const res = await fetch(transcribeEndpoint, {
       method: 'POST',
@@ -133,7 +140,9 @@ export async function enqueueCloudTranscription(params: {
         'X-SpacePipe-Signature': `sha256=${sig}`,
       },
       body: rawPayload,
+      signal: controller.signal,
     });
+    await res.body?.cancel?.().catch(() => {});
     if (!res.ok && res.status !== 202) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -144,7 +153,11 @@ export async function enqueueCloudTranscription(params: {
       message: 'Transcription with speaker labels started! It will appear in Transcripts automatically.',
     };
   } catch (err) {
-    const detail = redactAlertText((err as Error)?.message || 'Could not reach the transcription service.', 600);
+    const rawMsg =
+      (err as Error)?.name === 'AbortError'
+        ? `Transcription service timed out after ${TRANSCRIBE_DISPATCH_TIMEOUT_MS / 1000}s.`
+        : (err as Error)?.message || 'Could not reach the transcription service.';
+    const detail = redactAlertText(rawMsg, 600);
     const retryAtIso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
     await db
       .prepare(
@@ -170,5 +183,7 @@ export async function enqueueCloudTranscription(params: {
       remainingSecondsToday: DAILY_TRANSCRIBE_LIMIT_SECONDS,
       message: 'Transcription queued — retrying automatically in the background.',
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
