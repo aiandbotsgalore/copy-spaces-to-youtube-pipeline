@@ -204,6 +204,17 @@ CREATE INDEX IF NOT EXISTS idx_cloud_watchers_user
 CREATE INDEX IF NOT EXISTS idx_cloud_watchers_enabled
   ON cloud_watchers(enabled, last_checked_at);
 
+CREATE TABLE IF NOT EXISTS managed_list_members (
+  list_id TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  x_user_id TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (list_id, handle)
+);
+
+CREATE INDEX IF NOT EXISTS idx_managed_list_members_list
+  ON managed_list_members(list_id, added_at DESC);
+
 CREATE TABLE IF NOT EXISTS auto_heal_events (
   id TEXT PRIMARY KEY,
   error_signature TEXT NOT NULL,

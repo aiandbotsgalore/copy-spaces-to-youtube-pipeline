@@ -15,7 +15,9 @@ import { buildTriFeedRss, YOUTUBE_MAX_PART_SECONDS } from '../../functions/_shar
 import {
   extractPublicListId,
   isEligibleRecordedReplay,
+  isManagedUsernameWatchConfigured,
   normalizeFilterHandles,
+  parseWatcherTarget,
   spaceMatchesFilterHandles,
 } from '../../functions/_shared/cloudWatcherCore';
 import type { CloudClipRow, CloudSpacePartRow, CloudSpaceRow } from '../../functions/_shared/cloudTypes';
@@ -340,6 +342,45 @@ describe('Zero-Cookie Cloud Watchers helpers', () => {
         { ok: true, liveStatus: 'was_live', isReplayAvailable: true, endedAt: now - 40 * 86400_000 },
         now
       )
+    ).toBe(false);
+  });
+
+  it('classifies @username, X profile URLs, Public X Lists, and rejects invalid/reserved targets', () => {
+    expect(parseWatcherTarget('@HostOne')).toEqual({ kind: 'handles', handles: ['hostone'] });
+    expect(parseWatcherTarget('https://x.com/HostOne')).toEqual({ kind: 'handles', handles: ['hostone'] });
+    expect(parseWatcherTarget('@HostOne, @GuestTwo')).toEqual({
+      kind: 'handles',
+      handles: ['hostone', 'guesttwo'],
+    });
+    expect(parseWatcherTarget('https://x.com/i/lists/2134478133965574304')).toEqual({
+      kind: 'list',
+      listId: '2134478133965574304',
+    });
+    expect(parseWatcherTarget('2134478133965574304')).toEqual({
+      kind: 'list',
+      listId: '2134478133965574304',
+    });
+    expect(parseWatcherTarget('https://x.com/i/spaces/1vOGwXYZ123456')).toEqual({ kind: 'invalid' });
+    expect(parseWatcherTarget('https://example.com/someuser')).toEqual({ kind: 'invalid' });
+    expect(parseWatcherTarget('https://x.com/settings')).toEqual({ kind: 'invalid' });
+    expect(normalizeFilterHandles('@home, @explore, @valid_host')).toEqual(['valid_host']);
+  });
+
+  it('detects whether managed service X List credentials are configured', () => {
+    expect(isManagedUsernameWatchConfigured({})).toBe(false);
+    expect(
+      isManagedUsernameWatchConfigured({
+        X_SERVICE_LIST_ID: '2134478133965574304',
+        X_SERVICE_AUTH_TOKEN: 'a'.repeat(40),
+        X_SERVICE_CT0: 'b'.repeat(64),
+      })
+    ).toBe(true);
+    expect(
+      isManagedUsernameWatchConfigured({
+        X_SERVICE_LIST_ID: 'not-a-list',
+        X_SERVICE_AUTH_TOKEN: 'a'.repeat(40),
+        X_SERVICE_CT0: 'b'.repeat(64),
+      })
     ).toBe(false);
   });
 });

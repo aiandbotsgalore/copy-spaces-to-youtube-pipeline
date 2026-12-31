@@ -121,9 +121,11 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
     if (!res.ok) throw new Error(`Request failed (${res.status})`);
     throw new Error('Unexpected response from server.');
   }
-  const data = (await res.json()) as T & { ok?: boolean; error?: string };
+  const data = (await res.json()) as T & { ok?: boolean; error?: string; code?: string };
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`) as Error & { code?: string };
+    if (data.code) err.code = data.code;
+    throw err;
   }
   return data;
 }
@@ -317,6 +319,7 @@ export interface CloudWatcher {
   id: string;
   listId: string;
   listUrl: string;
+  isManagedList?: boolean;
   label: string;
   filterHandles: string[];
   enabled: boolean;
@@ -327,7 +330,11 @@ export interface CloudWatcher {
   createdAt: string;
 }
 
-export async function listCloudWatchers(): Promise<{ watchers: CloudWatcher[]; maxWatchers: number }> {
+export async function listCloudWatchers(): Promise<{
+  watchers: CloudWatcher[];
+  maxWatchers: number;
+  usernameWatchEnabled?: boolean;
+}> {
   const res = await fetch('/api/cloud/watchers', {
     credentials: 'same-origin',
     cache: 'no-store',
@@ -336,10 +343,18 @@ export async function listCloudWatchers(): Promise<{ watchers: CloudWatcher[]; m
 }
 
 export async function createCloudWatcher(input: {
-  listUrl: string;
+  username?: string;
+  handles?: string;
+  listUrl?: string;
   label?: string;
   filterHandles?: string;
-}): Promise<{ watcher: CloudWatcher; discoveredOnCheck: number }> {
+}): Promise<{
+  watcher: CloudWatcher;
+  discoveredOnCheck: number;
+  mode?: 'username' | 'list';
+  addedHandles?: string[];
+  alreadyTrackedHandles?: string[];
+}> {
   const res = await fetch('/api/cloud/watchers', {
     method: 'POST',
     credentials: 'same-origin',

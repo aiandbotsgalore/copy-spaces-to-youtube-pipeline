@@ -484,6 +484,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
   };
 
   const isLoading = activeAction !== null || tracked.syncingGithub;
+  const showLegacyTrackedSidebar = !cloudUser && (!__PUBLIC_BUILD__ || tracked.hasCredentials);
   const stagedPreview = selectedFile && meta.title.trim() && /^\d{4}-\d{2}-\d{2}$/.test(meta.recordedDate)
     ? buildLocalReleasePayload(selectedFile, meta)
     : null;
@@ -521,41 +522,43 @@ const SubmitSpacePanel: React.FC<Props> = ({
         className="mb-6"
       />
 
-      {/* 2-Column Responsive Layout: Left = Tracked Profiles, Right = Ingest Form */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
-        {/* Left Column: Monitored & Tracked Profiles (Below form on phones so Paste URL appears first) */}
-        <div className="order-2 lg:order-1 lg:col-span-5 xl:col-span-5">
-          <TrackedProfilesPanel
-            config={config}
-            profilesList={tracked.profilesList}
-            syncingGithub={tracked.syncingGithub}
-            hasCredentials={tracked.hasCredentials}
-            isOriginDemoRepo={tracked.isOriginDemoRepo}
-            owner={tracked.owner}
-            repo={tracked.repo}
-            cron={tracked.cron}
-            onAddProfiles={tracked.addProfiles}
-            onRemoveProfile={tracked.removeProfile}
-            onNavigateVoiceProfiles={onNavigateVoiceProfiles}
-            onSelectHandleForIngest={handle => {
-              setMode('url');
-              setUrl('');
-              setNotice({
-                kind: 'success',
-                message: `Selected @${handle} — paste a specific Space URL (https://x.com/i/spaces/...) below or run Scan on their profile.`,
-              });
-              window.setTimeout(() => urlInputRef.current?.focus(), 30);
-            }}
-            onOpenTrackTab={() => {
-              setMode('track');
-              if (notice) setNotice(null);
-              window.setTimeout(() => trackInputRef.current?.focus(), 30);
-            }}
-          />
-        </div>
+      {/* 2-Column Responsive Layout for Local/GitHub Studio; Single Centered Column for Cloud Users */}
+      <div className={showLegacyTrackedSidebar ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start' : 'max-w-3xl mx-auto w-full'}>
+        {showLegacyTrackedSidebar && (
+          /* Left Column: Monitored & Tracked Profiles (Below form on phones so Paste URL appears first) */
+          <div className="order-2 lg:order-1 lg:col-span-5 xl:col-span-5">
+            <TrackedProfilesPanel
+              config={config}
+              profilesList={tracked.profilesList}
+              syncingGithub={tracked.syncingGithub}
+              hasCredentials={tracked.hasCredentials}
+              isOriginDemoRepo={tracked.isOriginDemoRepo}
+              owner={tracked.owner}
+              repo={tracked.repo}
+              cron={tracked.cron}
+              onAddProfiles={tracked.addProfiles}
+              onRemoveProfile={tracked.removeProfile}
+              onNavigateVoiceProfiles={onNavigateVoiceProfiles}
+              onSelectHandleForIngest={handle => {
+                setMode('url');
+                setUrl('');
+                setNotice({
+                  kind: 'success',
+                  message: `Selected @${handle} — paste a specific Space URL (https://x.com/i/spaces/...) below or run Scan on their profile.`,
+                });
+                window.setTimeout(() => urlInputRef.current?.focus(), 30);
+              }}
+              onOpenTrackTab={() => {
+                setMode('track');
+                if (notice) setNotice(null);
+                window.setTimeout(() => trackInputRef.current?.focus(), 30);
+              }}
+            />
+          </div>
+        )}
 
         {/* Right Column: Ingest Mode Selector & Submission Form (First on phones) */}
-        <div className="order-1 lg:order-2 lg:col-span-7 xl:col-span-7 space-y-5">
+        <div className={showLegacyTrackedSidebar ? 'order-1 lg:order-2 lg:col-span-7 xl:col-span-7 space-y-5' : 'space-y-5'}>
           {/* Mode Switcher Tabs */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-slate-900/90 border border-slate-800 rounded-xl">
             <button

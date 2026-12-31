@@ -27,7 +27,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
 
   const watchers = res.results || [];
   if (watchers.length === 0) {
-    return jsonResponse({ ok: false, error: 'Add and enable at least one Public X List first.' }, 400);
+    return jsonResponse({ ok: false, error: 'Add and enable at least one X username or Public X List first.' }, 400);
   }
 
   const mostRecentCheck = watchers.reduce((maxMs, w) => {

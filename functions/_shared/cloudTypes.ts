@@ -101,6 +101,10 @@ export interface CloudEnv {
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;
   SENTRY_RELEASE?: string;
+  X_SERVICE_AUTH_TOKEN?: string;
+  X_SERVICE_CT0?: string;
+  X_SERVICE_LIST_ID?: string;
+  X_SERVICE_LIST_ADD_QUERY_ID?: string;
 }
 
 export interface PagesEventContext<E = CloudEnv, P = Record<string, string>> {

@@ -25,6 +25,29 @@ const X_WEB_UA =
 const X_PUBLIC_BEARER =
   'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
 const AUDIOSPACE_BY_ID_HASH = 'zm3JmUpYWDXIUsf_33-ZrA';
+const USER_BY_SCREEN_NAME_HASH = 'xmU6X_CKVnQ5lSrCbAmJsg';
+const DEFAULT_LIST_ADD_MEMBER_HASH = 'lLNsL7mW6gSEQG6rXP7zvA';
+
+const RESERVED_X_PATHS = new Set([
+  'i',
+  'home',
+  'explore',
+  'search',
+  'settings',
+  'notifications',
+  'messages',
+  'compose',
+  'login',
+  'logout',
+  'signup',
+  'tos',
+  'privacy',
+  'lists',
+  'spaces',
+  'intent',
+  'hashtag',
+  'share',
+]);
 
 const REPLAY_EXPIRY_MS = 32 * 24 * 60 * 60 * 1000;
 
@@ -51,12 +74,318 @@ export function normalizeFilterHandles(raw: string): string[] {
       .replace(/^@+/, '')
       .replace(/[/?#].*$/, '')
       .toLowerCase();
-    if (/^[a-z0-9_]{1,15}$/.test(cleaned) && !seen.has(cleaned)) {
+    if (/^[a-z0-9_]{1,15}$/.test(cleaned) && !RESERVED_X_PATHS.has(cleaned) && !seen.has(cleaned)) {
       seen.add(cleaned);
       out.push(cleaned);
     }
   }
   return out.slice(0, 500);
+}
+
+export type ParsedWatcherTarget =
+  | { kind: 'list'; listId: string }
+  | { kind: 'handles'; handles: string[] }
+  | { kind: 'invalid' };
+
+export function parseWatcherTarget(raw: string): ParsedWatcherTarget {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { kind: 'invalid' };
+  const listId = extractPublicListId(trimmed);
+  if (listId) return { kind: 'list', listId };
+  // Reject non-X URLs (e.g. youtube.com or random domains) and X Space URLs
+  if (/^https?:\/\//i.test(trimmed)) {
+    const isXProfileUrl = /^https?:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/[a-zA-Z0-9_]{1,15}(?:\/?(?:\?.*|#.*)?)$/i.test(trimmed);
+    if (!isXProfileUrl) return { kind: 'invalid' };
+  }
+  const handles = normalizeFilterHandles(trimmed);
+  if (handles.length > 0) return { kind: 'handles', handles };
+  return { kind: 'invalid' };
+}
+
+export function getManagedServiceListConfig(env: CloudEnv): {
+  listId: string;
+  authToken: string;
+  ct0: string;
+  queryId: string;
+} | null {
+  const listId = extractPublicListId(env.X_SERVICE_LIST_ID || '');
+  const authToken = (env.X_SERVICE_AUTH_TOKEN || '').trim();
+  const ct0 = (env.X_SERVICE_CT0 || '').trim();
+  if (!listId || !authToken || !ct0) return null;
+  return {
+    listId,
+    authToken,
+    ct0,
+    queryId: (env.X_SERVICE_LIST_ADD_QUERY_ID || DEFAULT_LIST_ADD_MEMBER_HASH).trim() || DEFAULT_LIST_ADD_MEMBER_HASH,
+  };
+}
+
+export function isManagedUsernameWatchConfigured(env: CloudEnv): boolean {
+  return getManagedServiceListConfig(env) !== null;
+}
+
+export interface ResolvedXUser {
+  ok: boolean;
+  userId?: string;
+  screenName?: string;
+  name?: string;
+  isProtected?: boolean;
+  code?: 'not_found' | 'suspended' | 'upstream_error';
+  error?: string;
+}
+
+export async function resolveXUserByScreenName(
+  handle: string,
+  serviceAuth?: { authToken: string; ct0: string }
+): Promise<ResolvedXUser> {
+  const clean = handle.replace(/^@+/, '').trim().toLowerCase();
+  if (!/^[a-z0-9_]{1,15}$/.test(clean) || RESERVED_X_PATHS.has(clean)) {
+    return { ok: false, code: 'not_found', error: `@${clean || handle} is not a valid X username.` };
+  }
+
+  const vars = encodeURIComponent(JSON.stringify({ screen_name: clean, withSafetyModeUserFields: true }));
+  const feats = encodeURIComponent(
+    JSON.stringify({
+      hidden_profile_subscriptions_enabled: true,
+      rweb_tipjar_consumption_enabled: true,
+      responsive_web_graphql_exclude_directive_enabled: true,
+      verified_phone_label_enabled: false,
+      subscriptions_verification_info_is_identity_verified_enabled: true,
+      subscriptions_verification_info_verified_since_enabled: true,
+      highlights_tweets_tab_tweet_count: 20,
+      responsive_web_twitter_article_notes_tab_enabled: true,
+      subscriptions_feature_can_gift_premium: true,
+      creator_subscriptions_tweet_preview_api_enabled: true,
+      responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+      responsive_web_graphql_timeline_navigation_enabled: true,
+    })
+  );
+  const url = `https://api.x.com/graphql/${USER_BY_SCREEN_NAME_HASH}/UserByScreenName?variables=${vars}&features=${feats}`;
+
+  const callGuest = async (token: string) =>
+    fetch(url, {
+      headers: {
+        authorization: X_PUBLIC_BEARER,
+        'x-guest-token': token,
+        'user-agent': X_WEB_UA,
+      },
+    });
+
+  const callCookie = async (authToken: string, ct0: string) =>
+    fetch(url.replace('https://api.x.com/graphql/', 'https://x.com/i/api/graphql/'), {
+      headers: {
+        authorization: X_PUBLIC_BEARER,
+        'x-csrf-token': ct0,
+        'x-twitter-auth-type': 'OAuth2Session',
+        'x-twitter-active-user': 'yes',
+        cookie: `auth_token=${authToken}; ct0=${ct0}`,
+        'user-agent': X_WEB_UA,
+      },
+    });
+
+  try {
+    let res: Response | null = null;
+    try {
+      let token = await getXGuestToken(false);
+      res = await callGuest(token);
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        token = await getXGuestToken(true);
+        res = await callGuest(token);
+      }
+    } catch {
+      res = null;
+    }
+
+    if ((!res || !res.ok) && serviceAuth) {
+      res = await callCookie(serviceAuth.authToken, serviceAuth.ct0);
+    }
+
+    if (!res || !res.ok) {
+      return {
+        ok: false,
+        code: 'upstream_error',
+        error: `Could not look up @${clean} on X right now (HTTP ${res?.status ?? 0}).`,
+      };
+    }
+
+    const json = (await res.json()) as any;
+    const result = json?.data?.user?.result;
+    if (!result) {
+      return { ok: false, code: 'not_found', error: `@${clean} was not found on X. Double-check the spelling.` };
+    }
+    if (result.__typename === 'UserUnavailable') {
+      return {
+        ok: false,
+        code: 'suspended',
+        error: `@${clean} is unavailable or suspended on X.`,
+      };
+    }
+    const userId = String(result.rest_id || '').trim();
+    if (!userId) {
+      return { ok: false, code: 'not_found', error: `@${clean} was not found on X.` };
+    }
+    const legacy = result.legacy || {};
+    const core = result.core || {};
+    const screenName = String(core.screen_name || legacy.screen_name || clean).replace(/^@/, '');
+    const name = String(core.name || legacy.name || screenName).trim();
+    const isProtected = Boolean(result.privacy?.protected ?? legacy.protected);
+    return { ok: true, userId, screenName, name, isProtected };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'upstream_error',
+      error: `Could not reach X to verify @${clean}: ${(err as Error)?.message || 'network error'}`,
+    };
+  }
+}
+
+export interface ManagedListAddResult {
+  ok: boolean;
+  alreadyMember?: boolean;
+  code?: 'cookie_expired' | 'list_full' | 'rate_limited' | 'upstream_error';
+  error?: string;
+}
+
+function extractRefreshedCt0(res: Response): string | null {
+  const anyHeaders = res.headers as Headers & { getSetCookie?: () => string[] };
+  const cookies = typeof anyHeaders.getSetCookie === 'function'
+    ? anyHeaders.getSetCookie().join('; ')
+    : (res.headers.get('set-cookie') || '');
+  const m = cookies.match(/\bct0=([a-f0-9]{32,160})/i);
+  return m ? m[1] : null;
+}
+
+export async function addMemberToManagedXList(params: {
+  listId: string;
+  userId: string;
+  handle: string;
+  authToken: string;
+  ct0: string;
+  queryId?: string;
+}): Promise<ManagedListAddResult> {
+  const { listId, userId, handle, authToken, queryId } = params;
+  let activeCt0 = params.ct0;
+  const hash = (queryId || DEFAULT_LIST_ADD_MEMBER_HASH).trim() || DEFAULT_LIST_ADD_MEMBER_HASH;
+
+  const authHeaders = (ct0Val: string, contentType: string): Record<string, string> => ({
+    authorization: X_PUBLIC_BEARER,
+    'x-csrf-token': ct0Val,
+    'x-twitter-auth-type': 'OAuth2Session',
+    'x-twitter-active-user': 'yes',
+    'x-twitter-client-language': 'en',
+    cookie: `auth_token=${authToken}; ct0=${ct0Val}`,
+    'content-type': contentType,
+    origin: 'https://x.com',
+    referer: `https://x.com/i/lists/${listId}`,
+    'user-agent': X_WEB_UA,
+  });
+
+  const postGraphQL = (ct0Val: string) =>
+    fetch(`https://x.com/i/api/graphql/${hash}/ListAddMember`, {
+      method: 'POST',
+      headers: authHeaders(ct0Val, 'application/json'),
+      body: JSON.stringify({
+        variables: { listId, userId },
+        features: {
+          rweb_tipjar_consumption_enabled: true,
+          responsive_web_graphql_exclude_directive_enabled: true,
+          verified_phone_label_enabled: false,
+          responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+          responsive_web_graphql_timeline_navigation_enabled: true,
+        },
+        queryId: hash,
+      }),
+    });
+
+  const postRestV11 = (ct0Val: string) =>
+    fetch('https://x.com/i/api/1.1/lists/members/create.json', {
+      method: 'POST',
+      headers: authHeaders(ct0Val, 'application/x-www-form-urlencoded'),
+      body: new URLSearchParams({ list_id: listId, user_id: userId }).toString(),
+    });
+
+  try {
+    let res = await postGraphQL(activeCt0);
+    if (res.status === 403) {
+      const freshCt0 = extractRefreshedCt0(res);
+      if (freshCt0 && freshCt0 !== activeCt0) {
+        activeCt0 = freshCt0;
+        res = await postGraphQL(activeCt0);
+      }
+    }
+
+    if (res.status === 404 || res.status === 400) {
+      // GraphQL hash may have rotated; fall back to v1.1 lists/members/create.json
+      res = await postRestV11(activeCt0);
+      if (res.status === 403) {
+        const freshCt0 = extractRefreshedCt0(res);
+        if (freshCt0 && freshCt0 !== activeCt0) {
+          activeCt0 = freshCt0;
+          res = await postRestV11(activeCt0);
+        }
+      }
+    }
+
+    const txt = await res.text();
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        code: 'cookie_expired',
+        error: 'SpacePipe’s auto-watch X session needs a quick refresh.',
+      };
+    }
+    if (res.status === 429) {
+      return {
+        ok: false,
+        code: 'rate_limited',
+        error: 'X is briefly rate-limiting new watcher additions. Please try again in a minute.',
+      };
+    }
+
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(txt);
+    } catch {}
+
+    const errMsgs: string[] = Array.isArray(parsed?.errors)
+      ? parsed.errors.map((e: any) => String(e?.message || '')).filter(Boolean)
+      : [];
+    const combinedErr = errMsgs.join(' ');
+
+    if (/already.*member|duplicate/i.test(combinedErr)) {
+      return { ok: true, alreadyMember: true };
+    }
+    if (/limit|5000|full/i.test(combinedErr)) {
+      return {
+        ok: false,
+        code: 'list_full',
+        error: 'SpacePipe’s shared watcher pool is currently full. Please use the Public X List option below.',
+      };
+    }
+    if (/unauthorized|could not authenticate|bad authentication|expired/i.test(combinedErr)) {
+      return {
+        ok: false,
+        code: 'cookie_expired',
+        error: 'SpacePipe’s auto-watch X session needs a quick refresh.',
+      };
+    }
+
+    if (res.ok && (parsed?.data?.list?.id_str || parsed?.id_str || parsed?.id || errMsgs.length === 0)) {
+      return { ok: true };
+    }
+
+    return {
+      ok: false,
+      code: 'upstream_error',
+      error: combinedErr || `Could not register @${handle} with X right now (HTTP ${res.status}).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'upstream_error',
+      error: `Could not register @${handle} with X: ${(err as Error)?.message || 'network error'}`,
+    };
+  }
 }
 
 export interface DiscoveredListSpace {
@@ -447,6 +776,7 @@ export async function scanWatchersBatch(
   }
 
   const nowIso = new Date().toISOString();
+  const managedListId = extractPublicListId(env.X_SERVICE_LIST_ID || '');
   const listCache = new Map<string, ListFetchResult>();
   const probeCache = new Map<string, ProbedSpaceMeta>();
 
@@ -456,6 +786,12 @@ export async function scanWatchersBatch(
 
   for (const w of watchers) {
     if (subrequestsUsed >= maxSubrequests) break;
+
+    const filterHandles = normalizeFilterHandles(w.filter_handles);
+    // Safety invariant: never scan an unfiltered row against the shared managed X List
+    if (managedListId && w.list_id === managedListId && filterHandles.length === 0) {
+      continue;
+    }
 
     let listRes = listCache.get(w.list_id);
     if (!listRes) {
@@ -476,7 +812,6 @@ export async function scanWatchersBatch(
       continue;
     }
 
-    const filterHandles = normalizeFilterHandles(w.filter_handles);
     let queuedForWatcher = 0;
 
     for (const space of listRes.spaces) {

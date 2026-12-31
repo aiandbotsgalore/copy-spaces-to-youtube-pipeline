@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  AtSign,
   CheckCircle2,
   ExternalLink,
+  List,
   ListChecks,
   Loader,
   Pause,
@@ -11,6 +13,7 @@ import {
   Radio,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   CloudWatcher,
@@ -25,6 +28,8 @@ interface CloudWatchersPanelProps {
   onSpacesQueued?: () => void;
 }
 
+type WatcherInputMode = 'username' | 'list';
+
 function formatTimeAgo(iso: string | null): string {
   if (!iso) return 'Not checked yet';
   const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
@@ -38,19 +43,31 @@ function formatTimeAgo(iso: string | null): string {
 
 export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpacesQueued }) => {
   const [watchers, setWatchers] = useState<CloudWatcher[]>([]);
+  const [usernameWatchEnabled, setUsernameWatchEnabled] = useState<boolean>(true);
+  const [inputMode, setInputMode] = useState<WatcherInputMode>('username');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [removingHandleKey, setRemovingHandleKey] = useState<string | null>(null);
+
+  const [usernameInput, setUsernameInput] = useState('');
   const [listUrl, setListUrl] = useState('');
   const [label, setLabel] = useState('');
   const [filterHandles, setFilterHandles] = useState('');
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [notice, setNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+    suggestListFallback?: boolean;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const data = await listCloudWatchers();
       setWatchers(data.watchers || []);
+      if (typeof data.usernameWatchEnabled === 'boolean') {
+        setUsernameWatchEnabled(data.usernameWatchEnabled);
+      }
     } catch (e) {
       setNotice({ kind: 'error', text: (e as Error).message });
     } finally {
@@ -62,7 +79,51 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
     void load();
   }, [load]);
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const handleAddUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = usernameInput.trim();
+    if (!raw) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await createCloudWatcher({ handles: raw });
+      setUsernameInput('');
+      if (res.mode === 'list') {
+        setNotice({
+          kind: 'success',
+          text: `Public X List watcher added! (${res.discoveredOnCheck} recent Space${res.discoveredOnCheck === 1 ? '' : 's'} visible). Auto-checks every 10 minutes with zero X cookies.`,
+        });
+      } else {
+        const added = res.addedHandles || [];
+        const already = res.alreadyTrackedHandles || [];
+        const addedText = added.length > 0
+          ? `Now watching ${added.map(h => `@${h}`).join(', ')}!`
+          : already.length > 0
+            ? `${already.map(h => `@${h}`).join(', ')} ${already.length === 1 ? 'is' : 'are'} already in your watch list.`
+            : 'Watcher updated!';
+        setNotice({
+          kind: 'success',
+          text: `${addedText} SpacePipe checks every 10 minutes with zero X cookies and downloads finished Spaces straight into your Library.`,
+        });
+      }
+      await load();
+    } catch (err) {
+      const typedErr = err as Error & { code?: string };
+      const suggestListFallback =
+        typedErr.code === 'service_not_configured' ||
+        typedErr.code === 'service_cookie_expired' ||
+        typedErr.code === 'list_full';
+      setNotice({
+        kind: 'error',
+        text: typedErr.message,
+        suggestListFallback,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddList = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!listUrl.trim()) return;
     setSaving(true);
@@ -78,7 +139,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
       setFilterHandles('');
       setNotice({
         kind: 'success',
-        text: `Watcher added! Verified public X List (${res.discoveredOnCheck} recent Space${res.discoveredOnCheck === 1 ? '' : 's'} visible). Auto-checks every 10 minutes with zero X cookies.`,
+        text: `Public X List watcher added! Verified (${res.discoveredOnCheck} recent Space${res.discoveredOnCheck === 1 ? '' : 's'} visible). Auto-checks every 10 minutes with zero X cookies.`,
       });
       await load();
     } catch (err) {
@@ -108,6 +169,25 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
     }
   };
 
+  const handleRemoveSingleHandle = async (w: CloudWatcher, handleToRemove: string) => {
+    const key = `${w.id}:${handleToRemove}`;
+    setRemovingHandleKey(key);
+    setNotice(null);
+    try {
+      const remaining = w.filterHandles.filter(h => h.toLowerCase() !== handleToRemove.toLowerCase());
+      if (remaining.length === 0) {
+        await deleteCloudWatcher(w.id);
+      } else {
+        await updateCloudWatcher(w.id, { filterHandles: remaining.join(',') });
+      }
+      await load();
+    } catch (err) {
+      setNotice({ kind: 'error', text: (err as Error).message });
+    } finally {
+      setRemovingHandleKey(null);
+    }
+  };
+
   const handleScanNow = async () => {
     setScanning(true);
     setNotice(null);
@@ -118,7 +198,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
         text:
           summary.spacesQueued > 0
             ? `Queued ${summary.spacesQueued} new Space${summary.spacesQueued === 1 ? '' : 's'} for download!`
-            : `Checked ${summary.listsFetched} list${summary.listsFetched === 1 ? '' : 's'} (${summary.spacesDiscovered} Space${summary.spacesDiscovered === 1 ? '' : 's'} seen) — no new finished replays to download yet.`,
+            : `Checked your watchers (${summary.spacesDiscovered} Space${summary.spacesDiscovered === 1 ? '' : 's'} seen) — no new finished replays to download yet.`,
       });
       if (summary.spacesQueued > 0) {
         onSpacesQueued?.();
@@ -131,103 +211,224 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
     }
   };
 
+  const managedWatchers = watchers.filter(w => w.isManagedList);
+  const customListWatchers = watchers.filter(w => !w.isManagedList);
+  const totalTrackedCount =
+    managedWatchers.reduce((sum, w) => sum + w.filterHandles.length, 0) + customListWatchers.length;
+
   return (
     <div className="space-y-5">
       <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div>
+        <div className="flex items-start justify-between gap-3 flex-wrap sm:flex-nowrap">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <Radio size={15} className="text-emerald-400" />
-              <h3 className="text-sm font-bold text-white">Zero-Cookie Auto-Watch (Public X Lists)</h3>
+              <Radio size={15} className="text-emerald-400 shrink-0" />
+              <h3 className="text-sm font-bold text-white">Auto-Watch X Accounts</h3>
             </div>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-              Add any <strong>Public X List</strong> containing the accounts you want to follow. SpacePipe checks every 10 minutes with <strong>no X login or cookies</strong> and downloads finished Spaces straight into your Library and podcast RSS feed.
+              Track public X accounts or Public X Lists with <strong>no X login or cookies</strong>. SpacePipe checks every 10 minutes and automatically saves finished Spaces to your Library and RSS feed.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void handleScanNow()}
             disabled={scanning || watchers.filter(w => w.enabled).length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-200 border border-slate-700 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-200 border border-slate-700 cursor-pointer disabled:cursor-not-allowed transition-colors"
           >
             <RefreshCw size={13} className={scanning ? 'animate-spin' : ''} />
             <span>{scanning ? 'Scanning…' : 'Scan Now'}</span>
           </button>
         </div>
 
-        <form onSubmit={handleAdd} className="space-y-3 pt-1">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2 space-y-1">
-              <label htmlFor="cloud-watcher-url" className="block text-[11px] font-semibold text-slate-300">
-                Public X List Link or ID <span className="text-rose-400">*</span>
-              </label>
-              <input
-                id="cloud-watcher-url"
-                type="text"
-                value={listUrl}
-                onChange={e => setListUrl(e.target.value)}
-                placeholder="https://x.com/i/lists/1234567890"
-                disabled={saving}
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="cloud-watcher-label" className="block text-[11px] font-semibold text-slate-300">
-                Nickname (optional)
-              </label>
-              <input
-                id="cloud-watcher-label"
-                type="text"
-                value={label}
-                onChange={e => setLabel(e.target.value)}
-                placeholder="Favorite Hosts"
-                disabled={saving}
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="cloud-watcher-handles" className="block text-[11px] font-semibold text-slate-300">
-              Only specific @handles (optional — leave blank to download every Space posted in the List)
-            </label>
-            <input
-              id="cloud-watcher-handles"
-              type="text"
-              value={filterHandles}
-              onChange={e => setFilterHandles(e.target.value)}
-              placeholder="@host1, @host2"
-              disabled={saving}
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
-            />
-          </div>
-
+        {/* Mode toggle: @Username (primary) vs Public X List (fallback) */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-lg">
           <button
-            type="submit"
-            disabled={saving || !listUrl.trim()}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+            type="button"
+            onClick={() => {
+              setInputMode('username');
+              setNotice(null);
+            }}
+            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              inputMode === 'username'
+                ? 'bg-indigo-600 text-white shadow'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
           >
-            {saving ? <Loader size={14} className="animate-spin" /> : <Plus size={14} />}
-            <span>
-              {saving ? 'Verifying Public X List…' : 'Add Zero-Cookie Watcher'}
-            </span>
+            <AtSign size={13} />
+            <span>Track @Username</span>
           </button>
-        </form>
+          <button
+            type="button"
+            onClick={() => {
+              setInputMode('list');
+              setNotice(null);
+            }}
+            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              inputMode === 'list'
+                ? 'bg-indigo-600 text-white shadow'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <List size={13} />
+            <span>Public X List</span>
+          </button>
+        </div>
+
+        {inputMode === 'username' ? (
+          <form onSubmit={handleAddUsername} className="space-y-3 pt-1">
+            {!loading && !usernameWatchEnabled && (
+              <div className="flex items-start justify-between gap-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+                <div className="flex items-start gap-2">
+                  <AlertCircle size={14} className="text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Direct <strong>@username</strong> watching is being connected right now. You can use a <strong>Public X List</strong> immediately with zero cookies.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInputMode('list');
+                    setNotice(null);
+                  }}
+                  className="shrink-0 px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-semibold transition-colors cursor-pointer"
+                >
+                  Use Public List →
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label htmlFor="cloud-watcher-username" className="block text-[11px] font-semibold text-slate-300">
+                X Username or Profile Link <span className="text-rose-400">*</span>
+              </label>
+              <input
+                id="cloud-watcher-username"
+                type="text"
+                value={usernameInput}
+                onChange={e => {
+                  setUsernameInput(e.target.value);
+                  if (notice) setNotice(null);
+                }}
+                placeholder="@host1, @host2 or https://x.com/username"
+                disabled={saving}
+                className="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+              />
+              <p className="text-[11px] text-slate-400">
+                Separate multiple handles with commas or spaces (up to 10 at once). Works for any public X account.
+              </p>
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving || !usernameInput.trim()}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+            >
+              {saving ? <Loader size={14} className="animate-spin" /> : <Plus size={14} />}
+              <span>{saving ? 'Adding X Account…' : 'Add @Username Watcher'}</span>
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleAddList} className="space-y-3 pt-1">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-[11px] text-slate-400">
+                Paste any Public X List to watch everyone in it with zero X login or cookies.
+              </p>
+              <a
+                href="https://x.com/i/lists/create"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 transition-colors"
+              >
+                <span>Create a Public List on X</span>
+                <ExternalLink size={11} />
+              </a>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2 space-y-1">
+                <label htmlFor="cloud-watcher-url" className="block text-[11px] font-semibold text-slate-300">
+                  Public X List Link or ID <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  id="cloud-watcher-url"
+                  type="text"
+                  value={listUrl}
+                  onChange={e => setListUrl(e.target.value)}
+                  placeholder="https://x.com/i/lists/1234567890"
+                  disabled={saving}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="cloud-watcher-label" className="block text-[11px] font-semibold text-slate-300">
+                  Nickname (optional)
+                </label>
+                <input
+                  id="cloud-watcher-label"
+                  type="text"
+                  value={label}
+                  onChange={e => setLabel(e.target.value)}
+                  placeholder="Favorite Hosts"
+                  disabled={saving}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="cloud-watcher-handles" className="block text-[11px] font-semibold text-slate-300">
+                Only specific @handles (optional — leave blank to download every Space in the List)
+              </label>
+              <input
+                id="cloud-watcher-handles"
+                type="text"
+                value={filterHandles}
+                onChange={e => setFilterHandles(e.target.value)}
+                placeholder="@host1, @host2"
+                disabled={saving}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving || !listUrl.trim()}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+            >
+              {saving ? <Loader size={14} className="animate-spin" /> : <Plus size={14} />}
+              <span>{saving ? 'Verifying Public X List…' : 'Add Public X List Watcher'}</span>
+            </button>
+          </form>
+        )}
 
         {notice && (
           <div
-            className={`flex items-start gap-2.5 p-3 rounded-lg border text-xs ${
+            className={`flex items-start justify-between gap-2.5 p-3 rounded-lg border text-xs ${
               notice.kind === 'success'
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
             }`}
           >
-            {notice.kind === 'success' ? (
-              <CheckCircle2 size={14} className="text-emerald-400 shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle size={14} className="text-rose-400 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5">
+              {notice.kind === 'success' ? (
+                <CheckCircle2 size={14} className="text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle size={14} className="text-rose-400 shrink-0 mt-0.5" />
+              )}
+              <span>{notice.text}</span>
+            </div>
+            {notice.suggestListFallback && inputMode === 'username' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInputMode('list');
+                  setNotice(null);
+                }}
+                className="shrink-0 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition-colors cursor-pointer"
+              >
+                Switch to Public X List →
+              </button>
             )}
-            <span>{notice.text}</span>
           </div>
         )}
       </section>
@@ -236,7 +437,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1.5">
             <ListChecks size={13} className="text-indigo-400" />
-            <span>Your Watchers ({watchers.length})</span>
+            <span>Your Watchers ({totalTrackedCount})</span>
           </h4>
         </div>
 
@@ -245,13 +446,82 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             <Loader size={14} className="animate-spin" />
             <span>Loading watchers…</span>
           </div>
-        ) : watchers.length === 0 ? (
+        ) : totalTrackedCount === 0 ? (
           <p className="text-xs text-slate-400 py-3">
-            No watchers yet. Create a free Public List on X, add the hosts you follow, and paste the List URL above.
+            No watchers yet. Enter an X <strong>@username</strong> above (or paste a Public X List) to automatically save finished Spaces every 10 minutes.
           </p>
         ) : (
-          <div className="space-y-2.5">
-            {watchers.map(w => (
+          <div className="space-y-3">
+            {managedWatchers.map(w => (
+              <div
+                key={w.id}
+                className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold text-white">Tracked X Accounts</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                        w.enabled
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-slate-800 text-slate-400 border border-slate-700'
+                      }`}
+                    >
+                      {w.enabled ? 'Active · Every 10m' : 'Paused'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggle(w)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer transition-colors"
+                    >
+                      {w.enabled ? <Pause size={12} /> : <Play size={12} />}
+                      <span>{w.enabled ? 'Pause' : 'Resume'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {w.filterHandles.map(handle => {
+                    const removing = removingHandleKey === `${w.id}:${handle}`;
+                    return (
+                      <span
+                        key={handle}
+                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
+                      >
+                        <a
+                          href={`https://x.com/${handle}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="hover:text-indigo-300 transition-colors"
+                        >
+                          @{handle}
+                        </a>
+                        <button
+                          type="button"
+                          disabled={removing}
+                          onClick={() => void handleRemoveSingleHandle(w, handle)}
+                          aria-label={`Remove @${handle}`}
+                          className="p-0.5 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          {removing ? <Loader size={11} className="animate-spin" /> : <X size={12} />}
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+
+                <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+                  <span>Last check: {formatTimeAgo(w.lastCheckedAt)}</span>
+                  <span>·</span>
+                  <span>{w.spacesQueuedCount} Space{w.spacesQueuedCount === 1 ? '' : 's'} queued</span>
+                </div>
+                {w.lastError && <p className="text-[11px] text-rose-300">{w.lastError}</p>}
+              </div>
+            ))}
+
+            {customListWatchers.map(w => (
               <div
                 key={w.id}
                 className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex-wrap"
@@ -268,15 +538,17 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                     >
                       {w.enabled ? 'Active · Every 10m' : 'Paused'}
                     </span>
-                    <a
-                      href={w.listUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200 font-mono"
-                    >
-                      <span>list/{w.listId}</span>
-                      <ExternalLink size={10} />
-                    </a>
+                    {w.listUrl && (
+                      <a
+                        href={w.listUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200 font-mono"
+                      >
+                        <span>list/{w.listId}</span>
+                        <ExternalLink size={10} />
+                      </a>
+                    )}
                   </div>
                   <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
                     <span>Last check: {formatTimeAgo(w.lastCheckedAt)}</span>
@@ -291,9 +563,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                       </>
                     )}
                   </div>
-                  {w.lastError && (
-                    <p className="text-[11px] text-rose-300">{w.lastError}</p>
-                  )}
+                  {w.lastError && <p className="text-[11px] text-rose-300">{w.lastError}</p>}
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">

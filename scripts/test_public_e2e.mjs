@@ -402,6 +402,82 @@ async function runSuiteForBrowser(browserName, browserType, baseUrl) {
       cPage.on('pageerror', (e) => cloudPageErrors.push(`Cloud JS error: ${e.message}`));
 
       let mockSpaces = [];
+      let mockWatchers = [];
+      await cPage.route('**/api/cloud/watchers', async (route) => {
+        const method = route.request().method();
+        if (method === 'GET') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              maxWatchers: 10000,
+              usernameWatchEnabled: true,
+              watchers: mockWatchers,
+            }),
+          });
+          return;
+        }
+        if (method === 'POST') {
+          const payload = JSON.parse(route.request().postData() || '{}');
+          const handles = String(payload.handles || '')
+            .split(/[\s,]+/)
+            .map((h) => h.replace(/^@+/, '').trim().toLowerCase())
+            .filter(Boolean);
+          const existing = mockWatchers.find((w) => w.isManagedList);
+          if (existing) {
+            existing.filterHandles = [...new Set([...existing.filterHandles, ...handles])];
+          } else {
+            mockWatchers.push({
+              id: 'w-managed-1',
+              listId: 'managed',
+              listUrl: '',
+              isManagedList: true,
+              label: 'Tracked X Accounts',
+              filterHandles: handles,
+              enabled: true,
+              lastCheckedAt: null,
+              lastDispatchedAt: null,
+              lastError: null,
+              spacesQueuedCount: 0,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              mode: 'username',
+              addedHandles: handles,
+              alreadyTrackedHandles: [],
+              discoveredOnCheck: 0,
+              watcher: mockWatchers[0],
+            }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await cPage.route('**/api/cloud/watchers/*', async (route) => {
+        const method = route.request().method();
+        if (method === 'DELETE') {
+          mockWatchers = [];
+          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+          return;
+        }
+        if (method === 'PATCH') {
+          const payload = JSON.parse(route.request().postData() || '{}');
+          if (payload.filterHandles !== undefined && mockWatchers[0]) {
+            const next = String(payload.filterHandles).split(',').filter(Boolean);
+            if (next.length === 0) mockWatchers = [];
+            else mockWatchers[0].filterHandles = next;
+          }
+          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+          return;
+        }
+        await route.continue();
+      });
       await cPage.route('**/api/auth/session', async (route) => {
         await route.fulfill({
           status: 200,
@@ -510,6 +586,45 @@ async function runSuiteForBrowser(browserName, browserType, baseUrl) {
         const firstByDownloaded = await cPage.locator('.sp-rail-card p').first().innerText();
         if (firstByDownloaded.trim() !== 'Old Air Date Downloaded Today') {
           fail(`Expected "Old Air Date Downloaded Today" first under Downloaded, got "${firstByDownloaded}"`);
+        }
+        for (const e of cloudPageErrors) fail(e);
+      }, cPage);
+
+      await record('cloud:watchers-username-and-cleanup', async ({ fail }) => {
+        cloudPageErrors.length = 0;
+        mockWatchers = [];
+        await cPage.goto(`${baseUrl}/?qa=cloud-watch#submit-space`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        await cPage.waitForTimeout(350);
+
+        // Option 2 cleanup: legacy GitHub/cookie left sidebar must NOT appear for Cloud users
+        const legacyVisible = await cPage.getByText('Tracked Profiles & Hosts', { exact: false }).count();
+        if (legacyVisible > 0) {
+          fail('Legacy "Tracked Profiles & Hosts" GitHub-cookie box still rendered for signed-in Cloud user');
+        }
+
+        // Open Track Profile tab
+        await cPage.getByRole('button', { name: /Track Profile/i }).click();
+        await cPage.waitForSelector('#cloud-watcher-username', { timeout: 8000 });
+
+        // Submit @username and confirm handle chip renders
+        await cPage.fill('#cloud-watcher-username', '@example_host');
+        await cPage.getByRole('button', { name: /Add @Username Watcher/i }).click();
+        await cPage.waitForSelector('a[href="https://x.com/example_host"]', { timeout: 8000 });
+
+        // Verify Public X List fallback tab works
+        await cPage.getByRole('button', { name: /Public X List/i }).click();
+        await cPage.waitForSelector('#cloud-watcher-url', { timeout: 5000 });
+        const createListLink = await cPage.locator('a[href="https://x.com/i/lists/create"]').count();
+        if (createListLink === 0) {
+          fail('Create a Public List on X link missing in Public X List fallback tab');
+        }
+
+        // Remove the tracked @handle chip and confirm empty state returns cleanly
+        await cPage.getByRole('button', { name: 'Remove @example_host' }).click();
+        await cPage.waitForTimeout(250);
+        const remainingChip = await cPage.locator('a[href="https://x.com/example_host"]').count();
+        if (remainingChip !== 0) {
+          fail('Removing @example_host chip did not clear watcher');
         }
         for (const e of cloudPageErrors) fail(e);
       }, cPage);
