@@ -143,6 +143,38 @@
     ]
   },
   {
+    "release_id": 504587336,
+    "release_tag": "20261230_1onjOELbqRlJpE",
+    "title": "KEAN RESPONDS 2026-12-30 20:03",
+    "published_at": "2026-12-30T22:20:58Z",
+    "episode_date": "2026-12-30",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261230_1onjOELbqRlJpE/20261230_1onjOELbqRlJpE_KEAN_RESPONDS_2026-12-30_20_03.m4a",
+    "segment_count": 1276,
+    "body": "- **Space Title:** KEAN RESPONDS 2026-12-30 20:03\n- **Duration:** 02:13:03\n- **Processed:** 20261230_1onjOELbqRlJpE\n- **Source ID:** 1onjOELbqRlJpE\n\n---\nMETADATA::DURATION::02:13:03\nMETADATA::SOURCE_ID::1onjOELbqRlJpE\nMETADATA::EPISODE_DATE::20261230\nMETADATA::HOST::tupacabra\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 7983,
+    "host_handle": "tupacabra",
+    "speakers": [
+      "Lana",
+      "Paul Vidal",
+      "Speaker 1",
+      "Speaker 10",
+      "Speaker 11",
+      "Speaker 12",
+      "Speaker 13",
+      "Speaker 14",
+      "Speaker 15",
+      "Speaker 16",
+      "Speaker 17",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 5",
+      "Speaker 6",
+      "Speaker 8",
+      "Speaker 9"
+    ]
+  },
+  {
     "release_id": 504555088,
     "release_tag": "20261230_1XydAeQPqkPqjJ",
     "title": "Whats really happening with #LongCovid Clinical Trials?",

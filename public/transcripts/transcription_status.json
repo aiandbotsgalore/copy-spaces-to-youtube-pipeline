@@ -1,26 +1,18 @@
 {
-  "last_updated": "2026-12-31T14:30:46.526235+00:00",
+  "last_updated": "2026-12-31T14:37:25.400587+00:00",
   "total_episodes_with_audio": 1125,
-  "transcribed_count": 1096,
-  "untranscribed_count": 29,
+  "transcribed_count": 1097,
+  "untranscribed_count": 28,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 29,
+  "recent_untranscribed_count": 28,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 97.4,
+  "percent_complete": 97.5,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261230_1onjOELbqRlJpE",
-      "name": "KEAN RESPONDS 2026-12-30 20:03",
-      "date": "Dec 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 130917581
-    },
     {
       "tag": "20261230_1evrbYpWKOaBWY",
       "name": "UFOx_TOTAL_HONESTY",
@@ -172,6 +164,14 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 54235970
+    },
+    {
+      "tag": "20261226_1jPyBAkvbjAQrO",
+      "name": "aRevoot 2026-12-27 00:47",
+      "date": "Dec 26, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 24433489
     }
   ]
 }
