@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   CloudWatcher,
+  FailedWatcherHandle,
   createCloudWatcher,
   deleteCloudWatcher,
   listCloudWatchers,
@@ -55,8 +56,9 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   const [label, setLabel] = useState('');
   const [filterHandles, setFilterHandles] = useState('');
   const [notice, setNotice] = useState<{
-    kind: 'success' | 'error';
+    kind: 'success' | 'warning' | 'error';
     text: string;
+    failedHandles?: FailedWatcherHandle[];
     suggestListFallback?: boolean;
   } | null>(null);
 
@@ -79,16 +81,18 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
     void load();
   }, [load]);
 
-  const handleAddUsername = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = usernameInput.trim();
+  const isListFallbackCode = (code?: string) =>
+    code === 'service_not_configured' || code === 'service_cookie_expired' || code === 'list_full';
+
+  const submitHandles = async (rawInput: string) => {
+    const raw = rawInput.trim();
     if (!raw) return;
     setSaving(true);
     setNotice(null);
     try {
       const res = await createCloudWatcher({ handles: raw });
-      setUsernameInput('');
       if (res.mode === 'list') {
+        setUsernameInput('');
         setNotice({
           kind: 'success',
           text: `Public X List watcher added! (${res.discoveredOnCheck} recent Space${res.discoveredOnCheck === 1 ? '' : 's'} visible). Auto-checks every 10 minutes with zero X cookies.`,
@@ -96,31 +100,50 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
       } else {
         const added = res.addedHandles || [];
         const already = res.alreadyTrackedHandles || [];
-        const addedText = added.length > 0
-          ? `Now watching ${added.map(h => `@${h}`).join(', ')}!`
+        const failed = res.failedHandles || [];
+        const successPrefix = added.length > 0
+          ? `Now watching ${added.map(h => `@${h}`).join(', ')}`
           : already.length > 0
-            ? `${already.map(h => `@${h}`).join(', ')} ${already.length === 1 ? 'is' : 'are'} already in your watch list.`
-            : 'Watcher updated!';
-        setNotice({
-          kind: 'success',
-          text: `${addedText} SpacePipe checks every 10 minutes with zero X cookies and downloads finished Spaces straight into your Library.`,
-        });
+            ? `${already.map(h => `@${h}`).join(', ')} ${already.length === 1 ? 'is' : 'are'} already in your watch list`
+            : 'Watcher updated';
+
+        if (failed.length > 0) {
+          // Keep only the failed handles in the input so the user can fix typos or retry cleanly.
+          setUsernameInput(failed.map(f => `@${f.handle}`).join(', '));
+          setNotice({
+            kind: 'warning',
+            text: `${successPrefix} — ${failed.length} account${failed.length === 1 ? '' : 's'} could not be added:`,
+            failedHandles: failed,
+            suggestListFallback: failed.some(f => isListFallbackCode(f.code)),
+          });
+        } else {
+          setUsernameInput('');
+          setNotice({
+            kind: 'success',
+            text: `${successPrefix}. SpacePipe checks every 10 minutes with zero X cookies and downloads finished Spaces straight into your Library.`,
+          });
+        }
       }
       await load();
     } catch (err) {
-      const typedErr = err as Error & { code?: string };
+      const typedErr = err as Error & { code?: string; failedHandles?: FailedWatcherHandle[] };
+      const failed = Array.isArray(typedErr.failedHandles) ? typedErr.failedHandles : undefined;
       const suggestListFallback =
-        typedErr.code === 'service_not_configured' ||
-        typedErr.code === 'service_cookie_expired' ||
-        typedErr.code === 'list_full';
+        isListFallbackCode(typedErr.code) || Boolean(failed?.some(f => isListFallbackCode(f.code)));
       setNotice({
         kind: 'error',
         text: typedErr.message,
+        failedHandles: failed && failed.length > 1 ? failed : failed?.length === 1 && failed[0].retryable ? failed : undefined,
         suggestListFallback,
       });
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleAddUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitHandles(usernameInput);
   };
 
   const handleAddList = async (e: React.FormEvent) => {
@@ -401,36 +424,76 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
           </form>
         )}
 
-        {notice && (
-          <div
-            className={`flex items-start justify-between gap-2.5 p-3 rounded-lg border text-xs ${
-              notice.kind === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-                : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
-            }`}
-          >
-            <div className="flex items-start gap-2.5">
-              {notice.kind === 'success' ? (
-                <CheckCircle2 size={14} className="text-emerald-400 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle size={14} className="text-rose-400 shrink-0 mt-0.5" />
+        {notice && (() => {
+          const failedList = notice.failedHandles || [];
+          const retryableHandles = failedList.filter(f => f.retryable);
+          const showDetailedList =
+            notice.kind === 'warning' ? failedList.length > 0 : failedList.length > 1;
+          const colorClasses =
+            notice.kind === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+              : notice.kind === 'warning'
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-200';
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`space-y-2.5 p-3 rounded-lg border text-xs ${colorClasses}`}
+            >
+              <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  {notice.kind === 'success' ? (
+                    <CheckCircle2 size={14} className="text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle
+                      size={14}
+                      className={`${notice.kind === 'warning' ? 'text-amber-400' : 'text-rose-400'} shrink-0 mt-0.5`}
+                    />
+                  )}
+                  <span className="break-words">{notice.text}</span>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {retryableHandles.length > 0 && inputMode === 'username' && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void submitHandles(retryableHandles.map(f => `@${f.handle}`).join(', '))}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <RefreshCw size={11} className={saving ? 'animate-spin' : ''} />
+                      <span>
+                        Retry failed ({retryableHandles.length})
+                      </span>
+                    </button>
+                  )}
+                  {notice.suggestListFallback && inputMode === 'username' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInputMode('list');
+                        setNotice(null);
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition-colors cursor-pointer"
+                    >
+                      Switch to Public X List →
+                    </button>
+                  )}
+                </div>
+              </div>
+              {showDetailedList && (
+                <ul className="pl-6 space-y-1 text-[11px] opacity-95">
+                  {failedList.map(item => (
+                    <li key={item.handle} className="break-words">
+                      <span className="font-mono font-semibold">@{item.handle}</span>
+                      <span> — {item.error}</span>
+                    </li>
+                  ))}
+                </ul>
               )}
-              <span>{notice.text}</span>
             </div>
-            {notice.suggestListFallback && inputMode === 'username' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setInputMode('list');
-                  setNotice(null);
-                }}
-                className="shrink-0 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition-colors cursor-pointer"
-              >
-                Switch to Public X List →
-              </button>
-            )}
-          </div>
-        )}
+          );
+        })()}
       </section>
 
       <section className="p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-3">

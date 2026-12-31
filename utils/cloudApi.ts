@@ -121,10 +121,19 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
     if (!res.ok) throw new Error(`Request failed (${res.status})`);
     throw new Error('Unexpected response from server.');
   }
-  const data = (await res.json()) as T & { ok?: boolean; error?: string; code?: string };
+  const data = (await res.json()) as T & {
+    ok?: boolean;
+    error?: string;
+    code?: string;
+    failedHandles?: FailedWatcherHandle[];
+  };
   if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`) as Error & { code?: string };
+    const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
+      code?: string;
+      failedHandles?: FailedWatcherHandle[];
+    };
     if (data.code) err.code = data.code;
+    if (Array.isArray(data.failedHandles)) err.failedHandles = data.failedHandles;
     throw err;
   }
   return data;
@@ -342,6 +351,13 @@ export async function listCloudWatchers(): Promise<{
   return parseJsonOrThrow(res);
 }
 
+export interface FailedWatcherHandle {
+  handle: string;
+  code: string;
+  error: string;
+  retryable?: boolean;
+}
+
 export async function createCloudWatcher(input: {
   username?: string;
   handles?: string;
@@ -352,8 +368,10 @@ export async function createCloudWatcher(input: {
   watcher: CloudWatcher;
   discoveredOnCheck: number;
   mode?: 'username' | 'list';
+  partial?: boolean;
   addedHandles?: string[];
   alreadyTrackedHandles?: string[];
+  failedHandles?: FailedWatcherHandle[];
 }> {
   const res = await fetch('/api/cloud/watchers', {
     method: 'POST',

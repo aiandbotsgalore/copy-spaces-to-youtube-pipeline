@@ -123,6 +123,13 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
 
       const nowIso = new Date().toISOString();
       const verifiedHandles: string[] = [];
+      const failedHandles: Array<{
+        handle: string;
+        code: string;
+        error: string;
+        retryable: boolean;
+      }> = [];
+      let poolWriteBlocked: { code: string; error: string; status: number } | null = null;
 
       for (const handle of handles) {
         // 1. Check D1 cache first — if another user already added this handle, zero X write calls needed
@@ -142,30 +149,41 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
           continue;
         }
 
+        // If a pool-wide failure already occurred (rate limit, expired cookie, full list),
+        // avoid hammering X for remaining uncached handles while still letting cached handles succeed.
+        if (poolWriteBlocked) {
+          failedHandles.push({
+            handle,
+            code: poolWriteBlocked.code,
+            error: poolWriteBlocked.error,
+            retryable: poolWriteBlocked.code === 'rate_limited',
+          });
+          continue;
+        }
+
         // 2. Verify the X account exists and is public
         const resolved = await resolveXUserByScreenName(handle, {
           authToken: managedCfg.authToken,
           ct0: managedCfg.ct0,
         });
         if (!resolved.ok || !resolved.userId) {
-          return jsonResponse(
-            {
-              ok: false,
-              code: resolved.code || 'not_found',
-              error: resolved.error || `@${handle} could not be found on X.`,
-            },
-            resolved.code === 'upstream_error' ? 502 : 400
-          );
+          const code = resolved.code || 'not_found';
+          failedHandles.push({
+            handle,
+            code,
+            error: resolved.error || `@${handle} could not be found on X.`,
+            retryable: code === 'upstream_error',
+          });
+          continue;
         }
         if (resolved.isProtected) {
-          return jsonResponse(
-            {
-              ok: false,
-              code: 'account_private',
-              error: `@${resolved.screenName || handle} is a private X account. Only public X accounts can be auto-watched.`,
-            },
-            400
-          );
+          failedHandles.push({
+            handle,
+            code: 'account_private',
+            error: `@${resolved.screenName || handle} is a private X account. Only public X accounts can be auto-watched.`,
+            retryable: false,
+          });
+          continue;
         }
 
         // 3. Register the account in SpacePipe's managed Public X List
@@ -178,18 +196,32 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
           queryId: managedCfg.queryId,
         });
         if (!addRes.ok) {
-          const status = addRes.code === 'rate_limited' ? 429 : addRes.code === 'cookie_expired' ? 503 : 502;
-          return jsonResponse(
-            {
-              ok: false,
-              code: addRes.code === 'cookie_expired' ? 'service_cookie_expired' : addRes.code || 'upstream_error',
-              error:
-                addRes.code === 'cookie_expired'
-                  ? 'SpacePipe’s auto-watch X session needs a quick refresh. In the meantime, you can switch to the Public X List tab below.'
-                  : addRes.error || `Could not add @${handle} right now.`,
-            },
-            status
-          );
+          const mappedCode =
+            addRes.code === 'cookie_expired' ? 'service_cookie_expired' : addRes.code || 'upstream_error';
+          const msg =
+            addRes.code === 'cookie_expired'
+              ? 'SpacePipe’s auto-watch X session needs a quick refresh. In the meantime, you can switch to the Public X List tab below.'
+              : addRes.error || `Could not add @${handle} right now.`;
+          const status =
+            addRes.code === 'rate_limited'
+              ? 429
+              : addRes.code === 'cookie_expired' || addRes.code === 'list_full'
+                ? 503
+                : 502;
+          failedHandles.push({
+            handle,
+            code: mappedCode,
+            error: msg,
+            retryable: addRes.code === 'rate_limited' || addRes.code === 'upstream_error' || !addRes.code,
+          });
+          if (
+            addRes.code === 'rate_limited' ||
+            addRes.code === 'cookie_expired' ||
+            addRes.code === 'list_full'
+          ) {
+            poolWriteBlocked = { code: mappedCode, error: msg, status };
+          }
+          continue;
         }
 
         try {
@@ -205,6 +237,46 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         }
 
         verifiedHandles.push(handle);
+      }
+
+      // Never upsert an empty managed watcher row (safety invariant).
+      if (verifiedHandles.length === 0) {
+        const primary = failedHandles[0] || {
+          handle: handles[0],
+          code: 'upstream_error',
+          error: 'Could not add those X accounts right now.',
+          retryable: true,
+        };
+        const status =
+          poolWriteBlocked?.status ??
+          (primary.code === 'rate_limited'
+            ? 429
+            : primary.code === 'service_cookie_expired' || primary.code === 'list_full'
+              ? 503
+              : primary.code === 'upstream_error'
+                ? 502
+                : 400);
+        const allSamePoolError =
+          failedHandles.length > 1 &&
+          (primary.code === 'rate_limited' ||
+            primary.code === 'service_cookie_expired' ||
+            primary.code === 'list_full') &&
+          failedHandles.every(f => f.code === primary.code);
+        const summaryError =
+          failedHandles.length <= 1
+            ? primary.error
+            : allSamePoolError
+              ? `Could not add ${failedHandles.map(f => `@${f.handle}`).join(', ')}: ${primary.error}`
+              : `Could not add ${failedHandles.length} accounts: ${failedHandles.map(f => `@${f.handle}`).join(', ')}.`;
+        return jsonResponse(
+          {
+            ok: false,
+            code: primary.code,
+            error: summaryError,
+            failedHandles,
+          },
+          status
+        );
       }
 
       // 4. Upsert the user's single managed watcher row, merging filter_handles
@@ -264,9 +336,11 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
 
       return jsonResponse({
         ok: true,
+        partial: failedHandles.length > 0,
         mode: 'username',
         addedHandles,
         alreadyTrackedHandles,
+        failedHandles,
         discoveredOnCheck: 0,
         watcher: serializeWatcher(savedRow, managedCfg.listId),
       });
