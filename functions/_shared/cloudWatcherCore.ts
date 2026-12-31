@@ -383,11 +383,22 @@ export async function fetchSpacesFromPublicList(
   onSubrequest?: (count: number) => void
 ): Promise<ListFetchResult> {
   const url = `https://syndication.twitter.com/srv/timeline-list/list-id/${encodeURIComponent(listId)}`;
-  onSubrequest?.(1);
-  let res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
-  if (res.status === 429) {
+  let res: Response;
+  try {
     onSubrequest?.(1);
     res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
+    if (res.status === 429) {
+      onSubrequest?.(1);
+      res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: `Could not reach X right now: ${(err as Error)?.message || 'network error'}`,
+      entryCount: 0,
+      spaces: [],
+    };
   }
   if (!res.ok) {
     return {
@@ -436,9 +447,10 @@ export async function fetchSpacesFromPublicList(
     const t = entry?.content?.tweet;
     if (!t || typeof t !== 'object') continue;
     for (const node of [t, t.retweeted_status, t.quoted_status].filter(Boolean)) {
-      const cardId = node?.card?.name?.includes('audiospace')
-        ? node?.card?.binding_values?.id?.string_value
-        : '';
+      const cardId =
+        typeof node?.card?.name === 'string' && node.card.name.includes('audiospace')
+          ? node?.card?.binding_values?.id?.string_value
+          : '';
       if (cardId) record(String(cardId), t);
       for (const u of node?.entities?.urls || []) {
         const expanded = String(u?.expanded_url || u?.url || '');
@@ -714,7 +726,8 @@ export async function queueDiscoveredSpaceForUser(params: {
         `UPDATE ingest_jobs
             SET status = 'queued', failure_category = 'transient', next_retry_at = ?,
                 stage_label = 'Auto-Watched — retrying download in 2 minutes…', internal_error = ?
-          WHERE id = ?`
+          WHERE id = ?
+            AND status NOT IN ('ready', 'failed')`
       )
       .bind(retryAtIso, detail, jobId)
       .run()

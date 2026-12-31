@@ -21,7 +21,11 @@ export const onRequestPatch = async (context: PagesEventContext<CloudEnv>): Prom
     feedSlug?: string;
   };
   try {
-    body = (await context.request.json()) as typeof body;
+    const raw = await context.request.json();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
+    }
+    body = raw as typeof body;
   } catch {
     return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
   }
@@ -63,14 +67,21 @@ export const onRequestPatch = async (context: PagesEventContext<CloudEnv>): Prom
     }
   }
 
-  await db
-    .prepare(
-      `UPDATE users
-          SET podcast_title = ?, podcast_description = ?, podcast_author = ?, feed_slug = ?
-        WHERE id = ?`
-    )
-    .bind(nextTitle, nextDesc, nextAuthor, nextSlug, user.id)
-    .run();
+  try {
+    await db
+      .prepare(
+        `UPDATE users
+            SET podcast_title = ?, podcast_description = ?, podcast_author = ?, feed_slug = ?
+          WHERE id = ?`
+      )
+      .bind(nextTitle, nextDesc, nextAuthor, nextSlug, user.id)
+      .run();
+  } catch (err) {
+    if (/UNIQUE/i.test(String((err as Error)?.message || ''))) {
+      return jsonResponse({ ok: false, error: 'That feed link name is already taken.' }, 409);
+    }
+    throw err;
+  }
 
   const origin = new URL(context.request.url).origin;
   return jsonResponse({

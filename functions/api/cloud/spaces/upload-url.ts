@@ -48,16 +48,25 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     recordedAt?: string;
   };
   try {
-    body = (await context.request.json()) as typeof body;
+    const raw = await context.request.json();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
+    }
+    body = raw as typeof body;
   } catch {
     return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
   }
 
-  const sizeBytes = Math.floor(Number(body.sizeBytes || 0));
-  const rawContentType = (body.contentType || '').split(';')[0].trim().toLowerCase();
-  const durationSec = Math.max(0, Math.round(Number(body.durationSec || 0)));
+  const rawSize = Number(body.sizeBytes);
+  const sizeBytes = Number.isFinite(rawSize) ? Math.floor(rawSize) : 0;
+  const rawContentType =
+    typeof body.contentType === 'string'
+      ? body.contentType.split(';')[0].trim().toLowerCase()
+      : '';
+  const rawDuration = Number(body.durationSec);
+  const durationSec = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.round(rawDuration) : 0;
 
-  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+  if (sizeBytes <= 0) {
     return jsonResponse({ ok: false, error: 'File size must be greater than 0 bytes.' }, 400);
   }
   if (!isAllowedUploadContentType(rawContentType)) {
@@ -66,6 +75,24 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
       400
     );
   }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAtIso = new Date(now.getTime() + UPLOAD_TTL_SEC * 1000).toISOString();
+
+  const parsedRecordedAtMs =
+    typeof body.recordedAt === 'string' && body.recordedAt.trim()
+      ? Date.parse(body.recordedAt)
+      : Number.NaN;
+  const recordedAt = Number.isFinite(parsedRecordedAtMs)
+    ? new Date(parsedRecordedAtMs).toISOString()
+    : nowIso;
+  const title =
+    (typeof body.title === 'string' ? body.title.trim() : '').slice(0, 160) || 'Uploaded Audio';
+  const description = (typeof body.description === 'string' ? body.description.trim() : '').slice(
+    0,
+    1000
+  );
 
   const reserve = await reserveQuotaAtomic(db, user.id, sizeBytes);
   if (!reserve.ok) {
@@ -76,16 +103,6 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   const spaceId = crypto.randomUUID();
   const ext = extensionForMime(normalizeStoredAudioMime(rawContentType));
   const r2Key = `u/${user.id}/spaces/${spaceId}/part-1${ext}`;
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const expiresAtIso = new Date(now.getTime() + UPLOAD_TTL_SEC * 1000).toISOString();
-
-  const recordedAt =
-    body.recordedAt && !Number.isNaN(Date.parse(body.recordedAt))
-      ? new Date(body.recordedAt).toISOString()
-      : nowIso;
-  const title = (body.title || 'Uploaded Audio').trim().slice(0, 160);
-  const description = (body.description || '').trim().slice(0, 1000);
 
   let uploadUrl: string;
   try {
