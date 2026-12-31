@@ -111,7 +111,7 @@ export async function enqueueCloudTranscription(params: {
     space_id: space.id,
     user_id: userId,
     callback_url: `${origin}/api/cloud/internal/job-callback`,
-    parts: parts
+    parts: [...parts]
       .sort((a, b) => a.part_number - b.part_number)
       .map(p => ({
         part_number: p.part_number,
@@ -151,7 +151,7 @@ export async function enqueueCloudTranscription(params: {
         `UPDATE ingest_jobs
             SET status = 'queued', stage_label = 'Retrying transcription automatically…',
                 failure_category = 'transient', next_retry_at = ?, internal_error = ?
-          WHERE id = ?`
+          WHERE id = ? AND status NOT IN ('ready', 'failed')`
       )
       .bind(retryAtIso, detail, jobId)
       .run();

@@ -14,6 +14,7 @@ interface JobJoinRow {
   status: string;
   stage_label: string;
   progress_pct: number;
+  failure_category: string | null;
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -30,7 +31,8 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
   const res = await db
     .prepare(
       `SELECT j.id, j.space_id, s.title AS space_title, j.job_type, j.status,
-              j.stage_label, j.progress_pct, j.error_message, j.started_at, j.finished_at, j.created_at
+              j.stage_label, j.progress_pct, j.failure_category, j.error_message,
+              j.started_at, j.finished_at, j.created_at
          FROM ingest_jobs j
          LEFT JOIN spaces s ON s.id = j.space_id
         WHERE j.user_id = ?
@@ -53,7 +55,8 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
       errorMessage: j.error_message
         ? sanitizeUserFacingError(
             j.error_message,
-            j.job_type === 'transcribe' ? 'transcribe' : j.job_type === 'local_upload' ? 'local_upload' : 'url_ingest'
+            j.job_type === 'transcribe' ? 'transcribe' : j.job_type === 'local_upload' ? 'local_upload' : 'url_ingest',
+            j.failure_category
           )
         : null,
       startedAt: j.started_at,

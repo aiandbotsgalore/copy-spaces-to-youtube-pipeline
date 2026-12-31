@@ -128,6 +128,12 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     }
   }
 
+  if (preProbe?.ok && preProbe.liveStatus === 'canceled') {
+    return jsonResponse(
+      { ok: false, error: 'This Space was canceled by the host.' },
+      400
+    );
+  }
   if (
     preProbe?.ok &&
     (preProbe.liveStatus === 'was_live' || preProbe.liveStatus === 'post_live') &&
@@ -273,7 +279,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         `UPDATE ingest_jobs
             SET status = 'queued', failure_category = 'transient', next_retry_at = ?,
                 stage_label = 'Retrying automatically in 2 minutes…', internal_error = ?
-          WHERE id = ?`
+          WHERE id = ? AND status NOT IN ('ready', 'failed')`
       )
       .bind(retryAtIso, detail, jobId)
       .run();

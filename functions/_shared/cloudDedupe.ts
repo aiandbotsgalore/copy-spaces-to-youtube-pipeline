@@ -4,7 +4,7 @@
  * When User B submits (or auto-watches) a public X Space / YouTube link (`source_id`)
  * that User A has already downloaded and/or transcribed on `spacepipe.app`:
  *   - Copies ONLY the raw audio parts & neutral speaker-labeled transcript (`Speaker 1`, etc.)
- *     into User B's own private R2 prefix (`users/<userB>/spaces/<newSpaceId>/...`).
+ *     into User B's own private R2 prefix (`u/<userB>/spaces/<newSpaceId>/...`).
  *   - NEVER deduplicates private local uploads (`source_id IS NULL`).
  *   - NEVER leaks User A's custom speaker renames, private notes/description, or clips.
  *   - Keeps R2 objects & storage quotas 100% independent so User A deleting their copy
@@ -154,7 +154,7 @@ export async function tryCloneTranscriptFromCache(params: {
       const sanitized = sanitizeTranscriptForClone(rawText);
       if (!sanitized) continue;
 
-      const destKey = `users/${userId}/spaces/${spaceId}/transcript.json`;
+      const destKey = `u/${userId}/spaces/${spaceId}/transcript.json`;
       await r2.put(destKey, new TextEncoder().encode(sanitized), {
         httpMetadata: {
           contentType: 'application/json; charset=utf-8',
@@ -166,23 +166,27 @@ export async function tryCloneTranscriptFromCache(params: {
       const nowIso = new Date().toISOString();
       const estDuration = Math.max(60, Math.round(Number(donor.duration_sec || 0)));
 
-      await db.batch([
-        db
-          .prepare(
-            `UPDATE spaces
-                SET transcript_r2_key = ?, updated_at = ?
-              WHERE id = ? AND user_id = ? AND (transcript_r2_key IS NULL OR transcript_r2_key = '')`
-          )
-          .bind(destKey, nowIso, spaceId, userId),
-        db
-          .prepare(
-            `INSERT INTO ingest_jobs (
-               id, user_id, space_id, job_type, status, stage_label, progress_pct,
-               reserved_bytes, audio_duration_sec, attempts, started_at, finished_at, created_at
-             ) VALUES (?, ?, ?, 'transcribe', 'ready', 'Ready instantly (transcript cached)', 100, 0, ?, 1, ?, ?, ?)`
-          )
-          .bind(jobId, userId, spaceId, estDuration, nowIso, nowIso, nowIso),
-      ]);
+      const updateRes = await db
+        .prepare(
+          `UPDATE spaces
+              SET transcript_r2_key = ?, updated_at = ?
+            WHERE id = ? AND user_id = ? AND (transcript_r2_key IS NULL OR transcript_r2_key = '')`
+        )
+        .bind(destKey, nowIso, spaceId, userId)
+        .run();
+      if (typeof updateRes?.meta?.changes === 'number' && updateRes.meta.changes === 0) {
+        return { cloned: false };
+      }
+
+      await db
+        .prepare(
+          `INSERT INTO ingest_jobs (
+             id, user_id, space_id, job_type, status, stage_label, progress_pct,
+             reserved_bytes, audio_duration_sec, attempts, started_at, finished_at, created_at
+           ) VALUES (?, ?, ?, 'transcribe', 'ready', 'Ready instantly (transcript cached)', 100, 0, ?, 1, ?, ?, ?)`
+        )
+        .bind(jobId, userId, spaceId, estDuration, nowIso, nowIso, nowIso)
+        .run();
 
       return { cloned: true, jobId, transcriptKey: destKey };
     } catch {
@@ -336,7 +340,7 @@ export async function tryInstantClonePublicSpace(params: {
         }
         const mime = normalizeStoredAudioMime(dp.mime_type || donorObj.httpMetadata?.contentType || 'audio/mp4');
         const ext = extensionForMime(mime);
-        const destKey = `users/${userId}/spaces/${newSpaceId}/part_${partNum}${ext}`;
+        const destKey = `u/${userId}/spaces/${newSpaceId}/part_${partNum}${ext}`;
         const putRes = await r2.put(destKey, donorObj.body, {
           httpMetadata: {
             contentType: mime,
@@ -378,7 +382,7 @@ export async function tryInstantClonePublicSpace(params: {
             const rawTr = await new Response(trObj.body).text();
             const sanitized = sanitizeTranscriptForClone(rawTr);
             if (sanitized) {
-              const trDestKey = `users/${userId}/spaces/${newSpaceId}/transcript.json`;
+              const trDestKey = `u/${userId}/spaces/${newSpaceId}/transcript.json`;
               await r2.put(trDestKey, new TextEncoder().encode(sanitized), {
                 httpMetadata: {
                   contentType: 'application/json; charset=utf-8',

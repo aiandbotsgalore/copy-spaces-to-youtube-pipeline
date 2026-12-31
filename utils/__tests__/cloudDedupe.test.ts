@@ -166,9 +166,9 @@ describe('cloudDedupe public instant-clone deduplication', () => {
     });
 
     const { r2, store } = createFakeR2({
-      'users/user-a/spaces/donor-space/part_1.m4a': { data: 'AUDIO-PART-1-BYTES', contentType: 'audio/mp4' },
-      'users/user-a/spaces/donor-space/part_2.m4a': { data: 'AUDIO-PART-2-BYTES', contentType: 'audio/mp4' },
-      'users/user-a/spaces/donor-space/transcript.json': { data: donorTranscript, contentType: 'application/json' },
+      'u/user-a/spaces/donor-space/part_1.m4a': { data: 'AUDIO-PART-1-BYTES', contentType: 'audio/mp4' },
+      'u/user-a/spaces/donor-space/part_2.m4a': { data: 'AUDIO-PART-2-BYTES', contentType: 'audio/mp4' },
+      'u/user-a/spaces/donor-space/transcript.json': { data: donorTranscript, contentType: 'application/json' },
     });
 
     const { db, executed } = createMockDb({
@@ -182,7 +182,7 @@ describe('cloudDedupe public instant-clone deduplication', () => {
               host_handle: 'hostuser',
               recorded_at: '2026-12-20T00:00:00Z',
               duration_sec: 75123,
-              transcript_r2_key: 'users/user-a/spaces/donor-space/transcript.json',
+              transcript_r2_key: 'u/user-a/spaces/donor-space/transcript.json',
               total_bytes: 36,
             },
           ];
@@ -192,7 +192,7 @@ describe('cloudDedupe public instant-clone deduplication', () => {
             {
               part_number: 1,
               label: 'Part 1',
-              r2_key: 'users/user-a/spaces/donor-space/part_1.m4a',
+              r2_key: 'u/user-a/spaces/donor-space/part_1.m4a',
               mime_type: 'audio/mp4',
               size_bytes: 18,
               etag: 'e1',
@@ -204,7 +204,7 @@ describe('cloudDedupe public instant-clone deduplication', () => {
             {
               part_number: 2,
               label: 'Part 2',
-              r2_key: 'users/user-a/spaces/donor-space/part_2.m4a',
+              r2_key: 'u/user-a/spaces/donor-space/part_2.m4a',
               mime_type: 'audio/mp4',
               size_bytes: 18,
               etag: 'e2',
@@ -244,11 +244,11 @@ describe('cloudDedupe public instant-clone deduplication', () => {
     expect(result.partCount).toBe(2);
     expect(result.copiedBytes).toBe(36);
 
-    // Recipient gets their own isolated R2 keys
+    // Recipient gets their own isolated R2 keys under canonical `u/<userId>/spaces/<spaceId>/`
     const newId = result.spaceId!;
-    expect(store.get(`users/user-b/spaces/${newId}/part_1.m4a`)?.data).toBe('AUDIO-PART-1-BYTES');
-    expect(store.get(`users/user-b/spaces/${newId}/part_2.m4a`)?.data).toBe('AUDIO-PART-2-BYTES');
-    const clonedTr = store.get(`users/user-b/spaces/${newId}/transcript.json`)?.data || '';
+    expect(store.get(`u/user-b/spaces/${newId}/part_1.m4a`)?.data).toBe('AUDIO-PART-1-BYTES');
+    expect(store.get(`u/user-b/spaces/${newId}/part_2.m4a`)?.data).toBe('AUDIO-PART-2-BYTES');
+    const clonedTr = store.get(`u/user-b/spaces/${newId}/transcript.json`)?.data || '';
     expect(clonedTr).toContain('Speaker 1');
     expect(clonedTr).not.toContain('User A Private Name');
 
@@ -260,7 +260,7 @@ describe('cloudDedupe public instant-clone deduplication', () => {
 
   it('cleans up partial R2 copies and releases quota if a donor part is missing in R2', async () => {
     const { r2, deletedKeys } = createFakeR2({
-      'users/user-a/spaces/donor-space/part_1.m4a': { data: 'PART-1', contentType: 'audio/mp4' },
+      'u/user-a/spaces/donor-space/part_1.m4a': { data: 'PART-1', contentType: 'audio/mp4' },
       // part_2 intentionally missing!
     });
 
@@ -271,8 +271,8 @@ describe('cloudDedupe public instant-clone deduplication', () => {
         }
         if (sql.includes('FROM space_parts')) {
           return [
-            { part_number: 1, label: 'Part 1', r2_key: 'users/user-a/spaces/donor-space/part_1.m4a', mime_type: 'audio/mp4', size_bytes: 6, etag: null, duration_sec: 60, start_sec: 0, end_sec: 60, is_archive_only: 0 },
-            { part_number: 2, label: 'Part 2', r2_key: 'users/user-a/spaces/donor-space/part_2.m4a', mime_type: 'audio/mp4', size_bytes: 6, etag: null, duration_sec: 60, start_sec: 60, end_sec: 120, is_archive_only: 0 },
+            { part_number: 1, label: 'Part 1', r2_key: 'u/user-a/spaces/donor-space/part_1.m4a', mime_type: 'audio/mp4', size_bytes: 6, etag: null, duration_sec: 60, start_sec: 0, end_sec: 60, is_archive_only: 0 },
+            { part_number: 2, label: 'Part 2', r2_key: 'u/user-a/spaces/donor-space/part_2.m4a', mime_type: 'audio/mp4', size_bytes: 6, etag: null, duration_sec: 60, start_sec: 60, end_sec: 120, is_archive_only: 0 },
           ];
         }
         return [];
@@ -298,7 +298,7 @@ describe('cloudDedupe public instant-clone deduplication', () => {
 
     expect(res.cloned).toBe(false);
     expect(deletedKeys.length).toBe(1);
-    expect(deletedKeys[0]).toMatch(/^users\/user-b\/spaces\/.+\/part_1\.m4a$/);
+    expect(deletedKeys[0]).toMatch(/^u\/user-b\/spaces\/.+\/part_1\.m4a$/);
     // Quota reservation was released back cleanly
     expect(executed.some(e => e.sql.includes('storage_bytes_reserved = MAX(0, storage_bytes_reserved - ?)'))).toBe(true);
   });
@@ -309,13 +309,13 @@ describe('cloudDedupe public instant-clone deduplication', () => {
       segments: [{ start: 1, end: 5, speaker: 'Private Alias', raw_speaker: 'Speaker 2', text: 'Cached speech' }],
     });
     const { r2, store } = createFakeR2({
-      'users/user-a/spaces/donor-1/transcript.json': { data: donorTranscript, contentType: 'application/json' },
+      'u/user-a/spaces/donor-1/transcript.json': { data: donorTranscript, contentType: 'application/json' },
     });
 
     const { db } = createMockDb({
       all: sql => {
         if (sql.includes('FROM spaces')) {
-          return [{ id: 'donor-1', transcript_r2_key: 'users/user-a/spaces/donor-1/transcript.json', duration_sec: 1200 }];
+          return [{ id: 'donor-1', transcript_r2_key: 'u/user-a/spaces/donor-1/transcript.json', duration_sec: 1200 }];
         }
         return [];
       },
@@ -340,14 +340,14 @@ describe('cloudDedupe public instant-clone deduplication', () => {
           status: 'ready',
           audio_cleared_at: null,
         },
-        parts: [{ part_number: 1, r2_key: 'users/user-b/spaces/space-b/part_1.m4a', start_sec: 0, duration_sec: 1200 }],
+        parts: [{ part_number: 1, r2_key: 'u/user-b/spaces/space-b/part_1.m4a', start_sec: 0, duration_sec: 1200 }],
       });
 
       expect(trRes.ok).toBe(true);
       expect(trRes.cloned).toBe(true);
       expect(fetchSpy).not.toHaveBeenCalled();
 
-      const saved = store.get('users/user-b/spaces/space-b/transcript.json')?.data || '';
+      const saved = store.get('u/user-b/spaces/space-b/transcript.json')?.data || '';
       expect(saved).toContain('Cached speech');
       expect(saved).toContain('Speaker 2');
       expect(saved).not.toContain('Private Alias');
@@ -366,5 +366,61 @@ describe('cloudDedupe public instant-clone deduplication', () => {
       sourceId: null,
     });
     expect(res.cloned).toBe(false);
+  });
+
+  it('skips inserting a duplicate ready job if a concurrent write already set transcript_r2_key', async () => {
+    const donorTranscript = JSON.stringify({
+      segments: [{ start: 0, end: 2, speaker: 'Speaker 1', raw_speaker: 'Speaker 1', text: 'Hi' }],
+    });
+    const { r2 } = createFakeR2({
+      'u/user-a/spaces/donor-1/transcript.json': { data: donorTranscript, contentType: 'application/json' },
+    });
+    const executed: Array<{ sql: string; params: unknown[] }> = [];
+    const db: D1DatabaseLike = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const stmt = {
+          bind(...values: unknown[]) {
+            bound = values;
+            return stmt;
+          },
+          async first() {
+            executed.push({ sql, params: bound });
+            return null;
+          },
+          async all<T>() {
+            executed.push({ sql, params: bound });
+            if (sql.includes('FROM spaces')) {
+              return {
+                results: [{ id: 'donor-1', transcript_r2_key: 'u/user-a/spaces/donor-1/transcript.json', duration_sec: 60 }] as T[],
+                success: true,
+              };
+            }
+            return { results: [] as T[], success: true };
+          },
+          async run() {
+            executed.push({ sql, params: bound });
+            if (sql.includes('UPDATE spaces')) {
+              return { results: [], success: true, meta: { changes: 0 } };
+            }
+            return { results: [], success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+      async batch() {
+        return [];
+      },
+    };
+
+    const res = await tryCloneTranscriptFromCache({
+      env: { CLOUD_DB: db, CLOUD_R2: r2 },
+      userId: 'user-b',
+      spaceId: 'space-b',
+      sourceId: 'xspace:1MELZdQvPOEOlk',
+    });
+
+    expect(res.cloned).toBe(false);
+    expect(executed.some(e => e.sql.includes('INSERT INTO ingest_jobs'))).toBe(false);
   });
 });

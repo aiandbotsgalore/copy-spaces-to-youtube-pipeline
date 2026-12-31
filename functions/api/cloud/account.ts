@@ -31,16 +31,19 @@ export const onRequestDelete = async (context: PagesEventContext<CloudEnv>): Pro
     .run();
 
   try {
-    const prefix = `u/${user.id}/`;
-    let cursor: string | undefined;
-    do {
-      const listed = await r2.list({ prefix, cursor, limit: 500 });
-      const keys = listed.objects.map(o => o.key);
-      if (keys.length > 0) {
-        await r2.delete(keys);
-      }
-      cursor = listed.truncated ? listed.cursor : undefined;
-    } while (cursor);
+    // Delete canonical `u/{user_id}/` objects plus legacy `users/{user_id}/` keys
+    // created before the cloudDedupe prefix fix.
+    for (const prefix of [`u/${user.id}/`, `users/${user.id}/`]) {
+      let cursor: string | undefined;
+      do {
+        const listed = await r2.list({ prefix, cursor, limit: 500 });
+        const keys = listed.objects.map(o => o.key);
+        if (keys.length > 0) {
+          await r2.delete(keys);
+        }
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor);
+    }
   } catch {
     return jsonResponse(
       { ok: false, error: 'Account deletion is queued and will finish automatically shortly.' },
