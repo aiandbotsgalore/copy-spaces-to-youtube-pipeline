@@ -342,6 +342,26 @@
     ]
   },
   {
+    "release_id": 501692492,
+    "release_tag": "20261229_1MEdlNVpolrEJd",
+    "title": "UFOx_TOXIC_HAPPY_HOUR",
+    "published_at": "2026-12-29T01:02:40Z",
+    "episode_date": "2026-12-29",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261229_1MEdlNVpolrEJd/20261229_1MEdlNVpolrEJd_UFOx_TOXIC_HAPPY_HOUR.m4a",
+    "segment_count": 978,
+    "body": "- **Space Title:** UFOx_TOXIC_HAPPY_HOUR\n- **Duration:** 02:03:58\n- **Processed:** 20261229_1MEdlNVpolrEJd\n- **Source ID:** 1MEdlNVpolrEJd\n\n---\nMETADATA::DURATION::02:03:58\nMETADATA::SOURCE_ID::1MEdlNVpolrEJd\nMETADATA::EPISODE_DATE::20261229\nMETADATA::HOST::\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 7438,
+    "host_handle": null,
+    "speakers": [
+      "Gabe",
+      "God Sauce",
+      "Ophelia",
+      "Speaker 3",
+      "Speaker 5",
+      "Speaker 6"
+    ]
+  },
+  {
     "release_id": 498163586,
     "release_tag": "20261226_1AMNgjzWyOrmmy",
     "title": "Post Christmas  2026-12-26 02:20",
