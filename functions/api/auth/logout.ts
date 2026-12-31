@@ -12,7 +12,13 @@ import { sha256Hex } from '../../_shared/cloudCrypto';
 import type { CloudEnv, PagesEventContext } from '../../_shared/cloudTypes';
 
 export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promise<Response> => {
-  const isHttps = new URL(context.request.url).protocol === 'https:';
+  const reqUrl = new URL(context.request.url);
+  const origin = context.request.headers.get('Origin');
+  if (origin && origin !== reqUrl.origin) {
+    return jsonResponse({ ok: false, error: 'Forbidden origin.' }, 403);
+  }
+
+  const isHttps = reqUrl.protocol === 'https:';
   const rawToken = readCookie(context.request.headers.get('Cookie'), SESSION_COOKIE_NAME);
 
   if (rawToken && context.env.CLOUD_DB) {

@@ -16,6 +16,12 @@ import { reconcileGlobalStats } from '../../_shared/cloudQuota';
 import type { CloudEnv, PagesEventContext } from '../../_shared/cloudTypes';
 
 export const onRequestDelete = async (context: PagesEventContext<CloudEnv>): Promise<Response> => {
+  const reqUrl = new URL(context.request.url);
+  const origin = context.request.headers.get('Origin');
+  if (origin && origin !== reqUrl.origin) {
+    return jsonResponse({ ok: false, error: 'Forbidden origin.' }, 403);
+  }
+
   const db = context.env.CLOUD_DB;
   const r2 = context.env.CLOUD_R2;
   if (!db || !r2) return jsonResponse({ ok: false, error: 'Cloud storage is not configured.' }, 503);
@@ -23,7 +29,7 @@ export const onRequestDelete = async (context: PagesEventContext<CloudEnv>): Pro
   const user = await getAuthenticatedUser(context.request, context.env);
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
-  const isHttps = new URL(context.request.url).protocol === 'https:';
+  const isHttps = reqUrl.protocol === 'https:';
 
   await db
     .prepare(`UPDATE users SET status = 'deleting' WHERE id = ?`)
@@ -41,7 +47,7 @@ export const onRequestDelete = async (context: PagesEventContext<CloudEnv>): Pro
         if (keys.length > 0) {
           await r2.delete(keys);
         }
-        cursor = listed.truncated ? listed.cursor : undefined;
+        cursor = listed.truncated && listed.cursor ? listed.cursor : undefined;
       } while (cursor);
     }
   } catch {

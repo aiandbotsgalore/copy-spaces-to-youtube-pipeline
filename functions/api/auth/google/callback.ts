@@ -46,7 +46,8 @@ function redirectWithAuthError(message: string, isHttps: boolean): Response {
     httpOnly: true,
     sameSite: 'Lax',
   });
-  const safeJson = JSON.stringify({ error: message }).replace(/</g, '\\u003c');
+  const safeMessage = message.slice(0, 240);
+  const safeJson = JSON.stringify({ error: safeMessage }).replace(/</g, '\\u003c');
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -69,6 +70,9 @@ function redirectWithAuthError(message: string, isHttps: boolean): Response {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+      'X-Content-Type-Options': 'nosniff',
       'Set-Cookie': clearOAuth,
     },
   });
@@ -108,9 +112,12 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
   let codeVerifier = '';
   if (rawCookie) {
     try {
-      const parsed = JSON.parse(rawCookie) as { state?: string; codeVerifier?: string };
-      savedState = parsed.state || '';
-      codeVerifier = parsed.codeVerifier || '';
+      const parsed = JSON.parse(rawCookie) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const rec = parsed as { state?: unknown; codeVerifier?: unknown };
+        savedState = typeof rec.state === 'string' ? rec.state : '';
+        codeVerifier = typeof rec.codeVerifier === 'string' ? rec.codeVerifier : '';
+      }
     } catch {
       savedState = '';
     }
@@ -121,46 +128,62 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
   }
 
   const redirectUri = `${reqUrl.origin}/api/auth/google/callback`;
-  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code,
-      client_id: context.env.GOOGLE_CLIENT_ID!.trim(),
-      client_secret: context.env.GOOGLE_CLIENT_SECRET!.trim(),
-      redirect_uri: redirectUri,
-      grant_type: 'authorization_code',
-      code_verifier: codeVerifier,
-    }).toString(),
-  });
+  let tokenData: GoogleTokenResponse;
+  try {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: context.env.GOOGLE_CLIENT_ID!.trim(),
+        client_secret: context.env.GOOGLE_CLIENT_SECRET!.trim(),
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+        code_verifier: codeVerifier,
+      }).toString(),
+    });
 
-  if (!tokenRes.ok) {
-    return redirectWithAuthError('Could not complete Google sign-in token exchange.', isHttps);
+    if (!tokenRes.ok) {
+      return redirectWithAuthError('Could not complete Google sign-in token exchange.', isHttps);
+    }
+
+    tokenData = (await tokenRes.json()) as GoogleTokenResponse;
+  } catch {
+    return redirectWithAuthError('Network error while completing Google sign-in.', isHttps);
+  }
+  if (!tokenData || typeof tokenData.access_token !== 'string' || !tokenData.access_token) {
+    const errDesc =
+      typeof tokenData?.error_description === 'string' && tokenData.error_description.trim()
+        ? tokenData.error_description.trim()
+        : 'Google did not return an access token.';
+    return redirectWithAuthError(errDesc, isHttps);
   }
 
-  const tokenData = (await tokenRes.json()) as GoogleTokenResponse;
-  if (!tokenData.access_token) {
-    return redirectWithAuthError(tokenData.error_description || 'Google did not return an access token.', isHttps);
+  let profile: GoogleUserInfo;
+  try {
+    const profileRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    if (!profileRes.ok) {
+      return redirectWithAuthError('Could not load your Google profile.', isHttps);
+    }
+    profile = (await profileRes.json()) as GoogleUserInfo;
+  } catch {
+    return redirectWithAuthError('Network error while loading your Google profile.', isHttps);
   }
 
-  const profileRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-    headers: { Authorization: `Bearer ${tokenData.access_token}` },
-  });
-  if (!profileRes.ok) {
-    return redirectWithAuthError('Could not load your Google profile.', isHttps);
-  }
-
-  const profile = (await profileRes.json()) as GoogleUserInfo;
-  const sub = (profile.sub || '').trim();
-  const email = (profile.email || '').trim().toLowerCase();
+  const sub = typeof profile?.sub === 'string' ? profile.sub.trim() : '';
+  const email = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : '';
 
   // Security check: explicitly assert Google verified the email before creating/linking
-  if (!sub || !email || profile.email_verified !== true) {
+  if (!sub || !email || profile?.email_verified !== true) {
     return redirectWithAuthError('A verified Google email address is required to sign in.', isHttps);
   }
 
-  const displayName = (profile.name || email.split('@')[0] || 'Creator').trim().slice(0, 80);
-  const avatarUrl = (profile.picture || '').trim().slice(0, 500);
+  const rawName = typeof profile.name === 'string' ? profile.name : '';
+  const rawPicture = typeof profile.picture === 'string' ? profile.picture : '';
+  const displayName = (rawName || email.split('@')[0] || 'Creator').trim().slice(0, 80);
+  const avatarUrl = rawPicture.trim().slice(0, 500);
   const nowIso = new Date().toISOString();
 
   // 1. Existing linked OAuth identity
@@ -182,16 +205,19 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
     if (!activeCheck || activeCheck.status !== 'active') {
       return redirectWithAuthError('This account is currently being deleted. Please try again shortly.', isHttps);
     }
-    await db
+    const updateRes = await db
       .prepare(
         `UPDATE users
             SET display_name = CASE WHEN display_name = '' THEN ? ELSE display_name END,
                 avatar_url = ?,
                 last_login_at = ?
-          WHERE id = ?`
+          WHERE id = ? AND status = 'active'`
       )
       .bind(displayName, avatarUrl, nowIso, userId)
       .run();
+    if (typeof updateRes.meta?.changes === 'number' && updateRes.meta.changes === 0) {
+      return redirectWithAuthError('This account is currently being deleted. Please try again shortly.', isHttps);
+    }
   } else {
     // 2. Link existing verified-email account if present, else create a brand-new user
     const existingByEmail = await db
@@ -204,17 +230,20 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         return redirectWithAuthError('This account is currently being deleted. Please try again shortly.', isHttps);
       }
       userId = existingByEmail.id;
-      await db.batch([
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO oauth_identities (provider, provider_user_id, user_id, created_at)
-             VALUES ('google', ?, ?, ?)`
-          )
-          .bind(sub, userId, nowIso),
-        db
-          .prepare('UPDATE users SET email_verified = 1, avatar_url = ?, last_login_at = ? WHERE id = ?')
-          .bind(avatarUrl, nowIso, userId),
-      ]);
+      const updateRes = await db
+        .prepare(`UPDATE users SET email_verified = 1, avatar_url = ?, last_login_at = ? WHERE id = ? AND status = 'active'`)
+        .bind(avatarUrl, nowIso, userId)
+        .run();
+      if (typeof updateRes.meta?.changes === 'number' && updateRes.meta.changes === 0) {
+        return redirectWithAuthError('This account is currently being deleted. Please try again shortly.', isHttps);
+      }
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO oauth_identities (provider, provider_user_id, user_id, created_at)
+           VALUES ('google', ?, ?, ?)`
+        )
+        .bind(sub, userId, nowIso)
+        .run();
     } else {
       userId = crypto.randomUUID();
       const feedSlug = await allocateUniqueSlug(db);

@@ -16,7 +16,12 @@ export function readCookie(cookieHeader: string | null, name: string): string | 
     const k = part.slice(0, idx).trim();
     if (k === name) {
       const val = part.slice(idx + 1).trim();
-      return val ? decodeURIComponent(val) : null;
+      if (!val) return null;
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return null;
+      }
     }
   }
   return null;

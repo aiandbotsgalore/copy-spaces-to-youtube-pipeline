@@ -9,15 +9,12 @@ const ALLOWED_REDIRECT_HOSTS = new Set([
 
 const GITHUB_RELEASE_PATH_RE = /^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases\/download\/[^/]+\/[^/]+$/;
 
-export function isAllowedPublicReleaseUrl(u: URL, isRedirectHop = false): boolean {
+export function isAllowedPublicReleaseUrl(u: URL, _isRedirectHop = false): boolean {
   if (u.protocol !== 'https:' || u.username || u.password) return false;
   if (u.port && u.port !== '443') return false;
   const host = u.hostname.toLowerCase();
   if (host === 'github.com') {
     return GITHUB_RELEASE_PATH_RE.test(u.pathname);
-  }
-  if (isRedirectHop && ALLOWED_REDIRECT_HOSTS.has(host)) {
-    return true;
   }
   return ALLOWED_REDIRECT_HOSTS.has(host);
 }
@@ -59,16 +56,26 @@ export async function proxyPublicReleaseStream(
       headers['Range'] = rangeHeader;
     }
 
-    const res = await fetch(current.toString(), {
-      method: request.method,
-      headers,
-      redirect: 'manual',
-    });
+    let res: Response;
+    try {
+      res = await fetch(current.toString(), {
+        method: request.method,
+        headers,
+        redirect: 'manual',
+      });
+    } catch {
+      return new Response('Upstream release fetch failed', { status: 502 });
+    }
 
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
       const loc = res.headers.get('Location');
       if (!loc) return new Response('Upstream redirect missing Location', { status: 502 });
-      current = new URL(loc, current);
+      try {
+        current = new URL(loc, current);
+      } catch {
+        return new Response('Invalid upstream redirect URL', { status: 502 });
+      }
       continue;
     }
     upstream = res;
@@ -98,6 +105,7 @@ export async function proxyPublicReleaseStream(
     respHeaders.set('Accept-Ranges', 'bytes');
   }
   respHeaders.set('Cache-Control', 'public, max-age=3600');
+  respHeaders.set('X-Content-Type-Options', 'nosniff');
   if (reqOrigin && reqOrigin === selfOrigin) {
     respHeaders.set('Access-Control-Allow-Origin', selfOrigin);
     respHeaders.set('Vary', 'Origin');
