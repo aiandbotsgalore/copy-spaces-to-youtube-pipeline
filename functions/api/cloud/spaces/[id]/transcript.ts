@@ -6,6 +6,14 @@
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../../_shared/cloudAuth';
 import type { CloudEnv, CloudSpaceRow, PagesEventContext } from '../../../../_shared/cloudTypes';
+import { isSafeScopedR2Key } from '../../../../_shared/cloudUrlPolicy';
+
+function isSafeUserTranscriptKey(key: string, userId: string): boolean {
+  return (
+    isSafeScopedR2Key(key, `u/${userId}/`) ||
+    isSafeScopedR2Key(key, `users/${userId}/`)
+  );
+}
 
 interface TranscriptWord {
   word?: string;
@@ -51,13 +59,21 @@ export const onRequestGet = async (
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
   const spaceId = (context.params.id || '').trim();
+  if (!spaceId) return jsonResponse({ ok: false, error: 'Missing Space ID.' }, 400);
+
   const space = await db
-    .prepare('SELECT id, transcript_r2_key FROM spaces WHERE id = ? AND user_id = ? LIMIT 1')
+    .prepare(
+      `SELECT id, transcript_r2_key FROM spaces
+        WHERE id = ? AND user_id = ? AND status != 'deleting' LIMIT 1`
+    )
     .bind(spaceId, user.id)
     .first<Pick<CloudSpaceRow, 'id' | 'transcript_r2_key'>>();
 
   if (!space || !space.transcript_r2_key) {
     return jsonResponse({ ok: false, error: 'Transcript not available for this Space yet.' }, 404);
+  }
+  if (!isSafeUserTranscriptKey(space.transcript_r2_key, user.id)) {
+    return jsonResponse({ ok: false, error: 'Invalid transcript path.' }, 403);
   }
 
   const obj = await r2.get(space.transcript_r2_key);
@@ -85,13 +101,21 @@ export const onRequestPatch = async (
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
   const spaceId = (context.params.id || '').trim();
+  if (!spaceId) return jsonResponse({ ok: false, error: 'Missing Space ID.' }, 400);
+
   const space = await db
-    .prepare('SELECT id, transcript_r2_key FROM spaces WHERE id = ? AND user_id = ? LIMIT 1')
+    .prepare(
+      `SELECT id, transcript_r2_key FROM spaces
+        WHERE id = ? AND user_id = ? AND status != 'deleting' LIMIT 1`
+    )
     .bind(spaceId, user.id)
     .first<Pick<CloudSpaceRow, 'id' | 'transcript_r2_key'>>();
 
   if (!space || !space.transcript_r2_key) {
     return jsonResponse({ ok: false, error: 'Transcript not available for this Space yet.' }, 404);
+  }
+  if (!isSafeUserTranscriptKey(space.transcript_r2_key, user.id)) {
+    return jsonResponse({ ok: false, error: 'Invalid transcript path.' }, 403);
   }
 
   let body: SpeakerPatchPayload;
@@ -120,7 +144,9 @@ export const onRequestPatch = async (
 
   const segments = Array.isArray(doc.segments) ? doc.segments : [];
   const speakerNames: Record<string, string> =
-    doc.speakerNames && typeof doc.speakerNames === 'object' ? { ...doc.speakerNames } : {};
+    doc.speakerNames && typeof doc.speakerNames === 'object' && !Array.isArray(doc.speakerNames)
+      ? { ...doc.speakerNames }
+      : {};
 
   let updatedCount = 0;
 

@@ -14,7 +14,7 @@ import {
 } from '../../../_shared/cloudQuota';
 import { enqueueCloudTranscription } from '../../../_shared/cloudTranscribe';
 import type { CloudEnv, CloudPendingUploadRow, PagesEventContext } from '../../../_shared/cloudTypes';
-import { extensionForMime, normalizeStoredAudioMime } from '../../../_shared/cloudUrlPolicy';
+import { extensionForMime, isSafeScopedR2Key, normalizeStoredAudioMime } from '../../../_shared/cloudUrlPolicy';
 
 export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promise<Response> => {
   const db = context.env.CLOUD_DB;
@@ -52,17 +52,28 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     return jsonResponse({ ok: false, error: 'Upload not found or already completed.' }, 404);
   }
 
+  // Validate R2 key stays inside this user's namespace before touching R2
+  const expectedPrefix = `u/${user.id}/spaces/`;
+  const parts = pending.r2_key.split('/');
+  const spaceId = parts.length >= 5 ? parts[3] : '';
+  if (!isSafeScopedR2Key(pending.r2_key, expectedPrefix) || !spaceId) {
+    return jsonResponse({ ok: false, error: 'Invalid upload storage path.' }, 400);
+  }
+
   const head = await r2.head(pending.r2_key);
   const actualType = (head?.httpMetadata?.contentType || '').split(';')[0].trim().toLowerCase();
   const sizeMatches = head !== null && head.size === pending.expected_size_bytes;
   const typeMatches = !actualType || actualType === pending.content_type;
 
   if (!head || !sizeMatches || !typeMatches) {
-    await r2.delete(pending.r2_key).catch(() => {});
-    await db
-      .prepare(`UPDATE pending_uploads SET status = 'expired' WHERE id = ?`)
-      .bind(pending.id)
+    const expireRes = await db
+      .prepare(`UPDATE pending_uploads SET status = 'expired' WHERE id = ? AND user_id = ? AND status = 'pending'`)
+      .bind(pending.id, user.id)
       .run();
+    if (typeof expireRes.meta?.changes === 'number' && expireRes.meta.changes === 0) {
+      return jsonResponse({ ok: false, error: 'Upload not found or already completed.' }, 409);
+    }
+    await r2.delete(pending.r2_key).catch(() => {});
     await releaseReservedQuotaAtomic(db, user.id, pending.expected_size_bytes).catch(() => {});
     return jsonResponse(
       { ok: false, error: 'Uploaded file did not match the expected size or audio type and was removed.' },
@@ -70,12 +81,19 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     );
   }
 
-  // Extract spaceId from `u/{user_id}/spaces/{space_id}/part-1.{ext}`
-  const parts = pending.r2_key.split('/');
-  const spaceId = parts.length >= 4 ? parts[3] : crypto.randomUUID();
+  // Atomically claim the pending upload so concurrent calls cannot double-charge or delete R2 audio
+  const claimRes = await db
+    .prepare(`UPDATE pending_uploads SET status = 'completed' WHERE id = ? AND user_id = ? AND status = 'pending'`)
+    .bind(pending.id, user.id)
+    .run();
+  if (typeof claimRes.meta?.changes === 'number' && claimRes.meta.changes === 0) {
+    return jsonResponse({ ok: false, error: 'Upload not found or already completed.' }, 409);
+  }
+
   const normalizedMime = normalizeStoredAudioMime(pending.content_type);
   const partToken = generateRandomToken(24);
-  const finalDurationSec = Math.max(0, Math.round(body.durationSec ?? pending.duration_sec ?? 0));
+  const rawDuration = Number(body.durationSec ?? pending.duration_sec ?? 0);
+  const finalDurationSec = Number.isFinite(rawDuration) ? Math.max(0, Math.round(rawDuration)) : 0;
   const finalTitle = (body.title || pending.title || 'Uploaded Audio').trim().slice(0, 160);
   const finalDesc = (body.description ?? pending.description ?? '').trim().slice(0, 1000);
   const nowIso = new Date().toISOString();
@@ -85,8 +103,8 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   } catch {
     await r2.delete(pending.r2_key).catch(() => {});
     await db
-      .prepare(`UPDATE pending_uploads SET status = 'expired' WHERE id = ?`)
-      .bind(pending.id)
+      .prepare(`UPDATE pending_uploads SET status = 'expired' WHERE id = ? AND user_id = ?`)
+      .bind(pending.id, user.id)
       .run();
     await releaseReservedQuotaAtomic(db, user.id, pending.expected_size_bytes).catch(() => {});
     return jsonResponse(
@@ -132,9 +150,6 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         finalDurationSec,
         finalDurationSec || null
       ),
-    db
-      .prepare(`UPDATE pending_uploads SET status = 'completed' WHERE id = ?`)
-      .bind(pending.id),
     db
       .prepare(
         `INSERT INTO ingest_jobs (

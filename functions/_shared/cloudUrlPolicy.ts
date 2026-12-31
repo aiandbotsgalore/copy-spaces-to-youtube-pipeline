@@ -146,3 +146,14 @@ export function sanitizeFilenameBase(title: string): string {
     .slice(0, 64);
   return cleaned || 'space';
 }
+
+export function isSafeScopedR2Key(key: string, expectedPrefix: string): boolean {
+  return (
+    Boolean(key) &&
+    key.startsWith(expectedPrefix) &&
+    key.length > expectedPrefix.length &&
+    !key.includes('..') &&
+    !key.includes('\\') &&
+    !key.includes('\0')
+  );
+}

@@ -69,8 +69,11 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   if (!(file instanceof File)) {
     return jsonResponse({ ok: false, error: 'Missing audio clip file.' }, 400);
   }
-  if (file.size <= 0 || file.size > MAX_CLIP_BYTES) {
+  if (file.size <= 0) {
     return jsonResponse({ ok: false, error: 'Clip file cannot be empty.' }, 400);
+  }
+  if (file.size > MAX_CLIP_BYTES) {
+    return jsonResponse({ ok: false, error: 'Clip file exceeds the 500 MB upload limit.' }, 400);
   }
   if (!isAllowedUploadContentType(file.type)) {
     return jsonResponse({ ok: false, error: 'Only .mp3 and .m4a clips are supported.' }, 400);
@@ -83,9 +86,21 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   const r2Key = `u/${user.id}/clips/${clipId}${ext}`;
   const title = String(form.get('title') || 'Highlight Clip').trim().slice(0, 140);
   const spaceId = String(form.get('spaceId') || '').trim() || null;
-  const startSec = Math.max(0, Number(form.get('startSec') || 0));
-  const endSec = Math.max(startSec, Number(form.get('endSec') || 0));
+  const rawStart = Number(form.get('startSec') ?? 0);
+  const rawEnd = Number(form.get('endSec') ?? 0);
+  const startSec = Number.isFinite(rawStart) ? Math.max(0, rawStart) : 0;
+  const endSec = Number.isFinite(rawEnd) ? Math.max(startSec, rawEnd) : startSec;
   const nowIso = new Date().toISOString();
+
+  if (spaceId) {
+    const ownedSpace = await db
+      .prepare(`SELECT id FROM spaces WHERE id = ? AND user_id = ? AND status != 'deleting' LIMIT 1`)
+      .bind(spaceId, user.id)
+      .first<{ id: string }>();
+    if (!ownedSpace) {
+      return jsonResponse({ ok: false, error: 'Selected Space was not found.' }, 404);
+    }
+  }
 
   // Enforce both user and global quotas atomically before uploading clip bytes
   try {

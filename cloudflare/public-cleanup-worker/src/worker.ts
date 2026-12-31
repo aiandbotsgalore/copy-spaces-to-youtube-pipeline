@@ -46,16 +46,18 @@ interface WorkerCtxLike {
 }
 
 async function deleteAllUserObjects(r2: NonNullable<CloudEnv['CLOUD_R2']>, userId: string): Promise<void> {
-  const prefix = `u/${userId}/`;
-  let cursor: string | undefined;
-  do {
-    const listed = await r2.list({ prefix, cursor, limit: 500 });
-    const keys = listed.objects.map(o => o.key);
-    if (keys.length > 0) {
-      await r2.delete(keys);
-    }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
+  // Sweep canonical `u/{user_id}/` plus legacy `users/{user_id}/` keys from before the dedupe prefix fix
+  for (const prefix of [`u/${userId}/`, `users/${userId}/`]) {
+    let cursor: string | undefined;
+    do {
+      const listed = await r2.list({ prefix, cursor, limit: 500 });
+      const keys = listed.objects.map(o => o.key);
+      if (keys.length > 0) {
+        await r2.delete(keys);
+      }
+      cursor = listed.truncated ? listed.cursor : undefined;
+    } while (cursor);
+  }
 }
 
 async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
@@ -178,15 +180,21 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
         freed += Math.max(0, c.size_bytes || 0);
       }
       if (s.transcript_r2_key) keys.push(s.transcript_r2_key);
-      if (keys.length > 0) await r2.delete(keys);
+      for (let i = 0; i < keys.length; i += 500) {
+        await r2.delete(keys.slice(i, i + 500));
+      }
 
       const reservedToRefund = Math.max(0, Math.floor(Number(reservedRow?.total_reserved || 0)));
-      await db.batch([
+      const batchRes = await db.batch([
         db.prepare('DELETE FROM clips WHERE space_id = ?').bind(s.id),
         db.prepare('DELETE FROM space_parts WHERE space_id = ?').bind(s.id),
         db.prepare('DELETE FROM ingest_jobs WHERE space_id = ?').bind(s.id),
         db.prepare('DELETE FROM spaces WHERE id = ?').bind(s.id),
       ]);
+      const deletedSpaceChanges = batchRes[3]?.meta?.changes;
+      if (typeof deletedSpaceChanges === 'number' && deletedSpaceChanges === 0) {
+        continue;
+      }
       if (reservedToRefund > 0) await releaseReservedQuotaAtomic(db, s.user_id, reservedToRefund);
       if (freed > 0) await decrementUsedQuotaAtomic(db, s.user_id, freed);
     } catch (err) {
@@ -224,46 +232,53 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
   let stuckTimedOutCount = 0;
   for (const j of stuckJobs.results || []) {
     try {
-      if ((j.reserved_bytes || 0) > 0) {
-        await releaseReservedQuotaAtomic(db, j.user_id, j.reserved_bytes || 0);
-      }
       const timeoutMsg =
         j.job_type === 'transcribe'
           ? 'Transcription timed out before finishing. Click Retry to try again.'
           : 'Download timed out after 120 minutes. You can retry this link.';
-      await db.batch([
-        db
+      // Claim the still-stuck job first so we never overwrite a job that just finished or double-release quota
+      const claimJobRes = await db
+        .prepare(
+          `UPDATE ingest_jobs
+              SET status = 'failed', stage_label = 'Timed Out', reserved_bytes = 0,
+                  error_message = ?,
+                  finished_at = ?
+            WHERE id = ?
+              AND status IN ('queued', 'downloading', 'splitting')
+              AND COALESCE(failure_category, '') != 'live_wait'
+              AND next_retry_at IS NULL`
+        )
+        .bind(timeoutMsg, nowIso, j.id)
+        .run();
+      if (typeof claimJobRes.meta?.changes === 'number' && claimJobRes.meta.changes === 0) {
+        continue;
+      }
+
+      if ((j.reserved_bytes || 0) > 0) {
+        await releaseReservedQuotaAtomic(db, j.user_id, j.reserved_bytes || 0);
+      }
+      if (j.job_type !== 'transcribe') {
+        await db
           .prepare(
-            `UPDATE ingest_jobs
-                SET status = 'failed', stage_label = 'Timed Out', reserved_bytes = 0,
+            `UPDATE spaces
+                SET status = 'failed',
                     error_message = ?,
-                    finished_at = ?
-              WHERE id = ?`
+                    updated_at = ?
+              WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
           )
-          .bind(timeoutMsg, nowIso, j.id),
-        ...(j.job_type !== 'transcribe'
-          ? [
-              db
-                .prepare(
-                  `UPDATE spaces
-                      SET status = 'failed',
-                          error_message = ?,
-                          updated_at = ?
-                    WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
-                )
-                .bind(timeoutMsg, nowIso, j.space_id),
-            ]
-          : [
-              db
-                .prepare(
-                  `UPDATE spaces
-                      SET status = 'ready',
-                          updated_at = ?
-                    WHERE id = ? AND status = 'transcribing'`
-                )
-                .bind(nowIso, j.space_id),
-            ]),
-      ]);
+          .bind(timeoutMsg, nowIso, j.space_id)
+          .run();
+      } else {
+        await db
+          .prepare(
+            `UPDATE spaces
+                SET status = 'ready',
+                    updated_at = ?
+              WHERE id = ? AND status = 'transcribing'`
+          )
+          .bind(nowIso, j.space_id)
+          .run();
+      }
       stuckTimedOutCount++;
     } catch (err) {
       console.error(`[public-cleanup] Stuck job cleanup failed for ${j.id}:`, err);
@@ -279,7 +294,7 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
     });
   }
 
-  // 3b. Abandoned pending uploads (>2 hours old) — delete R2 bytes BEFORE expiring row
+  // 3b. Abandoned pending uploads (>2 hours old) — claim row first so we never race with complete-upload
   const expiredUploads = await db
     .prepare(
       `SELECT id, user_id, r2_key, expected_size_bytes
@@ -292,11 +307,24 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
 
   for (const up of expiredUploads.results || []) {
     try {
-      await r2.delete(up.r2_key);
-      await db
-        .prepare(`UPDATE pending_uploads SET status = 'expired' WHERE id = ?`)
+      const expireRes = await db
+        .prepare(`UPDATE pending_uploads SET status = 'expired' WHERE id = ? AND status = 'pending'`)
         .bind(up.id)
         .run();
+      if (typeof expireRes.meta?.changes === 'number' && expireRes.meta.changes === 0) {
+        continue;
+      }
+      try {
+        await r2.delete(up.r2_key);
+      } catch (delErr) {
+        // Revert so the next daily run retries deleting the orphaned R2 object before refunding quota
+        await db
+          .prepare(`UPDATE pending_uploads SET status = 'pending' WHERE id = ? AND status = 'expired'`)
+          .bind(up.id)
+          .run()
+          .catch(() => {});
+        throw delErr;
+      }
       await releaseReservedQuotaAtomic(db, up.user_id, up.expected_size_bytes || 0);
     } catch (err) {
       console.error(`[public-cleanup] Expired upload cleanup failed for ${up.id}:`, err);

@@ -102,16 +102,16 @@ export const onRequestDelete = async (context: PagesEventContext<CloudEnv, { id:
   }
   for (const c of clipsRes.results || []) {
     if (c.r2_key && !c.audio_cleared_at) r2Keys.push(c.r2_key);
-    bytesToRefund += Math.max(0, c.size_bytes || 0);
+    if (!c.audio_cleared_at) bytesToRefund += Math.max(0, c.size_bytes || 0);
   }
   if (existing.transcript_r2_key) {
     r2Keys.push(existing.transcript_r2_key);
   }
 
-  // Step 2: Confirm R2 deletion before removing D1 records
+  // Step 2: Confirm R2 deletion before removing D1 records (chunked for R2 batch limits)
   try {
-    if (r2Keys.length > 0) {
-      await r2.delete(r2Keys);
+    for (let i = 0; i < r2Keys.length; i += 500) {
+      await r2.delete(r2Keys.slice(i, i + 500));
     }
   } catch {
     return jsonResponse(
@@ -120,18 +120,24 @@ export const onRequestDelete = async (context: PagesEventContext<CloudEnv, { id:
     );
   }
 
-  // Step 3: Remove D1 rows and refund exact used & reserved bytes on both users & global_stats
+  // Step 3: Remove D1 rows and refund exact used & reserved bytes only once
   const reservedToRefund = Math.max(0, Math.floor(Number(reservedRow?.total_reserved || 0)));
-  await db.batch([
+  const batchRes = await db.batch([
     db.prepare('DELETE FROM clips WHERE space_id = ? AND user_id = ?').bind(spaceId, user.id),
     db.prepare('DELETE FROM space_parts WHERE space_id = ?').bind(spaceId),
     db.prepare('DELETE FROM ingest_jobs WHERE space_id = ? AND user_id = ?').bind(spaceId, user.id),
     db.prepare('DELETE FROM spaces WHERE id = ? AND user_id = ?').bind(spaceId, user.id),
   ]);
+  const deletedSpaceChanges = batchRes[3]?.meta?.changes;
+  if (typeof deletedSpaceChanges === 'number' && deletedSpaceChanges === 0) {
+    return jsonResponse({ ok: true, freedBytes: 0 });
+  }
   if (reservedToRefund > 0) {
     await releaseReservedQuotaAtomic(db, user.id, reservedToRefund);
   }
-  await decrementUsedQuotaAtomic(db, user.id, bytesToRefund);
+  if (bytesToRefund > 0) {
+    await decrementUsedQuotaAtomic(db, user.id, bytesToRefund);
+  }
 
   return jsonResponse({ ok: true, freedBytes: bytesToRefund });
 };

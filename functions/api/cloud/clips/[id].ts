@@ -18,6 +18,8 @@ export const onRequestDelete = async (
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
   const clipId = (context.params.id || '').trim();
+  if (!clipId) return jsonResponse({ ok: false, error: 'Missing clip ID.' }, 400);
+
   const clip = await db
     .prepare('SELECT * FROM clips WHERE id = ? AND user_id = ? LIMIT 1')
     .bind(clipId, user.id)
@@ -33,8 +35,18 @@ export const onRequestDelete = async (
     }
   }
 
-  await db.prepare('DELETE FROM clips WHERE id = ? AND user_id = ?').bind(clipId, user.id).run();
-  await decrementUsedQuotaAtomic(db, user.id, clip.size_bytes || 0);
+  const delRes = await db
+    .prepare('DELETE FROM clips WHERE id = ? AND user_id = ?')
+    .bind(clipId, user.id)
+    .run();
+  if (typeof delRes.meta?.changes === 'number' && delRes.meta.changes === 0) {
+    return jsonResponse({ ok: true, freedBytes: 0 });
+  }
 
-  return jsonResponse({ ok: true, freedBytes: clip.size_bytes || 0 });
+  const freedBytes = clip.audio_cleared_at ? 0 : Math.max(0, clip.size_bytes || 0);
+  if (freedBytes > 0) {
+    await decrementUsedQuotaAtomic(db, user.id, freedBytes);
+  }
+
+  return jsonResponse({ ok: true, freedBytes });
 };
