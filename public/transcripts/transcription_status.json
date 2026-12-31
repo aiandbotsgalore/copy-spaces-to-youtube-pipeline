@@ -1,26 +1,18 @@
 {
-  "last_updated": "2026-12-31T11:27:52.894710+00:00",
+  "last_updated": "2026-12-31T11:32:35.085702+00:00",
   "total_episodes_with_audio": 1125,
-  "transcribed_count": 1091,
-  "untranscribed_count": 34,
+  "transcribed_count": 1092,
+  "untranscribed_count": 33,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 34,
+  "recent_untranscribed_count": 33,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 97.0,
+  "percent_complete": 97.1,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261230_1OdLeEKmavpRey",
-      "name": "\ud83d\udc51\ud83d\udc3a \ud835\udfda\ud835\udfd8\ud835\udfda\ud835\udfdf: HELL WITH WOLVES \u2014  \u2728\ud835\udce3\ud835\udcf1\ud835\udcee \ud835\udcdf\ud835\udcfb\ud835\udcf8\ud835\udcf9\ud835\udcf1\ud835\udcee\ud835\udcec\ud835\udd02 \ud835\udce4\ud835\udcf7\ud835\udcef\ud835\udcf8\ud835\udcf5\ud835\udced\ud835\udcfc \ud83d\udd2e\ud83d\udd25 #ThreeKings",
-      "date": "Dec 30, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 309483113
-    },
     {
       "tag": "20261230_1POdoQMPLyWXrO",
       "name": "\ud83d\udef8 UFO X Mind Games: Is This Community Hurting Our Mental Health? \ud83d\udc7d\ud83e\udd14 2026-12-30 22:29",
@@ -172,6 +164,14 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 76730385
+    },
+    {
+      "tag": "20261227_1nQkmNverJbpza",
+      "name": "444",
+      "date": "Dec 27, 2026",
+      "is_recent": true,
+      "mp3_count": 1,
+      "total_audio_bytes": 56620133
     }
   ]
 }
