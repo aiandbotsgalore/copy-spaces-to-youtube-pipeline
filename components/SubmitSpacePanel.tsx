@@ -440,13 +440,23 @@ const SubmitSpacePanel: React.FC<Props> = ({
             action: 'track',
           });
         } else {
-          const message = added.length > 0
-            ? `Now watching ${added.map(h => `@${h}`).join(', ')} in SpacePipe Cloud.`
-            : already.length > 0
-              ? `${already.map(h => `@${h}`).join(', ')} ${already.length === 1 ? 'is' : 'are'} already in your Cloud watch list.`
-              : 'Added to your Cloud watch list.';
-          setNotice({ kind: 'success', message, action: 'track' });
-          if (overrideHandles) {
+          const parts: string[] = [];
+          if (added.length > 0) {
+            parts.push(`Now watching ${added.map(h => `@${h}`).join(', ')} in SpacePipe Cloud.`);
+          }
+          if (already.length > 0) {
+            parts.push(
+              `${already.map(h => `@${h}`).join(', ')} ${already.length === 1 ? 'is' : 'are'} already in your Cloud watch list.`
+            );
+          }
+          if (failed.length > 0) {
+            parts.push(
+              `Could not add ${failed.map(f => `@${f.handle} (${f.error || f.code})`).join(', ')}.`
+            );
+          }
+          const message = parts.length > 0 ? parts.join(' ') : 'Added to your Cloud watch list.';
+          setNotice({ kind: failed.length > 0 ? 'error' : 'success', message, action: 'track' });
+          if (overrideHandles && failed.length === 0) {
             setUrl('');
           }
           void refreshSession();
@@ -710,7 +720,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 transition-colors"
                 />
                 <p className="mt-2 text-[11px] text-slate-400">
-                  Supports X Spaces and other audio URLs handled by your ingest workflow. Pasting multiple lines will automatically open Batch Submit.
+                  {cloudUser
+                    ? 'Supports X Spaces, YouTube, SoundCloud, Clubhouse, and LinkedIn Audio links. Pasting multiple lines opens Batch Submit.'
+                    : 'Supports X Spaces and other audio URLs handled by your ingest workflow. Pasting multiple lines will automatically open Batch Submit.'}
                 </p>
                 {detectedProfileUrlHandle && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/30">
@@ -730,34 +742,56 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 )}
               </div>
 
-              <div className={`p-3.5 rounded-lg border transition-all ${
-                recordLive
-                  ? 'bg-rose-500/10 border-rose-500/30 ring-1 ring-rose-500/20'
-                  : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'
-              }`}>
-                <label className="flex items-start gap-3 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={recordLive}
-                    onChange={e => setRecordLive(e.target.checked)}
-                    disabled={isLoading}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-rose-500 focus:ring-rose-500/20 focus:ring-offset-0 cursor-pointer"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Radio size={14} className={recordLive ? 'text-rose-400 animate-pulse' : 'text-slate-400'} />
-                      <span className={`text-xs font-semibold ${recordLive ? 'text-rose-300' : 'text-slate-300'}`}>
-                        Record Live Broadcast (Space currently in progress)
-                      </span>
+              {!cloudUser && (
+                <div className={`p-3.5 rounded-lg border transition-all ${
+                  recordLive
+                    ? 'bg-rose-500/10 border-rose-500/30 ring-1 ring-rose-500/20'
+                    : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'
+                }`}>
+                  <label className="flex items-start gap-3 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={recordLive}
+                      onChange={e => setRecordLive(e.target.checked)}
+                      disabled={isLoading}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-rose-500 focus:ring-rose-500/20 focus:ring-offset-0 cursor-pointer"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <Radio size={14} className={recordLive ? 'text-rose-400 animate-pulse' : 'text-slate-400'} />
+                        <span className={`text-xs font-semibold ${recordLive ? 'text-rose-300' : 'text-slate-300'}`}>
+                          Record Live Broadcast (Space currently in progress)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                        Automated pipelines only ingest completed replays. Check this option only if the Space is actively broadcasting right now and you want to manually record it live.
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                      Automated pipelines only ingest completed replays. Check this option only if the Space is actively broadcasting right now and you want to manually record it live.
-                    </p>
-                  </div>
-                </label>
-              </div>
+                  </label>
+                </div>
+              )}
             </section>
 
+            {cloudUser ? (
+              <section className="flex flex-col p-5 border rounded-xl bg-indigo-500/[0.07] border-indigo-500/25">
+                <div className="flex items-center gap-2 mb-2">
+                  <Play size={16} className="text-indigo-400" />
+                  <h3 className="text-sm font-semibold text-white">Download to SpacePipe Cloud</h3>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed mb-5">
+                  Downloads this finished Space or supported audio link directly into your cloud archive and podcast RSS feed.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void submitUrl('run')}
+                  disabled={isLoading}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {activeAction === 'run' ? <Loader size={16} className="animate-spin" /> : <Play size={16} />}
+                  {activeAction === 'run' ? 'Starting…' : 'Start Cloud Ingest'}
+                </button>
+              </section>
+            ) : (
             <div className="grid md:grid-cols-2 gap-3">
               <section className={`flex flex-col p-5 border rounded-xl transition-all ${
                 recordLive
@@ -826,6 +860,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 </button>
               </section>
             </div>
+            )}
           </>
         ) : mode === 'track' ? (
           cloudUser ? (
@@ -1020,7 +1055,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
                       Click to browse or drag and drop an audio file
                     </p>
                     <p className="text-xs text-slate-400">
-                      Supports MP3, M4A, WAV, FLAC, OGG, AAC, MP4 (up to 2 GB via GitHub Releases)
+                      {cloudUser
+                        ? 'Supports MP3 and M4A audio uploaded directly to SpacePipe Cloud'
+                        : 'Supports MP3, M4A, WAV, FLAC, OGG, AAC, MP4 (up to 2 GB via GitHub Releases)'}
                     </p>
                   </div>
                 ) : (
@@ -1071,7 +1108,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
                     2. Episode Metadata
                   </label>
                   <span className="text-[11px] text-slate-400">
-                    Required for RSS feed, Library sorting &amp; AI Speaker Diarization
+                    {cloudUser
+                      ? 'Used for your library and podcast RSS feed'
+                      : 'Required for RSS feed, Library sorting & AI Speaker Diarization'}
                   </span>
                 </div>
 
@@ -1172,7 +1211,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   />
                 </div>
 
-                {stagedPreview && (
+                {!cloudUser && stagedPreview && (
                   <div className="p-3.5 bg-slate-950/90 border border-slate-800 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 text-slate-400">
                       <Tag size={13} className="text-indigo-400 flex-shrink-0" />
@@ -1196,12 +1235,18 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   <div className="flex items-center gap-2 mb-1.5">
                     <Sparkles size={16} className="text-indigo-400" />
                     <h3 className="text-sm font-semibold text-white">
-                      Stage Release &amp; Run Full Processing Pipeline
+                      {cloudUser ? 'Upload to SpacePipe Cloud' : 'Stage Release & Run Full Processing Pipeline'}
                     </h3>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Uploads your audio file to a new GitHub Release with structured metadata, then triggers{' '}
-                    <code className="text-indigo-300">ingest.yml</code> to package fast-start M4A audio, run neural speaker diarization &amp; transcription, extract highlight clips, and update your RSS feeds.
+                    {cloudUser ? (
+                      'Uploads your .mp3 or .m4a file directly to your SpacePipe Cloud archive and adds it to your podcast RSS feed.'
+                    ) : (
+                      <>
+                        Uploads your audio file to a new GitHub Release with structured metadata, then triggers{' '}
+                        <code className="text-indigo-300">ingest.yml</code> to package fast-start M4A audio, run neural speaker diarization &amp; transcription, extract highlight clips, and update your RSS feeds.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1225,8 +1270,8 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   <UploadCloud size={16} />
                 )}
                 {activeAction === 'upload'
-                  ? 'Uploading & Dispatching Pipeline…'
-                  : 'Upload Audio & Start Pipeline'}
+                  ? (cloudUser ? 'Uploading to Cloud…' : 'Uploading & Dispatching Pipeline…')
+                  : (cloudUser ? 'Upload to Cloud Archive' : 'Upload Audio & Start Pipeline')}
               </button>
             </section>
           </>

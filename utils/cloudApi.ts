@@ -101,14 +101,16 @@ export interface CloudClip {
 }
 
 export function formatStorageBytes(bytes: number): string {
-  const b = Math.max(0, Number(bytes) || 0);
+  const raw = Number(bytes);
+  const b = Number.isFinite(raw) ? Math.max(0, raw) : 0;
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
   if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
   return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function formatDurationHms(totalSec: number): string {
-  const s = Math.max(0, Math.round(totalSec || 0));
+  const raw = Number(totalSec);
+  const s = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
@@ -121,18 +123,33 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
     if (!res.ok) throw new Error(`Request failed (${res.status})`);
     throw new Error('Unexpected response from server.');
   }
-  const data = (await res.json()) as T & {
+  let raw: unknown;
+  try {
+    raw = await res.json();
+  } catch {
+    if (!res.ok) throw new Error(`Request failed (${res.status})`);
+    throw new Error('Unexpected response from server.');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    if (!res.ok) throw new Error(`Request failed (${res.status})`);
+    throw new Error('Unexpected response from server.');
+  }
+  const data = raw as T & {
     ok?: boolean;
     error?: string;
     code?: string;
     failedHandles?: FailedWatcherHandle[];
   };
   if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
+    const err = new Error(
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : `Request failed (${res.status})`
+    ) as Error & {
       code?: string;
       failedHandles?: FailedWatcherHandle[];
     };
-    if (data.code) err.code = data.code;
+    if (typeof data.code === 'string' && data.code) err.code = data.code;
     if (Array.isArray(data.failedHandles)) err.failedHandles = data.failedHandles;
     throw err;
   }
@@ -230,7 +247,7 @@ export async function uploadCloudAudioDirect(input: {
   const putRes = await fetch(init.uploadUrl, {
     method: 'PUT',
     headers: {
-      'Content-Type': init.requiredHeaders['Content-Type'],
+      'Content-Type': init.requiredHeaders?.['Content-Type'] || inferredType,
     },
     body: input.file,
   });
@@ -497,12 +514,12 @@ export function cloudSpaceToRelease(space: CloudSpace): Release {
     `METADATA::CLOUD_ID::${space.id}`,
     `METADATA::CLOUD_STATUS::${space.status}`,
     space.ingestStage ? `METADATA::INGEST_STAGE::${space.ingestStage.replace(/[\r\n]+/g, ' ')}` : '',
-    typeof space.ingestProgressPct === 'number'
+    typeof space.ingestProgressPct === 'number' && Number.isFinite(space.ingestProgressPct)
       ? `METADATA::INGEST_PCT::${Math.round(space.ingestProgressPct)}`
       : '',
     space.transcribeStatus ? `METADATA::TRANSCRIBE_STATUS::${space.transcribeStatus}` : '',
     space.transcribeStage ? `METADATA::TRANSCRIBE_STAGE::${space.transcribeStage.replace(/[\r\n]+/g, ' ')}` : '',
-    typeof space.transcribeProgressPct === 'number'
+    typeof space.transcribeProgressPct === 'number' && Number.isFinite(space.transcribeProgressPct)
       ? `METADATA::TRANSCRIBE_PCT::${Math.round(space.transcribeProgressPct)}`
       : '',
     activeStartedAt ? `METADATA::ACTIVE_STARTED_AT::${activeStartedAt}` : '',

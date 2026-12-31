@@ -54,6 +54,24 @@ const REPLAY_EXPIRY_MS = 32 * 24 * 60 * 60 * 1000;
 let cachedGuestToken: string | null = null;
 let cachedGuestTokenAt = 0;
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function cancelBodyQuietly(res: Response | null | undefined): void {
+  res?.body?.cancel().catch(() => {});
+}
+
 export function extractPublicListId(raw: string): string | null {
   const s = String(raw || '').trim();
   if (!s) return null;
@@ -163,25 +181,33 @@ export async function resolveXUserByScreenName(
   const url = `https://api.x.com/graphql/${USER_BY_SCREEN_NAME_HASH}/UserByScreenName?variables=${vars}&features=${feats}`;
 
   const callGuest = async (token: string) =>
-    fetch(url, {
-      headers: {
-        authorization: X_PUBLIC_BEARER,
-        'x-guest-token': token,
-        'user-agent': X_WEB_UA,
+    fetchWithTimeout(
+      url,
+      {
+        headers: {
+          authorization: X_PUBLIC_BEARER,
+          'x-guest-token': token,
+          'user-agent': X_WEB_UA,
+        },
       },
-    });
+      10_000
+    );
 
   const callCookie = async (authToken: string, ct0: string) =>
-    fetch(url.replace('https://api.x.com/graphql/', 'https://x.com/i/api/graphql/'), {
-      headers: {
-        authorization: X_PUBLIC_BEARER,
-        'x-csrf-token': ct0,
-        'x-twitter-auth-type': 'OAuth2Session',
-        'x-twitter-active-user': 'yes',
-        cookie: `auth_token=${authToken}; ct0=${ct0}`,
-        'user-agent': X_WEB_UA,
+    fetchWithTimeout(
+      url.replace('https://api.x.com/graphql/', 'https://x.com/i/api/graphql/'),
+      {
+        headers: {
+          authorization: X_PUBLIC_BEARER,
+          'x-csrf-token': ct0,
+          'x-twitter-auth-type': 'OAuth2Session',
+          'x-twitter-active-user': 'yes',
+          cookie: `auth_token=${authToken}; ct0=${ct0}`,
+          'user-agent': X_WEB_UA,
+        },
       },
-    });
+      10_000
+    );
 
   try {
     let res: Response | null = null;
@@ -189,6 +215,7 @@ export async function resolveXUserByScreenName(
       let token = await getXGuestToken(false);
       res = await callGuest(token);
       if (res.status === 401 || res.status === 403 || res.status === 429) {
+        cancelBodyQuietly(res);
         token = await getXGuestToken(true);
         res = await callGuest(token);
       }
@@ -197,14 +224,17 @@ export async function resolveXUserByScreenName(
     }
 
     if ((!res || !res.ok) && serviceAuth) {
+      cancelBodyQuietly(res);
       res = await callCookie(serviceAuth.authToken, serviceAuth.ct0);
     }
 
     if (!res || !res.ok) {
+      const status = res?.status ?? 0;
+      cancelBodyQuietly(res);
       return {
         ok: false,
         code: 'upstream_error',
-        error: `Could not look up @${clean} on X right now (HTTP ${res?.status ?? 0}).`,
+        error: `Could not look up @${clean} on X right now (HTTP ${status}).`,
       };
     }
 
@@ -280,11 +310,15 @@ export async function addMemberToManagedXList(params: {
   });
 
   const postRestV11 = (host: string, ct0Val: string) =>
-    fetch(`https://${host}/1.1/lists/members/create.json`, {
-      method: 'POST',
-      headers: authHeaders(ct0Val),
-      body: new URLSearchParams({ list_id: listId, user_id: userId }).toString(),
-    });
+    fetchWithTimeout(
+      `https://${host}/1.1/lists/members/create.json`,
+      {
+        method: 'POST',
+        headers: authHeaders(ct0Val),
+        body: new URLSearchParams({ list_id: listId, user_id: userId }).toString(),
+      },
+      10_000
+    );
 
   try {
     // Primary: stable v1.1 REST endpoint on api.x.com (verified live HTTP 200; immune to GraphQL hash rotation)
@@ -292,12 +326,14 @@ export async function addMemberToManagedXList(params: {
     if (res.status === 403) {
       const freshCt0 = extractRefreshedCt0(res);
       if (freshCt0 && freshCt0 !== activeCt0) {
+        cancelBodyQuietly(res);
         activeCt0 = freshCt0;
         res = await postRestV11('api.x.com', activeCt0);
       }
     }
 
     if (res.status === 404) {
+      cancelBodyQuietly(res);
       res = await postRestV11('x.com/i/api', activeCt0);
     }
 
@@ -345,8 +381,16 @@ export async function addMemberToManagedXList(params: {
       };
     }
 
-    if (res.ok && (parsed?.id_str || parsed?.id || errMsgs.length === 0)) {
+    if (res.ok && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && (parsed.id_str || parsed.id || errMsgs.length === 0)) {
       return { ok: true };
+    }
+
+    if (res.ok) {
+      return {
+        ok: false,
+        code: 'upstream_error',
+        error: `Unexpected response from X while adding @${handle}. Please try again.`,
+      };
     }
 
     return {
@@ -386,10 +430,11 @@ export async function fetchSpacesFromPublicList(
   let res: Response;
   try {
     onSubrequest?.(1);
-    res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
+    res = await fetchWithTimeout(url, { headers: { 'user-agent': X_WEB_UA } }, 10_000);
     if (res.status === 429) {
+      cancelBodyQuietly(res);
       onSubrequest?.(1);
-      res = await fetch(url, { headers: { 'user-agent': X_WEB_UA } });
+      res = await fetchWithTimeout(url, { headers: { 'user-agent': X_WEB_UA } }, 10_000);
     }
   } catch (err) {
     return {
@@ -401,6 +446,7 @@ export async function fetchSpacesFromPublicList(
     };
   }
   if (!res.ok) {
+    cancelBodyQuietly(res);
     return {
       ok: false,
       status: res.status,
@@ -427,7 +473,8 @@ export async function fetchSpacesFromPublicList(
 
   let entries: any[] = [];
   try {
-    entries = JSON.parse(match[1])?.props?.pageProps?.timeline?.entries || [];
+    const rawEntries = JSON.parse(match[1])?.props?.pageProps?.timeline?.entries;
+    entries = Array.isArray(rawEntries) ? rawEntries : [];
   } catch {
     return { ok: false, status: res.status, error: 'Malformed X List timeline payload.', entryCount: 0, spaces: [] };
   }
@@ -452,7 +499,8 @@ export async function fetchSpacesFromPublicList(
           ? node?.card?.binding_values?.id?.string_value
           : '';
       if (cardId) record(String(cardId), t);
-      for (const u of node?.entities?.urls || []) {
+      const urls = Array.isArray(node?.entities?.urls) ? node.entities.urls : [];
+      for (const u of urls) {
         const expanded = String(u?.expanded_url || u?.url || '');
         if (!expanded) continue;
         SPACE_URL_RE.lastIndex = 0;
@@ -480,15 +528,23 @@ async function getXGuestToken(
     return cachedGuestToken;
   }
   onSubrequest?.(1);
-  const res = await fetch('https://api.x.com/1.1/guest/activate.json', {
-    method: 'POST',
-    headers: { authorization: X_PUBLIC_BEARER, 'user-agent': X_WEB_UA },
-    body: '',
-  });
-  if (!res.ok) throw new Error(`guest/activate HTTP ${res.status}`);
-  const data = (await res.json()) as { guest_token?: string };
-  if (!data?.guest_token) throw new Error('guest_token missing');
-  cachedGuestToken = data.guest_token;
+  const res = await fetchWithTimeout(
+    'https://api.x.com/1.1/guest/activate.json',
+    {
+      method: 'POST',
+      headers: { authorization: X_PUBLIC_BEARER, 'user-agent': X_WEB_UA },
+      body: '',
+    },
+    8_000
+  );
+  if (!res.ok) {
+    cancelBodyQuietly(res);
+    throw new Error(`guest/activate HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { guest_token?: unknown };
+  const guestToken = typeof data?.guest_token === 'string' ? data.guest_token.trim() : '';
+  if (!guestToken) throw new Error('guest_token missing');
+  cachedGuestToken = guestToken;
   cachedGuestTokenAt = now;
   return cachedGuestToken;
 }
@@ -530,9 +586,10 @@ export async function probeSpaceZeroCookie(
       })
     );
     onSubrequest?.(1);
-    return fetch(
+    return fetchWithTimeout(
       `https://x.com/i/api/graphql/${AUDIOSPACE_BY_ID_HASH}/AudioSpaceById?variables=${vars}&features=${feats}`,
-      { headers: { authorization: X_PUBLIC_BEARER, 'x-guest-token': token, 'user-agent': X_WEB_UA } }
+      { headers: { authorization: X_PUBLIC_BEARER, 'x-guest-token': token, 'user-agent': X_WEB_UA } },
+      10_000
     );
   };
 
@@ -540,10 +597,14 @@ export async function probeSpaceZeroCookie(
     let token = await getXGuestToken(false, onSubrequest);
     let res = await call(token);
     if (res.status === 401 || res.status === 403 || res.status === 429) {
+      cancelBodyQuietly(res);
       token = await getXGuestToken(true, onSubrequest);
       res = await call(token);
     }
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    if (!res.ok) {
+      cancelBodyQuietly(res);
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
     const json = (await res.json()) as any;
     const as = json?.data?.audioSpace;
     const m = as?.metadata;
@@ -557,18 +618,21 @@ export async function probeSpaceZeroCookie(
     const p = as?.participants || {};
     const handles = new Set<string>();
     if (uploaderId) handles.add(uploaderId);
-    for (const bucket of [p.admins || [], p.speakers || []]) {
+    const admins = Array.isArray(p.admins) ? p.admins : [];
+    const speakers = Array.isArray(p.speakers) ? p.speakers : [];
+    for (const bucket of [admins, speakers]) {
       for (const item of bucket) {
         const h = String(item?.twitter_screen_name || '').replace(/^@/, '').toLowerCase();
         if (h) handles.add(h);
       }
     }
 
+    const rawEndedAt = m.ended_at != null && m.ended_at !== '' ? Number(m.ended_at) : Number.NaN;
     return {
       ok: true,
       liveStatus: mapState(m.state || ''),
       isReplayAvailable: Boolean(m.is_space_available_for_replay),
-      endedAt: m.ended_at ? Number(m.ended_at) : null,
+      endedAt: Number.isFinite(rawEndedAt) && rawEndedAt > 0 ? rawEndedAt : null,
       title: String(m.title || '').trim(),
       uploaderId,
       participantHandles: Array.from(handles),
@@ -705,15 +769,20 @@ export async function queueDiscoveredSpaceForUser(params: {
   const sig = await signHmacSha256(workerSecret, ts, rawPayload);
 
   try {
-    const res = await fetch(workerUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-SpacePipe-Timestamp': ts,
-        'X-SpacePipe-Signature': `sha256=${sig}`,
+    const res = await fetchWithTimeout(
+      workerUrl,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SpacePipe-Timestamp': ts,
+          'X-SpacePipe-Signature': `sha256=${sig}`,
+        },
+        body: rawPayload,
       },
-      body: rawPayload,
-    });
+      15_000
+    );
+    cancelBodyQuietly(res);
     if (!res.ok && res.status !== 202) {
       throw new Error(`HTTP ${res.status}`);
     }
