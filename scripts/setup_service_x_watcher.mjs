@@ -54,14 +54,14 @@ function extractCt0(res) {
 }
 
 async function main() {
-  // 1. Verify X session and refresh ct0 if needed
-  let res = await fetch('https://x.com/i/api/1.1/account/settings.json', {
+  // 1. Verify X session via stable v1.1 lists/ownerships.json and check existing pool list
+  let res = await fetch('https://api.x.com/1.1/lists/ownerships.json', {
     headers: authHeaders(ct0),
   });
   const freshCt0 = extractCt0(res);
   if (freshCt0 && (!ct0 || res.status !== 200)) {
     ct0 = freshCt0;
-    res = await fetch('https://x.com/i/api/1.1/account/settings.json', {
+    res = await fetch('https://api.x.com/1.1/lists/ownerships.json', {
       headers: authHeaders(ct0),
     });
   }
@@ -69,9 +69,15 @@ async function main() {
     console.error(`X session verification failed (HTTP ${res.status}). Cookies may be expired or invalid.`);
     process.exit(1);
   }
-  const settings = await res.json();
-  const screenName = settings?.screen_name || 'unknown';
-  console.log(`Verified active X service account: @${screenName}`);
+  const ownData = await res.json();
+  const ownedLists = Array.isArray(ownData?.lists) ? ownData.lists : [];
+  if (!listId) {
+    const existing = ownedLists.find(l => l?.name === 'SpacePipe Watch Pool' && l?.mode === 'public');
+    if (existing?.id_str) {
+      listId = String(existing.id_str);
+      console.log(`Reusing existing Public X List: https://x.com/i/lists/${listId}`);
+    }
+  }
 
   if (!ct0) {
     console.error('Could not obtain ct0 CSRF token from session.');
@@ -80,7 +86,7 @@ async function main() {
 
   // 2. Create Public X List if not provided
   if (!listId) {
-    const createRes = await fetch('https://x.com/i/api/1.1/lists/create.json', {
+    const createRes = await fetch('https://api.x.com/1.1/lists/create.json', {
       method: 'POST',
       headers: authHeaders(ct0, 'application/x-www-form-urlencoded'),
       body: new URLSearchParams({

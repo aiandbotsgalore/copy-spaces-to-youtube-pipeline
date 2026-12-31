@@ -263,67 +263,42 @@ export async function addMemberToManagedXList(params: {
   ct0: string;
   queryId?: string;
 }): Promise<ManagedListAddResult> {
-  const { listId, userId, handle, authToken, queryId } = params;
+  const { listId, userId, handle, authToken } = params;
   let activeCt0 = params.ct0;
-  const hash = (queryId || DEFAULT_LIST_ADD_MEMBER_HASH).trim() || DEFAULT_LIST_ADD_MEMBER_HASH;
 
-  const authHeaders = (ct0Val: string, contentType: string): Record<string, string> => ({
+  const authHeaders = (ct0Val: string): Record<string, string> => ({
     authorization: X_PUBLIC_BEARER,
     'x-csrf-token': ct0Val,
     'x-twitter-auth-type': 'OAuth2Session',
     'x-twitter-active-user': 'yes',
     'x-twitter-client-language': 'en',
     cookie: `auth_token=${authToken}; ct0=${ct0Val}`,
-    'content-type': contentType,
+    'content-type': 'application/x-www-form-urlencoded',
     origin: 'https://x.com',
     referer: `https://x.com/i/lists/${listId}`,
     'user-agent': X_WEB_UA,
   });
 
-  const postGraphQL = (ct0Val: string) =>
-    fetch(`https://x.com/i/api/graphql/${hash}/ListAddMember`, {
+  const postRestV11 = (host: string, ct0Val: string) =>
+    fetch(`https://${host}/1.1/lists/members/create.json`, {
       method: 'POST',
-      headers: authHeaders(ct0Val, 'application/json'),
-      body: JSON.stringify({
-        variables: { listId, userId },
-        features: {
-          rweb_tipjar_consumption_enabled: true,
-          responsive_web_graphql_exclude_directive_enabled: true,
-          verified_phone_label_enabled: false,
-          responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
-          responsive_web_graphql_timeline_navigation_enabled: true,
-        },
-        queryId: hash,
-      }),
-    });
-
-  const postRestV11 = (ct0Val: string) =>
-    fetch('https://x.com/i/api/1.1/lists/members/create.json', {
-      method: 'POST',
-      headers: authHeaders(ct0Val, 'application/x-www-form-urlencoded'),
+      headers: authHeaders(ct0Val),
       body: new URLSearchParams({ list_id: listId, user_id: userId }).toString(),
     });
 
   try {
-    let res = await postGraphQL(activeCt0);
+    // Primary: stable v1.1 REST endpoint on api.x.com (verified live HTTP 200; immune to GraphQL hash rotation)
+    let res = await postRestV11('api.x.com', activeCt0);
     if (res.status === 403) {
       const freshCt0 = extractRefreshedCt0(res);
       if (freshCt0 && freshCt0 !== activeCt0) {
         activeCt0 = freshCt0;
-        res = await postGraphQL(activeCt0);
+        res = await postRestV11('api.x.com', activeCt0);
       }
     }
 
-    if (res.status === 404 || res.status === 400) {
-      // GraphQL hash may have rotated; fall back to v1.1 lists/members/create.json
-      res = await postRestV11(activeCt0);
-      if (res.status === 403) {
-        const freshCt0 = extractRefreshedCt0(res);
-        if (freshCt0 && freshCt0 !== activeCt0) {
-          activeCt0 = freshCt0;
-          res = await postRestV11(activeCt0);
-        }
-      }
+    if (res.status === 404) {
+      res = await postRestV11('x.com/i/api', activeCt0);
     }
 
     const txt = await res.text();
@@ -370,7 +345,7 @@ export async function addMemberToManagedXList(params: {
       };
     }
 
-    if (res.ok && (parsed?.data?.list?.id_str || parsed?.id_str || parsed?.id || errMsgs.length === 0)) {
+    if (res.ok && (parsed?.id_str || parsed?.id || errMsgs.length === 0)) {
       return { ok: true };
     }
 
