@@ -17,7 +17,7 @@ on:
           - transcribe
           - rediarize
       engine:
-        description: 'Execution engine (kaggle = free Kaggle T4 x2 GPU, zerogpu = free HF ZeroGPU, whisper = GitHub Cloud CPU, modal = paid Modal GPU)'
+        description: 'Execution engine (kaggle = free Kaggle T4 x2 GPU, zerogpu = free HF ZeroGPU, whisper = GitHub Cloud CPU, modal = shared Modal GPU pool — free credits only)'
         required: false
         default: 'kaggle'
         type: choice
@@ -113,6 +113,11 @@ jobs:
           SPACE_API_KEY: ${{ secrets.SPACE_API_KEY }}
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_PUBLIC_TOKEN_ID: ${{ secrets.MODAL_PUBLIC_TOKEN_ID }}
+          MODAL_PUBLIC_TOKEN_SECRET: ${{ secrets.MODAL_PUBLIC_TOKEN_SECRET }}
+          MODAL_POOL_2_TOKEN_ID: ${{ secrets.MODAL_POOL_2_TOKEN_ID }}
+          MODAL_POOL_2_TOKEN_SECRET: ${{ secrets.MODAL_POOL_2_TOKEN_SECRET }}
+          MODAL_ACCOUNTS_JSON: ${{ secrets.MODAL_ACCOUNTS_JSON }}
           MODAL_TRANSCRIBE_URL: ${{ secrets.MODAL_TRANSCRIBE_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -152,7 +157,7 @@ jobs:
             KAGGLE_FALLBACK_ARG=""
             if [ "$INPUT_ALLOW_KAGGLE_FALLBACK" = "false" ]; then
               KAGGLE_FALLBACK_ARG="--no-kaggle-fallback"
-              if [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ]; then
+              if [ -n "$MODAL_TOKEN_ID" ] || [ -n "$MODAL_PUBLIC_TOKEN_ID" ] || [ -n "$MODAL_POOL_2_TOKEN_ID" ] || [ -n "$MODAL_ACCOUNTS_JSON" ]; then
                 KAGGLE_FALLBACK_ARG="$KAGGLE_FALLBACK_ARG --modal-fallback"
               fi
             fi

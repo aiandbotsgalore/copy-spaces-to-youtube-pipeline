@@ -47,12 +47,48 @@ def load_env_files():
                 pass
 
     # Ensure critical CI credentials have no trailing newlines or whitespace (which breaks gRPC metadata)
-    for k in ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "GH_TOKEN", "GITHUB_TOKEN"]:
+    for k in [
+        "MODAL_TOKEN_ID",
+        "MODAL_TOKEN_SECRET",
+        "MODAL_PUBLIC_TOKEN_ID",
+        "MODAL_PUBLIC_TOKEN_SECRET",
+        "MODAL_POOL_2_TOKEN_ID",
+        "MODAL_POOL_2_TOKEN_SECRET",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+    ]:
         if k in os.environ and os.environ[k]:
             os.environ[k] = os.environ[k].strip()
 
 
 load_env_files()
+
+_ACTIVE_MODAL_POOL_ACCOUNT: Optional[Any] = None
+
+
+def _ensure_free_modal_workspace(force_refresh: bool = False) -> Tuple[str, str, str]:
+    """
+    Selects a Modal workspace from the shared pool that still has free monthly
+    credits remaining ($0.00 billed, above safety buffer) and has
+    spacepipe-transcribe/transcribe_job deployed.
+    """
+    global _ACTIVE_MODAL_POOL_ACCOUNT
+    if _ACTIVE_MODAL_POOL_ACCOUNT is not None and not force_refresh:
+        acc, _st = _ACTIVE_MODAL_POOL_ACCOUNT
+        return acc.name, acc.token_id, acc.token_secret
+
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import modal_pool
+
+    acc, st = modal_pool.activate_free_modal_account(
+        require_app="spacepipe-transcribe",
+        require_function="transcribe_job",
+        verbose=True,
+    )
+    _ACTIVE_MODAL_POOL_ACCOUNT = (acc, st)
+    return acc.name, acc.token_id, acc.token_secret
 
 DEFAULT_MODAL_ENDPOINT = (os.environ.get("MODAL_TRANSCRIBE_URL") or "").strip()
 
@@ -377,6 +413,8 @@ def _execute_modal_call(
         if k in os.environ and os.environ[k]:
             os.environ[k] = os.environ[k].strip()
 
+    workspace_name, selected_token_id, selected_token_secret = _ensure_free_modal_workspace(force_refresh=False)
+
     # Check if native Modal RPC is available
     use_rpc = False
     try:
@@ -390,10 +428,15 @@ def _execute_modal_call(
         try:
             print(f"\n=================================================================")
             print(f"[*] Dispatching via Modal Native RPC...")
-            print(f"    Function: spacepipe-transcribe/transcribe_job")
-            print(f"    Episode:  {active_title}")
+            print(f"    Workspace: {workspace_name} (shared free-credit pool)")
+            print(f"    Function:  spacepipe-transcribe/transcribe_job")
+            print(f"    Episode:   {active_title}")
             print(f"=================================================================")
-            fn = modal.Function.from_name("spacepipe-transcribe", "transcribe_job")
+            if hasattr(modal, "Client") and hasattr(modal.Client, "from_credentials"):
+                modal_client = modal.Client.from_credentials(selected_token_id, selected_token_secret)
+                fn = modal.Function.from_name("spacepipe-transcribe", "transcribe_job", client=modal_client)
+            else:
+                fn = modal.Function.from_name("spacepipe-transcribe", "transcribe_job")
             call_kwargs = dict(
                 audio_bytes=raw_local_bytes,
                 audio_url=audio_url if not raw_local_bytes else "",
@@ -427,9 +470,10 @@ def _execute_modal_call(
                 raise ModalCallTimeout(f"Modal server timeout for '{active_title}': {rpc_err}") from rpc_err
             if raw_local_bytes:
                 raise RuntimeError(f"Modal Native RPC failed for byte payload '{active_title}': {rpc_err}") from rpc_err
-            print(f"[!] Modal Native RPC failed: {rpc_err}")
-            print(f"[*] Falling back to HTTP Webhook...")
-            result = None
+            # Never silently fall back to an HTTP webhook URL belonging to a different/exhausted Modal workspace.
+            raise RuntimeError(
+                f"Modal Native RPC failed on free-credit workspace '{workspace_name}' for '{active_title}': {rpc_err}"
+            ) from rpc_err
 
     if result is None:
         if not modal_endpoint:
@@ -586,7 +630,8 @@ def _transcribe_single(
         except Exception:
             pass
 
-    # 3. Call Modal Transcribe Service
+    # 3. Call Modal Transcribe Service (enforce shared free-credit guardrail before doing any audio split/upload work)
+    _ensure_free_modal_workspace(force_refresh=True)
     call_start = time.time()
     result = None
 
@@ -601,6 +646,8 @@ def _transcribe_single(
                 "insufficient credits",
                 "account is disabled",
                 "invalid token",
+                "guardrail blocked",
+                "free monthly credits",
             )
         )
 

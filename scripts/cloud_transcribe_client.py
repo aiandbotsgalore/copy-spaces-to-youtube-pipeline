@@ -1432,10 +1432,17 @@ def main():
                         args.modal_fallback
                         or os.environ.get("ALLOW_MODAL_FALLBACK", "").strip().lower() in ("1", "true", "yes")
                     )
-                    has_modal_creds = bool(
-                        (os.environ.get("MODAL_TOKEN_ID") or "").strip()
-                        and (os.environ.get("MODAL_TOKEN_SECRET") or "").strip()
-                    )
+                    has_modal_creds = False
+                    try:
+                        import modal_pool
+                        has_modal_creds = bool(modal_pool.discover_modal_accounts())
+                    except Exception:
+                        has_modal_creds = bool(
+                            ((os.environ.get("MODAL_TOKEN_ID") or "").strip() and (os.environ.get("MODAL_TOKEN_SECRET") or "").strip())
+                            or ((os.environ.get("MODAL_PUBLIC_TOKEN_ID") or "").strip() and (os.environ.get("MODAL_PUBLIC_TOKEN_SECRET") or "").strip())
+                            or ((os.environ.get("MODAL_POOL_2_TOKEN_ID") or "").strip() and (os.environ.get("MODAL_POOL_2_TOKEN_SECRET") or "").strip())
+                            or (os.environ.get("MODAL_ACCOUNTS_JSON") or "").strip()
+                        )
                     if allow_modal and has_modal_creds and tag and not args.no_upload and shutil.which("gh"):
                         gh_env = dict(os.environ)
                         if getattr(args, "gh_token", None):

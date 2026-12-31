@@ -1128,7 +1128,8 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             orig_cwd = os.getcwd()
             os.chdir(td)
             try:
-                with patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
+                with patch.object(modal_mod, "_ensure_free_modal_workspace", return_value=("spacepipe-public", "ak-test", "as-test")), \
+                     patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
                      patch.object(modal_mod, "_probe_duration", return_value=100.0), \
                      patch.object(modal_mod, "_execute_modal_call", side_effect=fake_modal_call), \
                      patch.object(modal_mod, "sync_to_local_transcripts", return_value=None), \
@@ -1189,7 +1190,8 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             orig_cwd = os.getcwd()
             os.chdir(td)
             try:
-                with patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
+                with patch.object(modal_mod, "_ensure_free_modal_workspace", return_value=("spacepipe-public", "ak-test", "as-test")), \
+                     patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
                      patch.object(modal_mod.shutil, "which", return_value="/usr/bin/ffmpeg"), \
                      patch.object(modal_mod, "_probe_duration", side_effect=fake_probe), \
                      patch.object(modal_mod, "_download_file", side_effect=fake_download), \
@@ -1226,7 +1228,8 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
                 return _FC()
 
         fake_modal = types.SimpleNamespace(Function=types.SimpleNamespace(from_name=lambda app, name: _Fn()))
-        with patch.dict(sys.modules, {"modal": fake_modal}), \
+        with patch.object(modal_mod, "_ensure_free_modal_workspace", return_value=("spacepipe-public", "ak-test", "as-test")), \
+             patch.dict(sys.modules, {"modal": fake_modal}), \
              patch("requests.Session") as http_session:
             with self.assertRaises(modal_mod.ModalCallTimeout):
                 modal_mod._execute_modal_call(
@@ -1253,7 +1256,8 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
             orig_cwd = os.getcwd()
             os.chdir(td)
             try:
-                with patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
+                with patch.object(modal_mod, "_ensure_free_modal_workspace", return_value=("spacepipe-public", "ak-test", "as-test")), \
+                     patch.object(modal_mod, "fetch_release_info", return_value=fake_release), \
                      patch.object(modal_mod, "_probe_duration", return_value=60.0), \
                      patch.object(modal_mod, "_execute_modal_call", side_effect=flaky), \
                      patch.object(modal_mod, "sync_to_local_transcripts", return_value=None), \
@@ -1279,15 +1283,17 @@ class TestCloudPipelineUpgrades(unittest.TestCase):
         wheel_yaml = yaml.safe_load(wheel_wf_text)
         self.assertIn("sync_wheels", wheel_yaml["jobs"])
 
-        # Queue check runs BEFORE pip install kaggle, and MAX_QUEUED_POLLS is 12 (3 min fast Modal escalation)
+        # Queue check runs BEFORE pip install kaggle, and MAX_QUEUED_POLLS is 20 (5 min stall failover to shared Modal pool)
         self.assertLess(
             kaggle_text.index("name: Check Remaining Queue"),
             kaggle_text.index("name: Install Light Coordinator Dependencies"),
         )
-        self.assertIn("MAX_QUEUED_POLLS=12", kaggle_text)
+        self.assertIn("MAX_QUEUED_POLLS=20", kaggle_text)
+        self.assertIn("scripts/modal_pool.py", kaggle_text)
         self.assertIn("spacepipe-gpu-wheels", kaggle_text)
-        # transcribe_episode.yml uses lightweight Modal deps and --no-clips
+        # transcribe_episode.yml uses lightweight Modal deps, shared Modal pool secrets, and --no-clips
         self.assertIn("pip install --quiet modal requests numpy scipy", transcribe_text)
+        self.assertIn("MODAL_PUBLIC_TOKEN_ID", transcribe_text)
         self.assertIn("--no-clips", transcribe_text)
 
         # Verify transcribe_gpu.pip_install_fast tries offline wheel cache first

@@ -214,12 +214,12 @@ jobs:
               echo "[*] Kaggle batch kernel $KERNEL_ID is already RUNNING; attaching to monitor active batch instead of pushing a duplicate."
               exit 0
             fi
-            echo "[*] Kaggle kernel $KERNEL_ID is currently RUNNING; waiting up to 4 min for slot to clear..."
+            echo "[*] Kaggle kernel $KERNEL_ID is currently RUNNING; waiting up to 5 min for slot to clear..."
             SLOT_FREE=false
-            for w in $(seq 1 16); do
+            for w in $(seq 1 20); do
               sleep 15
               PRE_STATUS=$(kaggle kernels status "$KERNEL_ID" 2>&1 | tr -d '\r' || true)
-              echo "[wait $w/16] $PRE_STATUS"
+              echo "[wait $w/20] $PRE_STATUS"
               if ! echo "$PRE_STATUS" | grep -qiE "QUEUED|RUNNING"; then
                 SLOT_FREE=true
                 break
@@ -318,7 +318,7 @@ jobs:
           KERNEL_ID="loganblackjbjb/spacepipe-transcriber-gpu"
           HAS_STARTED=false
           QUEUED_POLLS=0
-          MAX_QUEUED_POLLS=24  # 6 minutes max (24 * 15s) waiting in QUEUED before escalating to Modal Multi-GPU
+          MAX_QUEUED_POLLS=20  # 5 minutes max (20 * 15s) waiting in QUEUED before escalating to shared Modal pool
           echo "kaggle_ran=false" >> "$GITHUB_OUTPUT"
           echo "queued_timeout=false" >> "$GITHUB_OUTPUT"
 
@@ -351,95 +351,58 @@ jobs:
               QUEUED_POLLS=$((QUEUED_POLLS + 1))
               if [ "$QUEUED_POLLS" -ge "$MAX_QUEUED_POLLS" ]; then
                 echo "queued_timeout=true" >> "$GITHUB_OUTPUT"
-                echo "::error::Kaggle GPU kernel stayed QUEUED for 6+ minutes (cluster busy, stale session, or weekly free GPU quota exhausted). Cancel stale sessions at https://www.kaggle.com/code/$KERNEL_ID if needed."
+                echo "::error::Kaggle GPU kernel stayed QUEUED for 5+ minutes with no progress; switching over to shared Modal pool (free credits only)."
                 exit 1
               fi
             fi
             sleep 15
           done
 
-      - name: Dispatch Smart Fallback (Modal Multi-GPU) on Kaggle Rejection or Queue Stall
+      - name: Dispatch Smart Fallback (Shared Modal Pool — Free Credits Only) on Kaggle Rejection or 5m Queue Stall
         if: failure() && inputs.fetch_last_logs_only != true && inputs.rediarize_only != true && steps.check_queue.outputs.has_items == 'true' && (steps.push_kernel.outputs.push_rejected == 'true' || steps.monitor_kernel.outputs.queued_timeout == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_PUBLIC_TOKEN_ID: ${{ secrets.MODAL_PUBLIC_TOKEN_ID }}
+          MODAL_PUBLIC_TOKEN_SECRET: ${{ secrets.MODAL_PUBLIC_TOKEN_SECRET }}
+          MODAL_POOL_2_TOKEN_ID: ${{ secrets.MODAL_POOL_2_TOKEN_ID }}
+          MODAL_POOL_2_TOKEN_SECRET: ${{ secrets.MODAL_POOL_2_TOKEN_SECRET }}
+          MODAL_ACCOUNTS_JSON: ${{ secrets.MODAL_ACCOUNTS_JSON }}
           INPUT_TAGS: ${{ inputs.tags || '' }}
+          INPUT_LIMIT: ${{ inputs.limit || '0' }}
           # Always use the live, lock-filtered queue computed this run (never the stale committed status file).
           TARGET_TAGS: ${{ steps.check_queue.outputs.remaining_tags || '' }}
           MODAL_PREFERRED_TAGS: ${{ steps.check_queue.outputs.modal_preferred_tags || '' }}
         run: |
-          HAS_MODAL=false
-          if [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ]; then
-            HAS_MODAL=true
-          fi
+          pip install --quiet modal
 
-          # Avoid fanning out 10+ doomed Modal runs when Modal recently failed (e.g. billing spend limit reached)
-          MODAL_COOLDOWN=false
-          if [ "$HAS_MODAL" = "true" ]; then
-            MODAL_COOLDOWN=$(python3 - << 'MEOF' 2>/dev/null || echo "false"
-          import json
-          import subprocess
-          from datetime import datetime, timedelta, timezone
-
-          try:
-              res = subprocess.run(
-                  [
-                      "gh", "run", "list",
-                      "--workflow", "transcribe_episode.yml",
-                      "--limit", "10",
-                      "--json", "displayTitle,conclusion,createdAt",
-                  ],
-                  capture_output=True,
-                  text=True,
-                  encoding="utf-8",
-                  errors="replace",
-                  timeout=20,
-              )
-              if res.returncode != 0 or not res.stdout.strip():
-                  print("false")
-                  raise SystemExit(0)
-              runs = json.loads(res.stdout)
-              cutoff = datetime.now(timezone.utc) - timedelta(hours=6)
-              recent_modal = []
-              for r in runs:
-                  title = str(r.get("displayTitle") or "")
-                  if "via modal" not in title.lower():
-                      continue
-                  created = str(r.get("createdAt") or "")
-                  if not created:
-                      continue
-                  dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
-                  if dt >= cutoff and r.get("conclusion") in ("success", "failure"):
-                      recent_modal.append(r.get("conclusion"))
-              if len(recent_modal) >= 2 and recent_modal[0] == "failure" and recent_modal[1] == "failure":
-                  print("true")
-              else:
-                  print("false")
-          except Exception:
-              print("false")
-          MEOF
-            )
-          fi
+          # Live free-credit check across ALL Modal accounts in the shared pool.
+          # Strict guardrail: NEVER dispatch Modal if every workspace has exhausted its $30 free credits.
+          POOL_JSON=$(python3 scripts/modal_pool.py --json --require-app spacepipe-transcribe --require-function transcribe_job --allow-empty || echo '{"has_free_modal":false}')
+          echo "$POOL_JSON"
+          HAS_FREE_MODAL=$(echo "$POOL_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); print('true' if d.get('has_free_modal') else 'false')" 2>/dev/null || echo "false")
+          SELECTED_ACCT=$(echo "$POOL_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); s=d.get('selected') or {}; print(s.get('name',''))" 2>/dev/null || echo "")
+          FREE_LEFT=$(echo "$POOL_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); s=d.get('selected') or {}; print(f\"{float(s.get('free_remaining_usd') or 0):.2f}\")" 2>/dev/null || echo "0.00")
 
           FALLBACK_TAGS=$(echo "$TARGET_TAGS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true)
           DISPATCHED=0
-          MAX_BATCH_FALLBACK=3
+          MAX_BATCH_FALLBACK=5
+          if [ -n "$INPUT_LIMIT" ] && [ "$INPUT_LIMIT" -gt 0 ] 2>/dev/null && [ "$INPUT_LIMIT" -lt "$MAX_BATCH_FALLBACK" ]; then
+            MAX_BATCH_FALLBACK="$INPUT_LIMIT"
+          fi
 
           for ftag in $FALLBACK_TAGS; do
             if [ -z "$INPUT_TAGS" ] && [ "$DISPATCHED" -ge "$MAX_BATCH_FALLBACK" ]; then
               echo "[*] Reached batch fallback dispatch cap ($MAX_BATCH_FALLBACK); remaining tags will be picked up next cycle."
               break
             fi
-            if [ "$HAS_MODAL" = "true" ] && [ "$MODAL_COOLDOWN" = "true" ]; then
-              echo "::warning::Skipping Modal fallback for $ftag because the last 2 Modal runs failed within 6h (likely Modal billing cycle spend limit reached). Clear stale Kaggle session or top up Modal credits to resume."
-              break
-            elif [ "$HAS_MODAL" = "true" ]; then
-              echo "[*] Auto-fallback (Modal Multi-GPU): Kaggle stalled/rejected on $ftag — escalating directly to parallel Modal GPUs..."
+            if [ "$HAS_FREE_MODAL" = "true" ]; then
+              echo "[*] Auto-fallback (Shared Modal Pool -> ${SELECTED_ACCT}, \$${FREE_LEFT} free credit left): Kaggle stalled 5m+ / rejected on $ftag — escalating to Modal GPUs..."
               gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="modal" -f force=false || true
               DISPATCHED=$((DISPATCHED + 1))
             else
-              echo "[*] Auto-fallback (one-way, no Kaggle bounce): dispatching untranscribed episode $ftag to free ZeroGPU..."
+              echo "::warning::Shared Modal pool has \$0 free credits remaining (guardrail blocked paid spillover); falling back to free ZeroGPU for $ftag."
               gh workflow run transcribe_episode.yml -f release_tag="$ftag" -f engine="zerogpu" -f allow_kaggle_fallback="false" -f force=false || true
               DISPATCHED=$((DISPATCHED + 1))
             fi
