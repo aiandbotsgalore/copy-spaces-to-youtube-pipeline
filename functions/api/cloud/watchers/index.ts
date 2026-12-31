@@ -65,14 +65,18 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
   let body: {
-    listUrl?: string;
-    username?: string;
-    handles?: string | string[];
-    label?: string;
-    filterHandles?: string | string[];
+    listUrl?: unknown;
+    username?: unknown;
+    handles?: unknown;
+    label?: unknown;
+    filterHandles?: unknown;
   };
   try {
-    body = (await context.request.json()) as typeof body;
+    const parsedBody = await context.request.json();
+    if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+      return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
+    }
+    body = parsedBody as typeof body;
   } catch {
     return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
   }
@@ -81,17 +85,23 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   const managedListId = managedCfg?.listId || extractPublicListId(context.env.X_SERVICE_LIST_ID || '');
 
   // Determine whether the user submitted @username(s) or a Public X List URL/ID
-  const explicitHandlesRaw = Array.isArray(body.handles)
-    ? body.handles.join(',')
-    : String(body.handles || body.username || '').trim();
-  const explicitListTarget = body.listUrl ? parseWatcherTarget(body.listUrl) : { kind: 'invalid' as const };
+  const toHandleString = (value: unknown): string => {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string').join(',');
+    return '';
+  };
+  const explicitHandlesRaw = (
+    body.handles !== undefined ? toHandleString(body.handles) : typeof body.username === 'string' ? body.username : ''
+  ).trim();
+  const rawListUrl = typeof body.listUrl === 'string' ? body.listUrl : '';
+  const explicitListTarget = rawListUrl ? parseWatcherTarget(rawListUrl) : { kind: 'invalid' as const };
 
   const wantsUsernameMode =
     Boolean(explicitHandlesRaw) ||
     (!explicitHandlesRaw && explicitListTarget.kind === 'handles');
 
   if (wantsUsernameMode) {
-    const rawTarget = explicitHandlesRaw || String(body.listUrl || '');
+    const rawTarget = explicitHandlesRaw || rawListUrl;
     const parsed = parseWatcherTarget(rawTarget);
     // If someone pasted a Public X List URL into the username box, fall through to Public X List mode seamlessly
     if (parsed.kind !== 'list') {
@@ -348,7 +358,7 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   }
 
   // Fallback / power-user path: Public X List URL or numeric List ID
-  const listId = extractPublicListId(body.listUrl || explicitHandlesRaw || '');
+  const listId = extractPublicListId(rawListUrl || explicitHandlesRaw || '');
   if (!listId) {
     return jsonResponse(
       { ok: false, error: 'Paste a Public X List URL (like https://x.com/i/lists/1234567890) or numeric List ID.' },
@@ -372,11 +382,9 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     );
   }
 
-  const rawHandles = Array.isArray(body.filterHandles)
-    ? body.filterHandles.join(',')
-    : String(body.filterHandles || '');
+  const rawHandles = toHandleString(body.filterHandles);
   const normalizedHandles = normalizeFilterHandles(rawHandles);
-  const label = (body.label || '').trim().slice(0, 80) || `X List ${listId}`;
+  const label = (typeof body.label === 'string' ? body.label.trim().slice(0, 80) : '') || `X List ${listId}`;
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
 

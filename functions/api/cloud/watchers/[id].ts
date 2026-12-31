@@ -16,15 +16,20 @@ export const onRequestPatch = async (
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
   const id = (context.params.id || '').trim();
+  if (!id) return jsonResponse({ ok: false, error: 'Watcher ID is required.' }, 400);
   const existing = await db
     .prepare('SELECT * FROM cloud_watchers WHERE id = ? AND user_id = ? LIMIT 1')
     .bind(id, user.id)
     .first<CloudWatcherRow>();
   if (!existing) return jsonResponse({ ok: false, error: 'Watcher not found.' }, 404);
 
-  let body: { enabled?: boolean; label?: string; filterHandles?: string | string[] };
+  let body: { enabled?: unknown; label?: unknown; filterHandles?: unknown };
   try {
-    body = (await context.request.json()) as typeof body;
+    const parsedBody = await context.request.json();
+    if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+      return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
+    }
+    body = parsedBody as typeof body;
   } catch {
     return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
   }
@@ -36,12 +41,21 @@ export const onRequestPatch = async (
   const nextLabel =
     typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 80) : existing.label;
   const existingHandlesArr = normalizeFilterHandles(existing.filter_handles);
-  const nextHandlesArr =
-    body.filterHandles !== undefined
-      ? normalizeFilterHandles(
-          Array.isArray(body.filterHandles) ? body.filterHandles.join(',') : String(body.filterHandles)
-        )
-      : existingHandlesArr;
+  let nextHandlesArr = existingHandlesArr;
+  if (body.filterHandles !== undefined) {
+    let rawFilterHandles: string;
+    if (typeof body.filterHandles === 'string') {
+      rawFilterHandles = body.filterHandles;
+    } else if (Array.isArray(body.filterHandles)) {
+      if (!body.filterHandles.every((item): item is string => typeof item === 'string')) {
+        return jsonResponse({ ok: false, error: 'filterHandles must be a string or array of strings.' }, 400);
+      }
+      rawFilterHandles = body.filterHandles.join(',');
+    } else {
+      return jsonResponse({ ok: false, error: 'filterHandles must be a string or array of strings.' }, 400);
+    }
+    nextHandlesArr = normalizeFilterHandles(rawFilterHandles);
+  }
 
   // Safety invariant: managed watchers can only have handles removed via PATCH.
   // Adding new @usernames must go through POST so each account is verified public and registered on X.
@@ -102,6 +116,7 @@ export const onRequestDelete = async (
   if (!user) return jsonResponse({ ok: false, error: 'Please sign in first.' }, 401);
 
   const id = (context.params.id || '').trim();
+  if (!id) return jsonResponse({ ok: false, error: 'Watcher ID is required.' }, 400);
   await db.prepare('DELETE FROM cloud_watchers WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return jsonResponse({ ok: true });
 };

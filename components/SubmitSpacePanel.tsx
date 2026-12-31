@@ -23,7 +23,7 @@ import {
 import { EnhancedConfig, GitHubUser } from '../types';
 import { useConfig } from '../contexts/ConfigContext';
 import { useCloudAuth } from '../contexts/AuthContext';
-import { ingestCloudSpaceUrl, uploadCloudAudioDirect } from '../utils/cloudApi';
+import { createCloudWatcher, ingestCloudSpaceUrl, uploadCloudAudioDirect } from '../utils/cloudApi';
 import TrackedProfilesPanel from './TrackedProfilesPanel';
 import { CloudWatchersPanel } from './CloudWatchersPanel';
 import { SetupNeededBanner } from './SetupProgressBar';
@@ -304,14 +304,17 @@ const SubmitSpacePanel: React.FC<Props> = ({
       setNotice(null);
       try {
         const durParts = (meta.durationFormatted || '00:00:00').split(':').map(Number);
-        const durationSec =
-          durParts.length === 3 ? durParts[0] * 3600 + durParts[1] * 60 + durParts[2] : 0;
+        const rawDurationSec =
+          durParts.length === 3 && durParts.every(Number.isFinite)
+            ? durParts[0] * 3600 + durParts[1] * 60 + durParts[2]
+            : 0;
+        const durationSec = Number.isFinite(rawDurationSec) ? Math.max(0, rawDurationSec) : 0;
         await uploadCloudAudioDirect({
           file: selectedFile,
           title: meta.title.trim() || cleanTitleFromFilename(selectedFile.name),
           description: meta.description.trim(),
           recordedAt: meta.recordedDate || formatTodayIso(),
-          durationSec: Number.isFinite(durationSec) ? durationSec : 0,
+          durationSec,
           onProgress: label => setUploadStepText(label),
         });
         setNotice({
@@ -419,6 +422,40 @@ const SubmitSpacePanel: React.FC<Props> = ({
           ? `Could not recognize: ${parsedTrackHandles.invalid.slice(0, 3).join(', ')}. Enter an X handle (like @host_handle) or profile URL.`
           : 'Enter at least one X handle or profile URL to track.',
       });
+      return;
+    }
+
+    if (cloudUser) {
+      setActiveAction('track');
+      setNotice(null);
+      try {
+        const res = await createCloudWatcher({ handles: handles.join(',') });
+        const added = res.addedHandles || [];
+        const already = res.alreadyTrackedHandles || [];
+        const failed = res.failedHandles || [];
+        if (failed.length > 0 && added.length === 0 && already.length === 0) {
+          setNotice({
+            kind: 'error',
+            message: failed[0].error || 'Could not watch that X account right now.',
+            action: 'track',
+          });
+        } else {
+          const message = added.length > 0
+            ? `Now watching ${added.map(h => `@${h}`).join(', ')} in SpacePipe Cloud.`
+            : already.length > 0
+              ? `${already.map(h => `@${h}`).join(', ')} ${already.length === 1 ? 'is' : 'are'} already in your Cloud watch list.`
+              : 'Added to your Cloud watch list.';
+          setNotice({ kind: 'success', message, action: 'track' });
+          if (overrideHandles) {
+            setUrl('');
+          }
+          void refreshSession();
+        }
+      } catch (error) {
+        setNotice({ kind: 'error', message: (error as Error).message, action: 'track' });
+      } finally {
+        setActiveAction(null);
+      }
       return;
     }
 
@@ -1221,7 +1258,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   View Run History
                 </button>
               )}
-              {notice.kind === 'success' && notice.action === 'track' && tracked.hasCredentials && (
+              {notice.kind === 'success' && notice.action === 'track' && !cloudUser && tracked.hasCredentials && (
                 <button
                   type="button"
                   disabled={isLoading}

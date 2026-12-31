@@ -50,7 +50,7 @@ function isIpLiteral(hostname: string): boolean {
 }
 
 export function validatePublicIngestUrl(rawUrl: string): ValidatedIngestUrl | RejectedIngestUrl {
-  const trimmed = (rawUrl || '').trim();
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!trimmed) {
     return { ok: false, error: 'Please paste a Space or audio link.' };
   }
@@ -149,10 +149,14 @@ export function sanitizeFilenameBase(title: string): string {
 
 export function isSafeScopedR2Key(key: string, expectedPrefix: string): boolean {
   return (
-    Boolean(key) &&
+    typeof key === 'string' &&
+    typeof expectedPrefix === 'string' &&
+    expectedPrefix.length > 0 &&
     key.startsWith(expectedPrefix) &&
     key.length > expectedPrefix.length &&
     !key.includes('..') &&
+    !key.includes('/./') &&
+    !key.includes('//') &&
     !key.includes('\\') &&
     !key.includes('\0')
   );

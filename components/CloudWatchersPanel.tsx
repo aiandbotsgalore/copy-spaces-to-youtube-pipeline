@@ -33,7 +33,9 @@ type WatcherInputMode = 'username' | 'list';
 
 function formatTimeAgo(iso: string | null): string {
   if (!iso) return 'Not checked yet';
-  const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return 'Not checked yet';
+  const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
   if (diffSec < 60) return 'Just now';
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins}m ago`;
@@ -50,6 +52,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [removingHandleKey, setRemovingHandleKey] = useState<string | null>(null);
+  const [busyWatcherId, setBusyWatcherId] = useState<string | null>(null);
 
   const [usernameInput, setUsernameInput] = useState('');
   const [listUrl, setListUrl] = useState('');
@@ -173,22 +176,30 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
   };
 
   const handleToggle = async (w: CloudWatcher) => {
+    if (busyWatcherId === w.id) return;
+    setBusyWatcherId(w.id);
     setNotice(null);
     try {
       await updateCloudWatcher(w.id, { enabled: !w.enabled });
       await load();
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
+    } finally {
+      setBusyWatcherId(null);
     }
   };
 
   const handleDelete = async (w: CloudWatcher) => {
+    if (busyWatcherId === w.id) return;
+    setBusyWatcherId(w.id);
     setNotice(null);
     try {
       await deleteCloudWatcher(w.id);
       await load();
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
+    } finally {
+      setBusyWatcherId(null);
     }
   };
 
@@ -376,7 +387,10 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   id="cloud-watcher-url"
                   type="text"
                   value={listUrl}
-                  onChange={e => setListUrl(e.target.value)}
+                  onChange={e => {
+                    setListUrl(e.target.value);
+                    if (notice) setNotice(null);
+                  }}
                   placeholder="https://x.com/i/lists/1234567890"
                   disabled={saving}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
@@ -390,7 +404,10 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   id="cloud-watcher-label"
                   type="text"
                   value={label}
-                  onChange={e => setLabel(e.target.value)}
+                  onChange={e => {
+                    setLabel(e.target.value);
+                    if (notice) setNotice(null);
+                  }}
                   placeholder="Favorite Hosts"
                   disabled={saving}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
@@ -406,7 +423,10 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 id="cloud-watcher-handles"
                 type="text"
                 value={filterHandles}
-                onChange={e => setFilterHandles(e.target.value)}
+                onChange={e => {
+                  setFilterHandles(e.target.value);
+                  if (notice) setNotice(null);
+                }}
                 placeholder="@host1, @host2"
                 disabled={saving}
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
@@ -536,8 +556,9 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      disabled={busyWatcherId === w.id}
                       onClick={() => void handleToggle(w)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
                       {w.enabled ? <Pause size={12} /> : <Play size={12} />}
                       <span>{w.enabled ? 'Pause' : 'Resume'}</span>
@@ -632,17 +653,19 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    disabled={busyWatcherId === w.id}
                     onClick={() => void handleToggle(w)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >
                     {w.enabled ? <Pause size={12} /> : <Play size={12} />}
                     <span>{w.enabled ? 'Pause' : 'Resume'}</span>
                   </button>
                   <button
                     type="button"
+                    disabled={busyWatcherId === w.id}
                     onClick={() => void handleDelete(w)}
                     aria-label={`Remove ${w.label}`}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >
                     <Trash2 size={14} />
                   </button>

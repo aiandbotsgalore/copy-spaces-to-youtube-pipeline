@@ -106,8 +106,12 @@ export async function verifyHmacRequest(
   if (!timestampHeader || !signatureHeader) {
     return { ok: false, reason: 'missing_headers' };
   }
-  const ts = Number(timestampHeader.trim());
-  if (!Number.isFinite(ts) || ts <= 0 || Math.floor(ts) !== ts) {
+  const rawTs = timestampHeader.trim();
+  if (!/^\d+$/.test(rawTs)) {
+    return { ok: false, reason: 'invalid_timestamp' };
+  }
+  const ts = Number(rawTs);
+  if (!Number.isSafeInteger(ts) || ts <= 0) {
     return { ok: false, reason: 'invalid_timestamp' };
   }
   if (Math.abs(nowSec - ts) > maxSkewSec) {
@@ -163,12 +167,15 @@ export async function signR2PresignedPutUrl(input: R2PresignedPutInput): Promise
     throw new Error('contentLength must be a positive integer');
   }
   const contentType = input.contentType.trim().toLowerCase();
-  if (!contentType) {
+  if (!contentType || /[\r\n]/.test(contentType)) {
     throw new Error('contentType is required');
   }
 
   const host = endpointUrl.host;
   const cleanKey = input.key.replace(/^\/+/, '');
+  if (!cleanKey) {
+    throw new Error('R2 object key is required');
+  }
   const cleanBucket = input.bucket.trim().replace(/^\/+|\/+$/g, '');
   const canonicalPath = `/${encodeRfc3986(cleanBucket)}/${cleanKey
     .split('/')
@@ -188,7 +195,7 @@ export async function signR2PresignedPutUrl(input: R2PresignedPutInput): Promise
     ['X-Amz-Expires', String(expiresInSec)],
     ['X-Amz-SignedHeaders', signedHeaders],
   ];
-  queryParams.sort((a, b) => a[0].localeCompare(b[0]));
+  queryParams.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 
   const canonicalQuery = queryParams
     .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
