@@ -48,6 +48,7 @@ export function utcDayString(nowMs = Date.now()): string {
 }
 
 export function parsePositiveInt(raw: string | undefined, fallback: number, min = 1, max = 100_000): number {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
   const n = Math.floor(Number(raw));
   if (!Number.isFinite(n) || n < min) return fallback;
   return Math.min(max, n);
@@ -115,7 +116,8 @@ export async function reserveDirectorQuotaAtomic(
   const nowMs = params.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const dayUtc = utcDayString(nowMs);
-  const units = Math.max(1, Math.min(10, Math.floor(params.units)));
+  const rawUnits = Number(params.units);
+  const units = Number.isFinite(rawUnits) ? Math.max(1, Math.min(10, Math.floor(rawUnits))) : 1;
   const minIntervalMs = params.limits.minIntervalMs ?? DEFAULT_DIRECTOR_MIN_INTERVAL_MS;
 
   // 1. Pre-check existing idempotency key and short-term burst window
@@ -212,6 +214,24 @@ export async function reserveDirectorQuotaAtomic(
     const afterSnap = await getDirectorQuotaSnapshot(db, params.userId, params.limits, nowMs).catch(() => beforeSnap);
 
     if (/unique constraint/i.test(msg) && /director_idempotency/i.test(msg)) {
+      const existing = await db
+        .prepare(
+          `SELECT status
+             FROM director_idempotency
+            WHERE request_key = ?
+            LIMIT 1`
+        )
+        .bind(params.requestKey)
+        .first<{ status: 'pending' | 'completed' | 'failed' }>()
+        .catch(() => null);
+      if (existing && existing.status !== 'pending') {
+        return {
+          ok: false,
+          reason: 'duplicate_completed',
+          message: 'This AI Director request was already processed.',
+          snapshot: afterSnap,
+        };
+      }
       return {
         ok: false,
         reason: 'duplicate_pending',

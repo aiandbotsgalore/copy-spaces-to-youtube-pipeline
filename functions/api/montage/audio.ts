@@ -170,18 +170,28 @@ async function probeContentLength(targetUrl: string): Promise<number | null> {
   let current = new URL(targetUrl);
   for (let hop = 0; hop <= 4; hop++) {
     if (!isAllowedPublicReleaseUrl(current, hop > 0)) return null;
-    const res = await fetch(current.toString(), {
-      method: 'HEAD',
-      headers: { 'User-Agent': 'SpacePipe-Edge-Stream' },
-      redirect: 'manual',
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    let res: Response;
+    try {
+      res = await fetch(current.toString(), {
+        method: 'HEAD',
+        headers: { 'User-Agent': 'SpacePipe-Edge-Stream' },
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('Location');
+      await res.body?.cancel().catch(() => {});
       if (!loc) return null;
       current = new URL(loc, current);
       continue;
     }
     const len = Number(res.headers.get('Content-Length'));
+    await res.body?.cancel().catch(() => {});
     return Number.isFinite(len) && len > 0 ? len : null;
   }
   return null;

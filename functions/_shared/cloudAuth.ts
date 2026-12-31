@@ -78,7 +78,7 @@ export async function getAuthenticatedUser(
 ): Promise<CloudUserRow | null> {
   if (!env.CLOUD_DB) return null;
   const rawToken = readCookie(request.headers.get('Cookie'), SESSION_COOKIE_NAME);
-  if (!rawToken || rawToken.length < 24) return null;
+  if (!rawToken || rawToken.length < 24 || rawToken.length > 256) return null;
 
   const tokenHash = await sha256Hex(rawToken);
   const nowIso = new Date().toISOString();
@@ -101,7 +101,7 @@ export async function getAuthenticatedUser(
   const oneDayMs = 24 * 60 * 60 * 1000;
   if (!Number.isFinite(lastLoginMs) || Date.now() - lastLoginMs >= oneDayMs) {
     const touchPromise = env.CLOUD_DB.prepare(
-      'UPDATE users SET last_login_at = ? WHERE id = ?'
+      "UPDATE users SET last_login_at = ? WHERE id = ? AND status = 'active'"
     )
       .bind(nowIso, row.id)
       .run()

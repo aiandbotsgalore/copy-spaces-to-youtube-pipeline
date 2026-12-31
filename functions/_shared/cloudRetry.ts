@@ -122,6 +122,24 @@ export async function computeAutoHealSignature(jobType: string, errorMessage: st
   return `${safeJob}-${hex}`;
 }
 
+const WORKER_DISPATCH_TIMEOUT_MS = 15_000;
+const AUTO_HEAL_DISPATCH_TIMEOUT_MS = 8_000;
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function dispatchAutoHealWorkflow(
   env: Partial<CloudEnv>,
   details: {
@@ -167,27 +185,33 @@ export async function dispatchAutoHealWorkflow(
   }
 
   try {
-    const res = await fetchImpl(`https://api.github.com/repos/${repo}/dispatches`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'Content-Type': 'application/json',
-        'User-Agent': 'SpacePipe-AutoHeal/1.0',
-      },
-      body: JSON.stringify({
-        event_type: 'spacepipe_auto_heal',
-        client_payload: {
-          job_id: details.jobId,
-          space_id: details.spaceId,
-          job_type: details.jobType,
-          error_message: redactedError,
-          triggered_at: nowIso,
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      `https://api.github.com/repos/${repo}/dispatches`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+          'User-Agent': 'SpacePipe-AutoHeal/1.0',
         },
-      }),
-    });
+        body: JSON.stringify({
+          event_type: 'spacepipe_auto_heal',
+          client_payload: {
+            job_id: details.jobId,
+            space_id: details.spaceId,
+            job_type: details.jobType,
+            error_message: redactedError,
+            triggered_at: nowIso,
+          },
+        }),
+      },
+      AUTO_HEAL_DISPATCH_TIMEOUT_MS
+    );
     const ok = res.ok || res.status === 204;
+    await res.body?.cancel().catch(() => {});
     if (ok && env.CLOUD_DB) {
       await env.CLOUD_DB.prepare(
         `INSERT INTO auto_heal_events (id, error_signature, category, action_taken, status, details, created_at)
@@ -284,27 +308,31 @@ export async function processSelfHealingRetries(
   for (const row of liveRows.results || []) {
     if (budget.used >= budget.limit) break;
     const expired = Boolean(row.live_wait_until && Date.parse(row.live_wait_until) < nowMs);
+    const safeReservedBytes = Math.max(0, Number(row.reserved_bytes || 0));
     if (expired) {
-      await releaseReservedQuotaAtomic(db, row.user_id, row.reserved_bytes || 0).catch(() => {});
       const msg = 'Space stayed live longer than 36 hours. Paste the link again once it finishes.';
-      await db.batch([
-        db
-          .prepare(
-            `UPDATE ingest_jobs
-                SET status = 'failed', stage_label = 'Expired', reserved_bytes = 0,
-                    failure_category = 'permanent', next_retry_at = NULL,
-                    error_message = ?, finished_at = ?
-              WHERE id = ?`
-          )
-          .bind(msg, nowIso, row.id),
-        db
-          .prepare(
-            `UPDATE spaces
-                SET status = 'failed', error_message = ?, live_wait_until = NULL, updated_at = ?
-              WHERE id = ?`
-          )
-          .bind(msg, nowIso, row.space_id),
-      ]);
+      const claimRes = await db
+        .prepare(
+          `UPDATE ingest_jobs
+              SET status = 'failed', stage_label = 'Expired', reserved_bytes = 0,
+                  failure_category = 'permanent', next_retry_at = NULL,
+                  error_message = ?, finished_at = ?
+            WHERE id = ? AND status = 'queued' AND failure_category = 'live_wait'`
+        )
+        .bind(msg, nowIso, row.id)
+        .run();
+      if (typeof claimRes?.meta?.changes === 'number' && claimRes.meta.changes === 0) continue;
+      if (safeReservedBytes > 0) {
+        await releaseReservedQuotaAtomic(db, row.user_id, safeReservedBytes).catch(() => {});
+      }
+      await db
+        .prepare(
+          `UPDATE spaces
+              SET status = 'failed', error_message = ?, live_wait_until = NULL, updated_at = ?
+            WHERE id = ? AND status NOT IN ('ready', 'deleting')`
+        )
+        .bind(msg, nowIso, row.space_id)
+        .run();
       summary.liveSpacesClosed++;
       continue;
     }
@@ -312,7 +340,14 @@ export async function processSelfHealingRetries(
     const rawSpaceId = (row.source_id || '').replace(/^xspace:/i, '').trim();
     if (!rawSpaceId || !row.source_url) {
       const nextIso = new Date(nowMs + LIVE_WAIT_POLL_MINUTES * 60 * 1000).toISOString();
-      await db.prepare('UPDATE ingest_jobs SET next_retry_at = ? WHERE id = ?').bind(nextIso, row.id).run();
+      await db
+        .prepare(
+          `UPDATE ingest_jobs
+              SET next_retry_at = ?
+            WHERE id = ? AND status = 'queued' AND failure_category = 'live_wait'`
+        )
+        .bind(nextIso, row.id)
+        .run();
       summary.liveSpacesStillLive++;
       continue;
     }
@@ -325,7 +360,7 @@ export async function processSelfHealingRetries(
       const userQuota = Math.max(DEFAULT_USER_QUOTA_BYTES, Number(row.storage_quota_bytes || 0));
       const userUsed = Number(row.storage_bytes_used || 0);
       const userReserved = Number(row.storage_bytes_reserved || 0);
-      const maxAllowedBytes = Math.max(0, userQuota - userUsed - userReserved) + (row.reserved_bytes || 0);
+      const maxAllowedBytes = Math.max(0, userQuota - userUsed - userReserved) + safeReservedBytes;
       const payload = {
         job_id: row.id,
         space_id: row.space_id,
@@ -340,24 +375,30 @@ export async function processSelfHealingRetries(
 
       try {
         budget.used++;
-        const res = await fetch(ingestEndpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-SpacePipe-Timestamp': ts,
-            'X-SpacePipe-Signature': `sha256=${sig}`,
+        const res = await fetchWithTimeout(
+          fetch,
+          ingestEndpoint,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-SpacePipe-Timestamp': ts,
+              'X-SpacePipe-Signature': `sha256=${sig}`,
+            },
+            body: rawPayload,
           },
-          body: rawPayload,
-        });
+          WORKER_DISPATCH_TIMEOUT_MS
+        );
+        await res.body?.cancel().catch(() => {});
         if (!res.ok && res.status !== 202) throw new Error(`HTTP ${res.status}`);
-        await db.batch([
+        const dispatchRes = await db.batch([
           db
             .prepare(
               `UPDATE ingest_jobs
                   SET failure_category = NULL, next_retry_at = NULL, started_at = ?,
                       stage_label = 'Space ended — starting automatic download…',
                       progress_pct = 10, error_message = NULL
-                WHERE id = ?`
+                WHERE id = ? AND status = 'queued' AND failure_category = 'live_wait'`
             )
             .bind(nowIso, row.id),
           db
@@ -365,14 +406,27 @@ export async function processSelfHealingRetries(
               `UPDATE spaces
                   SET status = 'queued', title = CASE WHEN ? != '' THEN ? ELSE title END,
                       live_wait_until = NULL, error_message = NULL, updated_at = ?
-                WHERE id = ?`
+                WHERE id = ? AND status NOT IN ('ready', 'deleting')
+                  AND EXISTS (
+                    SELECT 1 FROM ingest_jobs
+                     WHERE id = ? AND status = 'queued' AND failure_category IS NULL AND next_retry_at IS NULL
+                  )`
             )
-            .bind((probe.title || '').slice(0, 160), (probe.title || '').slice(0, 160), nowIso, row.space_id),
+            .bind((probe.title || '').slice(0, 160), (probe.title || '').slice(0, 160), nowIso, row.space_id, row.id),
         ]);
+        const changes = dispatchRes?.[0]?.meta?.changes;
+        if (typeof changes === 'number' && changes === 0) continue;
         summary.liveSpacesReady++;
       } catch {
         const nextIso = new Date(nowMs + 2 * 60 * 1000).toISOString();
-        await db.prepare('UPDATE ingest_jobs SET next_retry_at = ? WHERE id = ?').bind(nextIso, row.id).run();
+        await db
+          .prepare(
+            `UPDATE ingest_jobs
+                SET next_retry_at = ?
+              WHERE id = ? AND status = 'queued' AND failure_category = 'live_wait'`
+          )
+          .bind(nextIso, row.id)
+          .run();
       }
       continue;
     }
@@ -382,29 +436,32 @@ export async function processSelfHealingRetries(
       (((probe.liveStatus === 'was_live' || probe.liveStatus === 'post_live') && probe.isReplayAvailable === false) ||
         probe.liveStatus === 'canceled')
     ) {
-      await releaseReservedQuotaAtomic(db, row.user_id, row.reserved_bytes || 0).catch(() => {});
       const msg =
         probe.liveStatus === 'canceled'
           ? 'This Space was canceled by the host.'
           : 'This Space ended with replays turned off by the host.';
-      await db.batch([
-        db
-          .prepare(
-            `UPDATE ingest_jobs
-                SET status = 'failed', stage_label = 'Unavailable', reserved_bytes = 0,
-                    failure_category = 'permanent', next_retry_at = NULL,
-                    error_message = ?, finished_at = ?
-              WHERE id = ?`
-          )
-          .bind(msg, nowIso, row.id),
-        db
-          .prepare(
-            `UPDATE spaces
-                SET status = 'failed', error_message = ?, live_wait_until = NULL, updated_at = ?
-              WHERE id = ?`
-          )
-          .bind(msg, nowIso, row.space_id),
-      ]);
+      const claimRes = await db
+        .prepare(
+          `UPDATE ingest_jobs
+              SET status = 'failed', stage_label = 'Unavailable', reserved_bytes = 0,
+                  failure_category = 'permanent', next_retry_at = NULL,
+                  error_message = ?, finished_at = ?
+            WHERE id = ? AND status = 'queued' AND failure_category = 'live_wait'`
+        )
+        .bind(msg, nowIso, row.id)
+        .run();
+      if (typeof claimRes?.meta?.changes === 'number' && claimRes.meta.changes === 0) continue;
+      if (safeReservedBytes > 0) {
+        await releaseReservedQuotaAtomic(db, row.user_id, safeReservedBytes).catch(() => {});
+      }
+      await db
+        .prepare(
+          `UPDATE spaces
+              SET status = 'failed', error_message = ?, live_wait_until = NULL, updated_at = ?
+            WHERE id = ? AND status NOT IN ('ready', 'deleting')`
+        )
+        .bind(msg, nowIso, row.space_id)
+        .run();
       summary.liveSpacesClosed++;
       continue;
     }
@@ -415,7 +472,7 @@ export async function processSelfHealingRetries(
         `UPDATE ingest_jobs
             SET next_retry_at = ?,
                 stage_label = 'Space is live on X — waiting to auto-save when it ends…'
-          WHERE id = ?`
+          WHERE id = ? AND status = 'queued' AND failure_category = 'live_wait'`
       )
       .bind(nextPollIso, row.id)
       .run();
@@ -478,27 +535,34 @@ export async function processSelfHealingRetries(
         const ts = String(Math.floor(Date.now() / 1000));
         const sig = await signHmacSha256(workerSecret, ts, rawPayload);
         budget.used++;
-        const res = await fetch(transcribeEndpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-SpacePipe-Timestamp': ts,
-            'X-SpacePipe-Signature': `sha256=${sig}`,
+        const res = await fetchWithTimeout(
+          fetch,
+          transcribeEndpoint,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-SpacePipe-Timestamp': ts,
+              'X-SpacePipe-Signature': `sha256=${sig}`,
+            },
+            body: rawPayload,
           },
-          body: rawPayload,
-        });
+          WORKER_DISPATCH_TIMEOUT_MS
+        );
+        await res.body?.cancel().catch(() => {});
         if (!res.ok && res.status !== 202) throw new Error(`HTTP ${res.status}`);
 
-        await db
+        const retryRes = await db
           .prepare(
             `UPDATE ingest_jobs
                 SET attempts = ?, failure_category = NULL, next_retry_at = NULL,
                     completion_id = NULL, started_at = ?,
                     stage_label = ?, progress_pct = 8, error_message = NULL
-              WHERE id = ?`
+              WHERE id = ? AND status = 'queued' AND failure_category = 'transient'`
           )
           .bind(nextAttempt, nowIso, `Retrying transcription automatically (${nextAttempt}/${maxAttempts})…`, job.id)
           .run();
+        if (typeof retryRes?.meta?.changes === 'number' && retryRes.meta.changes === 0) continue;
         summary.retriedTranscripts++;
       } else if (job.job_type === 'url_ingest' && job.source_url) {
         const userRow = await db
@@ -506,13 +570,14 @@ export async function processSelfHealingRetries(
           .bind(job.user_id)
           .first<{ storage_bytes_used: number; storage_bytes_reserved: number; storage_quota_bytes: number }>();
         const userQuota = Math.max(DEFAULT_USER_QUOTA_BYTES, Number(userRow?.storage_quota_bytes || 0));
+        const safeJobReserved = Math.max(0, Number(job.reserved_bytes || 0));
         const maxAllowedBytes =
           Math.max(
             0,
             userQuota -
               Number(userRow?.storage_bytes_used || 0) -
               Number(userRow?.storage_bytes_reserved || 0)
-          ) + (job.reserved_bytes || 0);
+          ) + safeJobReserved;
 
         const payload = {
           job_id: job.id,
@@ -526,31 +591,47 @@ export async function processSelfHealingRetries(
         const ts = String(Math.floor(Date.now() / 1000));
         const sig = await signHmacSha256(workerSecret, ts, rawPayload);
         budget.used++;
-        const res = await fetch(ingestEndpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-SpacePipe-Timestamp': ts,
-            'X-SpacePipe-Signature': `sha256=${sig}`,
+        const res = await fetchWithTimeout(
+          fetch,
+          ingestEndpoint,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-SpacePipe-Timestamp': ts,
+              'X-SpacePipe-Signature': `sha256=${sig}`,
+            },
+            body: rawPayload,
           },
-          body: rawPayload,
-        });
+          WORKER_DISPATCH_TIMEOUT_MS
+        );
+        await res.body?.cancel().catch(() => {});
         if (!res.ok && res.status !== 202) throw new Error(`HTTP ${res.status}`);
 
-        await db.batch([
+        const retryRes = await db.batch([
           db
             .prepare(
               `UPDATE ingest_jobs
                   SET attempts = ?, failure_category = NULL, next_retry_at = NULL,
                       completion_id = NULL, started_at = ?,
                       stage_label = ?, progress_pct = 8, error_message = NULL
-                WHERE id = ?`
+                WHERE id = ? AND status = 'queued' AND failure_category = 'transient'`
             )
             .bind(nextAttempt, nowIso, `Retrying download automatically (${nextAttempt}/${maxAttempts})…`, job.id),
           db
-            .prepare(`UPDATE spaces SET status = 'queued', error_message = NULL, updated_at = ? WHERE id = ?`)
-            .bind(nowIso, job.space_id),
+            .prepare(
+              `UPDATE spaces
+                  SET status = 'queued', error_message = NULL, updated_at = ?
+                WHERE id = ? AND status NOT IN ('ready', 'deleting')
+                  AND EXISTS (
+                    SELECT 1 FROM ingest_jobs
+                     WHERE id = ? AND status = 'queued' AND failure_category IS NULL AND next_retry_at IS NULL
+                  )`
+            )
+            .bind(nowIso, job.space_id, job.id),
         ]);
+        const changes = retryRes?.[0]?.meta?.changes;
+        if (typeof changes === 'number' && changes === 0) continue;
         summary.retriedDownloads++;
       } else {
         throw Object.assign(new Error('Job cannot be retried automatically (missing source URL or local upload).'), {
@@ -567,34 +648,38 @@ export async function processSelfHealingRetries(
             `UPDATE ingest_jobs
                 SET attempts = ?, next_retry_at = ?, internal_error = ?,
                     stage_label = 'Waiting to retry automatically…'
-              WHERE id = ?`
+              WHERE id = ? AND status = 'queued' AND failure_category = 'transient'`
           )
           .bind(nextAttempt, nextRetry, redactAlertText(detail, 600), job.id)
           .run();
       } else {
-        if (job.reserved_bytes > 0) {
-          await releaseReservedQuotaAtomic(db, job.user_id, job.reserved_bytes).catch(() => {});
-        }
         const finalCat = isPermanent ? 'permanent' : 'transient';
         const cleanMsg = sanitizeUserFacingError(detail, job.job_type, finalCat);
         const safeInternal = redactAlertText(detail, 600);
-        await db.batch([
-          db
+        const claimRes = await db
+          .prepare(
+            `UPDATE ingest_jobs
+                SET status = 'failed', attempts = ?, failure_category = ?, next_retry_at = NULL, reserved_bytes = 0,
+                    stage_label = 'Failed', error_message = ?, internal_error = ?, finished_at = ?
+              WHERE id = ? AND status = 'queued' AND failure_category = 'transient'`
+          )
+          .bind(nextAttempt, finalCat, cleanMsg, safeInternal, nowIso, job.id)
+          .run();
+        if (typeof claimRes?.meta?.changes === 'number' && claimRes.meta.changes === 0) continue;
+        const safeJobReserved = Math.max(0, Number(job.reserved_bytes || 0));
+        if (safeJobReserved > 0) {
+          await releaseReservedQuotaAtomic(db, job.user_id, safeJobReserved).catch(() => {});
+        }
+        if (job.job_type !== 'transcribe') {
+          await db
             .prepare(
-              `UPDATE ingest_jobs
-                  SET status = 'failed', attempts = ?, failure_category = ?, next_retry_at = NULL, reserved_bytes = 0,
-                      stage_label = 'Failed', error_message = ?, internal_error = ?, finished_at = ?
-                WHERE id = ?`
+              `UPDATE spaces
+                  SET status = 'failed', error_message = ?, internal_error = ?, updated_at = ?
+                WHERE id = ? AND status NOT IN ('ready', 'deleting')`
             )
-            .bind(nextAttempt, finalCat, cleanMsg, safeInternal, nowIso, job.id),
-          ...(job.job_type !== 'transcribe'
-            ? [
-                db
-                  .prepare(`UPDATE spaces SET status = 'failed', error_message = ?, internal_error = ?, updated_at = ? WHERE id = ?`)
-                  .bind(cleanMsg, safeInternal, nowIso, job.space_id),
-              ]
-            : []),
-        ]);
+            .bind(cleanMsg, safeInternal, nowIso, job.space_id)
+            .run();
+        }
         const followups: Promise<unknown>[] = [];
         if (alertsSentThisTick < 2 && budget.used + 2 <= budget.limit) {
           alertsSentThisTick++;
@@ -656,7 +741,7 @@ export async function processSelfHealingRetries(
     const nextRetry = canRetry ? computeNextRetryIso(attempts, maxAttempts, 'transient', nowMs) : null;
 
     if (nextRetry) {
-      await db.batch([
+      const recoverRes = await db.batch([
         db
           .prepare(
             `UPDATE ingest_jobs
@@ -664,7 +749,10 @@ export async function processSelfHealingRetries(
                     completion_id = NULL, internal_error = ?, error_message = NULL,
                     progress_pct = 8,
                     stage_label = ?
-              WHERE id = ?`
+              WHERE id = ?
+                AND status IN ('queued', 'downloading', 'splitting')
+                AND next_retry_at IS NULL
+                AND COALESCE(failure_category, '') != 'live_wait'`
           )
           .bind(
             nextRetry,
@@ -677,44 +765,58 @@ export async function processSelfHealingRetries(
         ...(stuck.job_type !== 'transcribe'
           ? [
               db
-                .prepare(`UPDATE spaces SET status = 'queued', error_message = NULL, internal_error = ?, updated_at = ? WHERE id = ?`)
-                .bind(internalDetail, nowIso, stuck.space_id),
+                .prepare(
+                  `UPDATE spaces
+                      SET status = 'queued', error_message = NULL, internal_error = ?, updated_at = ?
+                    WHERE id = ? AND status NOT IN ('ready', 'deleting')
+                      AND EXISTS (
+                        SELECT 1 FROM ingest_jobs
+                         WHERE id = ? AND status = 'queued' AND failure_category = 'transient' AND next_retry_at = ?
+                      )`
+                )
+                .bind(internalDetail, nowIso, stuck.space_id, stuck.id, nextRetry),
             ]
           : []),
       ]);
+      const changes = recoverRes?.[0]?.meta?.changes;
+      if (typeof changes === 'number' && changes === 0) continue;
     } else {
-      if (stuck.reserved_bytes > 0) {
-        await releaseReservedQuotaAtomic(db, stuck.user_id, stuck.reserved_bytes).catch(() => {});
-      }
       const timeoutMsg =
         stuck.job_type === 'transcribe'
           ? 'Transcription timed out before finishing. Click Retry to try again.'
           : 'Download timed out before finishing. You can retry this link.';
-      await db.batch([
-        db
+      const claimRes = await db
+        .prepare(
+          `UPDATE ingest_jobs
+              SET status = 'failed', stage_label = 'Timed Out', progress_pct = 0,
+                  reserved_bytes = 0, failure_category = 'transient', next_retry_at = NULL,
+                  error_message = ?, internal_error = ?, finished_at = ?
+            WHERE id = ?
+              AND status IN ('queued', 'downloading', 'splitting')
+              AND next_retry_at IS NULL
+              AND COALESCE(failure_category, '') != 'live_wait'`
+        )
+        .bind(timeoutMsg, internalDetail, nowIso, stuck.id)
+        .run();
+      if (typeof claimRes?.meta?.changes === 'number' && claimRes.meta.changes === 0) continue;
+      const safeStuckReserved = Math.max(0, Number(stuck.reserved_bytes || 0));
+      if (safeStuckReserved > 0) {
+        await releaseReservedQuotaAtomic(db, stuck.user_id, safeStuckReserved).catch(() => {});
+      }
+      if (stuck.job_type !== 'transcribe') {
+        await db
           .prepare(
-            `UPDATE ingest_jobs
-                SET status = 'failed', stage_label = 'Timed Out', progress_pct = 0,
-                    reserved_bytes = 0, failure_category = 'transient', next_retry_at = NULL,
-                    error_message = ?, internal_error = ?, finished_at = ?
-              WHERE id = ?`
+            `UPDATE spaces SET status = 'failed', error_message = ?, internal_error = ?, updated_at = ?
+              WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
           )
-          .bind(timeoutMsg, internalDetail, nowIso, stuck.id),
-        ...(stuck.job_type !== 'transcribe'
-          ? [
-              db
-                .prepare(
-                  `UPDATE spaces SET status = 'failed', error_message = ?, internal_error = ?, updated_at = ?
-                    WHERE id = ? AND status IN ('queued', 'downloading', 'splitting')`
-                )
-                .bind(timeoutMsg, internalDetail, nowIso, stuck.space_id),
-            ]
-          : [
-              db
-                .prepare(`UPDATE spaces SET status = 'ready', updated_at = ? WHERE id = ? AND status = 'transcribing'`)
-                .bind(nowIso, stuck.space_id),
-            ]),
-      ]);
+          .bind(timeoutMsg, internalDetail, nowIso, stuck.space_id)
+          .run();
+      } else {
+        await db
+          .prepare(`UPDATE spaces SET status = 'ready', updated_at = ? WHERE id = ? AND status = 'transcribing'`)
+          .bind(nowIso, stuck.space_id)
+          .run();
+      }
       const followups: Promise<unknown>[] = [];
       if (alertsSentThisTick < 2 && budget.used + 2 <= budget.limit) {
         alertsSentThisTick++;
