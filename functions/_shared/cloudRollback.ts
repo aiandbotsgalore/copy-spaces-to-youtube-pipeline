@@ -12,6 +12,23 @@ export interface HealthProbeResult {
   reason?: string;
 }
 
+const WATCHDOG_FETCH_TIMEOUT_MS = 10_000;
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs = WATCHDOG_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: ctl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function probePublicSiteHealth(
   origin: string,
   fetchImpl: typeof fetch = fetch
@@ -19,16 +36,23 @@ export async function probePublicSiteHealth(
   const base = origin.replace(/\/+$/, '');
   try {
     const [rootRes, apiRes] = await Promise.all([
-      fetchImpl(`${base}/`, { headers: { 'User-Agent': 'SpacePipe-Watchdog/1.0' } }),
-      fetchImpl(`${base}/api/health`, { headers: { 'User-Agent': 'SpacePipe-Watchdog/1.0' } }),
+      fetchWithTimeout(fetchImpl, `${base}/`, { headers: { 'User-Agent': 'SpacePipe-Watchdog/1.0' } }),
+      fetchWithTimeout(fetchImpl, `${base}/api/health`, { headers: { 'User-Agent': 'SpacePipe-Watchdog/1.0' } }),
     ]);
-    const rootHtml = rootRes.ok ? await rootRes.text() : '';
+    let rootHtml = '';
+    if (rootRes.ok) {
+      rootHtml = await rootRes.text().catch(() => '');
+    } else {
+      rootRes.body?.cancel?.().catch(() => {});
+    }
     const rootOk = rootRes.ok && rootHtml.includes('id="root"');
 
     let apiOk = false;
     if (apiRes.ok) {
       const json = (await apiRes.json().catch(() => null)) as { ok?: boolean; db?: boolean } | null;
       apiOk = Boolean(json?.ok && json?.db);
+    } else {
+      apiRes.body?.cancel?.().catch(() => {});
     }
 
     if (rootOk && apiOk) return { ok: true, rootOk, apiOk };
@@ -60,6 +84,13 @@ export async function rollbackPagesToPreviousHealthy(
   reason: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<RollbackOutcome> {
+  if (!env) {
+    return {
+      attempted: false,
+      rolledBack: false,
+      message: 'Cloud environment missing — rollback skipped.',
+    };
+  }
   const token = (env.CF_ROLLBACK_API_TOKEN || '').trim();
   const accountId = (env.CF_ACCOUNT_ID || '').trim();
   const project = (env.CF_PAGES_PROJECT || 'spacepipe-studio').trim();
@@ -92,27 +123,38 @@ export async function rollbackPagesToPreviousHealthy(
     } catch {}
   }
 
+  const encAccount = encodeURIComponent(accountId);
+  const encProject = encodeURIComponent(project);
+
   try {
     const [projRes, listRes] = await Promise.all([
-      fetchImpl(
-        `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${project}`,
+      fetchWithTimeout(
+        fetchImpl,
+        `https://api.cloudflare.com/client/v4/accounts/${encAccount}/pages/projects/${encProject}`,
         { headers: { Authorization: `Bearer ${token}` } }
       ).catch(() => null),
-      fetchImpl(
-        `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${project}/deployments?env=production&per_page=10`,
+      fetchWithTimeout(
+        fetchImpl,
+        `https://api.cloudflare.com/client/v4/accounts/${encAccount}/pages/projects/${encProject}/deployments?env=production&per_page=10`,
         { headers: { Authorization: `Bearer ${token}` } }
       ),
     ]);
     if (!listRes.ok) {
+      listRes.body?.cancel?.().catch(() => {});
+      projRes?.body?.cancel?.().catch(() => {});
       return { attempted: true, rolledBack: false, message: `List deployments HTTP ${listRes.status}` };
     }
     let canonicalId = '';
-    if (projRes && projRes.ok) {
-      const projJson = (await projRes.json().catch(() => null)) as any;
-      canonicalId = String(projJson?.result?.canonical_deployment?.id || '').trim();
+    if (projRes) {
+      if (projRes.ok) {
+        const projJson = (await projRes.json().catch(() => null)) as any;
+        canonicalId = String(projJson?.result?.canonical_deployment?.id || '').trim();
+      } else {
+        projRes.body?.cancel?.().catch(() => {});
+      }
     }
-    const listJson = (await listRes.json()) as any;
-    const deployments: any[] = listJson?.result || [];
+    const listJson = (await listRes.json().catch(() => null)) as any;
+    const deployments: any[] = Array.isArray(listJson?.result) ? listJson.result : [];
     const successful = deployments.filter(
       d =>
         String(d?.environment || 'production').toLowerCase() === 'production' &&
@@ -135,13 +177,15 @@ export async function rollbackPagesToPreviousHealthy(
       };
     }
 
-    const rbRes = await fetchImpl(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${project}/deployments/${prev.id}/rollback`,
+    const rbRes = await fetchWithTimeout(
+      fetchImpl,
+      `https://api.cloudflare.com/client/v4/accounts/${encAccount}/pages/projects/${encProject}/deployments/${encodeURIComponent(String(prev.id))}/rollback`,
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       }
     );
+    rbRes.body?.cancel?.().catch(() => {});
     if (!rbRes.ok) {
       return { attempted: true, rolledBack: false, message: `Rollback API HTTP ${rbRes.status}` };
     }

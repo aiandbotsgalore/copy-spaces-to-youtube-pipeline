@@ -143,13 +143,24 @@ async function readBoundedJson(request: Request): Promise<{ ok: true; data: any 
   if (!text.trim()) return { ok: true, data: {} };
   try {
     const data = JSON.parse(text);
-    if (!data || typeof data !== 'object') {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
       return { ok: false, status: 400, code: 'BAD_REQUEST', message: 'Expected a JSON object.' };
     }
     return { ok: true, data };
   } catch {
     return { ok: false, status: 400, code: 'BAD_REQUEST', message: 'Invalid JSON request body.' };
   }
+}
+
+function safeNonNeg(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function safeScalarString(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return fallback;
 }
 
 function sanitizeCandidates(rawCandidates: unknown): { ok: true; candidates: DirectorCandidate[] } | { ok: false; message: string } {
@@ -162,8 +173,8 @@ function sanitizeCandidates(rawCandidates: unknown): { ok: true; candidates: Dir
   const candidates: DirectorCandidate[] = [];
   const seen = new Set<string>();
   for (const c of rawCandidates) {
-    if (!c || typeof c !== 'object') return { ok: false, message: 'Invalid candidate clip entry.' };
-    const id = String((c as any).id ?? '').trim().slice(0, 120);
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return { ok: false, message: 'Invalid candidate clip entry.' };
+    const id = safeScalarString((c as any).id).trim().slice(0, 120);
     const dur = Number((c as any).durationSec);
     const rawText = typeof (c as any).text === 'string' ? (c as any).text : '';
     if (!id || seen.has(id) || !Number.isFinite(dur) || dur <= 0 || dur > 7200) {
@@ -174,10 +185,10 @@ function sanitizeCandidates(rawCandidates: unknown): { ok: true; candidates: Dir
     candidates.push({
       id,
       quoteId: typeof (c as any).quoteId === 'string' ? (c as any).quoteId.slice(0, 64) : undefined,
-      speaker: String((c as any).speaker ?? 'Speaker').slice(0, 80),
+      speaker: safeScalarString((c as any).speaker, 'Speaker').slice(0, 80),
       category: typeof (c as any).category === 'string' ? (c as any).category.slice(0, 64) : undefined,
       sourceDate: typeof (c as any).sourceDate === 'string' ? (c as any).sourceDate.slice(0, 32) : undefined,
-      sourceTitle: String((c as any).sourceTitle ?? '').slice(0, 140),
+      sourceTitle: safeScalarString((c as any).sourceTitle).slice(0, 140),
       status: (c as any).status === 'READY_FOR_EXTRACTION' ? 'READY_FOR_EXTRACTION' : 'EXISTS',
       durationSec: dur,
       text: trimmedText,
@@ -208,19 +219,26 @@ function parseSingleDirectorBody(raw: any): { ok: true; req: DirectorRequest } |
   if (!Array.isArray(raw.current) || raw.current.length === 0 || raw.current.length > MAX_CURRENT_CLIPS) {
     return { ok: false, message: 'Refine requires a valid current timeline.' };
   }
-  const current: DirectorCurrentItem[] = raw.current.map((c: any, i: number) => ({
-    index: Number.isFinite(c?.index) ? c.index : i,
-    clipId: String(c?.clipId ?? '').slice(0, 120),
-    text: String(c?.text ?? '').slice(0, DIRECTOR_TEXT_MAX_CHARS),
-    textTruncated: !!c?.textTruncated,
-    startSec: Number(c?.startSec) || 0,
-    endSec: Number(c?.endSec) || 0,
-    durationSec: Number(c?.durationSec) || 0,
-    gapAfterSec: Number(c?.gapAfterSec) || 0,
-    tensionScore: Number.isFinite(c?.tensionScore) ? c.tensionScore : undefined,
-    note: typeof c?.note === 'string' ? c.note.slice(0, 160) : undefined,
-    locked: !!c?.locked,
-  }));
+  const current: DirectorCurrentItem[] = [];
+  for (let i = 0; i < raw.current.length; i++) {
+    const c = raw.current[i];
+    if (!c || typeof c !== 'object' || Array.isArray(c)) {
+      return { ok: false, message: 'Invalid current timeline item.' };
+    }
+    current.push({
+      index: Number.isFinite(c.index) ? c.index : i,
+      clipId: safeScalarString(c.clipId).slice(0, 120),
+      text: safeScalarString(c.text).slice(0, DIRECTOR_TEXT_MAX_CHARS),
+      textTruncated: !!c.textTruncated,
+      startSec: safeNonNeg(c.startSec),
+      endSec: safeNonNeg(c.endSec),
+      durationSec: safeNonNeg(c.durationSec),
+      gapAfterSec: safeNonNeg(c.gapAfterSec),
+      tensionScore: Number.isFinite(c.tensionScore) ? c.tensionScore : undefined,
+      note: typeof c.note === 'string' ? c.note.slice(0, 160) : undefined,
+      locked: !!c.locked,
+    });
+  }
   return { ok: true, req: { mode, ...base, instruction, current } };
 }
 
@@ -245,8 +263,8 @@ function parseSortBody(raw: any): { ok: true; items: SortItem[]; theme?: string 
   const items: SortItem[] = [];
   const seen = new Set<string>();
   for (const it of raw.items) {
-    if (!it || typeof it !== 'object') return { ok: false, message: 'Invalid sort item.' };
-    const ref = String((it as any).ref ?? '').trim().slice(0, 32);
+    if (!it || typeof it !== 'object' || Array.isArray(it)) return { ok: false, message: 'Invalid sort item.' };
+    const ref = safeScalarString((it as any).ref).trim().slice(0, 32);
     const dur = Number((it as any).durationSec);
     if (!ref || seen.has(ref) || !Number.isFinite(dur) || dur <= 0 || dur > 7200) {
       return { ok: false, message: 'Each sort item needs a unique ref and valid duration.' };
@@ -254,12 +272,12 @@ function parseSortBody(raw: any): { ok: true; items: SortItem[]; theme?: string 
     seen.add(ref);
     items.push({
       ref,
-      speaker: String((it as any).speaker ?? 'Speaker').slice(0, 80),
-      sourceTitle: String((it as any).sourceTitle ?? '').slice(0, 140),
+      speaker: safeScalarString((it as any).speaker, 'Speaker').slice(0, 80),
+      sourceTitle: safeScalarString((it as any).sourceTitle).slice(0, 140),
       category: typeof (it as any).category === 'string' ? (it as any).category.slice(0, 64) : undefined,
       sourceDate: typeof (it as any).sourceDate === 'string' ? (it as any).sourceDate.slice(0, 32) : undefined,
       durationSec: dur,
-      text: String((it as any).text ?? '').slice(0, DIRECTOR_TEXT_MAX_CHARS),
+      text: safeScalarString((it as any).text).slice(0, DIRECTOR_TEXT_MAX_CHARS),
     });
   }
   const theme = typeof raw.theme === 'string' ? raw.theme.trim().slice(0, MAX_PROMPT_CHARS) : undefined;
@@ -347,7 +365,7 @@ async function callUpstreamGateway(params: {
         typeof content === 'string'
           ? content
           : Array.isArray(content)
-            ? content.map((c: any) => c?.text || '').join('')
+            ? content.map((c: any) => (typeof c?.text === 'string' ? c.text : '')).join('')
             : '';
       if (!text.trim()) {
         return { ok: false, code: 'BAD_OUTPUT', message: 'The AI model returned an empty response.' };
@@ -573,7 +591,12 @@ export const onRequest = async (
   // POST /api/montage/direct/test — non-billable readiness check (never wastes AI tokens)
   if (subPath === 'test') {
     const started = Date.now();
-    const snap = await getDirectorQuotaSnapshot(db, user.id, cfg.limits);
+    let snap;
+    try {
+      snap = await getDirectorQuotaSnapshot(db, user.id, cfg.limits);
+    } catch {
+      return failJson('SERVER_UNAVAILABLE', 'Could not check AI Director quota right now. Please try again shortly.', 503);
+    }
     if (snap.remainingToday <= 0) {
       return failJson('RATE_LIMIT', `Daily AI Director limit reached (${snap.dailyLimit}/day). Resets at midnight UTC.`, 429);
     }

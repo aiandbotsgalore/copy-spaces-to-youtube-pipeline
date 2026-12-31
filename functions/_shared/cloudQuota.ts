@@ -24,17 +24,42 @@ export interface QuotaReserveFail {
   message: string;
 }
 
+function safeNonNegativeBytes(value: number): number {
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+async function releaseGlobalReservedOnly(db: D1DatabaseLike, reservedBytes: number): Promise<void> {
+  const delta = safeNonNegativeBytes(reservedBytes);
+  if (delta === 0) return;
+  await db
+    .prepare(
+      `UPDATE global_stats
+          SET total_bytes_reserved = MAX(0, total_bytes_reserved - ?),
+              updated_at = ?
+        WHERE id = 1`
+    )
+    .bind(delta, new Date().toISOString())
+    .run();
+}
+
 export async function reserveQuotaAtomic(
   db: D1DatabaseLike,
   userId: string,
   bytes: number
 ): Promise<QuotaReserveOk | QuotaReserveFail> {
+  if (!Number.isFinite(bytes)) {
+    return {
+      ok: false,
+      reason: 'db_error',
+      message: 'Invalid storage reservation size.',
+    };
+  }
   const delta = Math.max(1, Math.floor(bytes));
   const nowIso = new Date().toISOString();
 
   try {
     // Auto-upgrade any legacy capped rows (500 MB / 9.5 GB) in-place before reserving so CHECK constraints never block users
-    await db.batch([
+    const batchRes = await db.batch([
       db
         .prepare(
           `UPDATE users
@@ -54,13 +79,23 @@ export async function reserveQuotaAtomic(
         .bind(DEFAULT_GLOBAL_QUOTA_BYTES, delta, nowIso),
     ]);
 
+    const userUpdateChanges = batchRes?.[0]?.meta?.changes;
+    if (typeof userUpdateChanges === 'number' && userUpdateChanges === 0) {
+      await releaseGlobalReservedOnly(db, delta).catch(() => {});
+      return {
+        ok: false,
+        reason: 'db_error',
+        message: 'Account is not active.',
+      };
+    }
+
     const [userRow, globalRow] = await Promise.all([
       db
         .prepare(
-          'SELECT storage_bytes_used, storage_bytes_reserved, storage_quota_bytes FROM users WHERE id = ?'
+          'SELECT storage_bytes_used, storage_bytes_reserved, storage_quota_bytes, status FROM users WHERE id = ?'
         )
         .bind(userId)
-        .first<{ storage_bytes_used: number; storage_bytes_reserved: number; storage_quota_bytes: number }>(),
+        .first<{ storage_bytes_used: number; storage_bytes_reserved: number; storage_quota_bytes: number; status?: string }>(),
       db
         .prepare(
           'SELECT total_bytes_used, total_bytes_reserved, global_quota_bytes FROM global_stats WHERE id = 1'
@@ -68,8 +103,8 @@ export async function reserveQuotaAtomic(
         .first<{ total_bytes_used: number; total_bytes_reserved: number; global_quota_bytes: number }>(),
     ]);
 
-    if (!userRow) {
-      await releaseReservedQuotaAtomic(db, userId, delta).catch(() => {});
+    if (!userRow || (userRow.status !== undefined && userRow.status !== 'active')) {
+      await releaseGlobalReservedOnly(db, delta).catch(() => {});
       return {
         ok: false,
         reason: 'db_error',
@@ -102,7 +137,7 @@ export async function reserveQuotaAtomic(
       return {
         ok: false,
         reason: 'user_quota',
-        message: 'Not enough free space left in your 500 MB account. Delete an older Space to make room.',
+        message: 'Not enough free storage space left in your account. Delete an older Space to make room.',
       };
     }
     return {
@@ -118,7 +153,7 @@ export async function releaseReservedQuotaAtomic(
   userId: string,
   reservedBytes: number
 ): Promise<void> {
-  const delta = Math.max(0, Math.floor(reservedBytes));
+  const delta = safeNonNegativeBytes(reservedBytes);
   if (delta === 0) return;
   const nowIso = new Date().toISOString();
 
@@ -152,8 +187,8 @@ export async function commitReservedToUsedAtomic(
   reservedBytes: number,
   actualBytes: number
 ): Promise<void> {
-  const resDelta = Math.max(0, Math.floor(reservedBytes));
-  const useDelta = Math.max(0, Math.floor(actualBytes));
+  const resDelta = safeNonNegativeBytes(reservedBytes);
+  const useDelta = safeNonNegativeBytes(actualBytes);
   const nowIso = new Date().toISOString();
 
   await db.batch([
@@ -184,7 +219,7 @@ export async function decrementUsedQuotaAtomic(
   userId: string,
   freedBytes: number
 ): Promise<void> {
-  const delta = Math.max(0, Math.floor(freedBytes));
+  const delta = safeNonNegativeBytes(freedBytes);
   if (delta === 0) return;
   const nowIso = new Date().toISOString();
 
@@ -212,7 +247,7 @@ export async function incrementUsedQuotaAtomic(
   userId: string,
   addedBytes: number
 ): Promise<void> {
-  const delta = Math.max(0, Math.floor(addedBytes));
+  const delta = safeNonNegativeBytes(addedBytes);
   if (delta === 0) return;
   const nowIso = new Date().toISOString();
 

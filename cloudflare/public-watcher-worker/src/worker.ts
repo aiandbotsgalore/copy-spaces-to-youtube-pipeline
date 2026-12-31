@@ -3,7 +3,7 @@
  *
  * Strictly isolated to `spacepipe-public-db` and the public Modal ingest worker.
  * Never reads or uses any X cookies or personal SpacePipe resources.
- * Polls enabled watchers only for active users (logged in within the last 60 days),
+ * Polls enabled watchers for active accounts,
  * deduplicating syndication list fetches and AudioSpaceById probes across users.
  */
 import type { CloudEnv, CloudWatcherRow } from '../../../functions/_shared/cloudTypes';
@@ -98,7 +98,11 @@ async function runScheduledTick(event: ScheduledEventLike, env: PublicWatcherEnv
       MAX_WATCHER_SUBREQUESTS_PER_TICK,
       Math.max(0, tickBudget.limit - tickBudget.used)
     );
-    await runPublicWatcherTick(env, remainingBudget);
+    try {
+      await runPublicWatcherTick(env, remainingBudget);
+    } catch (err) {
+      console.error('[public-watcher] watcher scan error:', err);
+    }
   }
 }
 

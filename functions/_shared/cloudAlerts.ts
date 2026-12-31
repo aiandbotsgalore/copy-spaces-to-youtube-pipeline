@@ -32,8 +32,26 @@ const CATEGORY_LABELS: Record<FailureAlertCategory, string> = {
   system: 'System',
 };
 
+const ALERT_FETCH_TIMEOUT_MS = 8_000;
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs = ALERT_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: ctl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const SECRET_PATTERNS: Array<{ re: RegExp; repl: string }> = [
   { re: /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, repl: '[REDACTED]' },
+  { re: /\b(sp_session=)[^;\s]+/gi, repl: '$1[REDACTED]' },
   { re: /\bgithub_pat_[A-Za-z0-9_]{12,}\b/g, repl: '[REDACTED]' },
   { re: /\bAIza[0-9A-Za-z_-]{20,}\b/g, repl: '[REDACTED]' },
   { re: /\bhf_[A-Za-z0-9]{16,}\b/g, repl: '[REDACTED]' },
@@ -60,12 +78,13 @@ const SECRET_PATTERNS: Array<{ re: RegExp; repl: string }> = [
 ];
 
 export function redactAlertText(input: string, maxLen = 400): string {
+  const safeMax = Math.max(1, Math.floor(maxLen));
   let clean = String(input || '').trim();
   for (const { re, repl } of SECRET_PATTERNS) {
     clean = clean.replace(re, repl);
   }
-  if (clean.length > maxLen) {
-    return `${clean.slice(0, maxLen - 1)}…`;
+  if (clean.length > safeMax) {
+    return safeMax === 1 ? '…' : `${clean.slice(0, safeMax - 1)}…`;
   }
   return clean;
 }
@@ -87,10 +106,10 @@ function buildDetailPairs(payload: FailureAlertPayload): Array<{ label: string; 
   if (payload.extra) {
     for (const [k, v] of Object.entries(payload.extra)) {
       if (v === undefined || v === null || v === '') continue;
-      pairs.push({ label: k, value: redactAlertText(String(v), 180) });
+      pairs.push({ label: redactAlertText(k, 80), value: redactAlertText(String(v), 180) });
     }
   }
-  return pairs;
+  return pairs.slice(0, 25);
 }
 
 /**
@@ -106,10 +125,13 @@ export async function sendFailureAlert(
 
   const discordUrl = (env.ALERT_DISCORD_WEBHOOK_URL || '').trim();
   const resendKey = (env.RESEND_API_KEY || '').trim();
-  const emailTo = (env.ALERT_EMAIL_TO || '').trim();
+  const emailRecipients = (env.ALERT_EMAIL_TO || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
   const emailFrom = (env.ALERT_EMAIL_FROM || 'SpacePipe Alerts <alerts@spacepipe.app>').trim();
 
-  if (!discordUrl && !(resendKey && emailTo)) {
+  if (!discordUrl && !(resendKey && emailRecipients.length > 0)) {
     return { discordSent: false, emailSent: false };
   }
 
@@ -133,26 +155,31 @@ export async function sendFailureAlert(
           title: `[SpacePipe · ${categoryLabel}] ${cleanTitle}`,
           description: cleanMessage,
           color: embedColor,
-          fields: details.map(d => ({ name: d.label, value: `\`${d.value}\``, inline: d.value.length < 40 })),
+          fields: details.map(d => ({
+            name: d.label || 'Detail',
+            value: `\`${d.value.replace(/`/g, "'")}\``,
+            inline: d.value.length < 40,
+          })),
           footer: { text: 'spacepipe.app' },
           timestamp: nowIso,
         },
       ],
     };
     tasks.push(
-      fetchImpl(discordUrl, {
+      fetchWithTimeout(fetchImpl, discordUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
         .then(res => {
           discordSent = res.ok;
+          res.body?.cancel?.().catch(() => {});
         })
         .catch(() => {})
     );
   }
 
-  if (resendKey && emailTo) {
+  if (resendKey && emailRecipients.length > 0) {
     const htmlRows = details
       .map(
         d =>
@@ -171,7 +198,7 @@ export async function sendFailureAlert(
     `.trim();
 
     tasks.push(
-      fetchImpl('https://api.resend.com/emails', {
+      fetchWithTimeout(fetchImpl, 'https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
@@ -179,13 +206,14 @@ export async function sendFailureAlert(
         },
         body: JSON.stringify({
           from: emailFrom,
-          to: [emailTo],
+          to: emailRecipients,
           subject: `[SpacePipe ${categoryLabel}] ${cleanTitle}`,
           html,
         }),
       })
         .then(res => {
           emailSent = res.ok;
+          res.body?.cancel?.().catch(() => {});
         })
         .catch(() => {})
     );
@@ -209,7 +237,8 @@ export interface DailySummaryMetrics {
 }
 
 export function formatBytesShort(bytes: number): string {
-  const b = Math.max(0, Number(bytes) || 0);
+  const num = Number(bytes);
+  const b = Number.isFinite(num) && num > 0 ? num : 0;
   if (b < 1024) return `${b} B`;
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
   if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
@@ -244,10 +273,13 @@ export async function sendDailySummary(
 
   const discordUrl = (env.ALERT_DISCORD_WEBHOOK_URL || '').trim();
   const resendKey = (env.RESEND_API_KEY || '').trim();
-  const emailTo = (env.ALERT_EMAIL_TO || '').trim();
+  const emailRecipients = (env.ALERT_EMAIL_TO || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
   const emailFrom = (env.ALERT_EMAIL_FROM || 'SpacePipe Daily <alerts@spacepipe.app>').trim();
 
-  if (!discordUrl && !(resendKey && emailTo)) {
+  if (!discordUrl && !(resendKey && emailRecipients.length > 0)) {
     return { discordSent: false, emailSent: false };
   }
 
@@ -276,7 +308,7 @@ export async function sendDailySummary(
   if (discordUrl && /^https:\/\/(?:discord\.com|discordapp\.com|ptb\.discord\.com|canary\.discord\.com)\/api\/webhooks\//i.test(discordUrl)) {
     const color = metrics.failedJobs > 0 ? 0xf59e0b : 0x6366f1;
     tasks.push(
-      fetchImpl(discordUrl, {
+      fetchWithTimeout(fetchImpl, discordUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -298,12 +330,13 @@ export async function sendDailySummary(
       })
         .then(res => {
           discordSent = res.ok;
+          res.body?.cancel?.().catch(() => {});
         })
         .catch(() => {})
     );
   }
 
-  if (resendKey && emailTo) {
+  if (resendKey && emailRecipients.length > 0) {
     const htmlRows = fields
       .map(
         f =>
@@ -319,7 +352,7 @@ export async function sendDailySummary(
       </div>
     `.trim();
     tasks.push(
-      fetchImpl('https://api.resend.com/emails', {
+      fetchWithTimeout(fetchImpl, 'https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
@@ -327,13 +360,14 @@ export async function sendDailySummary(
         },
         body: JSON.stringify({
           from: emailFrom,
-          to: [emailTo],
+          to: emailRecipients,
           subject: `SpacePipe Daily Digest (${metrics.windowLabel})`,
           html,
         }),
       })
         .then(res => {
           emailSent = res.ok;
+          res.body?.cancel?.().catch(() => {});
         })
         .catch(() => {})
     );
