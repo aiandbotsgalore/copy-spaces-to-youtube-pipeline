@@ -29,11 +29,15 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -50,14 +54,16 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
     }
     navigator.clipboard.writeText(feeds.podcast).then(
       () => {
+        if (!mountedRef.current) return;
         setCopied(true);
         if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = window.setTimeout(() => {
-          setCopied(false);
+          if (mountedRef.current) setCopied(false);
           copyTimerRef.current = null;
         }, 1800);
       },
       () => {
+        if (!mountedRef.current) return;
         setCopied(false);
         setCopyError('Could not copy RSS link. Please allow clipboard access and try again.');
       }
@@ -70,11 +76,15 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
     setDeleteError('');
     try {
       await onDeleteAccount();
+      if (!mountedRef.current) return;
       setConfirmDelete(false);
     } catch (err) {
+      if (!mountedRef.current) return;
       setDeleteError((err as Error)?.message || 'Could not delete account right now. Please try again.');
     } finally {
-      setDeleting(false);
+      if (mountedRef.current) {
+        setDeleting(false);
+      }
     }
   };
 
@@ -117,7 +127,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
             <button
               type="button"
               onClick={handleCopyRss}
-              className="inline-flex items-center gap-1 px-2 py-1 md:px-0 md:py-0 min-h-[30px] md:min-h-0 rounded text-indigo-300 hover:text-indigo-200 hover:bg-indigo-500/10 md:hover:bg-transparent transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 md:px-0 md:py-0 min-h-[36px] md:min-h-0 rounded text-indigo-300 hover:text-indigo-200 hover:bg-indigo-500/10 md:hover:bg-transparent transition-colors cursor-pointer"
             >
               {copied ? <Check size={10} /> : <Copy size={10} />}
               <span>{copied ? 'Copied' : 'RSS'}</span>
@@ -140,13 +150,13 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
           {user.avatarUrl ? (
             <img
               src={user.avatarUrl}
-              alt={user.displayName}
+              alt={user.displayName || user.email}
               referrerPolicy="no-referrer"
               className="w-9 h-9 rounded-full ring-1 ring-slate-700 shrink-0"
             />
           ) : (
             <div className="w-9 h-9 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center text-sm font-bold shrink-0">
-              {(user.displayName || user.email).slice(0, 1).toUpperCase()}
+              {(user.displayName || user.email || '?').slice(0, 1).toUpperCase()}
             </div>
           )}
           <div className="min-w-0">
@@ -157,7 +167,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
         <button
           type="button"
           onClick={onLogout}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer transition-colors"
+          className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer transition-colors"
         >
           <LogOut size={13} />
           <span>Sign out</span>
@@ -182,7 +192,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
           <button
             type="button"
             onClick={handleCopyRss}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-semibold cursor-pointer transition-colors"
+            className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-semibold cursor-pointer transition-colors"
           >
             {copied ? <Check size={13} /> : <Copy size={13} />}
             <span>{copied ? 'Podcast RSS Copied' : 'Copy Podcast RSS Link'}</span>
@@ -191,12 +201,12 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
 
         {onDeleteAccount && (
           confirmDelete ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={handleConfirmDelete}
                 disabled={deleting}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] sm:min-h-0 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
               >
                 {deleting ? 'Deleting…' : 'Confirm Delete'}
               </button>
@@ -204,7 +214,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
                 type="button"
                 onClick={() => { setConfirmDelete(false); setDeleteError(''); }}
                 disabled={deleting}
-                className="px-2 py-1 rounded-lg text-slate-400 hover:text-white disabled:opacity-50 text-xs cursor-pointer disabled:cursor-not-allowed"
+                className="min-h-[40px] sm:min-h-0 px-3 py-1.5 sm:px-2 sm:py-1 rounded-lg text-slate-400 hover:text-white disabled:opacity-50 text-xs cursor-pointer disabled:cursor-not-allowed"
               >
                 Cancel
               </button>
@@ -213,7 +223,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
             <button
               type="button"
               onClick={() => { setConfirmDelete(true); setDeleteError(''); }}
-              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-300 cursor-pointer transition-colors"
+              className="min-h-[36px] sm:min-h-0 px-2 py-1 sm:px-0 sm:py-0 inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-300 cursor-pointer transition-colors"
             >
               <Trash2 size={12} />
               <span>Delete account &amp; data</span>

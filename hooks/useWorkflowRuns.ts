@@ -19,7 +19,7 @@ export function isActiveRun(run: WorkflowRun): boolean {
 
 export type WorkflowRunsStatus = 'idle' | 'loading' | 'polling' | 'settled' | 'error';
 
-type WorkflowEvent = 'START_FETCH' | 'FETCH_SUCCESS' | 'START_POLL' | 'STOP_POLL' | 'FETCH_ERROR';
+type WorkflowEvent = 'START_FETCH' | 'FETCH_SUCCESS' | 'START_POLL' | 'STOP_POLL' | 'FETCH_ERROR' | 'RESET';
 
 interface UseWorkflowRunsResult {
   runs: WorkflowRun[];
@@ -46,6 +46,27 @@ export function useWorkflowRuns(
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
+
+  const owner = (config.ownerName || '').trim();
+  const repo = (config.repoName || '').trim();
+  const sourceKey = cloudUserId ? `cloud:${cloudUserId}` : `gh:${owner}/${repo}`;
+  const sourceKeyRef = useRef(sourceKey);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+      inFlightRef.current = false;
+      if (pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, []);
 
   const machineRef = useRef(
     createMachine<WorkflowRunsStatus, WorkflowEvent>(
@@ -53,39 +74,64 @@ export function useWorkflowRuns(
         id: 'workflow-runs',
         initial: 'idle',
         states: {
-          idle: { START_FETCH: 'loading', FETCH_ERROR: 'error' },
+          idle: { START_FETCH: 'loading', FETCH_ERROR: 'error', RESET: 'idle' },
           loading: {
             FETCH_SUCCESS: 'settled',
             START_POLL: 'polling',
             FETCH_ERROR: 'error',
+            RESET: 'idle',
           },
           settled: {
             START_FETCH: 'loading',
             START_POLL: 'polling',
             FETCH_ERROR: 'error',
+            RESET: 'idle',
           },
           polling: {
             STOP_POLL: 'settled',
             START_FETCH: 'polling',
             FETCH_ERROR: 'error',
+            RESET: 'idle',
           },
           error: {
             START_FETCH: 'loading',
+            RESET: 'idle',
           },
         },
         onTransition: (_from, to) => {
-          setStatus(to);
+          if (mountedRef.current) {
+            setStatus(to);
+          }
         },
       },
       {}
     )
   );
 
-  const hasRepo = !!(config.ownerName?.trim() && config.repoName?.trim());
+  const hasRepo = !!(owner && repo);
   const canFetch = Boolean(cloudUserId) || hasRepo;
+
+  // Reset loaded state cleanly if the active Cloud user or GitHub repo changes while mounted.
+  useEffect(() => {
+    if (sourceKeyRef.current === sourceKey) return;
+    sourceKeyRef.current = sourceKey;
+    requestSeqRef.current += 1;
+    inFlightRef.current = false;
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+    setRuns([]);
+    setError('');
+    setLoaded(false);
+    machineRef.current.send('RESET');
+  }, [sourceKey]);
 
   const fetchRuns = useCallback(async (silent = false) => {
     if (!canFetch) return undefined;
+    if (silent && inFlightRef.current) return undefined;
+    const seq = ++requestSeqRef.current;
+    inFlightRef.current = true;
     if (!silent) {
       machineRef.current.send('START_FETCH');
     }
@@ -93,7 +139,8 @@ export function useWorkflowRuns(
     try {
       const data = cloudUserId
         ? (await listCloudJobs()).map(cloudJobToWorkflowRun)
-        : await getWorkflowRuns(config.githubToken || '', config.ownerName.trim(), config.repoName.trim());
+        : await getWorkflowRuns(config.githubToken || '', owner, repo);
+      if (!mountedRef.current || seq !== requestSeqRef.current) return undefined;
       setRuns(data);
       setLoaded(true);
       const hasActive = data.some(isActiveRun);
@@ -104,14 +151,19 @@ export function useWorkflowRuns(
       }
       return data;
     } catch (e) {
+      if (!mountedRef.current || seq !== requestSeqRef.current) return undefined;
       const msg = (e as Error).message || 'Failed to fetch workflow runs';
       if (!silent) {
         setError(msg);
         machineRef.current.send('FETCH_ERROR');
       }
       return undefined;
+    } finally {
+      if (seq === requestSeqRef.current) {
+        inFlightRef.current = false;
+      }
     }
-  }, [config.githubToken, config.ownerName, config.repoName, canFetch, cloudUserId]);
+  }, [config.githubToken, owner, repo, canFetch, cloudUserId]);
 
   useEffect(() => {
     if (autoLoad && canFetch && !loaded && status === 'idle') {
@@ -129,9 +181,12 @@ export function useWorkflowRuns(
       machineRef.current.send('START_POLL');
       pollRef.current = setInterval(async () => {
         const updated = await fetchRuns(true);
+        if (!mountedRef.current) return;
         if (updated && !updated.some(isActiveRun)) {
-          clearInterval(pollRef.current!);
-          pollRef.current = null;
+          if (pollRef.current) {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+          }
           machineRef.current.send('STOP_POLL');
         }
       }, pollMs);

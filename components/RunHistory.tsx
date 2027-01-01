@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { RefreshCw, ExternalLink, CheckCircle, XCircle, Clock, Loader, AlertCircle, Play, Radio, Bot, Github, RotateCcw } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { RefreshCw, ExternalLink, CheckCircle, XCircle, Clock, Loader, AlertCircle, Radio, Bot, Github, RotateCcw } from 'lucide-react';
 import { WorkflowRun, EnhancedConfig } from '../types';
 import { useWorkflowRuns, isActiveRun, RUN_POLL_INTERVAL_MS } from '../hooks/useWorkflowRuns';
 import { useCopilot } from '../contexts/CopilotContext';
@@ -124,7 +124,9 @@ function StatusBadge({
 }
 
 function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
+  const ts = new Date(dateStr).getTime();
+  if (!Number.isFinite(ts)) return '';
+  const diff = Math.max(0, Date.now() - ts);
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins}m ago`;
@@ -142,6 +144,13 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
   const [filter, setFilter] = useState<string>('all');
   const [retryingRunId, setRetryingRunId] = useState<number | null>(null);
   const [retryFeedback, setRetryFeedback] = useState<Record<number, { text: string; isError?: boolean }>>({});
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const { runs, status, loading, error, loaded, isLive, refresh: fetchRuns } = useWorkflowRuns(config, true, cloudUser?.id);
 
   const handleCloudRetry = async (run: WorkflowRun) => {
@@ -155,38 +164,45 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
     try {
       const jobType = run.job_type === 'transcribe' ? 'transcribe' : 'url_ingest';
       const res = await retryCloudSpace(run.space_id, jobType);
+      if (!mountedRef.current) return;
       setRetryFeedback(prev => ({
         ...prev,
         [run.id]: { text: res.message || 'Retry queued in SpacePipe Cloud.' },
       }));
       await fetchRuns(true);
     } catch (err) {
+      if (!mountedRef.current) return;
       setRetryFeedback(prev => ({
         ...prev,
         [run.id]: { text: (err as Error).message || 'Could not retry this job.', isError: true },
       }));
     } finally {
-      setRetryingRunId(null);
+      if (mountedRef.current) {
+        setRetryingRunId(null);
+      }
     }
   };
 
-  const hasRepo = Boolean(cloudUser) || !!(config.ownerName?.trim() && config.repoName?.trim());
+  const owner = config.ownerName?.trim() || '';
+  const repo = config.repoName?.trim() || '';
+  const hasRepo = Boolean(cloudUser) || Boolean(owner && repo);
   const hasToken = !!config.githubToken?.trim();
 
-  const repoUrl = `https://github.com/${config.ownerName}/${config.repoName}`;
+  const repoUrl = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const workflowNames = Array.from(new Set(runs.map(r => workflowShortName(r.name))));
-  const filteredRuns = filter === 'all' ? runs : runs.filter(r => workflowShortName(r.name) === filter);
+  const activeFilter = filter === 'all' || workflowNames.includes(filter) ? filter : 'all';
+  const filteredRuns = activeFilter === 'all' ? runs : runs.filter(r => workflowShortName(r.name) === activeFilter);
   const activeCount = runs.filter(isActiveRun).length;
 
   return (
     <div
       data-component="run-history"
       data-state={status}
-      className="h-full overflow-y-auto p-6 md:p-12 pb-24 max-w-4xl mx-auto w-full"
+      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-40 md:pb-28 max-w-4xl mx-auto w-full"
     >
-      <div className="mb-6 flex items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3 mb-2">
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-3 mb-2 flex-wrap">
             <h2 className="text-2xl font-bold text-white">Run History</h2>
             {isLive && (
               <span className="flex items-center gap-1.5 px-2 py-0.5 bg-rose-500/15 text-rose-400 text-[11px] font-bold rounded-full animate-pulse">
@@ -205,7 +221,7 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
             ) : (
               <>
                 GitHub Actions runs for{' '}
-                <code className="text-slate-300 bg-slate-800 px-1 rounded text-xs">{config.ownerName}/{config.repoName}</code>
+                <code className="text-slate-300 bg-slate-800 px-1 rounded text-xs">{owner}/{repo}</code>
               </>
             )}
             {isLive && (
@@ -215,13 +231,13 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {config.ownerName && config.repoName && (
+        <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+          {!cloudUser && owner && repo && (
             <a
               href={`${repoUrl}/actions`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
+              className="min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
             >
               <ExternalLink size={13} />
               GitHub
@@ -231,7 +247,7 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
             type="button"
             onClick={() => fetchRuns()}
             disabled={loading || !hasRepo}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer"
+            className="min-h-[40px] sm:min-h-0 flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             {loading ? 'Loading…' : loaded ? 'Refresh' : 'Load Runs'}
@@ -252,7 +268,7 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                   if (cloudAuthConfigured) window.location.href = '/api/auth/google/login';
                   else openAuthModal();
                 }}
-                className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                className="min-h-[40px] sm:min-h-0 mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 Sign in Free with Google
               </button>
@@ -265,7 +281,7 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                 <button
                   type="button"
                   onClick={() => onNavigate('config')}
-                  className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  className="min-h-[40px] sm:min-h-0 mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                 >
                   Open Configuration
                 </button>
@@ -285,16 +301,16 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
       )}
 
       {error && (
-        <div className="flex items-center justify-between gap-3 flex-wrap p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
+        <div role="alert" className="flex items-center justify-between gap-3 flex-wrap p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
           <div className="flex items-center gap-3 min-w-0">
             <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
-            <p className="text-sm text-rose-300">{error}</p>
+            <p className="text-sm text-rose-300 break-words">{error}</p>
           </div>
-          {!hasToken && onNavigate && (
+          {!cloudUser && !isCloudFirstPublic && !hasToken && onNavigate && (
             <button
               type="button"
               onClick={() => onNavigate('github')}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-lg border border-slate-700 transition-colors cursor-pointer shrink-0"
+              className="min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-lg border border-slate-700 transition-colors cursor-pointer shrink-0"
             >
               <Github size={13} />
               Connect GitHub
@@ -314,18 +330,22 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
       {runs.length > 0 && (
         <div className="space-y-4">
           {/* Filter tabs */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Filter runs by workflow">
             <button
+              type="button"
+              aria-pressed={activeFilter === 'all'}
               onClick={() => setFilter('all')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${filter === 'all' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-300'}`}
+              className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${activeFilter === 'all' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-300'}`}
             >
               All ({runs.length})
             </button>
             {workflowNames.map(wfName => (
               <button
                 key={wfName}
+                type="button"
+                aria-pressed={activeFilter === wfName}
                 onClick={() => setFilter(wfName)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${filter === wfName ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-300'}`}
+                className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${activeFilter === wfName ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-300'}`}
               >
                 {wfName} ({runs.filter(r => workflowShortName(r.name) === wfName).length})
               </button>
@@ -336,21 +356,18 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
             {filteredRuns.map(run => {
               const active = isActiveRun(run);
               const runProgress = active ? getRunWorkProgress(run) : null;
-              const Wrapper: any = run.html_url ? 'a' : 'div';
-              const wrapperProps = run.html_url
-                ? { href: run.html_url, target: '_blank', rel: 'noopener noreferrer' }
-                : {};
+              const runTitle = run.display_title || run.head_commit?.message?.split('\n')[0] || run.name;
+              const createdLabel = timeAgo(run.created_at);
               return (
-              <Wrapper
+              <div
                 key={run.id}
-                {...wrapperProps}
                 className={`block p-4 border rounded-xl transition-all group ${
                   active
                     ? 'bg-slate-900 border-indigo-500/35 hover:border-indigo-400/50'
                     : 'bg-slate-900 border-slate-800 hover:border-slate-700'
                 }`}
               >
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-3 sm:gap-4">
                   <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center">
                     {run.conclusion === 'success' && <CheckCircle size={20} className="text-emerald-400" />}
                     {run.conclusion === 'failure' && <XCircle size={20} className="text-rose-400" />}
@@ -362,9 +379,20 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                       <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${workflowBadgeColor(run.name)}`}>
                         {workflowShortName(run.name)}
                       </span>
-                      <span className="text-sm font-semibold text-white group-hover:text-indigo-300 transition-colors truncate">
-                        {run.display_title || run.head_commit?.message?.split('\n')[0] || run.name}
-                      </span>
+                      {run.html_url ? (
+                        <a
+                          href={run.html_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sm font-semibold text-white hover:text-indigo-300 group-hover:text-indigo-300 transition-colors truncate max-w-full"
+                        >
+                          {runTitle}
+                        </a>
+                      ) : (
+                        <span className="text-sm font-semibold text-white group-hover:text-indigo-300 transition-colors truncate max-w-full">
+                          {runTitle}
+                        </span>
+                      )}
                       <StatusBadge
                         status={run.status}
                         conclusion={run.conclusion}
@@ -375,12 +403,8 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                         <button
                           type="button"
                           disabled={retryingRunId !== null}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            void handleCloudRetry(run);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-500/35 transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                          onClick={() => void handleCloudRetry(run)}
+                          className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 sm:py-0.5 rounded text-[11px] font-semibold bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-500/35 transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                         >
                           {retryingRunId === run.id ? (
                             <Loader size={10} className="animate-spin" />
@@ -392,13 +416,12 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                       )}
                       {!demoMode && run.conclusion === 'failure' && (
                         <button
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
+                          type="button"
+                          onClick={() => {
                             sendMessage(`Diagnose pipeline failure for GitHub Action run #${run.id} (${run.name}). Head commit: "${run.head_commit?.message?.split('\n')[0] || 'unknown'}". What caused the failure and what workflow changes are recommended?`);
                             activePanelNavHandler?.('ai-copilot');
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
+                          className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
                           title="Ask SpacePipe Copilot to diagnose this workflow failure"
                         >
                           <Bot size={11} className="text-rose-400" />
@@ -412,24 +435,35 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                       </p>
                     )}
                     {retryFeedback[run.id] && (
-                      <p className={`text-xs mt-1 ${retryFeedback[run.id].isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+                      <p
+                        role={retryFeedback[run.id].isError ? 'alert' : 'status'}
+                        className={`text-xs mt-1 ${retryFeedback[run.id].isError ? 'text-rose-300' : 'text-emerald-300'}`}
+                      >
                         {retryFeedback[run.id].text}
                       </p>
                     )}
-                    <p className="text-xs text-slate-400">{timeAgo(run.created_at)}</p>
+                    {createdLabel && <p className="text-xs text-slate-400">{createdLabel}</p>}
                   </div>
                   {run.html_url && (
-                    <ExternalLink size={14} className="flex-shrink-0 text-slate-500 group-hover:text-slate-400 transition-colors" />
+                    <a
+                      href={run.html_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Open ${runTitle} on GitHub`}
+                      className="flex-shrink-0 inline-flex items-center justify-center w-9 h-9 sm:w-auto sm:h-auto text-slate-500 hover:text-indigo-300 group-hover:text-slate-400 transition-colors"
+                    >
+                      <ExternalLink size={14} />
+                    </a>
                   )}
                 </div>
                 {runProgress && (
                   <EpisodeProgressBar
                     progress={runProgress}
-                    episodeTitle={run.display_title || run.name}
+                    episodeTitle={runTitle}
                     showSteps={Boolean(runProgress.cloudStage)}
                   />
                 )}
-              </Wrapper>
+              </div>
               );
             })}
           </div>
