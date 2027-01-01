@@ -230,4 +230,28 @@ describe('episodeProgress', () => {
     );
     expect(transcribing?.cloudStage).toBe('transcribing');
   });
+
+  it('guards formatElapsedCompact and progress percentages against non-finite values', () => {
+    expect(formatElapsedCompact(Number.NaN)).toBe('0:00');
+    expect(formatElapsedCompact(Number.POSITIVE_INFINITY)).toBe('0:00');
+    expect(formatElapsedCompact(-12)).toBe('0:00');
+
+    const badPctRun: WorkflowRun = {
+      id: 888,
+      name: 'Cloud Ingest',
+      display_title: 'Bad pct test',
+      status: 'in_progress',
+      conclusion: null,
+      created_at: '2026-12-31T18:00:00Z',
+      updated_at: '2026-12-31T18:00:00Z',
+      html_url: '',
+      path: 'cloud-ingest',
+      head_commit: null,
+      progress_pct: Number.NaN,
+      job_type: 'url_ingest',
+    };
+    const prog = getRunWorkProgress(badPctRun, Date.parse('2026-12-31T18:01:00Z'));
+    expect(prog).not.toBeNull();
+    expect(Number.isFinite(prog?.percent ?? Number.NaN)).toBe(true);
+  });
 });

@@ -25,13 +25,17 @@ const CloudStageTrail: React.FC<{ stage: CloudPipelineStage; isLiveWait: boolean
 }) => {
   const activeIdx = cloudStageIndex(stage);
   return (
-    <div className="flex items-center gap-1.5 flex-wrap text-[11px]" aria-label="Pipeline stage progress">
+    <ol className="flex items-center gap-1.5 flex-wrap text-[11px]" aria-label="Pipeline stage progress">
       {CLOUD_PIPELINE_STEPS.map((step, idx) => {
         const done = idx < activeIdx;
         const active = idx === activeIdx;
         return (
-          <React.Fragment key={step.key}>
-            {idx > 0 && <span className="text-slate-600">→</span>}
+          <li
+            key={step.key}
+            aria-current={active ? 'step' : undefined}
+            className="inline-flex items-center gap-1.5"
+          >
+            {idx > 0 && <span className="text-slate-600" aria-hidden="true">→</span>}
             <span
               className={`inline-flex items-center gap-1 font-medium ${
                 done
@@ -46,9 +50,10 @@ const CloudStageTrail: React.FC<{ stage: CloudPipelineStage; isLiveWait: boolean
               }`}
             >
               {done ? (
-                <Check size={10} className="text-emerald-400" />
+                <Check size={10} className="text-emerald-400" aria-hidden="true" />
               ) : active ? (
                 <span
+                  aria-hidden="true"
                   className={`w-1.5 h-1.5 rounded-full animate-pulse ${
                     isLiveWait
                       ? 'bg-amber-400'
@@ -60,10 +65,10 @@ const CloudStageTrail: React.FC<{ stage: CloudPipelineStage; isLiveWait: boolean
               ) : null}
               <span>{active && isLiveWait ? 'Live Wait' : step.label}</span>
             </span>
-          </React.Fragment>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 };
 
@@ -90,11 +95,16 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
   showSteps = true,
   className = '',
 }) => {
+  const serverPercent =
+    typeof progress.percent === 'number' && Number.isFinite(progress.percent)
+      ? Math.max(0, Math.min(99, progress.percent))
+      : null;
+
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const smoothRef = useRef<SmoothState>({
     key: progress.key,
-    floor: progress.percent ?? 0,
-    lastServerPct: progress.percent ?? 0,
+    floor: serverPercent ?? 0,
+    lastServerPct: serverPercent ?? 0,
     lastAdvanceMs: Date.now(),
     mountedAtMs: Date.now(),
   });
@@ -104,17 +114,14 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
     const t = Date.now();
     smoothRef.current = {
       key: progress.key,
-      floor: progress.percent ?? 0,
-      lastServerPct: progress.percent ?? 0,
+      floor: serverPercent ?? 0,
+      lastServerPct: serverPercent ?? 0,
       lastAdvanceMs: t,
       mountedAtMs: t,
     };
-  } else if (
-    typeof progress.percent === 'number' &&
-    progress.percent > smoothRef.current.lastServerPct
-  ) {
-    smoothRef.current.lastServerPct = progress.percent;
-    smoothRef.current.floor = Math.max(smoothRef.current.floor, progress.percent);
+  } else if (serverPercent !== null && serverPercent > smoothRef.current.lastServerPct) {
+    smoothRef.current.lastServerPct = serverPercent;
+    smoothRef.current.floor = Math.max(smoothRef.current.floor, serverPercent);
     smoothRef.current.lastAdvanceMs = Date.now();
   }
 
@@ -122,8 +129,8 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
     const timer = window.setInterval(() => {
       const t = Date.now();
       const s = smoothRef.current;
-      if (typeof progress.percent === 'number' && t - s.lastAdvanceMs >= 3500) {
-        const softCeiling = Math.min(95, Math.max(s.lastServerPct + 6, progress.percent));
+      if (serverPercent !== null && t - s.lastAdvanceMs >= 3500) {
+        const softCeiling = Math.min(95, Math.max(s.lastServerPct + 6, serverPercent));
         if (s.floor < softCeiling) {
           s.floor += 1;
           s.lastAdvanceMs = t;
@@ -132,14 +139,17 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
       setNowMs(t);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [progress.key, progress.percent]);
+  }, [progress.key, serverPercent]);
 
   const displayPct =
-    typeof progress.percent === 'number'
-      ? Math.min(99, Math.max(progress.percent, smoothRef.current.floor))
+    serverPercent !== null
+      ? Math.min(99, Math.max(serverPercent, smoothRef.current.floor))
       : null;
 
-  const anchorMs = progress.startedAtMs ?? smoothRef.current.mountedAtMs;
+  const anchorMs =
+    typeof progress.startedAtMs === 'number' && Number.isFinite(progress.startedAtMs)
+      ? progress.startedAtMs
+      : smoothRef.current.mountedAtMs;
   const elapsedSec = Math.max(0, Math.floor((nowMs - anchorMs) / 1000));
   const isDownloading = progress.phase === 'downloading';
   const isLiveWait = Boolean(progress.liveWait);
@@ -182,7 +192,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
       >
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <span className={`inline-flex items-center gap-1.5 font-semibold truncate ${accentText}`}>
-            <Loader size={10} className={`animate-spin flex-shrink-0 ${accentIcon}`} />
+            <Loader size={10} className={`animate-spin flex-shrink-0 ${accentIcon}`} aria-hidden="true" />
             <span className="truncate">{compactLabel}</span>
           </span>
           <span className="font-mono tabular-nums text-[10.5px] text-slate-300 flex-shrink-0">
@@ -214,7 +224,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
       >
         <div className="flex items-center justify-between gap-3">
           <span className={`inline-flex items-center gap-2 text-xs font-semibold ${accentText}`}>
-            <Loader size={13} className={`animate-spin flex-shrink-0 ${accentIcon}`} />
+            <Loader size={13} className={`animate-spin flex-shrink-0 ${accentIcon}`} aria-hidden="true" />
             <span>{progress.stepLabel}</span>
           </span>
           <span className="font-mono tabular-nums text-xs font-semibold text-white">
@@ -236,7 +246,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
           {progress.stageLabel}
         </p>
 
-        <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+        <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2 flex-wrap text-[11px]">
           {progress.cloudStage ? (
             <CloudStageTrail stage={progress.cloudStage} isLiveWait={isLiveWait} />
           ) : (
@@ -249,20 +259,20 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
                 }`}
               >
                 {progress.downloadComplete ? (
-                  <Check size={11} className="text-emerald-400" />
+                  <Check size={11} className="text-emerald-400" aria-hidden="true" />
                 ) : (
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" aria-hidden="true" />
                 )}
                 <span>1. Download Audio</span>
               </span>
-              <span className="text-slate-600">→</span>
+              <span className="text-slate-600" aria-hidden="true">→</span>
               <span
                 className={`inline-flex items-center gap-1 font-medium ${
                   !isDownloading ? 'text-emerald-300' : 'text-slate-500'
                 }`}
               >
                 {!isDownloading && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
                 )}
                 <span>2. Transcribe &amp; Label Speakers</span>
               </span>
@@ -273,10 +283,11 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
               href={progress.runUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-slate-400 hover:text-slate-200 transition-colors flex-shrink-0"
+              aria-label="Open live runner logs"
+              className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 px-1.5 sm:px-0 -mr-1.5 sm:mr-0 text-slate-400 hover:text-slate-200 transition-colors flex-shrink-0"
             >
               <span>Logs</span>
-              <ExternalLink size={10} />
+              <ExternalLink size={10} aria-hidden="true" />
             </a>
           )}
         </div>
@@ -292,7 +303,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
     >
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
-          <Loader size={12} className={`animate-spin flex-shrink-0 ${accentIcon}`} />
+          <Loader size={12} className={`animate-spin flex-shrink-0 ${accentIcon}`} aria-hidden="true" />
           <span
             className={`font-medium truncate ${
               isLiveWait ? 'text-amber-200' : isDownloading ? 'text-sky-200' : 'text-emerald-200'
@@ -307,7 +318,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
           {displayPct !== null && (
             <span className={`font-semibold ${accentText}`}>{displayPct}%</span>
           )}
-          <span className="text-slate-500">·</span>
+          <span className="text-slate-500" aria-hidden="true">·</span>
           <span className="text-slate-400" title="Elapsed time">
             {formatElapsedCompact(elapsedSec)}
           </span>
@@ -317,10 +328,11 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               onClick={e => e.stopPropagation()}
-              className="ml-1 text-slate-400 hover:text-slate-200 transition-colors"
+              aria-label="Open live runner logs"
+              className="inline-flex items-center justify-center min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 -my-1.5 -mr-1.5 sm:my-0 sm:mr-0 sm:ml-1 rounded text-slate-400 hover:text-slate-200 transition-colors"
               title="Open live runner logs"
             >
-              <ExternalLink size={11} />
+              <ExternalLink size={11} aria-hidden="true" />
             </a>
           )}
         </div>
@@ -346,20 +358,20 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
                 }`}
               >
                 {progress.downloadComplete ? (
-                  <Check size={11} className="text-emerald-400" />
+                  <Check size={11} className="text-emerald-400" aria-hidden="true" />
                 ) : (
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" aria-hidden="true" />
                 )}
                 <span>{progress.downloadComplete ? '1. Audio Ready' : '1. Downloading Audio'}</span>
               </span>
-              <span className="text-slate-600">→</span>
+              <span className="text-slate-600" aria-hidden="true">→</span>
               <span
                 className={`inline-flex items-center gap-1 font-medium ${
                   !isDownloading ? 'text-emerald-300' : 'text-slate-500'
                 }`}
               >
                 {!isDownloading && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
                 )}
                 <span>{!isDownloading ? '2. Transcribing & Speakers' : '2. Auto-Transcribe Next'}</span>
               </span>

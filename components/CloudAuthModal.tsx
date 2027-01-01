@@ -125,7 +125,7 @@ export const CloudAuthModal: React.FC<CloudAuthModalProps> = ({
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-[#09101f]">
           <div className="flex items-center gap-3 min-w-0">
             <div className="p-2 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 shrink-0">
-              <Cloud size={18} />
+              <Cloud size={18} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 id="cloud-auth-title" className="text-base font-bold text-white leading-tight">
@@ -140,9 +140,9 @@ export const CloudAuthModal: React.FC<CloudAuthModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close sign-in dialog"
-            className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] -my-1 -mr-1 sm:my-0 sm:mr-0 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -152,7 +152,7 @@ export const CloudAuthModal: React.FC<CloudAuthModalProps> = ({
               role="alert"
               className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200"
             >
-              <AlertCircle size={15} className="text-rose-400 shrink-0 mt-0.5" />
+              <AlertCircle size={15} className="text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
@@ -163,15 +163,15 @@ export const CloudAuthModal: React.FC<CloudAuthModalProps> = ({
 
           <ul className="space-y-2 text-xs text-slate-300">
             <li className="flex items-center gap-2">
-              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" aria-hidden="true" />
               <span>Unlimited cloud audio storage &amp; parallel GPU transcription</span>
             </li>
             <li className="flex items-center gap-2">
-              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" aria-hidden="true" />
               <span>Kept while active (cleared only after 60 days inactive)</span>
             </li>
             <li className="flex items-center gap-2">
-              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" aria-hidden="true" />
               <span>Transcripts stay saved forever — delete anytime</span>
             </li>
           </ul>
@@ -198,9 +198,9 @@ export const CloudAuthModal: React.FC<CloudAuthModalProps> = ({
             </p>
           )}
 
-          <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck size={13} className="text-slate-500" />
+              <ShieldCheck size={13} className="text-slate-500" aria-hidden="true" />
               Email verified only
             </span>
             {onEnableAdvancedGitHub && (
@@ -210,9 +210,9 @@ export const CloudAuthModal: React.FC<CloudAuthModalProps> = ({
                   onEnableAdvancedGitHub();
                   onClose();
                 }}
-                className="inline-flex items-center gap-1 text-slate-400 hover:text-indigo-300 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-0 px-2 sm:px-0 -mr-2 sm:mr-0 text-slate-400 hover:text-indigo-300 transition-colors cursor-pointer"
               >
-                <Github size={12} />
+                <Github size={12} aria-hidden="true" />
                 <span>Self-host on GitHub</span>
               </button>
             )}

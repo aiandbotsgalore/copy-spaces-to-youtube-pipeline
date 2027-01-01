@@ -290,7 +290,11 @@ export function getEpisodeWorkProgress(
   if (matched) {
     if (matched.phase === 'transcribing' && hasTxt) return null;
     const runStartMs = parseIsoMs(matched.run.created_at);
-    if (typeof matched.run.progress_pct === 'number' && matched.run.progress_pct > 0) {
+    if (
+      typeof matched.run.progress_pct === 'number' &&
+      Number.isFinite(matched.run.progress_pct) &&
+      matched.run.progress_pct > 0
+    ) {
       return {
         key: `${release.id}:${matched.phase}`,
         phase: matched.phase,
@@ -390,7 +394,11 @@ export function getRunWorkProgress(
     };
   }
 
-  if (typeof run.progress_pct === 'number' && run.progress_pct > 0) {
+  if (
+    typeof run.progress_pct === 'number' &&
+    Number.isFinite(run.progress_pct) &&
+    run.progress_pct > 0
+  ) {
     return {
       key: `run:${run.id}:${phase}`,
       phase,
@@ -450,6 +458,7 @@ export function hasAnyActiveEpisodeWork(
 }
 
 export function formatElapsedCompact(elapsedSec: number): string {
+  if (!Number.isFinite(elapsedSec)) return '0:00';
   const s = Math.max(0, Math.floor(elapsedSec));
   const hrs = Math.floor(s / 3600);
   const mins = Math.floor((s % 3600) / 60);
