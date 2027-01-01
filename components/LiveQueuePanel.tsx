@@ -29,6 +29,16 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
   const [status, setStatus] = useState<LiveQueueStatus>('idle');
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
 
   const machineRef = useRef(
     createMachine<LiveQueueStatus, LiveQueueEvent>(
@@ -51,10 +61,12 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
 
   const fetchQueue = useCallback(async () => {
     if (!hasCredentials) return;
+    const reqId = ++requestSeqRef.current;
     machineRef.current.send('FETCH_START');
     setError('');
     try {
       const branch = await getRepositoryDefaultBranch(config.githubToken, config.ownerName.trim(), config.repoName.trim());
+      if (!mountedRef.current || reqId !== requestSeqRef.current) return;
       const file = await readRepositoryTextFile(
         config.githubToken,
         config.ownerName.trim(),
@@ -62,6 +74,7 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
         'batch_queue.txt',
         branch
       );
+      if (!mountedRef.current || reqId !== requestSeqRef.current) return;
       const lines = (file?.content || '')
         .split('\n')
         .map(l => l.trim())
@@ -70,6 +83,7 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
       setLoaded(true);
       machineRef.current.send('FETCH_SUCCESS');
     } catch (e) {
+      if (!mountedRef.current || reqId !== requestSeqRef.current) return;
       const msg = (e as Error).message;
       setError(msg);
       machineRef.current.send('FETCH_ERROR');
@@ -79,10 +93,13 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
   const loading = status === 'loading';
 
   useEffect(() => {
+    requestSeqRef.current += 1;
     setLoaded(false);
     setUrls([]);
     if (hasCredentials) {
-      fetchQueue();
+      void fetchQueue();
+    } else {
+      setError('');
     }
   }, [hasCredentials, config.ownerName, config.repoName, config.githubToken, fetchQueue]);
 
@@ -106,9 +123,10 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
           </p>
         </div>
         <button
+          type="button"
           onClick={fetchQueue}
           disabled={loading || !hasCredentials}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex-shrink-0"
+          className="flex items-center gap-2 px-4 py-2 min-h-[40px] sm:min-h-0 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex-shrink-0 cursor-pointer"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           {loading ? 'Loading…' : 'Refresh'}
@@ -124,9 +142,16 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
       )}
 
       {error && (
-        <div className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
+        <div role="alert" className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
           <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
           <p className="text-sm text-rose-400">{error}</p>
+        </div>
+      )}
+
+      {loading && urls.length === 0 && !error && (
+        <div role="status" className="flex items-center justify-center gap-2.5 py-16 text-sm text-slate-400">
+          <RefreshCw size={16} className="animate-spin text-indigo-400" />
+          <span>Loading queue…</span>
         </div>
       )}
 

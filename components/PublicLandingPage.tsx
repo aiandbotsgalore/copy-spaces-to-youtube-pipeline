@@ -83,6 +83,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   // Self-contained preview audio player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [activeAudioSrc, setActiveAudioSrc] = useState<string>('');
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -154,11 +155,14 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     };
   }, [previewTab, selectedRssKey, rssXmlMap]);
 
-  // Stop audio cleanly on unmount
+  // Stop audio and clear copy timer cleanly on unmount
   useEffect(() => {
     return () => {
       if (audioRef.current) {
         audioRef.current.pause();
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
       }
     };
   }, []);
@@ -327,9 +331,19 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       : meta.filename;
     setCopyFailed(false);
     try {
+      if (!navigator.clipboard?.writeText) {
+        setCopyFailed(true);
+        return;
+      }
       await navigator.clipboard.writeText(url);
       setCopiedRssKey(meta.key);
-      window.setTimeout(() => setCopiedRssKey(prev => (prev === meta.key ? null : prev)), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedRssKey(prev => (prev === meta.key ? null : prev));
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       setCopyFailed(true);
     }

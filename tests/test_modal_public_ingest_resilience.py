@@ -583,6 +583,57 @@ class TestModalPublicIngestResilience(unittest.TestCase):
         self.assertFalse(self.mod._is_permanent_not_found("fragment 12 not found, retrying"))
         self.assertFalse(self.mod._is_permanent_not_found("ffmpeg: command not found"))
 
+    def test_transcribe_space_marks_invalid_part_r2_key_as_permanent_failure(self):
+        sent_callbacks: list[dict] = []
+
+        def _fake_cb(_url, _secret, data, max_attempts=3):
+            sent_callbacks.append(data)
+
+        fake_boto3 = types.ModuleType("boto3")
+        fake_boto3.client = lambda *a, **kw: mock.MagicMock()
+        fake_boto3_s3 = types.ModuleType("boto3.s3")
+        fake_boto3_transfer = types.ModuleType("boto3.s3.transfer")
+        fake_boto3_transfer.TransferConfig = lambda **kw: kw
+        fake_botocore = types.ModuleType("botocore")
+        fake_botocore_config = types.ModuleType("botocore.config")
+        fake_botocore_config.Config = lambda **kw: kw
+
+        env_patch = {
+            "INGEST_WORKER_SECRET": "sec",
+            "PUBLIC_R2_ENDPOINT": "https://example.r2.cloudflarestorage.com",
+            "PUBLIC_R2_ACCESS_KEY": "ak",
+            "PUBLIC_R2_SECRET_KEY": "sk",
+        }
+        modules_patch = {
+            "boto3": fake_boto3,
+            "boto3.s3": fake_boto3_s3,
+            "boto3.s3.transfer": fake_boto3_transfer,
+            "botocore": fake_botocore,
+            "botocore.config": fake_botocore_config,
+        }
+        fn = (
+            self.mod.transcribe_space.local
+            if hasattr(self.mod.transcribe_space, "local")
+            else self.mod.transcribe_space
+        )
+        with mock.patch.dict("os.environ", env_patch, clear=False):
+            with mock.patch.dict(sys.modules, modules_patch):
+                with mock.patch.object(self.mod, "_post_signed_callback", side_effect=_fake_cb):
+                    fn(
+                        {
+                            "callback_url": "https://spacepipe.app/api/cb",
+                            "job_id": "j1",
+                            "space_id": "s1",
+                            "user_id": "u1",
+                            "parts": [{"r2_key": "u/u1/spaces/s1/../s2/part-1.m4a"}],
+                        }
+                    )
+
+        failed = [c for c in sent_callbacks if c.get("status") == "failed"]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0].get("failure_category"), "permanent")
+        self.assertIn("storage path", failed[0].get("error_message", "").lower())
+
 
 if __name__ == "__main__":
     unittest.main()

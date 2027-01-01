@@ -1714,9 +1714,29 @@ def transcribe_space(payload: dict[str, Any]) -> None:
         chunk_counter = 0
 
         for idx, p in enumerate(parts):
-            r2_key = str(p["r2_key"])
+            if not isinstance(p, dict):
+                send_cb(
+                    {
+                        "status": "failed",
+                        "completion_id": completion_id,
+                        "failure_category": "permanent",
+                        "error_message": "Invalid audio part metadata.",
+                        "internal_error": f"Part entry at index {idx} is not an object",
+                    }
+                )
+                return
+            r2_key = str(p.get("r2_key") or "")
             if not _is_safe_space_r2_key(r2_key, user_id, space_id):
-                raise ValueError("Invalid R2 key namespace")
+                send_cb(
+                    {
+                        "status": "failed",
+                        "completion_id": completion_id,
+                        "failure_category": "permanent",
+                        "error_message": "Invalid audio storage path.",
+                        "internal_error": f"Rejected unsafe R2 key namespace at index {idx}",
+                    }
+                )
+                return
 
             local_audio = tmpdir / f"part_{idx + 1}.audio"
             s3.download_file(r2_bucket, r2_key, str(local_audio), Config=dl_cfg)
@@ -1975,6 +1995,11 @@ def enqueue_ingest():
                     return JSONResponse({"ok": False, "error": f"Missing field: {k}"}, status_code=400)
             if not isinstance(payload.get("parts"), list):
                 return JSONResponse({"ok": False, "error": "Field 'parts' must be an array"}, status_code=400)
+            uid = str(payload.get("user_id") or "")
+            sid = str(payload.get("space_id") or "")
+            for idx, part in enumerate(payload["parts"]):
+                if not isinstance(part, dict) or not _is_safe_space_r2_key(str(part.get("r2_key") or ""), uid, sid):
+                    return JSONResponse({"ok": False, "error": f"Invalid R2 key at parts[{idx}]"}, status_code=400)
         except Exception as exc:
             return JSONResponse({"ok": False, "error": f"Missing or invalid payload: {exc}"}, status_code=400)
 

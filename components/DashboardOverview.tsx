@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Zap, Play, ListPlus, Loader, CheckCircle, XCircle, AlertCircle,
   Copy, Check, Github, ExternalLink, Library, FileText, ChevronRight, Radio, Cloud,
@@ -57,6 +57,15 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   const [submitting, setSubmitting] = useState<'run' | 'queue' | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const quickIngestInputRef = useRef<HTMLInputElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const [copied, setCopied] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -105,10 +114,17 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   const handleCopyRss = () => {
+    if (!navigator.clipboard?.writeText) return;
     navigator.clipboard.writeText(rssUrl).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    }).catch(() => {});
   };
 
   const handlePresubmit = () => {

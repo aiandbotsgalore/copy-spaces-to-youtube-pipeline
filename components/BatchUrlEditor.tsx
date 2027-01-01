@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle,
@@ -124,6 +124,14 @@ const BatchUrlEditor: React.FC<Props> = ({
     currentUrl?: string;
   } | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const urls = config.batchUrls || [];
   const hasCredentials = !!(config.githubToken && config.ownerName && config.repoName);
@@ -250,6 +258,7 @@ const BatchUrlEditor: React.FC<Props> = ({
         }
       }
 
+      if (!mountedRef.current) return;
       if (urlsToAdd.length === 0) {
         setNotice({
           kind: 'success',
@@ -269,6 +278,7 @@ const BatchUrlEditor: React.FC<Props> = ({
         urlsToAdd,
         commitMsg
       );
+      if (!mountedRef.current) return;
 
       const dupMessage = duplicatesSkipped > 0 ? ` (${duplicatesSkipped} existing duplicates skipped)` : '';
       setNotice({
@@ -278,13 +288,14 @@ const BatchUrlEditor: React.FC<Props> = ({
         count: result.addedCount,
       });
     } catch (error) {
+      if (!mountedRef.current) return;
       setNotice({
         kind: 'error',
         message: friendlyGitHubError(error, 'queue'),
         action: 'queue',
       });
     } finally {
-      setActiveAction(null);
+      if (mountedRef.current) setActiveAction(null);
     }
   };
 
@@ -318,11 +329,13 @@ const BatchUrlEditor: React.FC<Props> = ({
     try {
       for (let i = 0; i < validUrls.length; i++) {
         const targetUrl = validUrls[i];
-        setDispatchProgress({
-          current: i + 1,
-          total: validUrls.length,
-          currentUrl: targetUrl,
-        });
+        if (mountedRef.current) {
+          setDispatchProgress({
+            current: i + 1,
+            total: validUrls.length,
+            currentUrl: targetUrl,
+          });
+        }
 
         try {
           await dispatchWorkflow(token, owner, repo, 'ingest.yml', {
@@ -341,6 +354,7 @@ const BatchUrlEditor: React.FC<Props> = ({
         }
       }
 
+      if (!mountedRef.current) return;
       if (failedUrls.length === 0) {
         setNotice({
           kind: 'success',
@@ -357,14 +371,17 @@ const BatchUrlEditor: React.FC<Props> = ({
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setNotice({
         kind: 'error',
         message: friendlyGitHubError(error, 'dispatch'),
         action: 'dispatch',
       });
     } finally {
-      setActiveAction(null);
-      setDispatchProgress(null);
+      if (mountedRef.current) {
+        setActiveAction(null);
+        setDispatchProgress(null);
+      }
     }
   };
 
@@ -397,7 +414,7 @@ const BatchUrlEditor: React.FC<Props> = ({
       <div className="space-y-6">
         {/* URL Input Box */}
         <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor="batch-urls-input" className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
               Paste or Enter Space URLs
             </label>
@@ -406,7 +423,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                 type="button"
                 onClick={handlePasteClipboard}
                 disabled={isLoading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-slate-400 hover:text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-xs text-slate-400 hover:text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
                 title="Paste from clipboard"
               >
                 <Copy size={12} />
@@ -468,7 +485,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                     type="button"
                     onClick={deduplicateStaged}
                     disabled={isLoading}
-                    className="px-2.5 py-1 text-slate-400 hover:text-slate-200 bg-slate-800/80 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-slate-400 hover:text-slate-200 bg-slate-800/80 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
                   >
                     Deduplicate
                   </button>
@@ -477,7 +494,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                   type="button"
                   onClick={clearAll}
                   disabled={isLoading}
-                  className="px-2.5 py-1 text-slate-400 hover:text-rose-400 bg-slate-800/80 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-slate-400 hover:text-rose-400 bg-slate-800/80 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
                 >
                   Clear all
                 </button>
@@ -496,6 +513,16 @@ const BatchUrlEditor: React.FC<Props> = ({
               {platformCounts.youtube && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/10 text-rose-300 border border-rose-500/20 font-medium">
                   <Youtube size={12} /> {platformCounts.youtube} YouTube
+                </span>
+              )}
+              {platformCounts.clubhouse && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-medium">
+                  <Mic2 size={12} /> {platformCounts.clubhouse} Clubhouse
+                </span>
+              )}
+              {platformCounts.linkedin && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-500/10 text-blue-300 border border-blue-500/20 font-medium">
+                  <Linkedin size={12} /> {platformCounts.linkedin} LinkedIn
                 </span>
               )}
               {platformCounts.url && (
@@ -544,6 +571,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                       value={u}
                       onChange={e => updateUrl(i, e.target.value)}
                       disabled={isLoading}
+                      aria-label={`Batch URL ${i + 1}`}
                       className={`flex-1 min-w-0 bg-transparent text-xs font-mono focus:outline-none focus:underline ${
                         isValid ? 'text-slate-200' : 'text-rose-400'
                       }`}
@@ -566,7 +594,8 @@ const BatchUrlEditor: React.FC<Props> = ({
                       type="button"
                       onClick={() => removeUrl(i)}
                       disabled={isLoading}
-                      className="p-1 text-slate-500 hover:text-rose-400 opacity-60 group-hover:opacity-100 transition-all rounded hover:bg-rose-500/10 cursor-pointer flex-shrink-0"
+                      aria-label={`Remove URL ${i + 1}`}
+                      className="p-2 sm:p-1 text-slate-500 hover:text-rose-400 opacity-70 sm:opacity-60 group-hover:opacity-100 transition-all rounded hover:bg-rose-500/10 cursor-pointer flex-shrink-0"
                       title="Remove URL"
                     >
                       <Trash2 size={13} />
@@ -639,7 +668,7 @@ const BatchUrlEditor: React.FC<Props> = ({
             </p>
 
             {isLoading && dispatchProgress && (
-              <div className="mb-4 p-2.5 bg-slate-950/80 border border-indigo-500/30 rounded-lg text-xs space-y-1.5">
+              <div role="status" className="mb-4 p-2.5 bg-slate-950/80 border border-indigo-500/30 rounded-lg text-xs space-y-1.5">
                 <div className="flex items-center justify-between text-indigo-300">
                   <span className="flex items-center gap-1.5">
                     <Loader size={13} className="animate-spin text-indigo-400" />
