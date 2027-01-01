@@ -107,7 +107,11 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   const [settingsNotice, setSettingsNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const copyTimerRef = useRef<number | null>(null);
-  const checkSeqRef = useRef(0);
+  const feedCheckSeqRef = useRef<Record<FeedKey, number>>({
+    'podcast.xml': 0,
+    'clips.xml': 0,
+    'podcast_archive.xml': 0,
+  });
 
   useEffect(() => {
     return () => {
@@ -142,7 +146,12 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
 
   const checkAllFeeds = useCallback(async () => {
     if (mode === 'unconfigured') return;
-    const seq = ++checkSeqRef.current;
+    const keys: FeedKey[] = ['podcast.xml', 'clips.xml', 'podcast_archive.xml'];
+    const seqs: Record<FeedKey, number> = {
+      'podcast.xml': ++feedCheckSeqRef.current['podcast.xml'],
+      'clips.xml': ++feedCheckSeqRef.current['clips.xml'],
+      'podcast_archive.xml': ++feedCheckSeqRef.current['podcast_archive.xml'],
+    };
 
     setHealthByFeed(prev => ({
       'podcast.xml': { ...prev['podcast.xml'], url: urls['podcast.xml'], status: 'loading', errorMessage: '', warningMessage: '' },
@@ -150,30 +159,28 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
       'podcast_archive.xml': { ...prev['podcast_archive.xml'], url: urls['podcast_archive.xml'], status: 'loading', errorMessage: '', warningMessage: '' },
     }));
 
-    const keys: FeedKey[] = ['podcast.xml', 'clips.xml', 'podcast_archive.xml'];
     const results = await Promise.all(
       keys.map(key => checkRssFeedHealth(urls[key], key, mode))
     );
 
-    if (seq !== checkSeqRef.current) return;
-    setHealthByFeed({
-      'podcast.xml': results[0],
-      'clips.xml': results[1],
-      'podcast_archive.xml': results[2],
-    });
+    setHealthByFeed(prev => ({
+      'podcast.xml': seqs['podcast.xml'] === feedCheckSeqRef.current['podcast.xml'] ? results[0] : prev['podcast.xml'],
+      'clips.xml': seqs['clips.xml'] === feedCheckSeqRef.current['clips.xml'] ? results[1] : prev['clips.xml'],
+      'podcast_archive.xml': seqs['podcast_archive.xml'] === feedCheckSeqRef.current['podcast_archive.xml'] ? results[2] : prev['podcast_archive.xml'],
+    }));
   }, [mode, urls]);
 
   const checkSingleFeed = useCallback(
     async (feed: FeedKey) => {
       const targetUrl = urls[feed];
       if (!targetUrl || mode === 'unconfigured') return;
-      const seq = checkSeqRef.current;
+      const seq = ++feedCheckSeqRef.current[feed];
       setHealthByFeed(prev => ({
         ...prev,
         [feed]: { ...prev[feed], url: targetUrl, status: 'loading', errorMessage: '', warningMessage: '' },
       }));
       const result = await checkRssFeedHealth(targetUrl, feed, mode);
-      if (seq !== checkSeqRef.current) return;
+      if (seq !== feedCheckSeqRef.current[feed]) return;
       setHealthByFeed(prev => ({ ...prev, [feed]: result }));
     },
     [mode, urls]
@@ -182,6 +189,9 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   // Automatically check all three feeds whenever URLs change (Cloud, GitHub, or Demo)
   useEffect(() => {
     if (mode === 'unconfigured') {
+      feedCheckSeqRef.current['podcast.xml'] += 1;
+      feedCheckSeqRef.current['clips.xml'] += 1;
+      feedCheckSeqRef.current['podcast_archive.xml'] += 1;
       setHealthByFeed({
         'podcast.xml': createIdleFeedHealth('podcast.xml'),
         'clips.xml': createIdleFeedHealth('clips.xml'),
@@ -541,7 +551,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                     disabled={health.status === 'loading'}
                     title={`Recheck ${spec.file}`}
                     aria-label={`Recheck ${spec.file}`}
-                    className="p-1 text-slate-500 hover:text-slate-200 disabled:opacity-40 transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+                    className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 text-slate-500 hover:text-slate-200 disabled:opacity-40 transition-colors cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
                   >
                     <RefreshCw size={12} className={health.status === 'loading' ? 'animate-spin' : ''} />
                   </button>
@@ -623,7 +633,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveGuide(guide.id)}
-                  className={`shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
+                  className={`shrink-0 min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
                     active
                       ? 'bg-indigo-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -763,7 +773,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
               <button
                 type="button"
                 onClick={() => void checkSingleFeed(selectedFeed)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3.5 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg transition-colors cursor-pointer"
               >
                 <RefreshCw size={12} />
                 Retry check
@@ -812,7 +822,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                       href={ep.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-2 text-slate-500 hover:text-slate-200 transition-colors shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+                      className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 text-slate-500 hover:text-slate-200 transition-colors shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
                       title="Open direct audio file"
                       aria-label={`Open direct audio for ${ep.title}`}
                     >
@@ -829,7 +839,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
               <button
                 type="button"
                 onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
-                className="px-4 py-1.5 text-xs font-semibold text-indigo-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                className="min-h-[38px] sm:min-h-0 px-4 py-1.5 text-xs font-semibold text-indigo-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors cursor-pointer"
               >
                 Show more ({(activeHealth.episodes.length - visibleCount).toLocaleString()} remaining)
               </button>

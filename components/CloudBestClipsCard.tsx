@@ -89,6 +89,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
   // Lightweight scoped audio preview player for exact `[startSec, endSec]` snippet playback
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const previewEndRef = useRef<number | null>(null);
+  const savedMsgTimerRef = useRef<number | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState('');
@@ -106,6 +107,9 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
 
   useEffect(() => {
     return () => {
+      if (savedMsgTimerRef.current !== null) {
+        window.clearTimeout(savedMsgTimerRef.current);
+      }
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.removeAttribute('src');
@@ -239,7 +243,11 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
       setSavedClips(prev => [savedRef, ...prev]);
       setJustSavedMsg(`Saved "${res.clip.title}" to clips.xml.`);
       onClipSaved?.(savedRef);
-      window.setTimeout(() => setJustSavedMsg(''), 4000);
+      if (savedMsgTimerRef.current !== null) window.clearTimeout(savedMsgTimerRef.current);
+      savedMsgTimerRef.current = window.setTimeout(() => {
+        setJustSavedMsg('');
+        savedMsgTimerRef.current = null;
+      }, 4000);
     } catch (err) {
       setError((err as Error).message || 'Could not cut this clip right now.');
     } finally {
@@ -292,7 +300,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
               type="button"
               disabled={finding || loading}
               onClick={() => void runFind(suggestions.length > 0)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1 text-[11px] font-medium rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
             >
               {finding
                 ? <Loader2 size={11} className="animate-spin text-amber-300" />
@@ -305,7 +313,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
               type="button"
               onClick={() => { stopPreview(); onClose(); }}
               aria-label="Close Best Clips"
-              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X size={13} />
             </button>
@@ -345,7 +353,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
             type="button"
             disabled={finding}
             onClick={() => void runFind(false)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition-colors cursor-pointer disabled:opacity-50"
           >
             <Scissors size={12} />
             <span>Find Best Clips</span>
@@ -398,7 +406,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleTogglePreview(s)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
                         isPreviewing
                           ? 'bg-amber-500 text-slate-950 border-amber-400'
                           : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
@@ -419,7 +427,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                     <button
                       type="button"
                       onClick={() => { stopPreview(); onJumpToSec(s.startSec); }}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 sm:py-1 text-[11px] font-medium rounded-md bg-slate-800/70 hover:bg-slate-700 text-slate-300 border border-slate-700/80 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-md bg-slate-800/70 hover:bg-slate-700 text-slate-300 border border-slate-700/80 transition-colors cursor-pointer"
                     >
                       Jump
                     </button>
@@ -431,8 +439,8 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                         <Check size={11} /> In clips.xml
                       </span>
                       <a
-                        href={`${savedMatch.mediaUrl}?download=1`}
-                        className="p-1.5 sm:p-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+                        href={`${savedMatch.mediaUrl}${savedMatch.mediaUrl.includes('?') ? '&' : '?'}download=1`}
+                        className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 sm:p-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
                         title="Download clip audio"
                         aria-label={`Download ${savedMatch.title}`}
                       >
@@ -444,7 +452,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                       type="button"
                       disabled={Boolean(cuttingId)}
                       onClick={() => void handleCutClip(s)}
-                      className="inline-flex items-center gap-1 ml-auto px-2.5 py-1.5 sm:py-1 text-[11px] font-semibold rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition-colors cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 ml-auto min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-semibold rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {isCutting ? <Loader2 size={11} className="animate-spin" /> : <Scissors size={11} />}
                       <span>{isCutting ? 'Cutting…' : 'Cut to clips.xml'}</span>

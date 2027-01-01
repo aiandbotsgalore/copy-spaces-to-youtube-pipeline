@@ -32,6 +32,7 @@ export const CloudClipsView: React.FC = () => {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [playingClipId, setPlayingClipId] = useState<string | null>(null);
   const [playError, setPlayError] = useState('');
 
@@ -51,6 +52,9 @@ export const CloudClipsView: React.FC = () => {
   useEffect(() => {
     void load();
     return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.removeAttribute('src');
@@ -108,9 +112,16 @@ export const CloudClipsView: React.FC = () => {
     const url = cloudFeeds?.clips;
     if (!url) return;
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
       await navigator.clipboard.writeText(url);
       setCopiedRss(true);
-      window.setTimeout(() => setCopiedRss(false), 2500);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedRss(false);
+        copyTimerRef.current = null;
+      }, 2500);
     } catch {
       setError('Could not copy feed URL. Please copy it from Podcast Feeds.');
     }
@@ -152,7 +163,7 @@ export const CloudClipsView: React.FC = () => {
             <button
               type="button"
               onClick={() => void handleCopyRss()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 min-h-[36px] sm:min-h-0 px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
             >
               {copiedRss ? <Check size={14} className="text-emerald-400" /> : <Radio size={14} />}
               <span>{copiedRss ? 'Copied clips.xml' : 'Copy clips.xml'}</span>
@@ -162,7 +173,7 @@ export const CloudClipsView: React.FC = () => {
             type="button"
             onClick={() => void load()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             <span>Refresh</span>
@@ -236,8 +247,8 @@ export const CloudClipsView: React.FC = () => {
 
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                   <a
-                    href={`${clip.mediaUrl}?download=1`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors"
+                    href={`${clip.mediaUrl}${clip.mediaUrl.includes('?') ? '&' : '?'}download=1`}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors"
                   >
                     <Download size={12} />
                     <span>Download</span>
@@ -249,7 +260,7 @@ export const CloudClipsView: React.FC = () => {
                         type="button"
                         disabled={isDeleting}
                         onClick={() => void handleDelete(clip.id)}
-                        className="px-2.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                        className="min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                       >
                         {isDeleting ? 'Deleting…' : 'Confirm'}
                       </button>
@@ -257,7 +268,7 @@ export const CloudClipsView: React.FC = () => {
                         type="button"
                         disabled={isDeleting}
                         onClick={() => setConfirmDeleteId(null)}
-                        className="px-2 py-1.5 text-xs text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                        className="min-h-[36px] sm:min-h-0 px-2 py-1.5 text-xs text-slate-400 hover:text-white rounded-lg cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -267,7 +278,7 @@ export const CloudClipsView: React.FC = () => {
                       type="button"
                       onClick={() => setConfirmDeleteId(clip.id)}
                       aria-label={`Delete ${clip.title}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
                     >
                       <Trash2 size={12} />
                       <span>Delete</span>

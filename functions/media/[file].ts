@@ -124,6 +124,7 @@ async function resolveMedia(
     if (!obj || !obj.body) return new Response('Not found', { status: 404 });
     const actualTotal = Number.isFinite(obj.size) ? obj.size : totalSize;
     if (actualTotal <= 0 || parsedRange.start >= actualTotal) {
+      await obj.body.cancel().catch(() => {});
       baseHeaders.set('Content-Range', `bytes */${Math.max(0, actualTotal)}`);
       return new Response('Range Not Satisfiable', { status: 416, headers: baseHeaders });
     }

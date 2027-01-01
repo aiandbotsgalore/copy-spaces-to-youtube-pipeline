@@ -175,6 +175,51 @@ describe('rssBuilder and /feeds HEAD support', () => {
     expect(xml).not.toContain('Too Long Unsplit Space');
   });
 
+  it('uses effectiveDuration instead of full Space duration on multi-part items missing part.duration_sec', () => {
+    const xml = buildTriFeedRss({
+      origin: 'https://spacepipe.app',
+      feed: 'podcast.xml',
+      user: makeUser(),
+      spaces: [
+        {
+          space: makeSpace({
+            id: 'sp-multi',
+            title: 'Long Multi-Part Space',
+            duration_sec: 45_000, // 12h 30m total
+            recorded_at: '2026-12-30T10:00:00Z',
+          }),
+          parts: [
+            makePart({
+              id: 'p1',
+              space_id: 'sp-multi',
+              part_number: 1,
+              label: '(Part 1)',
+              part_token: 'tokMultiPart000000000001',
+              duration_sec: 36_000,
+              start_sec: 0,
+              end_sec: 36_000,
+            }),
+            makePart({
+              id: 'p2',
+              space_id: 'sp-multi',
+              part_number: 2,
+              label: '(Part 2)',
+              part_token: 'tokMultiPart000000000002',
+              duration_sec: 0,
+              start_sec: 36_000,
+              end_sec: 45_000,
+            }),
+          ],
+        },
+      ],
+      clips: [],
+    });
+
+    expect(xml).toContain('<itunes:duration>10:00:00</itunes:duration>');
+    expect(xml).toContain('<itunes:duration>0:00</itunes:duration>');
+    expect(xml).not.toContain('<itunes:duration>12:30:00</itunes:duration>');
+  });
+
   it('serves HEAD and GET for RSS feeds with matching Content-Length', async () => {
     const { db } = makeMockDb({
       first: sql => (sql.includes('FROM users') ? makeUser() : null),
@@ -227,6 +272,7 @@ describe('GET /media/[file] range reconciliation', () => {
         return null;
       },
     });
+    let oobBodyCancelled = false;
     const r2: R2BucketLike = {
       async put() {
         return null;
@@ -241,6 +287,9 @@ describe('GET /media/[file] range reconciliation', () => {
             start(c) {
               c.enqueue(new Uint8Array(100));
               c.close();
+            },
+            cancel() {
+              oobBodyCancelled = true;
             },
           }),
           size: 1000, // Actual smaller R2 size
@@ -276,6 +325,7 @@ describe('GET /media/[file] range reconciliation', () => {
     });
     expect(oobRes.status).toBe(416);
     expect(oobRes.headers.get('Content-Range')).toBe('bytes */1000');
+    expect(oobBodyCancelled).toBe(true);
   });
 });
 

@@ -6714,7 +6714,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                     <button
                                       type="button"
                                       onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text, speakerOverride: utterance.speakerOverride }); }}
-                                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-bold whitespace-nowrap max-w-full ${theme.badge} hover:ring-2 hover:ring-indigo-400/60 hover:brightness-110 transition-all cursor-pointer group/tag shadow-sm`}
+                                      className={`inline-flex items-center gap-1.5 min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-lg border text-xs font-bold whitespace-nowrap max-w-full ${theme.badge} hover:ring-2 hover:ring-indigo-400/60 hover:brightness-110 transition-all cursor-pointer group/tag shadow-sm`}
                                       title={`Click to rename ${utterance.speaker} across this episode`}
                                     >
                                       {theme.emoji ? <span className="text-xs shrink-0">{theme.emoji}</span> : <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${theme.dot}`} />}
@@ -6724,7 +6724,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
                                     {/* Timestamp seek button */}
                                     <button onClick={e => { e.stopPropagation(); handlePlayUtterance(utterance.startSec); }}
-                                      className="inline-flex items-center gap-1 text-[11px] font-mono font-medium whitespace-nowrap px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-300 border border-slate-700/60 transition-colors cursor-pointer shrink-0"
+                                      className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 text-[11px] font-mono font-medium whitespace-nowrap px-2 py-1 sm:py-0.5 rounded-md bg-slate-800/80 hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-300 border border-slate-700/60 transition-colors cursor-pointer shrink-0"
                                       title="Seek global player to this turn">
                                       <Play size={9} className="text-indigo-400 fill-indigo-400/40 shrink-0" />
                                       <span>{utterance.startLabel}</span>

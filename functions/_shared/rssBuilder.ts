@@ -142,7 +142,7 @@ export function buildTriFeedRss(input: BuildRssInput): string {
             `      <guid isPermaLink="false">${escapeXml(part.part_token)}</guid>`,
             `      <pubDate>${escapeXml(toRfc2822(space.recorded_at))}</pubDate>`,
             `      <enclosure url="${escapeXml(mediaUrl)}" length="${Math.max(0, Math.floor(part.size_bytes))}" type="${escapeXml(part.mime_type)}" />`,
-            `      <itunes:duration>${escapeXml(formatItunesDuration(part.duration_sec || space.duration_sec))}</itunes:duration>`,
+            `      <itunes:duration>${escapeXml(formatItunesDuration(effectiveDuration))}</itunes:duration>`,
             '      <itunes:explicit>false</itunes:explicit>',
             '    </item>',
           ].join('\n')
