@@ -320,6 +320,147 @@ describe('cloud ingest, transcribe, jobs, and account cleanup hardening', () => 
     expect(body.jobs[1].errorMessage).toContain('Storage limit reached');
   });
 
+  it('flags stalled active jobs and overdue retries, keeps live_wait scoped to url_ingest, and suppresses stale transcribe retry buttons', async () => {
+    vi.spyOn(cloudAuth, 'getAuthenticatedUser').mockResolvedValue(makeUser());
+    const now = Date.now();
+    const minAgo = (m: number) => new Date(now - m * 60_000).toISOString();
+    const { db } = makeMockDb({
+      all: () => [
+        {
+          id: 'job-tr-stale-fail',
+          space_id: 'sp-tr',
+          space_title: 'Retrying Transcript',
+          space_status: 'ready',
+          source_url: 'https://x.com/i/spaces/1MELZdQvPOEOlk',
+          live_wait_until: '2027-01-02T00:00:00.000Z',
+          transcript_r2_key: null,
+          audio_cleared_at: null,
+          job_type: 'transcribe',
+          status: 'failed',
+          stage_label: 'Transcription Failed',
+          progress_pct: 0,
+          failure_category: 'transient',
+          next_retry_at: null,
+          attempts: 3,
+          max_attempts: 3,
+          error_message: 'timeout',
+          started_at: minAgo(50),
+          finished_at: minAgo(40),
+          created_at: minAgo(50),
+        },
+        {
+          id: 'job-tr-active',
+          space_id: 'sp-tr',
+          space_title: 'Retrying Transcript',
+          space_status: 'ready',
+          source_url: 'https://x.com/i/spaces/1MELZdQvPOEOlk',
+          live_wait_until: '2027-01-02T00:00:00.000Z',
+          transcript_r2_key: null,
+          audio_cleared_at: null,
+          job_type: 'transcribe',
+          status: 'queued',
+          stage_label: 'Queued',
+          progress_pct: Number.NaN,
+          failure_category: null,
+          next_retry_at: null,
+          attempts: 0,
+          max_attempts: 0,
+          error_message: null,
+          started_at: minAgo(20),
+          finished_at: null,
+          created_at: minAgo(20),
+        },
+        {
+          id: 'job-overdue-retry',
+          space_id: 'sp-ov',
+          space_title: 'Delayed Retry',
+          space_status: 'queued',
+          source_url: 'https://x.com/i/spaces/1MELZdQvPOEOlk',
+          live_wait_until: null,
+          transcript_r2_key: null,
+          audio_cleared_at: null,
+          job_type: 'url_ingest',
+          status: 'queued',
+          stage_label: 'Retrying…',
+          progress_pct: 8,
+          failure_category: 'transient',
+          next_retry_at: minAgo(20),
+          attempts: 1,
+          max_attempts: 3,
+          error_message: null,
+          started_at: minAgo(30),
+          finished_at: null,
+          created_at: minAgo(30),
+        },
+      ],
+    });
+
+    const res = await getJobs(makeContext(new Request('https://spacepipe.app/api/cloud/jobs'), { CLOUD_DB: db }));
+    const body = (await res.json()) as {
+      ok: boolean;
+      jobs: Array<{
+        id: string;
+        stageLabel: string;
+        progressPct: number;
+        attempts: number;
+        maxAttempts: number;
+        failureCategory: string | null;
+        liveWaitUntil: string | null;
+        isStalled: boolean;
+        canRetry: boolean;
+      }>;
+    };
+
+    expect(res.status).toBe(200);
+    const staleFail = body.jobs.find(j => j.id === 'job-tr-stale-fail')!;
+    const activeTr = body.jobs.find(j => j.id === 'job-tr-active')!;
+    const overdue = body.jobs.find(j => j.id === 'job-overdue-retry')!;
+
+    expect(staleFail.canRetry).toBe(false);
+    expect(activeTr.failureCategory).toBeNull();
+    expect(activeTr.liveWaitUntil).toBeNull();
+    expect(activeTr.progressPct).toBe(0);
+    expect(activeTr.attempts).toBe(1);
+    expect(activeTr.maxAttempts).toBe(3);
+    expect(activeTr.isStalled).toBe(true);
+    expect(activeTr.stageLabel).toContain('Taking longer than usual');
+
+    expect(overdue.isStalled).toBe(true);
+    expect(overdue.stageLabel).toContain('Auto-retry is delayed');
+  });
+
+  it('returns clean JSON 503 when D1 throws in GET /api/cloud/jobs', async () => {
+    vi.spyOn(cloudAuth, 'getAuthenticatedUser').mockResolvedValue(makeUser());
+    const db: D1DatabaseLike = {
+      prepare() {
+        const stmt = {
+          bind() {
+            return stmt;
+          },
+          async first() {
+            return null;
+          },
+          async all() {
+            throw new Error('D1 temporarily unavailable');
+          },
+          async run() {
+            return { results: [], success: true, meta: { changes: 0 } };
+          },
+        };
+        return stmt;
+      },
+      async batch() {
+        return [];
+      },
+    };
+
+    const res = await getJobs(makeContext(new Request('https://spacepipe.app/api/cloud/jobs'), { CLOUD_DB: db }));
+    const body = (await res.json()) as { ok: boolean; error: string };
+    expect(res.status).toBe(503);
+    expect(body.ok).toBe(false);
+    expect(body.error).toContain('Could not load recent jobs');
+  });
+
   it('sweeps both canonical u/{id}/ and legacy users/{id}/ R2 prefixes on account deletion', async () => {
     vi.spyOn(cloudAuth, 'getAuthenticatedUser').mockResolvedValue(makeUser());
     const store = new Set([

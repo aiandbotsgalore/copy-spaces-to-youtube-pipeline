@@ -214,6 +214,42 @@ export async function commitReservedToUsedAtomic(
   ]);
 }
 
+/**
+ * Reverses a previous `commitReservedToUsedAtomic` swap when finalizing the
+ * Space batch fails transiently so the worker callback can retry cleanly.
+ */
+export async function revertUsedToReservedAtomic(
+  db: D1DatabaseLike,
+  userId: string,
+  reservedBytes: number,
+  actualBytes: number
+): Promise<void> {
+  const resDelta = safeNonNegativeBytes(reservedBytes);
+  const useDelta = safeNonNegativeBytes(actualBytes);
+  if (resDelta === 0 && useDelta === 0) return;
+  const nowIso = new Date().toISOString();
+
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE users
+            SET storage_bytes_used = MAX(0, storage_bytes_used - ?),
+                storage_bytes_reserved = storage_bytes_reserved + ?
+          WHERE id = ?`
+      )
+      .bind(useDelta, resDelta, userId),
+    db
+      .prepare(
+        `UPDATE global_stats
+            SET total_bytes_used = MAX(0, total_bytes_used - ?),
+                total_bytes_reserved = total_bytes_reserved + ?,
+                updated_at = ?
+          WHERE id = 1`
+      )
+      .bind(useDelta, resDelta, nowIso),
+  ]);
+}
+
 export async function decrementUsedQuotaAtomic(
   db: D1DatabaseLike,
   userId: string,

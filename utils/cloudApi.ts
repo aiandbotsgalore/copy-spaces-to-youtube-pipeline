@@ -92,6 +92,7 @@ export interface CloudJob {
   attempts?: number;
   maxAttempts?: number;
   liveWaitUntil?: string | null;
+  isStalled?: boolean;
   canRetry?: boolean;
   errorMessage: string | null;
   startedAt: string | null;

@@ -1,4 +1,45 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const sentryCaptured = vi.hoisted(() => ({
+  events: [] as Array<{
+    tags: Record<string, string>;
+    level: string;
+    message?: string;
+    err?: unknown;
+    extra?: Record<string, unknown>;
+  }>,
+}));
+
+vi.mock('@sentry/cloudflare', () => ({
+  withScope(cb: (scope: {
+    setTag: (k: string, v: string) => void;
+    setLevel: (l: string) => void;
+  }) => void) {
+    const tags: Record<string, string> = {};
+    let level = 'info';
+    const scope = {
+      setTag(k: string, v: string) {
+        tags[k] = v;
+      },
+      setLevel(l: string) {
+        level = l;
+      },
+    };
+    cb(scope);
+    const last = sentryCaptured.events[sentryCaptured.events.length - 1];
+    if (last && Object.keys(last.tags).length === 0) {
+      last.tags = tags;
+      last.level = level;
+    }
+  },
+  captureMessage(message: string, level = 'warning') {
+    sentryCaptured.events.push({ tags: {}, level, message });
+  },
+  captureException(err: unknown, hint?: { extra?: Record<string, unknown> }) {
+    sentryCaptured.events.push({ tags: {}, level: 'error', err, extra: hint?.extra });
+  },
+}));
+
 import { signHmacSha256 } from '../../functions/_shared/cloudCrypto';
 import * as cloudAlerts from '../../functions/_shared/cloudAlerts';
 import * as cloudQuota from '../../functions/_shared/cloudQuota';
@@ -8,9 +49,10 @@ import { onRequestPost as onJobCallbackPost } from '../../functions/api/cloud/in
 const SECRET = 'test-callback-secret';
 
 async function sendCallback(
-  payload: Record<string, unknown>,
+  payload: unknown,
   db: any,
-  r2: any = { delete: vi.fn(async () => {}) }
+  r2: any = { delete: vi.fn(async () => {}) },
+  opts?: { sentryDsn?: string; waitUntilQueue?: Promise<unknown>[] }
 ) {
   const rawBody = JSON.stringify(payload);
   const ts = String(Math.floor(Date.now() / 1000));
@@ -29,9 +71,12 @@ async function sendCallback(
       CLOUD_DB: db,
       CLOUD_R2: r2,
       INGEST_WORKER_SECRET: SECRET,
+      ...(opts?.sentryDsn ? { SENTRY_DSN: opts.sentryDsn } : {}),
     },
     params: {},
-    waitUntil: () => {},
+    waitUntil: (p: Promise<unknown>) => {
+      opts?.waitUntilQueue?.push(p);
+    },
   });
   return { status: res.status, json: (await res.json()) as Record<string, any> };
 }
@@ -83,7 +128,12 @@ function makeStatefulDb(
             if (sql.includes('completion_id IS NULL') && job.completion_id !== null) {
               return { results: [], success: true, meta: { changes: 0 } };
             }
-            if (sql.includes('SET completion_id = ?')) {
+            if (sql.includes('AND completion_id = ?') && job.completion_id !== stmt.args[1]) {
+              return { results: [], success: true, meta: { changes: 0 } };
+            }
+            if (sql.includes('SET completion_id = NULL')) {
+              job.completion_id = null;
+            } else if (sql.includes('SET completion_id = ?')) {
               job.completion_id = stmt.args[0];
             } else if (sql.includes("SET status = 'ready'")) {
               job.status = 'ready';
@@ -106,6 +156,9 @@ function makeStatefulDb(
               return { results: [], success: true, meta: { changes: 0 } };
             }
             if (sql.includes("status != 'deleting'") && space.status === 'deleting') {
+              return { results: [], success: true, meta: { changes: 0 } };
+            }
+            if (sql.includes('completion_id = ?') && (job.id !== stmt.args[6] || job.completion_id !== stmt.args[7] || job.status !== 'ready')) {
               return { results: [], success: true, meta: { changes: 0 } };
             }
             spaceUpdates.push(sql);
@@ -139,6 +192,7 @@ function makeStatefulDb(
 describe('POST /api/cloud/internal/job-callback resilience', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    sentryCaptured.events = [];
     vi.spyOn(cloudTranscribe, 'enqueueCloudTranscription').mockResolvedValue({
       ok: true,
       jobId: 'tr_auto_1',
@@ -474,5 +528,290 @@ describe('POST /api/cloud/internal/job-callback resilience', () => {
     expect(t2.status).toBe(200);
     expect([Boolean(t1.json.duplicate), Boolean(t2.json.duplicate)].sort()).toEqual([false, true]);
     expect(trDb.spaceUpdates).toHaveLength(1);
+  });
+
+  it('rejects null/array JSON payloads and malformed parts entries with HTTP 400', async () => {
+    const db = makeStatefulDb({
+      id: 'j_malformed',
+      space_id: 's_mal',
+      user_id: 'u_1',
+      job_type: 'url_ingest',
+      status: 'downloading',
+      reserved_bytes: 52_428_800,
+      attempts: 1,
+      max_attempts: 3,
+      completion_id: null,
+      next_retry_at: null,
+    });
+
+    const rNull = await sendCallback(null, db);
+    const rArr = await sendCallback([], db);
+    const rBadPart = await sendCallback(
+      {
+        job_id: 'j_malformed',
+        space_id: 's_mal',
+        user_id: 'u_1',
+        status: 'ready',
+        parts: [null],
+      },
+      db
+    );
+    const rDotSeg = await sendCallback(
+      {
+        job_id: 'j_malformed',
+        space_id: 's_mal',
+        user_id: 'u_1',
+        status: 'ready',
+        parts: [{ part_number: 1, r2_key: 'u/u_1/spaces/s_mal/./part-1.m4a', size_bytes: 100 }],
+      },
+      db
+    );
+
+    expect(rNull.status).toBe(400);
+    expect(rArr.status).toBe(400);
+    expect(rBadPart.status).toBe(400);
+    expect(rDotSeg.status).toBe(400);
+  });
+
+  it('releases completion_id and reverts quota on transient finalize_batch failure so retry succeeds', async () => {
+    vi.spyOn(cloudQuota, 'commitReservedToUsedAtomic').mockResolvedValue();
+    const revertSpy = vi.spyOn(cloudQuota, 'revertUsedToReservedAtomic').mockResolvedValue();
+    const db = makeStatefulDb({
+      id: 'j_fin_retry',
+      space_id: 's_fin',
+      user_id: 'user-secret-999',
+      job_type: 'url_ingest',
+      status: 'downloading',
+      reserved_bytes: 52_428_800,
+      attempts: 1,
+      max_attempts: 3,
+      completion_id: null,
+      next_retry_at: null,
+    });
+    const origBatch = db.batch.bind(db);
+    let failOnce = true;
+    db.batch = async (stmts: any[]) => {
+      if (failOnce && stmts.some((s: any) => s.sql.includes('INSERT INTO space_parts'))) {
+        failOnce = false;
+        throw new Error('D1 temporarily unavailable');
+      }
+      return origBatch(stmts);
+    };
+
+    const payload = {
+      job_id: 'j_fin_retry',
+      space_id: 's_fin',
+      user_id: 'user-secret-999',
+      status: 'ready',
+      completion_id: 'done-1',
+      duration_sec: Number.NaN,
+      parts: [{ part_number: 1, r2_key: 'u/user-secret-999/spaces/s_fin/part-1.m4a', size_bytes: 4096 }],
+    };
+
+    const first = await sendCallback(payload, db, undefined, { sentryDsn: 'https://k@sentry.example/1' });
+    expect(first.status).toBe(500);
+    expect(db.job.completion_id).toBeNull();
+    expect(revertSpy).toHaveBeenCalledTimes(1);
+    expect(sentryCaptured.events).toHaveLength(1);
+    expect(sentryCaptured.events[0].tags).toMatchObject({
+      job_id: 'j_fin_retry',
+      space_id: 's_fin',
+      callback_phase: 'finalize_batch',
+    });
+    expect(sentryCaptured.events[0].tags.user_id).toBeUndefined();
+
+    const retry = await sendCallback(payload, db);
+    expect(retry.status).toBe(200);
+    expect(retry.json.duplicate).toBeUndefined();
+    expect(retry.json.status).toBe('ready');
+    expect(db.job.status).toBe('ready');
+    expect(db.insertedParts).toHaveLength(1);
+  });
+
+  it('keeps uploaded R2 parts on transient D1 quota-commit errors and deletes them only on quota collisions', async () => {
+    const r2Transient = { delete: vi.fn(async () => {}) };
+    vi.spyOn(cloudQuota, 'commitReservedToUsedAtomic').mockRejectedValueOnce(new Error('D1 network reset'));
+    const db1 = makeStatefulDb({
+      id: 'j_quota_d1',
+      space_id: 's_qd1',
+      user_id: 'u_1',
+      job_type: 'url_ingest',
+      status: 'downloading',
+      reserved_bytes: 52_428_800,
+      attempts: 1,
+      max_attempts: 3,
+      completion_id: null,
+      next_retry_at: null,
+    });
+    const r1 = await sendCallback(
+      {
+        job_id: 'j_quota_d1',
+        space_id: 's_qd1',
+        user_id: 'u_1',
+        status: 'ready',
+        completion_id: 'c_1',
+        parts: [{ part_number: 1, r2_key: 'u/u_1/spaces/s_qd1/part-1.m4a', size_bytes: 2048 }],
+      },
+      db1,
+      r2Transient
+    );
+    expect(r1.status).toBe(500);
+    expect(r2Transient.delete).not.toHaveBeenCalled();
+    expect(db1.job.completion_id).toBeNull();
+
+    const r2Quota = { delete: vi.fn(async () => {}) };
+    vi.spyOn(cloudQuota, 'commitReservedToUsedAtomic').mockRejectedValueOnce(
+      new Error('CHECK constraint failed: storage_bytes_used + storage_bytes_reserved <= storage_quota_bytes')
+    );
+    vi.spyOn(cloudQuota, 'releaseReservedQuotaAtomic').mockResolvedValue();
+    const db2 = makeStatefulDb({
+      id: 'j_quota_full',
+      space_id: 's_qf',
+      user_id: 'u_1',
+      job_type: 'url_ingest',
+      status: 'downloading',
+      reserved_bytes: 52_428_800,
+      attempts: 1,
+      max_attempts: 3,
+      completion_id: null,
+      next_retry_at: null,
+    });
+    const r2Res = await sendCallback(
+      {
+        job_id: 'j_quota_full',
+        space_id: 's_qf',
+        user_id: 'u_1',
+        status: 'ready',
+        completion_id: 'c_2',
+        parts: [{ part_number: 1, r2_key: 'u/u_1/spaces/s_qf/part-1.m4a', size_bytes: 2048 }],
+      },
+      db2,
+      r2Quota
+    );
+    expect(r2Res.status).toBe(409);
+    expect(r2Quota.delete).toHaveBeenCalledWith('u/u_1/spaces/s_qf/part-1.m4a');
+    expect(db2.job.status).toBe('failed');
+  });
+
+  it('finalizes transcribe ready atomically and returns 500 without stranding ready status on D1 error', async () => {
+    const db = makeStatefulDb(
+      {
+        id: 'j_tr_atomic',
+        space_id: 's_tr_a',
+        user_id: 'u_1',
+        job_type: 'transcribe',
+        status: 'downloading',
+        reserved_bytes: 0,
+        attempts: 1,
+        max_attempts: 3,
+        completion_id: null,
+        next_retry_at: null,
+      },
+      { id: 's_tr_a', user_id: 'u_1', status: 'ready' }
+    );
+    db.batch = async () => {
+      throw new Error('D1 overloaded');
+    };
+
+    const res = await sendCallback(
+      {
+        job_id: 'j_tr_atomic',
+        space_id: 's_tr_a',
+        user_id: 'u_1',
+        status: 'ready',
+        transcript_r2_key: 'u/u_1/spaces/s_tr_a/transcript.json',
+      },
+      db,
+      undefined,
+      { sentryDsn: 'https://k@sentry.example/1' }
+    );
+    expect(res.status).toBe(500);
+    expect(db.job.status).toBe('downloading');
+    expect(db.space.transcript_r2_key).toBeUndefined();
+    expect(sentryCaptured.events[0].tags.callback_phase).toBe('transcribe_finalize');
+  });
+
+  it('scrubs raw user IDs, emails, and R2 user prefixes from Sentry failure messages', async () => {
+    vi.spyOn(cloudQuota, 'releaseReservedQuotaAtomic').mockResolvedValue();
+    vi.spyOn(cloudAlerts, 'sendFailureAlert').mockResolvedValue({
+      discordSent: false,
+      emailSent: false,
+    });
+    const db = makeStatefulDb({
+      id: 'j_pii',
+      space_id: 's_pii',
+      user_id: 'usr-private-abc',
+      job_type: 'url_ingest',
+      status: 'downloading',
+      reserved_bytes: 52_428_800,
+      attempts: 3,
+      max_attempts: 3,
+      completion_id: null,
+      next_retry_at: null,
+    });
+
+    const res = await sendCallback(
+      {
+        job_id: 'j_pii',
+        space_id: 's_pii',
+        user_id: 'usr-private-abc',
+        status: 'failed',
+        failure_category: 'not_a_real_category',
+        internal_error: 'Failed uploading u/usr-private-abc/spaces/s_pii/part-1.m4a for alice@example.com (usr-private-abc)',
+      },
+      db,
+      undefined,
+      { sentryDsn: 'https://k@sentry.example/1' }
+    );
+
+    expect(res.status).toBe(200);
+    expect(sentryCaptured.events).toHaveLength(1);
+    const ev = sentryCaptured.events[0];
+    expect(ev.tags).toMatchObject({
+      job_id: 'j_pii',
+      space_id: 's_pii',
+      failure_category: 'transient',
+      callback_phase: 'terminal_failure',
+    });
+    expect(ev.tags.user_id).toBeUndefined();
+    expect(ev.message).not.toContain('usr-private-abc');
+    expect(ev.message).not.toContain('alice@example.com');
+    expect(ev.message).toContain('[user]');
+    expect(ev.message).toContain('[email]');
+  });
+
+  it('reports auto-transcribe enqueue errors to Sentry instead of silently swallowing them', async () => {
+    vi.spyOn(cloudQuota, 'commitReservedToUsedAtomic').mockResolvedValue();
+    vi.spyOn(cloudTranscribe, 'enqueueCloudTranscription').mockRejectedValueOnce(new Error('Modal unreachable'));
+    const db = makeStatefulDb({
+      id: 'j_auto_tr_err',
+      space_id: 's_auto_tr',
+      user_id: 'u_1',
+      job_type: 'url_ingest',
+      status: 'downloading',
+      reserved_bytes: 52_428_800,
+      attempts: 1,
+      max_attempts: 3,
+      completion_id: null,
+      next_retry_at: null,
+    });
+    const waitUntilQueue: Promise<unknown>[] = [];
+
+    const res = await sendCallback(
+      {
+        job_id: 'j_auto_tr_err',
+        space_id: 's_auto_tr',
+        user_id: 'u_1',
+        status: 'ready',
+        parts: [{ part_number: 1, r2_key: 'u/u_1/spaces/s_auto_tr/part-1.m4a', size_bytes: 1024 }],
+      },
+      db,
+      undefined,
+      { sentryDsn: 'https://k@sentry.example/1', waitUntilQueue }
+    );
+    await Promise.allSettled(waitUntilQueue);
+
+    expect(res.status).toBe(200);
+    expect(sentryCaptured.events.some(e => e.tags.callback_phase === 'auto_transcribe_enqueue')).toBe(true);
   });
 });
