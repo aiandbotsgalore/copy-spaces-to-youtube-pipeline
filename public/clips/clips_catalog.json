@@ -65303,25 +65303,23 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/09h35m48s_What_Are_Orbs_Glowing_With.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260220_1ynJOZlqnpWGR::749000_cc88bae0",
-    "release_tag": "20260220_1ynJOZlqnpWGR",
-    "episode": "UAP AFTER DARK 🔥",
-    "episode_date": "2022-08-17",
-    "title": "Sunglasses Coneheads or Ghost Boobs",
+    "title": "Sunglasses, Coneheads, or Ghost Boobs?",
     "category": "Humor & Banter",
-    "start_seconds": 749.0,
-    "end_seconds": 809.0,
-    "duration": 60.0,
+    "start_seconds": 749.7,
+    "end_seconds": 805.4,
     "speakers": [
-      "Speaker"
+      "Speaker A",
+      "Speaker B"
     ],
     "viral_score": 5.5,
     "reason": "The escalating, absurd interpretations of a paranormal image, from human with sunglasses to a conehead, culminating in Speaker A's hilarious assertion that it looks like a \"boob\" or \"nipple,\" creates a highly entertaining and memorable moment, followed by Speaker B's exasperated reaction.",
     "transcript_snippet": "Speaker A: Yeah, that doesn't look like, uh, like an alien. It looks like a human being with like sunglasses. Speaker B: A human being with sunglasses? It looks like a conehead to me. Speaker A: It looks like a boob. Speaker B: Oh my God. Speaker A: Doesn't it? Like when you see, like, like at first I am— it's not moving, but then when you move, like the, um, the image pulls up into like the center of that box, right? And it looks like, like a boob, like a nipple kind of. Speaker B: Where? I don't see it. Speaker A: Um, on the— you said look to the bottom right, there was something there in that video. Speaker B: Yeah. Speaker A: And yeah, it totally looks like a boob. Speaker B: Oh God, I'm gonna— I'll have to screenshot it and circle it for you guys. Everyone's thinking of boobs here. Okay, so let me screenshot it and show you guys.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/12m29s_Sunglasses_Coneheads_or_Ghost_Boobs.mp3",
+    "episode": "UAP AFTER DARK 🔥",
+    "duration": 55.7,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/12m29s_Sunglasses_Coneheads_or_Ghost_Boobs.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/12m29s_Sunglasses_Coneheads_or_Ghost_Boobs.mp3",
+    "schema_version": 2,
+    "release_tag": "20260220_1ynJOZlqnpWGR",
+    "episode_date": "2022-08-17",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -65329,28 +65327,29 @@
       "audio_energy_0_3": 1.62,
       "works_standalone": 0.66,
       "not_filler": 0.91
-    }
+    },
+    "id": "20260220_1ynJOZlqnpWGR::749700_428cd899",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/12m29s_Sunglasses_Coneheads_or_Ghost_Boobs.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/12m29s_Sunglasses_Coneheads_or_Ghost_Boobs.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260220_1ynJOZlqnpWGR::1010000_4f19ab10",
-    "release_tag": "20260220_1ynJOZlqnpWGR",
-    "episode": "UAP AFTER DARK 🔥",
-    "episode_date": "2022-08-17",
-    "title": "The Humongous Nipple vs Pizza Time",
+    "title": "The Humongous Nipple vs. Pizza Time",
     "category": "Humor & Banter",
-    "start_seconds": 1010.0,
-    "end_seconds": 1070.0,
-    "duration": 60.0,
+    "start_seconds": 1010.1,
+    "end_seconds": 1036.1,
     "speakers": [
-      "Speaker"
+      "Speaker A",
+      "Speaker B"
     ],
     "viral_score": 6.3,
     "reason": "Speaker B's emphatic (and humorous) insistence that a paranormal image is \"the humongous nipple,\" followed by her abrupt declaration of needing to eat pizza, provides a comedic and unexpected end to the discussion.",
     "transcript_snippet": "Speaker A: What are you, uh, what are you pointing at? Speaker B: Uh, the circled thing that I have circled there? Speaker A: Oh yeah, that's that dude's head. Speaker B: Well, the little protruding thing in that like lit up area, that is on the closet. The boob. Yeah, the nipple. The humongous nipple. There, that. Okay, I'm gonna do— I'm gonna stop talking. I have a pizza. It's sitting right here.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/16m50s_The_Humongous_Nipple_vs_Pizza_Time.mp3",
+    "episode": "UAP AFTER DARK 🔥",
+    "duration": 26.0,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m50s_The_Humongous_Nipple_vs_Pizza_Time.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m50s_The_Humongous_Nipple_vs_Pizza_Time.mp3",
+    "schema_version": 2,
+    "release_tag": "20260220_1ynJOZlqnpWGR",
+    "episode_date": "2022-08-17",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -65358,28 +65357,30 @@
       "audio_energy_0_3": 2.02,
       "works_standalone": 0.75,
       "not_filler": 0.94
-    }
+    },
+    "id": "20260220_1ynJOZlqnpWGR::1010100_071f7504",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/16m50s_The_Humongous_Nipple_vs_Pizza_Time.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/16m50s_The_Humongous_Nipple_vs_Pizza_Time.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260220_1ynJOZlqnpWGR::2285000_d5004069",
-    "release_tag": "20260220_1ynJOZlqnpWGR",
-    "episode": "UAP AFTER DARK 🔥",
-    "episode_date": "2022-08-17",
     "title": "Black Triangle UFO Cloaks Like Predator",
     "category": "Wild Stories",
-    "start_seconds": 2285.0,
-    "end_seconds": 2345.0,
-    "duration": 60.0,
+    "start_seconds": 2285.6,
+    "end_seconds": 2363.2,
     "speakers": [
-      "Speaker"
+      "Speaker D",
+      "Speaker I",
+      "Speaker A"
     ],
     "viral_score": 7.5,
     "reason": "Speaker D describes a crazy personal encounter where a black triangle craft hovered over a creek in his backyard and cloaked with a Predator effect the second he raised his phone to take a picture.",
     "transcript_snippet": "There was just a black triangle floating over the creek behind my house... as soon as I lifted my phone up to it, it consciously was aware... and it just cloaked like the Predator effect.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/38m05s_Black_Triangle_UFO_Cloaks_Like_Predator.mp3",
+    "episode": "UAP AFTER DARK 🔥",
+    "duration": 77.6,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/38m05s_Black_Triangle_UFO_Cloaks_Like_Predator.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/38m05s_Black_Triangle_UFO_Cloaks_Like_Predator.mp3",
+    "schema_version": 2,
+    "release_tag": "20260220_1ynJOZlqnpWGR",
+    "episode_date": "2022-08-17",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -65387,28 +65388,29 @@
       "audio_energy_0_3": 1.94,
       "works_standalone": 0.94,
       "not_filler": 0.97
-    }
+    },
+    "id": "20260220_1ynJOZlqnpWGR::2285600_41e46dba",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/38m05s_Black_Triangle_UFO_Cloaks_Like_Predator.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/38m05s_Black_Triangle_UFO_Cloaks_Like_Predator.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260220_1ynJOZlqnpWGR::2792000_25a0c425",
-    "release_tag": "20260220_1ynJOZlqnpWGR",
-    "episode": "UAP AFTER DARK 🔥",
-    "episode_date": "2022-08-17",
-    "title": "What If We Are Just Spaceships For Bacteria",
+    "title": "What If We Are Just Spaceships For Bacteria?",
     "category": "Humor & Banter",
-    "start_seconds": 2792.0,
-    "end_seconds": 2852.0,
-    "duration": 60.0,
+    "start_seconds": 2792.4,
+    "end_seconds": 2833.1,
     "speakers": [
-      "Speaker"
+      "Speaker E",
+      "Speaker I"
     ],
     "viral_score": 6.7,
     "reason": "Speaker E goes down a hilarious late-night high rabbit hole about gut bacteria flying out of humans to form UFOs like vampire bats, before admitting he is just tired and high.",
     "transcript_snippet": "What if your gut bacteria like flies out of you and turns into a UFO, almost like a bat turning into a vampire? ... Dude, what if we're just spaceships for bacteria? ... I'm getting tired and I'm high.",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/46m32s_What_If_We_Are_Just_Spaceships_For_Bacteria.mp3",
+    "episode": "UAP AFTER DARK 🔥",
+    "duration": 40.7,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/46m32s_What_If_We_Are_Just_Spaceships_For_Bacteria.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/46m32s_What_If_We_Are_Just_Spaceships_For_Bacteria.mp3",
+    "schema_version": 2,
+    "release_tag": "20260220_1ynJOZlqnpWGR",
+    "episode_date": "2022-08-17",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -65416,28 +65418,29 @@
       "audio_energy_0_3": 1.91,
       "works_standalone": 0.88,
       "not_filler": 0.97
-    }
+    },
+    "id": "20260220_1ynJOZlqnpWGR::2792400_be84ccc2",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/46m32s_What_If_We_Are_Just_Spaceships_For_Bacteria.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/46m32s_What_If_We_Are_Just_Spaceships_For_Bacteria.mp3"
   },
   {
-    "schema_version": 2,
-    "id": "20260220_1ynJOZlqnpWGR::3085000_84fdbd7b",
-    "release_tag": "20260220_1ynJOZlqnpWGR",
-    "episode": "UAP AFTER DARK 🔥",
-    "episode_date": "2022-08-17",
-    "title": "Are we worshipping mushrooms or penises",
+    "title": "Are we worshipping mushrooms or penises?",
     "category": "Humor & Banter",
-    "start_seconds": 3085.0,
-    "end_seconds": 3145.0,
-    "duration": 60.0,
+    "start_seconds": 3085.3,
+    "end_seconds": 3094.3,
     "speakers": [
-      "Speaker"
+      "Speaker A",
+      "Speaker I"
     ],
     "viral_score": 6.3,
     "reason": "A humorous and unexpected question about ancient religious practices, leading to a playful retort about choosing between two phallic symbols.",
     "transcript_snippet": "Are they like really worshiping mushrooms, or are they worshiping penises? Why did— why, why, why do we have to pick? Can't, can't it be both?",
-    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/51m25s_Are_we_worshipping_mushrooms_or_penises.mp3",
+    "episode": "UAP AFTER DARK 🔥",
+    "duration": 9.0,
     "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/51m25s_Are_we_worshipping_mushrooms_or_penises.mp3",
-    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/51m25s_Are_we_worshipping_mushrooms_or_penises.mp3",
+    "schema_version": 2,
+    "release_tag": "20260220_1ynJOZlqnpWGR",
+    "episode_date": "2022-08-17",
     "decision_judge": "gemini-decision-1",
     "decision_audio_judged": true,
     "decision_breakdown": {
@@ -65445,6 +65448,9 @@
       "audio_energy_0_3": 1.87,
       "works_standalone": 0.85,
       "not_filler": 0.96
-    }
+    },
+    "id": "20260220_1ynJOZlqnpWGR::3085300_ade8c6d0",
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20260220_1ynJOZlqnpWGR/51m25s_Are_we_worshipping_mushrooms_or_penises.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/51m25s_Are_we_worshipping_mushrooms_or_penises.mp3"
   }
 ]
