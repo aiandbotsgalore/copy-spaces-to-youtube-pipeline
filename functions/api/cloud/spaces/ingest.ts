@@ -45,14 +45,18 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     );
   }
 
-  let body: { url?: string };
+  let body: { url?: unknown };
   try {
-    body = (await context.request.json()) as { url?: string };
+    const parsed = await context.request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
+    }
+    body = parsed as { url?: unknown };
   } catch {
     return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
   }
 
-  const check = validatePublicIngestUrl(body.url || '');
+  const check = validatePublicIngestUrl(typeof body.url === 'string' ? body.url : '');
   if (!check.ok) {
     return jsonResponse({ ok: false, error: check.error }, 400);
   }
@@ -258,6 +262,8 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
   const ts = String(Math.floor(Date.now() / 1000));
   const sig = await signHmacSha256(workerSecret, ts, rawPayload);
 
+  const controller = new AbortController();
+  const dispatchTimer = setTimeout(() => controller.abort(), 15_000);
   try {
     const dispatchRes = await fetch(workerUrl, {
       method: 'POST',
@@ -267,12 +273,18 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         'X-SpacePipe-Signature': `sha256=${sig}`,
       },
       body: rawPayload,
+      signal: controller.signal,
     });
+    await dispatchRes.body?.cancel().catch(() => {});
     if (!dispatchRes.ok && dispatchRes.status !== 202) {
       throw new Error(`Worker returned HTTP ${dispatchRes.status}`);
     }
   } catch (err) {
-    const detail = redactAlertText((err as Error)?.message || 'Could not reach cloud downloader worker.', 600);
+    const isAbort = (err as Error)?.name === 'AbortError';
+    const rawDetail = isAbort
+      ? 'Cloud downloader dispatch timed out after 15s.'
+      : (err as Error)?.message || 'Could not reach cloud downloader worker.';
+    const detail = redactAlertText(rawDetail, 600);
     const retryAtIso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
     await db
       .prepare(
@@ -305,6 +317,8 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
       },
       202
     );
+  } finally {
+    clearTimeout(dispatchTimer);
   }
 
   return jsonResponse(

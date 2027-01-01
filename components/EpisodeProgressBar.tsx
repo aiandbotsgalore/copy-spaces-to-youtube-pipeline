@@ -1,9 +1,71 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Loader } from 'lucide-react';
 import {
+  CloudPipelineStage,
   EpisodeWorkProgress,
   formatElapsedCompact,
 } from '../utils/episodeProgress';
+
+const CLOUD_PIPELINE_STEPS: Array<{ key: CloudPipelineStage; label: string }> = [
+  { key: 'queued', label: 'Queued' },
+  { key: 'downloading', label: 'Downloading' },
+  { key: 'splitting', label: 'Splitting' },
+  { key: 'transcribing', label: 'Transcribing' },
+  { key: 'ready', label: 'Ready' },
+];
+
+function cloudStageIndex(stage: CloudPipelineStage): number {
+  if (stage === 'live_wait') return 0;
+  return CLOUD_PIPELINE_STEPS.findIndex(s => s.key === stage);
+}
+
+const CloudStageTrail: React.FC<{ stage: CloudPipelineStage; isLiveWait: boolean }> = ({
+  stage,
+  isLiveWait,
+}) => {
+  const activeIdx = cloudStageIndex(stage);
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap text-[11px]" aria-label="Pipeline stage progress">
+      {CLOUD_PIPELINE_STEPS.map((step, idx) => {
+        const done = idx < activeIdx;
+        const active = idx === activeIdx;
+        return (
+          <React.Fragment key={step.key}>
+            {idx > 0 && <span className="text-slate-600">→</span>}
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                done
+                  ? 'text-emerald-400'
+                  : active
+                    ? isLiveWait
+                      ? 'text-amber-300'
+                      : step.key === 'transcribing'
+                        ? 'text-emerald-300'
+                        : 'text-sky-300'
+                    : 'text-slate-500'
+              }`}
+            >
+              {done ? (
+                <Check size={10} className="text-emerald-400" />
+              ) : active ? (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                    isLiveWait
+                      ? 'bg-amber-400'
+                      : step.key === 'transcribing'
+                        ? 'bg-emerald-400'
+                        : 'bg-sky-400'
+                  }`}
+                />
+              ) : null}
+              <span>{active && isLiveWait ? 'Live Wait' : step.label}</span>
+            </span>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+};
 
 export interface EpisodeProgressBarProps {
   progress: EpisodeWorkProgress;
@@ -80,6 +142,32 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
   const anchorMs = progress.startedAtMs ?? smoothRef.current.mountedAtMs;
   const elapsedSec = Math.max(0, Math.floor((nowMs - anchorMs) / 1000));
   const isDownloading = progress.phase === 'downloading';
+  const isLiveWait = Boolean(progress.liveWait);
+  const visualPhase = isLiveWait ? 'live_wait' : progress.phase;
+  const accentText = isLiveWait
+    ? 'text-amber-300'
+    : isDownloading
+      ? 'text-sky-300'
+      : 'text-emerald-300';
+  const accentIcon = isLiveWait
+    ? 'text-amber-400'
+    : isDownloading
+      ? 'text-sky-400'
+      : 'text-emerald-400';
+  const accentBorder = isLiveWait
+    ? 'border-amber-500/30'
+    : isDownloading
+      ? 'border-sky-500/25'
+      : 'border-emerald-500/25';
+  const compactLabel = isLiveWait
+    ? 'Waiting (Live)'
+    : progress.cloudStage === 'queued'
+      ? 'Queued'
+      : progress.cloudStage === 'splitting'
+        ? 'Splitting'
+        : isDownloading
+          ? 'Downloading'
+          : 'Transcribing';
 
   const ariaDescription = `${episodeTitle ? `${episodeTitle}: ` : ''}${progress.stageLabel}${
     displayPct !== null ? ` (${displayPct}%)` : ''
@@ -89,34 +177,23 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
     return (
       <div
         data-testid="episode-progress-bar"
-        data-phase={progress.phase}
+        data-phase={visualPhase}
         className={`mt-2 pt-1.5 border-t border-slate-800/80 space-y-1 ${className}`}
       >
         <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span
-            className={`inline-flex items-center gap-1.5 font-semibold truncate ${
-              isDownloading ? 'text-sky-300' : 'text-emerald-300'
-            }`}
-          >
-            <Loader
-              size={10}
-              className={`animate-spin flex-shrink-0 ${
-                isDownloading ? 'text-sky-400' : 'text-emerald-400'
-              }`}
-            />
-            <span className="truncate">
-              {isDownloading ? 'Downloading' : 'Transcribing'}
-            </span>
+          <span className={`inline-flex items-center gap-1.5 font-semibold truncate ${accentText}`}>
+            <Loader size={10} className={`animate-spin flex-shrink-0 ${accentIcon}`} />
+            <span className="truncate">{compactLabel}</span>
           </span>
           <span className="font-mono tabular-nums text-[10.5px] text-slate-300 flex-shrink-0">
-            {displayPct !== null ? `${displayPct}%` : 'Live'}
+            {displayPct !== null ? `${displayPct}%` : isLiveWait ? 'Waiting' : 'Live'}
             <span className="text-slate-500"> · {formatElapsedCompact(elapsedSec)}</span>
           </span>
         </div>
         <progress
           className="sp-episode-progress"
           style={{ ['--sp-progress-height' as string]: '0.3125rem' }}
-          data-phase={progress.phase}
+          data-phase={visualPhase}
           max={100}
           value={displayPct ?? undefined}
           aria-label={ariaDescription}
@@ -132,27 +209,16 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
     return (
       <div
         data-testid="episode-progress-bar"
-        data-phase={progress.phase}
-        className={`w-full max-w-md mx-auto p-5 rounded-xl bg-slate-900/95 border ${
-          isDownloading ? 'border-sky-500/30' : 'border-emerald-500/30'
-        } text-left shadow-xl space-y-3.5 ${className}`}
+        data-phase={visualPhase}
+        className={`w-full max-w-md mx-auto p-5 rounded-xl bg-slate-900/95 border ${accentBorder} text-left shadow-xl space-y-3.5 ${className}`}
       >
         <div className="flex items-center justify-between gap-3">
-          <span
-            className={`inline-flex items-center gap-2 text-xs font-semibold ${
-              isDownloading ? 'text-sky-300' : 'text-emerald-300'
-            }`}
-          >
-            <Loader
-              size={13}
-              className={`animate-spin flex-shrink-0 ${
-                isDownloading ? 'text-sky-400' : 'text-emerald-400'
-              }`}
-            />
+          <span className={`inline-flex items-center gap-2 text-xs font-semibold ${accentText}`}>
+            <Loader size={13} className={`animate-spin flex-shrink-0 ${accentIcon}`} />
             <span>{progress.stepLabel}</span>
           </span>
           <span className="font-mono tabular-nums text-xs font-semibold text-white">
-            {displayPct !== null ? `${displayPct}%` : 'Live'}
+            {displayPct !== null ? `${displayPct}%` : isLiveWait ? 'Waiting' : 'Live'}
             <span className="text-slate-400 font-normal"> · {formatElapsedCompact(elapsedSec)}</span>
           </span>
         </div>
@@ -160,7 +226,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
         <progress
           className="sp-episode-progress"
           style={{ ['--sp-progress-height' as string]: '0.625rem' }}
-          data-phase={progress.phase}
+          data-phase={visualPhase}
           max={100}
           value={displayPct ?? undefined}
           aria-label={ariaDescription}
@@ -171,33 +237,37 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
         </p>
 
         <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span
-              className={`inline-flex items-center gap-1 font-medium ${
-                progress.downloadComplete
-                  ? 'text-emerald-400'
-                  : 'text-sky-300'
-              }`}
-            >
-              {progress.downloadComplete ? (
-                <Check size={11} className="text-emerald-400" />
-              ) : (
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-              )}
-              <span>1. Download Audio</span>
-            </span>
-            <span className="text-slate-600">→</span>
-            <span
-              className={`inline-flex items-center gap-1 font-medium ${
-                !isDownloading ? 'text-emerald-300' : 'text-slate-500'
-              }`}
-            >
-              {!isDownloading && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              )}
-              <span>2. Transcribe &amp; Label Speakers</span>
-            </span>
-          </div>
+          {progress.cloudStage ? (
+            <CloudStageTrail stage={progress.cloudStage} isLiveWait={isLiveWait} />
+          ) : (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`inline-flex items-center gap-1 font-medium ${
+                  progress.downloadComplete
+                    ? 'text-emerald-400'
+                    : 'text-sky-300'
+                }`}
+              >
+                {progress.downloadComplete ? (
+                  <Check size={11} className="text-emerald-400" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+                )}
+                <span>1. Download Audio</span>
+              </span>
+              <span className="text-slate-600">→</span>
+              <span
+                className={`inline-flex items-center gap-1 font-medium ${
+                  !isDownloading ? 'text-emerald-300' : 'text-slate-500'
+                }`}
+              >
+                {!isDownloading && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                )}
+                <span>2. Transcribe &amp; Label Speakers</span>
+              </span>
+            </div>
+          )}
           {progress.runUrl && (
             <a
               href={progress.runUrl}
@@ -217,22 +287,15 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
   return (
     <div
       data-testid="episode-progress-bar"
-      data-phase={progress.phase}
-      className={`mt-2.5 p-2.5 rounded-lg bg-slate-950/85 border ${
-        isDownloading ? 'border-sky-500/25' : 'border-emerald-500/25'
-      } space-y-2 ${className}`}
+      data-phase={visualPhase}
+      className={`mt-2.5 p-2.5 rounded-lg bg-slate-950/85 border ${accentBorder} space-y-2 ${className}`}
     >
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
-          <Loader
-            size={12}
-            className={`animate-spin flex-shrink-0 ${
-              isDownloading ? 'text-sky-400' : 'text-emerald-400'
-            }`}
-          />
+          <Loader size={12} className={`animate-spin flex-shrink-0 ${accentIcon}`} />
           <span
             className={`font-medium truncate ${
-              isDownloading ? 'text-sky-200' : 'text-emerald-200'
+              isLiveWait ? 'text-amber-200' : isDownloading ? 'text-sky-200' : 'text-emerald-200'
             }`}
             role="status"
             aria-live="polite"
@@ -242,13 +305,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
         </div>
         <div className="flex items-center gap-1.5 font-mono tabular-nums text-[11px] flex-shrink-0">
           {displayPct !== null && (
-            <span
-              className={`font-semibold ${
-                isDownloading ? 'text-sky-300' : 'text-emerald-300'
-              }`}
-            >
-              {displayPct}%
-            </span>
+            <span className={`font-semibold ${accentText}`}>{displayPct}%</span>
           )}
           <span className="text-slate-500">·</span>
           <span className="text-slate-400" title="Elapsed time">
@@ -271,7 +328,7 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
 
       <progress
         className="sp-episode-progress"
-        data-phase={progress.phase}
+        data-phase={visualPhase}
         max={100}
         value={displayPct ?? undefined}
         aria-label={ariaDescription}
@@ -279,32 +336,38 @@ export const EpisodeProgressBar: React.FC<EpisodeProgressBarProps> = ({
 
       {showSteps && (
         <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span
-              className={`inline-flex items-center gap-1 font-medium ${
-                progress.downloadComplete ? 'text-emerald-400' : 'text-sky-300'
-              }`}
-            >
-              {progress.downloadComplete ? (
-                <Check size={11} className="text-emerald-400" />
-              ) : (
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-              )}
-              <span>{progress.downloadComplete ? '1. Audio Ready' : '1. Downloading Audio'}</span>
-            </span>
-            <span className="text-slate-600">→</span>
-            <span
-              className={`inline-flex items-center gap-1 font-medium ${
-                !isDownloading ? 'text-emerald-300' : 'text-slate-500'
-              }`}
-            >
-              {!isDownloading && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              )}
-              <span>{!isDownloading ? '2. Transcribing & Speakers' : '2. Auto-Transcribe Next'}</span>
-            </span>
-          </div>
-          <span className="text-[10.5px] text-slate-500 hidden sm:inline">Live auto-updating</span>
+          {progress.cloudStage ? (
+            <CloudStageTrail stage={progress.cloudStage} isLiveWait={isLiveWait} />
+          ) : (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`inline-flex items-center gap-1 font-medium ${
+                  progress.downloadComplete ? 'text-emerald-400' : 'text-sky-300'
+                }`}
+              >
+                {progress.downloadComplete ? (
+                  <Check size={11} className="text-emerald-400" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+                )}
+                <span>{progress.downloadComplete ? '1. Audio Ready' : '1. Downloading Audio'}</span>
+              </span>
+              <span className="text-slate-600">→</span>
+              <span
+                className={`inline-flex items-center gap-1 font-medium ${
+                  !isDownloading ? 'text-emerald-300' : 'text-slate-500'
+                }`}
+              >
+                {!isDownloading && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                )}
+                <span>{!isDownloading ? '2. Transcribing & Speakers' : '2. Auto-Transcribe Next'}</span>
+              </span>
+            </div>
+          )}
+          <span className="text-[10.5px] text-slate-500 hidden sm:inline">
+            {isLiveWait ? 'Checks every 5m' : 'Live auto-updating'}
+          </span>
         </div>
       )}
     </div>

@@ -178,12 +178,16 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
         });
         if (!resolved.ok || !resolved.userId) {
           const code = resolved.code || 'not_found';
+          const msg = resolved.error || `@${handle} could not be found on X.`;
           failedHandles.push({
             handle,
             code,
-            error: resolved.error || `@${handle} could not be found on X.`,
-            retryable: code === 'upstream_error',
+            error: msg,
+            retryable: code === 'upstream_error' || code === 'rate_limited',
           });
+          if (code === 'rate_limited') {
+            poolWriteBlocked = { code, error: msg, status: 429 };
+          }
           continue;
         }
         if (resolved.isProtected) {

@@ -75,6 +75,13 @@ export interface WorkflowRun {
   stage_label?: string;
   space_id?: string;
   job_type?: string;
+  failure_category?: string | null;
+  next_retry_at?: string | null;
+  live_wait_until?: string | null;
+  error_message?: string | null;
+  can_retry?: boolean;
+  attempts?: number;
+  max_attempts?: number;
 }
 
 export interface ReleaseAsset {

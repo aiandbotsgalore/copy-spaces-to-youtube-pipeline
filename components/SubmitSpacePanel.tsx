@@ -23,7 +23,12 @@ import {
 import { EnhancedConfig, GitHubUser } from '../types';
 import { useConfig } from '../contexts/ConfigContext';
 import { useCloudAuth } from '../contexts/AuthContext';
-import { createCloudWatcher, ingestCloudSpaceUrl, uploadCloudAudioDirect } from '../utils/cloudApi';
+import {
+  FailedWatcherHandle,
+  createCloudWatcher,
+  ingestCloudSpaceUrl,
+  uploadCloudAudioDirect,
+} from '../utils/cloudApi';
 import TrackedProfilesPanel from './TrackedProfilesPanel';
 import { CloudWatchersPanel } from './CloudWatchersPanel';
 import { SetupNeededBanner } from './SetupProgressBar';
@@ -61,7 +66,12 @@ interface Props {
 }
 
 type Action = SubmitAction;
-type Notice = { kind: 'success' | 'error'; message: string; action?: Action } | null;
+type Notice = {
+  kind: 'success' | 'warning' | 'error';
+  message: string;
+  action?: Action;
+  failedHandles?: FailedWatcherHandle[];
+} | null;
 type IngestMode = 'url' | 'file' | 'track';
 
 const KNOWN_SPEAKER_CHIPS = __PUBLIC_BUILD__
@@ -213,12 +223,14 @@ const SubmitSpacePanel: React.FC<Props> = ({
       try {
         const res = await ingestCloudSpaceUrl(trimmedUrl);
         setNotice({
-          kind: 'success',
+          kind: res.liveWait ? 'warning' : 'success',
           message: res.duplicate
             ? 'This Space is already in your cloud archive.'
             : res.cloned
               ? res.message || 'Ready instantly in your library!'
-              : 'Download started in SpacePipe Cloud! Check Run History or Library in a moment.',
+              : res.liveWait
+                ? res.message || 'Space is still live — auto-retrying when it ends.'
+                : res.message || 'Download started in SpacePipe Cloud! Check Run History or Library in a moment.',
           action,
         });
         setUrl('');
@@ -438,6 +450,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
             kind: 'error',
             message: failed[0].error || 'Could not watch that X account right now.',
             action: 'track',
+            failedHandles: failed,
           });
         } else {
           const parts: string[] = [];
@@ -450,19 +463,28 @@ const SubmitSpacePanel: React.FC<Props> = ({
             );
           }
           if (failed.length > 0) {
-            parts.push(
-              `Could not add ${failed.map(f => `@${f.handle} (${f.error || f.code})`).join(', ')}.`
-            );
+            parts.push(`${failed.length} account${failed.length === 1 ? '' : 's'} could not be added:`);
           }
           const message = parts.length > 0 ? parts.join(' ') : 'Added to your Cloud watch list.';
-          setNotice({ kind: failed.length > 0 ? 'error' : 'success', message, action: 'track' });
+          setNotice({
+            kind: failed.length > 0 ? 'warning' : 'success',
+            message,
+            action: 'track',
+            failedHandles: failed.length > 0 ? failed : undefined,
+          });
           if (overrideHandles && failed.length === 0) {
             setUrl('');
           }
           void refreshSession();
         }
       } catch (error) {
-        setNotice({ kind: 'error', message: (error as Error).message, action: 'track' });
+        const typedErr = error as Error & { failedHandles?: FailedWatcherHandle[] };
+        setNotice({
+          kind: 'error',
+          message: typedErr.message,
+          action: 'track',
+          failedHandles: Array.isArray(typedErr.failedHandles) ? typedErr.failedHandles : undefined,
+        });
       } finally {
         setActiveAction(null);
       }
@@ -1277,46 +1299,86 @@ const SubmitSpacePanel: React.FC<Props> = ({
           </>
         )}
 
-        {notice && (
-          <div
-            aria-live="polite"
-            className={`flex items-start gap-3 p-4 border rounded-xl ${
-              notice.kind === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/30'
-                : 'bg-rose-500/10 border-rose-500/30'
-            }`}
-          >
-            {notice.kind === 'success'
-              ? <CheckCircle size={17} className="text-emerald-400 flex-shrink-0 mt-0.5" />
-              : <AlertCircle size={17} className="text-rose-400 flex-shrink-0 mt-0.5" />}
-            <div className="flex-1 min-w-0">
-              <p className={`text-sm ${notice.kind === 'success' ? 'text-emerald-300' : 'text-rose-300'}`}>
-                {notice.message}
-              </p>
-              {notice.kind === 'success' && (notice.action === 'run' || notice.action === 'upload' || notice.action === 'scan') && (
-                <button
-                  type="button"
-                  onClick={onViewRunHistory}
-                  className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors focus:outline-none focus:underline cursor-pointer"
-                >
-                  <History size={13} />
-                  View Run History
-                </button>
-              )}
-              {notice.kind === 'success' && notice.action === 'track' && !cloudUser && tracked.hasCredentials && (
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => void triggerQuickScan()}
-                  className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 disabled:opacity-50 transition-colors focus:outline-none focus:underline cursor-pointer"
-                >
-                  <RefreshCw size={13} />
-                  Scan Tracked Profiles Now
-                </button>
-              )}
+        {notice && (() => {
+          const failedList = notice.failedHandles || [];
+          const retryableHandles = failedList.filter(f => f.retryable);
+          const showFailedList =
+            notice.kind === 'warning' ? failedList.length > 0 : failedList.length > 1;
+          const wrapClass =
+            notice.kind === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/30'
+              : notice.kind === 'warning'
+                ? 'bg-amber-500/10 border-amber-500/30'
+                : 'bg-rose-500/10 border-rose-500/30';
+          const textClass =
+            notice.kind === 'success'
+              ? 'text-emerald-300'
+              : notice.kind === 'warning'
+                ? 'text-amber-200'
+                : 'text-rose-300';
+          return (
+            <div
+              aria-live="polite"
+              className={`flex items-start gap-3 p-4 border rounded-xl ${wrapClass}`}
+            >
+              {notice.kind === 'success'
+                ? <CheckCircle size={17} className="text-emerald-400 flex-shrink-0 mt-0.5" />
+                : <AlertCircle size={17} className={`${notice.kind === 'warning' ? 'text-amber-400' : 'text-rose-400'} flex-shrink-0 mt-0.5`} />}
+              <div className="flex-1 min-w-0 space-y-2">
+                <p className={`text-sm ${textClass}`}>
+                  {notice.message}
+                </p>
+                {showFailedList && (
+                  <ul className={`pl-4 list-disc space-y-1 text-xs ${textClass} opacity-95`}>
+                    {failedList.map(item => (
+                      <li key={item.handle} className="break-words">
+                        <span className="font-mono font-semibold">@{item.handle}</span>
+                        <span> — {item.error || item.code}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {retryableHandles.length > 0 && notice.action === 'track' && cloudUser && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => void submitTrackProfiles(retryableHandles.map(f => f.handle))}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-100 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw size={12} className={activeAction === 'track' ? 'animate-spin' : ''} />
+                    Retry failed ({retryableHandles.length})
+                  </button>
+                )}
+                {(notice.kind === 'success' || notice.kind === 'warning') &&
+                  (notice.action === 'run' || notice.action === 'upload' || notice.action === 'scan') && (
+                  <button
+                    type="button"
+                    onClick={onViewRunHistory}
+                    className={`mt-1 flex items-center gap-1.5 text-xs font-medium transition-colors focus:outline-none focus:underline cursor-pointer ${
+                      notice.kind === 'warning'
+                        ? 'text-amber-300 hover:text-amber-200'
+                        : 'text-emerald-400 hover:text-emerald-300'
+                    }`}
+                  >
+                    <History size={13} />
+                    View Run History
+                  </button>
+                )}
+                {notice.kind === 'success' && notice.action === 'track' && !cloudUser && tracked.hasCredentials && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => void triggerQuickScan()}
+                    className="mt-1 flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 disabled:opacity-50 transition-colors focus:outline-none focus:underline cursor-pointer"
+                  >
+                    <RefreshCw size={13} />
+                    Scan Tracked Profiles Now
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
           </div>
         </div>
       </div>

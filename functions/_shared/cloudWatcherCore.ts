@@ -148,7 +148,7 @@ export interface ResolvedXUser {
   screenName?: string;
   name?: string;
   isProtected?: boolean;
-  code?: 'not_found' | 'suspended' | 'upstream_error';
+  code?: 'not_found' | 'suspended' | 'rate_limited' | 'upstream_error';
   error?: string;
 }
 
@@ -233,8 +233,11 @@ export async function resolveXUserByScreenName(
       cancelBodyQuietly(res);
       return {
         ok: false,
-        code: 'upstream_error',
-        error: `Could not look up @${clean} on X right now (HTTP ${status}).`,
+        code: status === 429 ? 'rate_limited' : 'upstream_error',
+        error:
+          status === 429
+            ? `X temporarily rate-limited lookups while checking @${clean}. Try again in a minute.`
+            : `Could not look up @${clean} on X right now (HTTP ${status}).`,
       };
     }
 

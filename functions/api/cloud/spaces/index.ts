@@ -45,7 +45,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
       .all<CloudSpacePartRow>(),
     db
       .prepare(
-        `SELECT space_id, job_type, status, stage_label, progress_pct, error_message, failure_category, started_at, created_at
+        `SELECT space_id, job_type, status, stage_label, progress_pct, error_message, failure_category, next_retry_at, started_at, created_at
            FROM ingest_jobs
           WHERE user_id = ?
           ORDER BY created_at DESC`
@@ -59,6 +59,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         progress_pct: number;
         error_message: string | null;
         failure_category: string | null;
+        next_retry_at: string | null;
         started_at: string | null;
         created_at: string;
       }>(),
@@ -71,6 +72,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
     progress_pct: number;
     error_message: string | null;
     failure_category: string | null;
+    next_retry_at: string | null;
     started_at: string | null;
     created_at: string;
   };
@@ -116,8 +118,12 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
       const ingestJob = latestIngestJobBySpace.get(s.id);
       const isIngestActive =
         s.status === 'queued' || s.status === 'downloading' || s.status === 'splitting';
-      const defaultIngestStage =
-        s.status === 'queued'
+      const isLiveWait =
+        isIngestActive &&
+        (ingestJob?.failure_category === 'live_wait' || Boolean(s.live_wait_until));
+      const defaultIngestStage = isLiveWait
+        ? 'Space is still live — auto-retrying when it ends'
+        : s.status === 'queued'
           ? 'Queued for cloud download…'
           : s.status === 'splitting'
             ? 'Optimizing & saving audio…'
@@ -154,11 +160,14 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
           ? sanitizeUserFacingError(s.error_message, ingestJobType, ingestJob?.failure_category)
           : null,
         youtubeStatus: s.youtube_status,
-        ingestStage: isIngestActive ? (ingestJob?.stage_label || defaultIngestStage) : null,
+        liveWaitUntil: s.live_wait_until || null,
+        ingestStage: isIngestActive ? (isLiveWait ? 'Space is still live — auto-retrying when it ends' : (ingestJob?.stage_label || defaultIngestStage)) : null,
         ingestProgressPct: ingestPct,
         ingestStartedAt: isIngestActive
           ? (ingestJob?.started_at || ingestJob?.created_at || s.created_at)
           : null,
+        ingestFailureCategory: isIngestActive ? (ingestJob?.failure_category || (isLiveWait ? 'live_wait' : null)) : null,
+        ingestNextRetryAt: isIngestActive ? (ingestJob?.next_retry_at || null) : null,
         hasTranscript,
         transcribeStatus: hasTranscript ? 'ready' : trActive ? 'transcribing' : trFailed ? 'failed' : null,
         transcribeStage: trActive ? (trJob?.stage_label || 'Transcribing & labeling speakers…') : null,
@@ -168,6 +177,8 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
             ? Math.min(99, Math.max(5, Math.round(Number.isFinite(rawTrPct) && (rawTrPct as number) > 0 ? (rawTrPct as number) : 8)))
             : 0,
         transcribeStartedAt: trActive ? (trJob?.started_at || trJob?.created_at || s.created_at) : null,
+        transcribeFailureCategory: trActive || trFailed ? (trJob?.failure_category || null) : null,
+        transcribeNextRetryAt: trActive ? (trJob?.next_retry_at || null) : null,
         transcribeError:
           trFailed && trJob
             ? sanitizeUserFacingError(trJob.error_message, 'transcribe', trJob.failure_category)

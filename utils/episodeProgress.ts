@@ -1,21 +1,28 @@
 import type { Release, WorkflowRun } from '../types';
 
 export type EpisodeWorkPhase = 'downloading' | 'transcribing';
+export type CloudPipelineStage = 'live_wait' | 'queued' | 'downloading' | 'splitting' | 'transcribing' | 'ready';
 
 export interface EpisodeWorkProgress {
   /** Stable key identifying this episode + phase so monotonic progress resets cleanly across phases */
   key: string;
   phase: EpisodeWorkPhase;
-  /** Short step header, e.g. 'Step 1 of 2 · Downloading' or 'Step 2 of 2 · Transcribing' */
+  /** Short step header, e.g. 'Step 1 of 2 · Downloading' or 'Waiting for Live Space to End' */
   stepLabel: string;
   /** Plain-English live action description */
   stageLabel: string;
-  /** Determinate 1..99 percentage, or null when temporarily indeterminate (e.g. initial queue handoff) */
+  /** Determinate 1..99 percentage, or null when temporarily indeterminate (e.g. live wait / initial queue handoff) */
   percent: number | null;
   /** Epoch ms when the active phase began (for live ticking elapsed counter) */
   startedAtMs: number | null;
   /** Whether audio download is already complete (Step 1 done, Step 2 running) */
   downloadComplete: boolean;
+  /** Optional cloud pipeline stage enabling the 5-step Queued → Downloading → Splitting → Transcribing → Ready trail */
+  cloudStage?: CloudPipelineStage;
+  /** True while waiting for an active live X Space to finish before auto-retrying */
+  liveWait?: boolean;
+  /** True while waiting for an automatic retry after a temporary snag */
+  retrying?: boolean;
   /** Optional external link (e.g. GitHub Actions run log) */
   runUrl?: string;
 }
@@ -177,38 +184,66 @@ export function getEpisodeWorkProgress(
   const hasTxt = hasTranscriptFile(release);
   const hasAudio = hasAudioFile(release);
 
-  // 1. Cloud Space actively downloading / splitting / uploading audio
+  // 1. Cloud Space actively downloading / splitting / uploading audio (or waiting for a live Space to end)
   if (
     cloudStatus === 'queued' ||
     cloudStatus === 'downloading' ||
     cloudStatus === 'splitting' ||
     options?.optimisticDownloadingIds?.has(release.id)
   ) {
+    const ingestCat = parseMetaLine(body, 'INGEST_FAILURE_CATEGORY').toLowerCase();
+    const ingestNextRetry = parseMetaLine(body, 'INGEST_NEXT_RETRY_AT');
+    const liveWaitUntil = parseMetaLine(body, 'LIVE_WAIT_UNTIL');
+    const isLiveWait = ingestCat === 'live_wait' || Boolean(liveWaitUntil);
+    const isRetrying = !isLiveWait && (ingestCat === 'transient' || Boolean(ingestNextRetry));
+    const cloudStage: CloudPipelineStage = isLiveWait
+      ? 'live_wait'
+      : cloudStatus === 'splitting'
+        ? 'splitting'
+        : cloudStatus === 'downloading'
+          ? 'downloading'
+          : 'queued';
     const rawPct = Number(parseMetaLine(body, 'INGEST_PCT'));
-    const pct =
-      Number.isFinite(rawPct) && rawPct > 0
+    const pct = isLiveWait
+      ? null
+      : Number.isFinite(rawPct) && rawPct > 0
         ? Math.min(99, Math.max(5, Math.round(rawPct)))
         : cloudStatus === 'splitting'
           ? 72
           : cloudStatus === 'downloading'
             ? 18
             : 6;
-    const stageLabel =
-      parseMetaLine(body, 'INGEST_STAGE') ||
-      (cloudStatus === 'queued'
-        ? 'Queued for cloud download…'
-        : cloudStatus === 'splitting'
-          ? 'Optimizing & saving audio…'
-          : 'Downloading Space audio…');
+    const rawStage = parseMetaLine(body, 'INGEST_STAGE');
+    const stageLabel = isLiveWait
+      ? 'Space is still live — auto-retrying when it ends'
+      : rawStage ||
+        (isRetrying
+          ? 'Temporary snag — retrying automatically…'
+          : cloudStatus === 'queued'
+            ? 'Queued for cloud download…'
+            : cloudStatus === 'splitting'
+              ? 'Optimizing & splitting audio…'
+              : 'Downloading Space audio…');
 
     return {
-      key: `${release.id}:downloading`,
+      key: `${release.id}:${isLiveWait ? 'live_wait' : 'downloading'}`,
       phase: 'downloading',
-      stepLabel: 'Step 1 of 2 · Downloading Audio',
+      stepLabel: isLiveWait
+        ? 'Waiting for Live Space to End'
+        : isRetrying
+          ? 'Retrying Download Automatically'
+          : cloudStage === 'splitting'
+            ? 'Splitting & Optimizing Audio'
+            : cloudStage === 'queued'
+              ? 'Queued for Download'
+              : 'Downloading Space Audio',
       stageLabel,
       percent: pct,
       startedAtMs,
       downloadComplete: false,
+      cloudStage,
+      liveWait: isLiveWait,
+      retrying: isRetrying,
     };
   }
 
@@ -219,6 +254,9 @@ export function getEpisodeWorkProgress(
       transcribeStatus === 'transcribing' ||
       options?.optimisticTranscribingIds?.has(release.id))
   ) {
+    const trCat = parseMetaLine(body, 'TRANSCRIBE_FAILURE_CATEGORY').toLowerCase();
+    const trNextRetry = parseMetaLine(body, 'TRANSCRIBE_NEXT_RETRY_AT');
+    const isRetrying = trCat === 'transient' || Boolean(trNextRetry);
     const rawPct = Number(parseMetaLine(body, 'TRANSCRIBE_PCT'));
     const pct =
       Number.isFinite(rawPct) && rawPct > 0
@@ -226,16 +264,24 @@ export function getEpisodeWorkProgress(
         : 8;
     const stageLabel =
       parseMetaLine(body, 'TRANSCRIBE_STAGE') ||
-      'Transcribing speech & labeling speakers…';
+      (isRetrying
+        ? 'Temporary snag — retrying transcription automatically…'
+        : 'Transcribing speech & labeling speakers…');
 
     return {
       key: `${release.id}:transcribing`,
       phase: 'transcribing',
-      stepLabel: hasAudio ? 'Step 2 of 2 · Transcribing Audio' : 'Transcribing Audio',
+      stepLabel: isRetrying
+        ? 'Retrying Transcription Automatically'
+        : hasAudio
+          ? 'Transcribing Audio & Speakers'
+          : 'Transcribing Audio',
       stageLabel,
       percent: pct,
       startedAtMs,
       downloadComplete: hasAudio,
+      cloudStage: 'transcribing',
+      retrying: isRetrying,
     };
   }
 
@@ -312,12 +358,55 @@ export function getRunWorkProgress(
       : 'downloading';
   const startedAtMs = parseIsoMs(run.created_at);
 
+  const isCloudJob = run.path === 'cloud-ingest' || Boolean(run.job_type);
+  const cat = (run.failure_category || '').toLowerCase();
+  const isLiveWait = isCloudJob && (cat === 'live_wait' || Boolean(run.live_wait_until));
+  const isRetrying = isCloudJob && !isLiveWait && (cat === 'transient' || Boolean(run.next_retry_at));
+  const stageLower = (run.stage_label || '').toLowerCase();
+  const cloudStage: CloudPipelineStage | undefined = isCloudJob
+    ? isLiveWait
+      ? 'live_wait'
+      : phase === 'transcribing'
+        ? 'transcribing'
+        : stageLower.includes('split') || stageLower.includes('optimiz')
+          ? 'splitting'
+          : run.status === 'queued'
+            ? 'queued'
+            : 'downloading'
+    : undefined;
+
+  if (isLiveWait) {
+    return {
+      key: `run:${run.id}:live_wait`,
+      phase: 'downloading',
+      stepLabel: 'Waiting for Live Space to End',
+      stageLabel: 'Space is still live — auto-retrying when it ends',
+      percent: null,
+      startedAtMs,
+      downloadComplete: false,
+      cloudStage: 'live_wait',
+      liveWait: true,
+      runUrl: run.html_url || undefined,
+    };
+  }
+
   if (typeof run.progress_pct === 'number' && run.progress_pct > 0) {
     return {
       key: `run:${run.id}:${phase}`,
       phase,
-      stepLabel:
-        phase === 'downloading'
+      stepLabel: isCloudJob
+        ? isRetrying
+          ? phase === 'transcribing'
+            ? 'Retrying Transcription Automatically'
+            : 'Retrying Download Automatically'
+          : cloudStage === 'splitting'
+            ? 'Splitting & Optimizing Audio'
+            : cloudStage === 'queued'
+              ? 'Queued'
+              : phase === 'transcribing'
+                ? 'Transcribing Audio & Speakers'
+                : 'Downloading Space Audio'
+        : phase === 'downloading'
           ? 'Step 1 of 2 · Downloading Audio'
           : 'Step 2 of 2 · Transcribing Audio',
       stageLabel:
@@ -328,6 +417,8 @@ export function getRunWorkProgress(
       percent: Math.min(99, Math.max(5, Math.round(run.progress_pct))),
       startedAtMs,
       downloadComplete: phase === 'transcribing',
+      cloudStage,
+      retrying: isRetrying,
       runUrl: run.html_url || undefined,
     };
   }
@@ -344,6 +435,8 @@ export function getRunWorkProgress(
     percent: est.percent,
     startedAtMs,
     downloadComplete: phase === 'transcribing',
+    cloudStage,
+    retrying: isRetrying,
     runUrl: run.html_url || undefined,
   };
 }

@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { RefreshCw, ExternalLink, CheckCircle, XCircle, Clock, Loader, AlertCircle, Play, Radio, Bot, Github } from 'lucide-react';
+import { RefreshCw, ExternalLink, CheckCircle, XCircle, Clock, Loader, AlertCircle, Play, Radio, Bot, Github, RotateCcw } from 'lucide-react';
 import { WorkflowRun, EnhancedConfig } from '../types';
 import { useWorkflowRuns, isActiveRun, RUN_POLL_INTERVAL_MS } from '../hooks/useWorkflowRuns';
 import { useCopilot } from '../contexts/CopilotContext';
 import { useCloudAuth } from '../contexts/AuthContext';
+import { retryCloudSpace } from '../utils/cloudApi';
 import { isPublicDemoMode } from '../utils/demoMode';
 import { getRunWorkProgress } from '../utils/episodeProgress';
 import EpisodeProgressBar from './EpisodeProgressBar';
@@ -31,6 +32,8 @@ function workflowBadgeColor(name: string): string {
 
 function workflowShortName(name: string): string {
   const lower = name.toLowerCase();
+  if (lower.includes('transcribe')) return 'Transcribe';
+  if (lower.includes('upload')) return 'Upload';
   if (lower.includes('ingest')) return 'Ingest';
   if (lower.includes('monitor')) return 'Monitor';
   if (lower.includes('test')) return 'Test';
@@ -38,7 +41,17 @@ function workflowShortName(name: string): string {
   return name.split(' ')[0];
 }
 
-function StatusBadge({ status, conclusion }: { status: string; conclusion: string | null }) {
+function StatusBadge({
+  status,
+  conclusion,
+  isLiveWait,
+  isRetrying,
+}: {
+  status: string;
+  conclusion: string | null;
+  isLiveWait?: boolean;
+  isRetrying?: boolean;
+}) {
   if (
     status === 'in_progress' ||
     status === 'queued' ||
@@ -46,6 +59,22 @@ function StatusBadge({ status, conclusion }: { status: string; conclusion: strin
     status === 'pending' ||
     status === 'requested'
   ) {
+    if (isLiveWait) {
+      return (
+        <span className="flex items-center gap-1.5 px-2 py-0.5 bg-amber-500/15 text-amber-300 text-[11px] font-semibold rounded-full">
+          <Radio size={10} className="animate-pulse" />
+          Waiting (Live)
+        </span>
+      );
+    }
+    if (isRetrying) {
+      return (
+        <span className="flex items-center gap-1.5 px-2 py-0.5 bg-sky-500/15 text-sky-300 text-[11px] font-semibold rounded-full">
+          <RefreshCw size={10} className="animate-spin" />
+          Auto-Retry
+        </span>
+      );
+    }
     return (
       <span className="flex items-center gap-1.5 px-2 py-0.5 bg-amber-500/15 text-amber-400 text-[11px] font-semibold rounded-full">
         <Loader size={10} className="animate-spin" />
@@ -111,7 +140,35 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
   const demoMode = useMemo(() => isPublicDemoMode(), []);
   const isCloudFirstPublic = demoMode && !advancedGitHubEnabled && !cloudUser;
   const [filter, setFilter] = useState<string>('all');
+  const [retryingRunId, setRetryingRunId] = useState<number | null>(null);
+  const [retryFeedback, setRetryFeedback] = useState<Record<number, { text: string; isError?: boolean }>>({});
   const { runs, status, loading, error, loaded, isLive, refresh: fetchRuns } = useWorkflowRuns(config, true, cloudUser?.id);
+
+  const handleCloudRetry = async (run: WorkflowRun) => {
+    if (!run.space_id || retryingRunId !== null) return;
+    setRetryingRunId(run.id);
+    setRetryFeedback(prev => {
+      const next = { ...prev };
+      delete next[run.id];
+      return next;
+    });
+    try {
+      const jobType = run.job_type === 'transcribe' ? 'transcribe' : 'url_ingest';
+      const res = await retryCloudSpace(run.space_id, jobType);
+      setRetryFeedback(prev => ({
+        ...prev,
+        [run.id]: { text: res.message || 'Retry queued in SpacePipe Cloud.' },
+      }));
+      await fetchRuns(true);
+    } catch (err) {
+      setRetryFeedback(prev => ({
+        ...prev,
+        [run.id]: { text: (err as Error).message || 'Could not retry this job.', isError: true },
+      }));
+    } finally {
+      setRetryingRunId(null);
+    }
+  };
 
   const hasRepo = Boolean(cloudUser) || !!(config.ownerName?.trim() && config.repoName?.trim());
   const hasToken = !!config.githubToken?.trim();
@@ -143,9 +200,19 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
             )}
           </div>
           <p className="text-slate-400 text-sm">
-            GitHub Actions runs for{' '}
-            <code className="text-slate-300 bg-slate-800 px-1 rounded text-xs">{config.ownerName}/{config.repoName}</code>
-            {isLive && <span className="ml-2 text-slate-500 text-xs">· auto-refreshing every {RUN_POLL_INTERVAL_MS / 1000}s</span>}
+            {cloudUser ? (
+              <>SpacePipe Cloud downloads, uploads &amp; transcription jobs</>
+            ) : (
+              <>
+                GitHub Actions runs for{' '}
+                <code className="text-slate-300 bg-slate-800 px-1 rounded text-xs">{config.ownerName}/{config.repoName}</code>
+              </>
+            )}
+            {isLive && (
+              <span className="ml-2 text-slate-500 text-xs">
+                · auto-refreshing every {cloudUser ? 3.5 : RUN_POLL_INTERVAL_MS / 1000}s
+              </span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
@@ -211,7 +278,9 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
       {hasRepo && loading && !loaded && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <Loader size={26} className="text-indigo-400 animate-spin mb-3" />
-          <p className="text-slate-400 text-sm font-medium">Loading recent GitHub Actions runs…</p>
+          <p className="text-slate-400 text-sm font-medium">
+            {cloudUser ? 'Loading recent SpacePipe Cloud jobs…' : 'Loading recent GitHub Actions runs…'}
+          </p>
         </div>
       )}
 
@@ -296,7 +365,31 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                       <span className="text-sm font-semibold text-white group-hover:text-indigo-300 transition-colors truncate">
                         {run.display_title || run.head_commit?.message?.split('\n')[0] || run.name}
                       </span>
-                      <StatusBadge status={run.status} conclusion={run.conclusion} />
+                      <StatusBadge
+                        status={run.status}
+                        conclusion={run.conclusion}
+                        isLiveWait={Boolean(runProgress?.liveWait)}
+                        isRetrying={Boolean(runProgress?.retrying)}
+                      />
+                      {cloudUser && run.conclusion === 'failure' && run.can_retry && run.space_id && (
+                        <button
+                          type="button"
+                          disabled={retryingRunId !== null}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void handleCloudRetry(run);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-500/35 transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          {retryingRunId === run.id ? (
+                            <Loader size={10} className="animate-spin" />
+                          ) : (
+                            <RotateCcw size={10} />
+                          )}
+                          <span>{retryingRunId === run.id ? 'Retrying…' : 'Retry'}</span>
+                        </button>
+                      )}
                       {!demoMode && run.conclusion === 'failure' && (
                         <button
                           onClick={(e) => {
@@ -313,6 +406,16 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                         </button>
                       )}
                     </div>
+                    {cloudUser && run.conclusion === 'failure' && (run.error_message || run.head_commit?.message) && (
+                      <p className="text-xs text-rose-300 mt-1 break-words">
+                        {run.error_message || run.head_commit?.message}
+                      </p>
+                    )}
+                    {retryFeedback[run.id] && (
+                      <p className={`text-xs mt-1 ${retryFeedback[run.id].isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+                        {retryFeedback[run.id].text}
+                      </p>
+                    )}
                     <p className="text-xs text-slate-400">{timeAgo(run.created_at)}</p>
                   </div>
                   {run.html_url && (
@@ -323,7 +426,7 @@ const RunHistory: React.FC<Props> = ({ config, onNavigate }) => {
                   <EpisodeProgressBar
                     progress={runProgress}
                     episodeTitle={run.display_title || run.name}
-                    showSteps={false}
+                    showSteps={Boolean(runProgress.cloudStage)}
                   />
                 )}
               </Wrapper>

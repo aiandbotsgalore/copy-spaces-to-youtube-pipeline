@@ -96,6 +96,10 @@ progress.sp-episode-progress[data-phase="transcribing"] {
   --progress-bar-fill: linear-gradient(90deg, #6366f1 0%, #10b981 100%);
 }
 
+progress.sp-episode-progress[data-phase="live_wait"] {
+  --progress-bar-fill: linear-gradient(90deg, #f59e0b 0%, #f97316 100%);
+}
+
 progress.sp-episode-progress:indeterminate {
   --progress-bar-animation: var(
     --progress-bar-indeterminate-animation,

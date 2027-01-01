@@ -59,14 +59,19 @@ export interface CloudSpace {
   status: 'queued' | 'downloading' | 'splitting' | 'transcribing' | 'ready' | 'failed' | 'deleting';
   errorMessage: string | null;
   youtubeStatus: 'approved' | 'unlisted';
+  liveWaitUntil?: string | null;
   ingestStage?: string | null;
   ingestProgressPct?: number;
   ingestStartedAt?: string | null;
+  ingestFailureCategory?: string | null;
+  ingestNextRetryAt?: string | null;
   hasTranscript: boolean;
   transcribeStatus?: 'ready' | 'transcribing' | 'failed' | null;
   transcribeStage?: string | null;
   transcribeProgressPct?: number;
   transcribeStartedAt?: string | null;
+  transcribeFailureCategory?: string | null;
+  transcribeNextRetryAt?: string | null;
   transcribeError?: string | null;
   audioClearedAt: string | null;
   totalBytes: number;
@@ -82,6 +87,12 @@ export interface CloudJob {
   status: 'queued' | 'downloading' | 'splitting' | 'ready' | 'failed';
   stageLabel: string;
   progressPct: number;
+  failureCategory?: string | null;
+  nextRetryAt?: string | null;
+  attempts?: number;
+  maxAttempts?: number;
+  liveWaitUntil?: string | null;
+  canRetry?: boolean;
   errorMessage: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -193,6 +204,7 @@ export async function ingestCloudSpaceUrl(url: string): Promise<{
   ok: boolean;
   duplicate?: boolean;
   cloned?: boolean;
+  liveWait?: boolean;
   hasTranscript?: boolean;
   spaceId?: string;
   jobId?: string;
@@ -203,6 +215,27 @@ export async function ingestCloudSpaceUrl(url: string): Promise<{
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function retryCloudSpace(
+  spaceId: string,
+  jobType?: 'url_ingest' | 'transcribe'
+): Promise<{
+  ok: boolean;
+  jobId?: string;
+  spaceId?: string;
+  jobType?: 'url_ingest' | 'transcribe';
+  liveWait?: boolean;
+  alreadyTranscribed?: boolean;
+  message?: string;
+}> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/retry`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(jobType ? { jobType } : {}),
   });
   return parseJsonOrThrow(res);
 }
@@ -513,15 +546,21 @@ export function cloudSpaceToRelease(space: CloudSpace): Release {
     space.sourceId ? `METADATA::SOURCE_ID::${space.sourceId}` : '',
     `METADATA::CLOUD_ID::${space.id}`,
     `METADATA::CLOUD_STATUS::${space.status}`,
+    space.liveWaitUntil ? `METADATA::LIVE_WAIT_UNTIL::${space.liveWaitUntil}` : '',
     space.ingestStage ? `METADATA::INGEST_STAGE::${space.ingestStage.replace(/[\r\n]+/g, ' ')}` : '',
     typeof space.ingestProgressPct === 'number' && Number.isFinite(space.ingestProgressPct)
       ? `METADATA::INGEST_PCT::${Math.round(space.ingestProgressPct)}`
       : '',
+    space.ingestFailureCategory ? `METADATA::INGEST_FAILURE_CATEGORY::${space.ingestFailureCategory}` : '',
+    space.ingestNextRetryAt ? `METADATA::INGEST_NEXT_RETRY_AT::${space.ingestNextRetryAt}` : '',
+    space.errorMessage ? `METADATA::CLOUD_ERROR::${space.errorMessage.replace(/[\r\n]+/g, ' ')}` : '',
     space.transcribeStatus ? `METADATA::TRANSCRIBE_STATUS::${space.transcribeStatus}` : '',
     space.transcribeStage ? `METADATA::TRANSCRIBE_STAGE::${space.transcribeStage.replace(/[\r\n]+/g, ' ')}` : '',
     typeof space.transcribeProgressPct === 'number' && Number.isFinite(space.transcribeProgressPct)
       ? `METADATA::TRANSCRIBE_PCT::${Math.round(space.transcribeProgressPct)}`
       : '',
+    space.transcribeFailureCategory ? `METADATA::TRANSCRIBE_FAILURE_CATEGORY::${space.transcribeFailureCategory}` : '',
+    space.transcribeNextRetryAt ? `METADATA::TRANSCRIBE_NEXT_RETRY_AT::${space.transcribeNextRetryAt}` : '',
     activeStartedAt ? `METADATA::ACTIVE_STARTED_AT::${activeStartedAt}` : '',
     space.transcribeError ? `METADATA::TRANSCRIBE_ERROR::${space.transcribeError.replace(/[\r\n]+/g, ' ')}` : '',
     space.audioClearedAt ? 'METADATA::AUDIO_CLEARED::1' : '',
@@ -584,5 +623,12 @@ export function cloudJobToWorkflowRun(job: CloudJob): WorkflowRun {
     stage_label: job.stageLabel,
     space_id: job.spaceId,
     job_type: job.jobType,
+    failure_category: job.failureCategory ?? null,
+    next_retry_at: job.nextRetryAt ?? null,
+    live_wait_until: job.liveWaitUntil ?? null,
+    error_message: job.errorMessage ?? null,
+    can_retry: Boolean(job.canRetry),
+    attempts: job.attempts,
+    max_attempts: job.maxAttempts,
   };
 }

@@ -162,4 +162,72 @@ describe('episodeProgress', () => {
     expect(formatElapsedCompact(125)).toBe('2:05');
     expect(formatElapsedCompact(3723)).toBe('1:02:03');
   });
+
+  it('surfaces live_wait stage clearly for live X Spaces and standalone Cloud jobs', () => {
+    const rel = cloudSpaceToRelease(
+      makeCloudSpace({
+        status: 'queued',
+        liveWaitUntil: '2027-01-02T00:00:00Z',
+        ingestFailureCategory: 'live_wait',
+        ingestStage: 'Waiting…',
+        ingestProgressPct: 5,
+        parts: [],
+      })
+    );
+    const spaceProg = getEpisodeWorkProgress(rel);
+    expect(spaceProg).not.toBeNull();
+    expect(spaceProg?.liveWait).toBe(true);
+    expect(spaceProg?.cloudStage).toBe('live_wait');
+    expect(spaceProg?.percent).toBeNull();
+    expect(spaceProg?.stageLabel).toBe('Space is still live — auto-retrying when it ends');
+
+    const jobRun: WorkflowRun = {
+      id: 777,
+      name: 'Cloud Ingest',
+      display_title: 'Live Space — waiting',
+      status: 'queued',
+      conclusion: null,
+      created_at: '2026-12-31T18:00:00Z',
+      updated_at: '2026-12-31T18:00:00Z',
+      html_url: '',
+      path: 'cloud-ingest',
+      head_commit: null,
+      progress_pct: 5,
+      stage_label: 'Waiting…',
+      job_type: 'url_ingest',
+      failure_category: 'live_wait',
+      live_wait_until: '2027-01-02T00:00:00Z',
+    };
+    const jobProg = getRunWorkProgress(jobRun);
+    expect(jobProg?.liveWait).toBe(true);
+    expect(jobProg?.cloudStage).toBe('live_wait');
+    expect(jobProg?.stageLabel).toBe('Space is still live — auto-retrying when it ends');
+  });
+
+  it('maps queued, splitting, transcribing, and auto-retrying cloud stages cleanly', () => {
+    const queued = getEpisodeWorkProgress(
+      cloudSpaceToRelease(
+        makeCloudSpace({
+          status: 'queued',
+          ingestFailureCategory: 'transient',
+          ingestNextRetryAt: '2026-12-31T18:05:00Z',
+          ingestStage: '',
+          parts: [],
+        })
+      )
+    );
+    expect(queued?.cloudStage).toBe('queued');
+    expect(queued?.retrying).toBe(true);
+    expect(queued?.stageLabel).toContain('retrying automatically');
+
+    const splitting = getEpisodeWorkProgress(
+      cloudSpaceToRelease(makeCloudSpace({ status: 'splitting', parts: [] }))
+    );
+    expect(splitting?.cloudStage).toBe('splitting');
+
+    const transcribing = getEpisodeWorkProgress(
+      cloudSpaceToRelease(makeCloudSpace({ status: 'ready', transcribeStatus: 'transcribing' }))
+    );
+    expect(transcribing?.cloudStage).toBe('transcribing');
+  });
 });

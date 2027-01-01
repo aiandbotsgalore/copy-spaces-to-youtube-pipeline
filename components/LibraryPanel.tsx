@@ -15,6 +15,7 @@ import {
   extractCloudSpaceIdFromRelease,
   ingestCloudSpaceUrl,
   listCloudSpaces,
+  retryCloudSpace,
   triggerCloudTranscribe,
 } from '../utils/cloudApi';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
@@ -67,8 +68,9 @@ function parseCloudTranscribeState(body: string | null): {
   pct: number;
   error: string;
   cloudStatus: string;
+  cloudError: string;
 } {
-  if (!body) return { status: null, stage: '', pct: 0, error: '', cloudStatus: '' };
+  if (!body) return { status: null, stage: '', pct: 0, error: '', cloudStatus: '', cloudError: '' };
   const st = body.match(/METADATA::TRANSCRIBE_STATUS::(\S+)/)?.[1] as
     | 'ready'
     | 'transcribing'
@@ -78,12 +80,14 @@ function parseCloudTranscribeState(body: string | null): {
   const pct = Number(body.match(/METADATA::TRANSCRIBE_PCT::(\d+)/)?.[1] || 0);
   const error = body.match(/METADATA::TRANSCRIBE_ERROR::([^\r\n]+)/)?.[1]?.trim() || '';
   const cloudStatus = body.match(/METADATA::CLOUD_STATUS::(\S+)/)?.[1] || '';
+  const cloudError = body.match(/METADATA::CLOUD_ERROR::([^\r\n]+)/)?.[1]?.trim() || '';
   return {
     status: st || null,
     stage,
     pct: Number.isFinite(pct) ? pct : 0,
     error,
     cloudStatus,
+    cloudError,
   };
 }
 
@@ -417,7 +421,12 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     });
     try {
       if (cloudUser) {
-        const res = await ingestCloudSpaceUrl(spaceUrl);
+        const cloudMeta = parseCloudTranscribeState(body);
+        const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
+        const res =
+          cloudMeta.cloudStatus === 'failed' && cloudSpaceId
+            ? await retryCloudSpace(cloudSpaceId, 'url_ingest')
+            : await ingestCloudSpaceUrl(spaceUrl);
         setActiveDownloadJobs(prev => {
           const next = new Set(prev);
           next.add(release.id);
@@ -425,7 +434,11 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         });
         setDispatchMsg(m => ({
           ...m,
-          [release.id]: { text: res.message || 'Space queued for cloud download.' },
+          [release.id]: {
+            text: res.liveWait
+              ? res.message || 'Space is still live — auto-retrying when it ends.'
+              : res.message || 'Space queued for cloud download.',
+          },
         }));
         void fetchLibrary();
       } else {
@@ -1206,16 +1219,31 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                             </button>
                           </>
                         ) : !workProgress ? (
-                          <button
-                            onClick={() => setConfirmRerun(release.id)}
-                            disabled={dispatching === release.id}
-                            className="flex items-center gap-1 px-2 py-0.5 text-[11px] text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded transition-colors disabled:opacity-50 cursor-pointer"
-                          >
-                            {dispatching === release.id
-                              ? <Loader size={9} className="animate-spin" />
-                              : <RotateCcw size={9} />}
-                            {cloudUser ? 'Re-download' : 'Re-ingest'}
-                          </button>
+                          (() => {
+                            const cloudMeta = cloudUser ? parseCloudTranscribeState(release.body) : null;
+                            const isCloudFailed = cloudMeta?.cloudStatus === 'failed';
+                            return (
+                              <>
+                                <button
+                                  onClick={() => (isCloudFailed ? void handleRerun(release) : setConfirmRerun(release.id))}
+                                  disabled={dispatching === release.id}
+                                  className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded transition-colors disabled:opacity-50 cursor-pointer ${
+                                    isCloudFailed
+                                      ? 'bg-indigo-600/35 hover:bg-indigo-600 text-indigo-100 border border-indigo-500/40 font-medium px-2.5 py-1'
+                                      : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'
+                                  }`}
+                                >
+                                  {dispatching === release.id
+                                    ? <Loader size={9} className="animate-spin" />
+                                    : <RotateCcw size={9} />}
+                                  {cloudUser ? (isCloudFailed ? 'Retry Download' : 'Re-download') : 'Re-ingest'}
+                                </button>
+                                {isCloudFailed && cloudMeta?.cloudError && !dispatchMsg[release.id] && (
+                                  <span className="text-[11px] text-rose-400">{cloudMeta.cloudError}</span>
+                                )}
+                              </>
+                            );
+                          })()
                         ) : null}
                         {!txt && mp3 && !workProgress && (() => {
                           const cloudTr = parseCloudTranscribeState(release.body);
