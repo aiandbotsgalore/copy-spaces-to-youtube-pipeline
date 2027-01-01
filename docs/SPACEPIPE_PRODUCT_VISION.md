@@ -41,7 +41,7 @@
   - Audit `SubmitSpacePanel.tsx`, `CloudWatchersPanel.tsx`, `functions/api/cloud/spaces/ingest.ts`, `functions/_shared/cloudRetry.ts`, and `functions/api/cloud/watchers/index.ts`.
   - Ensure partial-batch `@username` submissions handle mixed valid/invalid/private handles gracefully (report exactly which succeeded and why any failed instead of failing silently).
   - Surface clear, plain-English live stage labels (`Queued → Downloading → Splitting → Transcribing → Ready`, plus *"Space is still live — auto-retrying automatically when it ends"* for `live_wait_until`) and 1-click manual Retry on transient failures.
-- [ ] **Modal/Cloud Callback Resilience Audit:**
+- [x] **Modal/Cloud Callback Resilience Audit** (`46c446968`):
   - Verify `functions/api/cloud/internal/job-callback.ts` and `functions/api/cloud/jobs.ts` handle duplicate callbacks, stalled jobs, and clean Sentry error tagging (with `spaceId`/`jobId`, never raw user PII).
 
 ### Phase 2 — Pro Transcript, Speaker & AI Workspace
