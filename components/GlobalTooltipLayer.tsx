@@ -1,6 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
 import { lookupControlTooltip, RichTooltipInfo } from '../utils/tooltipCatalog';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const STORAGE_KEY = 'spacepipe:hover-hints:v1';
 
@@ -116,6 +118,7 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
   const [coords, setCoords] = useState<{ left: number; top: number; ready: boolean }>({ left: 0, top: 0, ready: false });
   const tipRef = useRef<HTMLDivElement | null>(null);
   const targetRef = useRef<HTMLElement | null>(null);
+  const shownForElRef = useRef<HTMLElement | null>(null);
   const timerRef = useRef<number | null>(null);
   const lastClosedAtRef = useRef<number>(0);
 
@@ -135,6 +138,7 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     restoreNativeTitle(targetRef.current);
     targetRef.current = null;
+    shownForElRef.current = null;
     setActiveTip(prev => {
       if (prev) lastClosedAtRef.current = Date.now();
       return null;
@@ -149,7 +153,7 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const scheduleShow = (el: HTMLElement, info: RichTooltipInfo) => {
-      if (targetRef.current === el && activeTip) return;
+      if (shownForElRef.current === el) return;
       restoreNativeTitle(targetRef.current);
       targetRef.current = el;
 
@@ -165,30 +169,36 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
       const delay = recentlyActive ? 75 : 240;
 
       timerRef.current = window.setTimeout(() => {
-        if (targetRef.current !== el || !document.contains(el)) return;
+        timerRef.current = null;
+        if (targetRef.current !== el || !document.contains(el)) {
+          if (targetRef.current === el) clearTip();
+          return;
+        }
         const rect = el.getBoundingClientRect();
         if (rect.width === 0 && rect.height === 0) return;
+        shownForElRef.current = el;
         setActiveTip({ info, rect });
       }, delay);
     };
 
     const handlePointerOver = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
-      const rawTarget = e.target as HTMLElement | null;
-      if (!rawTarget || typeof rawTarget.closest !== 'function') return;
-      if (rawTarget.closest('[data-sp-tooltip-layer="true"]')) return;
+      if (!(e.target instanceof Element)) return;
+      if (e.target.closest('[data-sp-tooltip-layer="true"]')) return;
 
       // Walk up through matching ancestors until we find one with tooltip info
-      let cur: HTMLElement | null = rawTarget.closest(INTERACTIVE_SELECTOR) as HTMLElement | null;
+      let cur = e.target.closest(INTERACTIVE_SELECTOR);
       let depth = 0;
       while (cur && depth < 4) {
-        if (cur.hasAttribute('data-tip-ignore')) return;
-        const info = extractTooltipFromElement(cur);
-        if (info) {
-          scheduleShow(cur, info);
-          return;
+        if (cur instanceof HTMLElement) {
+          if (cur.hasAttribute('data-tip-ignore')) return;
+          const info = extractTooltipFromElement(cur);
+          if (info) {
+            scheduleShow(cur, info);
+            return;
+          }
         }
-        cur = cur.parentElement?.closest(INTERACTIVE_SELECTOR) as HTMLElement | null;
+        cur = cur.parentElement?.closest(INTERACTIVE_SELECTOR) ?? null;
         depth++;
       }
       clearTip();
@@ -203,16 +213,15 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     const handleFocusIn = (e: FocusEvent) => {
-      const rawTarget = e.target as HTMLElement | null;
-      if (!rawTarget || typeof rawTarget.matches !== 'function') return;
-      if (!rawTarget.matches(':focus-visible')) return;
-      const info = extractTooltipFromElement(rawTarget);
-      if (info) scheduleShow(rawTarget, info);
+      if (!(e.target instanceof HTMLElement)) return;
+      if (!e.target.matches(':focus-visible')) return;
+      const info = extractTooltipFromElement(e.target);
+      if (info) scheduleShow(e.target, info);
     };
 
     const handleDismiss = () => clearTip();
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') clearTip();
+      if (e.key === 'Escape' || e.key === 'Enter') clearTip();
     };
 
     document.addEventListener('pointerover', handlePointerOver, true);
@@ -223,6 +232,7 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
     document.addEventListener('scroll', handleDismiss, true);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('blur', handleDismiss);
+    window.addEventListener('resize', handleDismiss);
 
     return () => {
       document.removeEventListener('pointerover', handlePointerOver, true);
@@ -233,12 +243,13 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
       document.removeEventListener('scroll', handleDismiss, true);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('blur', handleDismiss);
+      window.removeEventListener('resize', handleDismiss);
       clearTip();
     };
   }, [hintsEnabled, clearTip, restoreNativeTitle]);
 
-  // Measure and clamp tooltip position inside viewport cleanly
-  useEffect(() => {
+  // Measure and clamp tooltip position synchronously before paint so transitions never jump
+  useIsomorphicLayoutEffect(() => {
     if (!activeTip || !tipRef.current) return;
     const tipRect = tipRef.current.getBoundingClientRect();
     const { rect } = activeTip;
@@ -283,11 +294,11 @@ export const GlobalTooltipProvider: React.FC<{ children: React.ReactNode }> = ({
             top: coords.top,
             opacity: coords.ready ? 1 : 0,
           }}
-          className="z-[95] pointer-events-none max-w-[295px] rounded-xl bg-[#0c1426]/95 border border-indigo-400/35 shadow-2xl shadow-black/60 backdrop-blur-md px-3.5 py-2.5 text-left transition-opacity duration-150"
+          className="z-[95] pointer-events-none max-w-[min(295px,calc(100vw-20px))] rounded-xl bg-[#0c1426]/95 border border-indigo-400/35 shadow-2xl shadow-black/60 backdrop-blur-md px-3.5 py-2.5 text-left transition-opacity duration-150"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              <HelpCircle size={12} className="text-indigo-400 shrink-0" />
+              <HelpCircle size={12} aria-hidden="true" className="text-indigo-400 shrink-0" />
               <span className="text-xs font-semibold text-white leading-snug">
                 {activeTip.info.title}
               </span>

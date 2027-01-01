@@ -1,21 +1,17 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Search,
   Bot,
   Play,
   Layers,
   Sparkles,
-  Scissors,
   Flame,
-  Activity,
   FileText,
   Mic2,
   Settings,
-  FolderGit2,
   History,
   X,
   CornerDownLeft,
-  ChevronRight,
   Radio,
   FileSearch,
   LayoutDashboard,
@@ -57,27 +53,55 @@ export const CopilotCommandPalette: React.FC = () => {
   const {
     sendMessage,
     activePanelNavHandler,
-    contextPayload,
   } = useCopilot();
 
   const montage = useMontage();
   const player = usePlayerControls();
   const cloudAuth = useOptionalCloudAuth();
   const inputRef = useRef<HTMLInputElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
+  const focusTimerRef = useRef<number | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const demoMode = useMemo(() => isPublicDemoMode(), []);
+
+  const dismissPalette = useCallback(() => {
+    setIsOpen(false);
+    const prev = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (prev && document.contains(prev)) {
+      prev.focus();
+    }
+  }, []);
 
   // Global keydown listener for Ctrl+K / Cmd+K and custom sidebar Quick Jump event
   useEffect(() => {
+    const togglePalette = () => {
+      setIsOpen(prev => {
+        if (!prev) {
+          previousFocusRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          return true;
+        }
+        const prevEl = previousFocusRef.current;
+        previousFocusRef.current = null;
+        if (prevEl && document.contains(prevEl)) prevEl.focus();
+        return false;
+      });
+    };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
-        setIsOpen(prev => !prev);
+        togglePalette();
       } else if (e.key === 'Escape' && isOpen) {
         e.preventDefault();
-        setIsOpen(false);
+        dismissPalette();
       }
     };
-    const handleOpenEvent = () => setIsOpen(true);
+    const handleOpenEvent = () => {
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setIsOpen(true);
+    };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('spacepipe:open-command-palette', handleOpenEvent);
@@ -85,31 +109,48 @@ export const CopilotCommandPalette: React.FC = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('spacepipe:open-command-palette', handleOpenEvent);
     };
-  }, [isOpen]);
+  }, [isOpen, dismissPalette]);
 
-  // Focus input when opened
+  // Focus input when opened and always clear pending timer
   useEffect(() => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
     if (isOpen) {
       setQuery('');
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
+      focusTimerRef.current = window.setTimeout(() => {
+        focusTimerRef.current = null;
+        inputRef.current?.focus();
+      }, 50);
     }
+    return () => {
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
   }, [isOpen]);
 
-  const navigateTo = (panel: string) => {
+  const navigateTo = useCallback((panel: string) => {
+    previousFocusRef.current = null;
     activePanelNavHandler?.(panel);
     setIsOpen(false);
-  };
+  }, [activePanelNavHandler]);
 
   const baseItems: PaletteItem[] = useMemo(() => {
     const items: PaletteItem[] = [
       {
         id: 'nav_welcome',
         title: 'Welcome & Setup Guide',
-        subtitle: 'First-time tour, demo shortcuts, and 3-step GitHub setup checklist',
-        category: 'Pipeline',
+        subtitle: demoMode
+          ? 'Quick tour, demo shortcuts, and free Google sign-in'
+          : 'First-time tour, demo shortcuts, and 3-step GitHub setup checklist',
+        category: demoMode ? 'Navigation' : 'Pipeline',
         icon: <Compass size={15} className="text-indigo-400" />,
         onSelect: () => {
+          previousFocusRef.current = null;
           setIsOpen(false);
           window.dispatchEvent(new CustomEvent('spacepipe:open-welcome'));
         },
@@ -278,7 +319,9 @@ export const CopilotCommandPalette: React.FC = () => {
       {
         id: 'nav_transcripts',
         title: 'Transcripts & Diarization',
-        subtitle: 'Diarized speaker turns with synchronized waveform audio playback',
+        subtitle: demoMode
+          ? 'Search speaker-labeled transcripts with synchronized audio playback'
+          : 'Diarized speaker turns with synchronized waveform audio playback',
         category: 'Navigation',
         icon: <FileSearch size={15} className="text-blue-400" />,
         onSelect: () => navigateTo('transcripts'),
@@ -287,7 +330,9 @@ export const CopilotCommandPalette: React.FC = () => {
       {
         id: 'nav_clips',
         title: 'Best Clips Catalog',
-        subtitle: 'Extracted viral soundbites, quotes, and severity ratings',
+        subtitle: demoMode
+          ? 'Extracted highlight clips, standout quotes, and audio previews'
+          : 'Extracted viral soundbites, quotes, and severity ratings',
         category: 'Navigation',
         icon: <Flame size={15} className="text-amber-400" />,
         onSelect: () => navigateTo('clips'),
@@ -320,8 +365,10 @@ export const CopilotCommandPalette: React.FC = () => {
       {
         id: 'nav_live_queue',
         title: 'Live Ingest Queue',
-        subtitle: 'Spaces pending download and transcription by GitHub Actions runner',
-        category: 'Pipeline',
+        subtitle: demoMode
+          ? 'Track Spaces queued for download and transcription'
+          : 'Spaces pending download and transcription by GitHub Actions runner',
+        category: demoMode ? 'Navigation' : 'Pipeline',
         icon: <Radio size={15} className="text-emerald-400" />,
         onSelect: () => navigateTo('live-queue'),
         keywords: ['queue', 'batch', 'priority', 'ingest', 'live'],
@@ -356,6 +403,7 @@ export const CopilotCommandPalette: React.FC = () => {
         category: 'Transport',
         icon: <Play size={15} className="text-emerald-400 fill-current" />,
         onSelect: () => {
+          previousFocusRef.current = null;
           if (montage.isAuditioning) {
             montage.stopAudition();
           } else {
@@ -372,6 +420,7 @@ export const CopilotCommandPalette: React.FC = () => {
         category: 'Transport',
         icon: <Play size={15} className="text-cyan-400" />,
         onSelect: () => {
+          previousFocusRef.current = null;
           player.togglePlay();
           setIsOpen(false);
         },
@@ -383,7 +432,7 @@ export const CopilotCommandPalette: React.FC = () => {
       if (item.panelId && !isPanelVisibleInCurrentMode(item.panelId, demoMode)) return false;
       return true;
     });
-  }, [montage, player, cloudAuth, activePanelNavHandler, demoMode]);
+  }, [montage, player, cloudAuth, navigateTo, demoMode]);
 
   const filteredItems: PaletteItem[] = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -414,7 +463,7 @@ export const CopilotCommandPalette: React.FC = () => {
     });
 
     return [...results, ...matches];
-  }, [query, baseItems, sendMessage, demoMode]);
+  }, [query, baseItems, sendMessage, navigateTo, demoMode]);
 
   // Adjust selectedIndex boundary
   useEffect(() => {
@@ -423,54 +472,89 @@ export const CopilotCommandPalette: React.FC = () => {
     }
   }, [filteredItems.length, selectedIndex]);
 
+  // Keep active keyboard selection scrolled into view
+  useEffect(() => {
+    if (!isOpen || !listboxRef.current) return;
+    const activeEl = listboxRef.current.querySelector<HTMLElement>(`[data-palette-idx="${selectedIndex}"]`);
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [isOpen, selectedIndex, filteredItems.length]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || filteredItems.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex(prev => (prev + 1) % Math.max(1, filteredItems.length));
+      setSelectedIndex(prev => (prev + 1) % filteredItems.length);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex(prev => (prev - 1 + filteredItems.length) % Math.max(1, filteredItems.length));
+      setSelectedIndex(prev => (prev - 1 + filteredItems.length) % filteredItems.length);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (filteredItems[selectedIndex]) {
-        filteredItems[selectedIndex].onSelect();
-      }
+      const target = filteredItems[selectedIndex];
+      if (target) target.onSelect();
     }
   };
 
   if (!isOpen) return null;
 
+  const activeOptionId = filteredItems[selectedIndex]
+    ? `palette-opt-${filteredItems[selectedIndex].id}`
+    : undefined;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-slate-950/80 backdrop-blur-md transition-all">
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-12 sm:pt-20 p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md transition-all"
+      onClick={dismissPalette}
+    >
       <div
-        className="w-full max-w-2xl bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl shadow-indigo-950/50 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick Jump command palette"
+        className="w-full max-w-2xl max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100dvh-7rem)] bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl shadow-indigo-950/50 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        onClick={e => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
         {/* Input Bar */}
-        <div className="p-3.5 border-b border-slate-800 flex items-center gap-3 bg-slate-950/60">
-          <Search size={18} className="text-slate-400 flex-shrink-0" />
+        <div className="p-3 sm:p-3.5 border-b border-slate-800 flex items-center gap-2.5 sm:gap-3 bg-slate-950/60">
+          <Search size={18} aria-hidden="true" className="text-slate-400 flex-shrink-0" />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={true}
+            aria-controls="command-palette-listbox"
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
+            aria-label="Search commands and pages"
+            autoComplete="off"
             value={query}
             onChange={e => {
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
             placeholder={demoMode ? "Jump to any page or setting (e.g. 'Transcripts', 'Podcast Feeds', 'Library')..." : "Type a command or ask Copilot (e.g. 'Hunt soundbites', 'Montage', 'Diagnose')..."}
-            className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
           />
           <button
-            onClick={() => setIsOpen(false)}
-            className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            type="button"
+            onClick={dismissPalette}
+            aria-label="Close quick jump"
+            className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer shrink-0"
             title="Close (Esc)"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
         {/* Results List */}
-        <div className="max-h-96 overflow-y-auto p-2 space-y-1">
+        <div
+          ref={listboxRef}
+          id="command-palette-listbox"
+          role="listbox"
+          aria-label="Available commands"
+          className="flex-1 min-h-0 max-h-96 overflow-y-auto p-2 space-y-1"
+        >
           {filteredItems.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-500">
               No matching commands found.
@@ -479,18 +563,23 @@ export const CopilotCommandPalette: React.FC = () => {
             filteredItems.map((item, idx) => {
               const isSelected = idx === selectedIndex;
               return (
-                <div
+                <button
+                  type="button"
                   key={item.id}
+                  id={`palette-opt-${item.id}`}
+                  role="option"
+                  aria-selected={isSelected}
+                  data-palette-idx={idx}
                   onClick={() => item.onSelect()}
                   onMouseEnter={() => setSelectedIndex(idx)}
-                  className={`px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-xs cursor-pointer transition-colors ${
+                  className={`w-full text-left px-3 py-2.5 min-h-[48px] sm:min-h-0 rounded-xl flex items-center justify-between gap-3 text-xs cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     isSelected
                       ? 'bg-indigo-600/20 text-white border border-indigo-500/30'
                       : 'text-slate-300 hover:bg-slate-800/60 border border-transparent'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-1.5 rounded-lg bg-slate-800/80 border border-slate-700/50 flex-shrink-0">
+                    <div aria-hidden="true" className="p-1.5 rounded-lg bg-slate-800/80 border border-slate-700/50 flex-shrink-0">
                       {item.icon}
                     </div>
                     <div className="min-w-0">
@@ -506,22 +595,23 @@ export const CopilotCommandPalette: React.FC = () => {
                       {item.category}
                     </span>
                     {isSelected && (
-                      <CornerDownLeft size={12} className="text-indigo-400 opacity-80" />
+                      <CornerDownLeft size={12} aria-hidden="true" className="text-indigo-400 opacity-80" />
                     )}
                   </div>
-                </div>
+                </button>
               );
             })
           )}
         </div>
 
         {/* Footer shortcuts */}
-        <div className="px-4 py-2 border-t border-slate-800/80 bg-slate-950/80 flex items-center justify-between text-[11px] text-slate-500">
-          <div className="flex items-center gap-3">
+        <div className="px-3.5 sm:px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-slate-800/80 bg-slate-950/80 flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500">
+          <div className="hidden sm:flex items-center gap-3">
             <span><kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px] text-slate-400">↑↓</kbd> Navigate</span>
             <span><kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px] text-slate-400">↵</kbd> Select</span>
             <span><kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px] text-slate-400">Esc</kbd> Close</span>
           </div>
+          <span className="sm:hidden text-slate-400">Tap any item to jump</span>
           <span className="text-indigo-400 font-medium">Ctrl+K / ⌘K</span>
         </div>
       </div>

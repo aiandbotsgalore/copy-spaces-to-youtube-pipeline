@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -59,6 +59,28 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
   const [dontShowAgain, setDontShowAgain] = useState(onboarding.isSetupComplete);
   const { hintsEnabled, toggleHints } = useTooltipSettings();
   const oauthStatus = useGitHubOAuthStatus(isOpen && !demoMode && !onboarding.step1Done);
+  const quickJumpTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (quickJumpTimerRef.current !== null) {
+        window.clearTimeout(quickJumpTimerRef.current);
+        quickJumpTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose(dontShowAgain);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, dontShowAgain, onClose]);
 
   if (!isOpen) return null;
 
@@ -116,14 +138,14 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
       onClick={() => onClose(dontShowAgain)}
     >
       <div
-        className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl bg-[#0c1425] border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100"
+        className="w-full max-w-3xl max-h-[90dvh] flex flex-col rounded-2xl bg-[#0c1425] border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-800 bg-[#09101f]">
           <div className="flex items-center gap-3 min-w-0">
             <div className="p-2 sm:p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 shrink-0">
-              <Mic2 size={20} />
+              <Mic2 size={20} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 id="welcome-modal-title" className="text-base sm:text-lg font-bold text-white leading-tight">
@@ -138,37 +160,55 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
             type="button"
             onClick={() => onClose(dontShowAgain)}
             aria-label="Close welcome guide"
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 -mt-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 -mt-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 cursor-pointer transition-colors shrink-0"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
         {/* Mode Switcher */}
         {!demoMode && (
-        <div className="flex items-center gap-1.5 px-4 sm:px-5 pt-2.5 pb-0 border-b border-slate-800/80 bg-[#0a1222] overflow-x-auto">
+        <div
+          role="tablist"
+          aria-label="Welcome guide view"
+          className="flex items-center gap-1.5 px-4 sm:px-5 pt-2.5 pb-0 border-b border-slate-800/80 bg-[#0a1222] overflow-x-auto"
+          onKeyDown={e => {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+              e.preventDefault();
+              setTab(prev => (prev === 'overview' ? 'setup' : 'overview'));
+            }
+          }}
+        >
           <button
             type="button"
+            role="tab"
+            id="welcome-tab-overview"
+            aria-selected={tab === 'overview'}
+            aria-controls="welcome-panel-overview"
             onClick={() => setTab('overview')}
-            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 whitespace-nowrap text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 whitespace-nowrap text-xs font-semibold border-b-2 -mb-px transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 cursor-pointer ${
               tab === 'overview'
                 ? 'border-indigo-400 text-white'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Compass size={14} className={tab === 'overview' ? 'text-indigo-400' : 'text-slate-500'} />
+            <Compass size={14} aria-hidden="true" className={tab === 'overview' ? 'text-indigo-400' : 'text-slate-500'} />
             <span>Explore Demo</span>
           </button>
           <button
             type="button"
+            role="tab"
+            id="welcome-tab-setup"
+            aria-selected={tab === 'setup'}
+            aria-controls="welcome-panel-setup"
             onClick={() => setTab('setup')}
-            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 whitespace-nowrap text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 whitespace-nowrap text-xs font-semibold border-b-2 -mb-px transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 cursor-pointer ${
               tab === 'setup'
                 ? 'border-indigo-400 text-white'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Rocket size={14} className={tab === 'setup' ? 'text-indigo-400' : 'text-slate-500'} />
+            <Rocket size={14} aria-hidden="true" className={tab === 'setup' ? 'text-indigo-400' : 'text-slate-500'} />
             <span>Set Up Your Own</span>
             <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-slate-800 text-indigo-300 border border-slate-700">
               {completedSteps}/3
@@ -178,7 +218,12 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
         )}
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4">
+        <div
+          id={!demoMode ? `welcome-panel-${tab}` : undefined}
+          role={!demoMode ? 'tabpanel' : undefined}
+          aria-labelledby={!demoMode ? `welcome-tab-${tab}` : undefined}
+          className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4"
+        >
           {tab === 'overview' ? (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -198,9 +243,9 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                         onClick={() => jumpAndClose('transcripts')}
                         data-tip-title="Open Transcripts"
                         data-tip="Search across every spoken turn and click any word to play its exact audio."
-                        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
+                        className="flex items-center gap-2 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
                       >
-                        <FileSearch size={14} className="text-indigo-400 shrink-0" />
+                        <FileSearch size={14} aria-hidden="true" className="text-indigo-400 shrink-0" />
                         <span className="truncate">Transcripts</span>
                       </button>
                       <button
@@ -208,9 +253,9 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                         onClick={() => jumpAndClose('library')}
                         data-tip-title="Open Episode Library"
                         data-tip="Listen to full archived episodes, filter by date, or download MP3 recordings."
-                        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
+                        className="flex items-center gap-2 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
                       >
-                        <Library size={14} className="text-sky-400 shrink-0" />
+                        <Library size={14} aria-hidden="true" className="text-sky-400 shrink-0" />
                         <span className="truncate">Library</span>
                       </button>
                       <button
@@ -218,9 +263,9 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                         onClick={() => jumpAndClose('clips')}
                         data-tip-title="Open Best Clips"
                         data-tip="Browse curated audio highlights and viral soundbites pulled from episodes."
-                        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
+                        className="flex items-center gap-2 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
                       >
-                        <Flame size={14} className="text-amber-400 shrink-0" />
+                        <Flame size={14} aria-hidden="true" className="text-amber-400 shrink-0" />
                         <span className="truncate">Best Clips</span>
                       </button>
                       {demoMode ? (
@@ -229,9 +274,9 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                           onClick={() => jumpAndClose('submit-space')}
                           data-tip-title="Open Ingest"
                           data-tip="Submit a Twitter/X Space link or batch list to archive and transcribe."
-                          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
+                          className="flex items-center gap-2 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
                         >
-                          <PlusCircle size={14} className="text-emerald-400 shrink-0" />
+                          <PlusCircle size={14} aria-hidden="true" className="text-emerald-400 shrink-0" />
                           <span className="truncate">Ingest</span>
                         </button>
                       ) : (
@@ -240,9 +285,9 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                           onClick={() => jumpAndClose('investigative-radar')}
                           data-tip-title="Open Investigative Radar"
                           data-tip="Trace people, themes, and statements chronologically across multiple Spaces."
-                          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
+                          className="flex items-center gap-2 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-lg bg-slate-800/80 hover:bg-indigo-500/20 border border-slate-700/80 hover:border-indigo-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 text-xs font-medium text-slate-100 cursor-pointer transition-colors text-left"
                         >
-                          <Scale size={14} className="text-emerald-400 shrink-0" />
+                          <Scale size={14} aria-hidden="true" className="text-emerald-400 shrink-0" />
                           <span className="truncate">Radar</span>
                         </button>
                       )}
@@ -285,11 +330,11 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                         <button
                           type="button"
                           onClick={() => jumpAndClose('submit-space', false)}
-                          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white text-sm sm:text-base font-bold shadow-lg cursor-pointer transition-all"
+                          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 text-white text-sm sm:text-base font-bold shadow-lg cursor-pointer transition-all"
                         >
-                          <PlusCircle size={18} className="shrink-0" />
+                          <PlusCircle size={18} aria-hidden="true" className="shrink-0" />
                           <span>Add Your First Space</span>
-                          <ArrowRight size={17} className="shrink-0" />
+                          <ArrowRight size={17} aria-hidden="true" className="shrink-0" />
                         </button>
                       ) : (
                         <button
@@ -302,10 +347,10 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                               openAuthModal();
                             }
                           }}
-                          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white text-sm sm:text-base font-bold shadow-lg shadow-indigo-600/25 cursor-pointer transition-all"
+                          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 text-white text-sm sm:text-base font-bold shadow-lg shadow-indigo-600/25 cursor-pointer transition-all"
                         >
                           <span>Sign in Free with Google</span>
-                          <ArrowRight size={17} className="shrink-0" />
+                          <ArrowRight size={17} aria-hidden="true" className="shrink-0" />
                         </button>
                       )}
                       {!cloudUser && (
@@ -316,9 +361,9 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                               setAdvancedGitHubEnabled(true);
                               jumpAndClose('github', false);
                             }}
-                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-indigo-300 transition-colors cursor-pointer py-0.5"
+                            className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-2 sm:py-0.5 rounded-lg text-[11px] text-slate-400 hover:text-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                           >
-                            <Github size={11} />
+                            <Github size={11} aria-hidden="true" />
                             <span>Advanced: Self-host on GitHub</span>
                           </button>
                         </div>
@@ -456,11 +501,17 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                     type="button"
                     onClick={() => {
                       onClose(dontShowAgain);
-                      setTimeout(onOpenQuickJump, 60);
+                      if (quickJumpTimerRef.current !== null) {
+                        window.clearTimeout(quickJumpTimerRef.current);
+                      }
+                      quickJumpTimerRef.current = window.setTimeout(() => {
+                        quickJumpTimerRef.current = null;
+                        onOpenQuickJump();
+                      }, 60);
                     }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 cursor-pointer transition-colors"
                   >
-                    <Search size={12} />
+                    <Search size={12} aria-hidden="true" />
                     <span>Quick Jump</span>
                   </button>
                 </div>
@@ -649,8 +700,8 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-slate-800 bg-[#09101f] flex-wrap">
-          <label className="inline-flex items-center gap-2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-slate-800 bg-[#09101f] flex-wrap">
+          <label className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-0 text-xs text-slate-400 hover:text-slate-200 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={dontShowAgain}
@@ -662,10 +713,10 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
           <button
             type="button"
             onClick={() => onClose(dontShowAgain)}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-4 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 text-white cursor-pointer transition-colors"
           >
             <span>Start Exploring</span>
-            <ArrowRight size={13} />
+            <ArrowRight size={13} aria-hidden="true" />
           </button>
         </div>
       </div>
