@@ -55,7 +55,7 @@
 - [x] **AI Episode Summaries, Titles & Chapter Markers** (`a7b01e81b`):
   - Generate concise, accurate episode summaries, suggested titles, and timestamped chapter markers from each ready cloud transcript (cached per Space in R2/D1; zero cross-user leakage; gracefully skipped if no free AI provider key is configured).
   - Surface summaries & chapters cleanly inside the Library, Transcript view, and generated RSS episode descriptions.
-- [ ] **One-Click AI "Best Clips" Auto-Finder:**
+- [x] **One-Click AI "Best Clips" Auto-Finder** (`c32cc7980`):
   - Add a 1-click action on ready cloud Spaces that identifies standout moments directly from the speaker-labeled transcript with timestamp ranges, hooks, and quick audio preview—letting users cut selected moments straight into their `clips.xml` feed without manual scrubbing.
 
 ### Phase 3 — Effortless Podcast & YouTube RSS Distribution
