@@ -66,7 +66,7 @@
   - Move or label the GitHub Actions Pipeline Generator (`Deploy Wizard` / config templates) cleanly under an **Advanced / Self-Host** area in public mode so primary navigation stays 100% focused on the hosted SaaS workflow (**Library, Ingest & Auto-Watch, Transcripts, Clips & Montage, Podcast Feeds**).
 
 ### Phase 4 — Polished Dark Landing Page & Mobile Experience
-- [ ] **Signed-Out Dark Broadcast-Studio Landing Page:**
+- [x] **Signed-Out Dark Broadcast-Studio Landing Page** (`a3b0bb66c`):
   - Build a focused, high-contrast dark Landing Page shown exclusively to **signed-out** visitors on `spacepipe.app` (signed-in users go straight to their workspace):
     - Punchy value prop for X Spaces hosts, podcasters, and clip creators.
     - Interactive live demo preview (letting visitors explore a sample Space, play audio, search a speaker-labeled transcript, and inspect an RSS feed before signing in).
