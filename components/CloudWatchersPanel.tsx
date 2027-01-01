@@ -292,7 +292,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             type="button"
             onClick={() => void handleScanNow()}
             disabled={scanning || watchers.filter(w => w.enabled).length === 0}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-200 border border-slate-700 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] sm:min-h-0 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-200 border border-slate-700 cursor-pointer disabled:cursor-not-allowed transition-colors"
           >
             <RefreshCw size={13} className={scanning ? 'animate-spin' : ''} />
             <span>{scanning ? 'Scanning…' : 'Scan Now'}</span>
@@ -307,7 +307,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
               setInputMode('username');
               setNotice(null);
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2.5 sm:py-2 px-3 min-h-[40px] sm:min-h-0 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
               inputMode === 'username'
                 ? 'bg-indigo-600 text-white shadow'
                 : 'text-slate-400 hover:text-slate-200'
@@ -322,7 +322,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
               setInputMode('list');
               setNotice(null);
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2.5 sm:py-2 px-3 min-h-[40px] sm:min-h-0 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
               inputMode === 'list'
                 ? 'bg-indigo-600 text-white shadow'
                 : 'text-slate-400 hover:text-slate-200'
@@ -589,7 +589,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                       type="button"
                       disabled={isWatcherBusy(w.id)}
                       onClick={() => void handleToggle(w)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
+                      className="inline-flex items-center gap-1 px-3 py-2 sm:px-2.5 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
                       {w.enabled ? <Pause size={12} /> : <Play size={12} />}
                       <span>{w.enabled ? 'Pause' : 'Resume'}</span>
@@ -603,13 +603,13 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                     return (
                       <span
                         key={handle}
-                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
+                        className="inline-flex items-center gap-1 pl-3 pr-1 py-1 sm:pl-2.5 sm:pr-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
                       >
                         <a
                           href={`https://x.com/${handle}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="hover:text-indigo-300 transition-colors"
+                          className="py-1 sm:py-0 hover:text-indigo-300 transition-colors"
                         >
                           @{handle}
                         </a>
@@ -618,9 +618,9 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                           disabled={isWatcherBusy(w.id)}
                           onClick={() => void handleRemoveSingleHandle(w, handle)}
                           aria-label={`Remove @${handle}`}
-                          className="p-0.5 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                          className="inline-flex items-center justify-center min-w-[30px] min-h-[30px] sm:min-w-0 sm:min-h-0 p-1 sm:p-0.5 rounded-md text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                         >
-                          {removing ? <Loader size={11} className="animate-spin" /> : <X size={12} />}
+                          {removing ? <Loader size={12} className="animate-spin" /> : <X size={13} />}
                         </button>
                       </span>
                     );
@@ -686,7 +686,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                     type="button"
                     disabled={busyWatcherId === w.id}
                     onClick={() => void handleToggle(w)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
+                    className="inline-flex items-center gap-1 px-3 py-2 sm:px-2.5 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >
                     {w.enabled ? <Pause size={12} /> : <Play size={12} />}
                     <span>{w.enabled ? 'Pause' : 'Resume'}</span>
@@ -696,7 +696,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                     disabled={isWatcherBusy(w.id)}
                     onClick={() => void handleDelete(w)}
                     aria-label={`Remove ${w.label}`}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                    className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >
                     <Trash2 size={14} />
                   </button>

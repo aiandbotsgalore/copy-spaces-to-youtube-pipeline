@@ -331,7 +331,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-10 pb-28 max-w-5xl mx-auto w-full space-y-6">
+    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-10 pb-48 md:pb-28 max-w-5xl mx-auto w-full space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="min-w-0">

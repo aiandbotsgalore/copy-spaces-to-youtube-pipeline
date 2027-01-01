@@ -264,7 +264,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 max-w-5xl mx-auto w-full pb-28">
+    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 max-w-5xl mx-auto w-full pb-48 md:pb-28">
       <SetupProgressBar
         config={config}
         githubUser={githubUser}
@@ -363,7 +363,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               value={url}
               onChange={e => { setUrl(e.target.value); if (notice) setNotice(null); }}
               onKeyDown={e => { if (e.key === 'Enter') handlePresubmit(); }}
-              placeholder="Paste an X Space, YouTube, or SoundCloud link…"
+              placeholder="Paste an X Space or audio link…"
               disabled={!hasCredentials}
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50 transition-colors mb-3"
             />
@@ -483,14 +483,14 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             <div className="flex items-center gap-3">
               <button
                 onClick={() => onNavigate(cloudUser ? 'submit-space' : 'live-queue')}
-                className="text-xs text-slate-400 hover:text-slate-300 transition-colors flex items-center gap-0.5 cursor-pointer"
+                className="text-xs text-slate-400 hover:text-slate-300 transition-colors inline-flex items-center gap-0.5 min-h-[38px] sm:min-h-0 px-1 cursor-pointer"
               >
                 {cloudUser ? 'Manage watchers' : 'View queue'} <ChevronRight size={11} />
               </button>
               <button
                 onClick={handleScanXSpaces}
                 disabled={!hasCredentials || scanning}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer"
                 title="Scan your Public X Lists for new Space broadcasts right now"
               >
                 {scanning ? <Loader size={12} className="animate-spin text-indigo-400" /> : <Radio size={12} className="text-indigo-400" />}
@@ -513,7 +513,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               <button
                 type="button"
                 onClick={() => onNavigate('run-history')}
-                className="text-xs text-slate-400 hover:text-slate-300 transition-colors cursor-pointer"
+                className="text-xs text-slate-400 hover:text-slate-300 transition-colors inline-flex items-center min-h-[36px] sm:min-h-0 px-1 cursor-pointer"
               >
                 View all
               </button>

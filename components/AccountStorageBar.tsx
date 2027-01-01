@@ -86,16 +86,16 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
             <HardDrive size={12} className="text-indigo-400 shrink-0" />
             <span className="truncate">{user.displayName || user.email}</span>
           </span>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {onOpenSettings && (
               <button
                 type="button"
                 onClick={onOpenSettings}
                 title="Account & Settings"
                 aria-label="Account & Settings"
-                className="text-slate-400 hover:text-indigo-300 cursor-pointer"
+                className="inline-flex items-center justify-center w-8 h-8 md:w-6 md:h-6 rounded-md text-slate-400 hover:text-indigo-300 hover:bg-slate-800 transition-colors cursor-pointer"
               >
-                <Settings size={12} />
+                <Settings size={14} className="md:w-3 md:h-3" />
               </button>
             )}
             <button
@@ -103,9 +103,9 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
               onClick={onLogout}
               title="Sign out"
               aria-label="Sign out"
-              className="text-slate-400 hover:text-rose-300 cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 md:w-6 md:h-6 rounded-md text-slate-400 hover:text-rose-300 hover:bg-slate-800 transition-colors cursor-pointer"
             >
-              <LogOut size={12} />
+              <LogOut size={14} className="md:w-3 md:h-3" />
             </button>
           </div>
         </div>
@@ -117,7 +117,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
             <button
               type="button"
               onClick={handleCopyRss}
-              className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 md:px-0 md:py-0 min-h-[30px] md:min-h-0 rounded text-indigo-300 hover:text-indigo-200 hover:bg-indigo-500/10 md:hover:bg-transparent transition-colors cursor-pointer"
             >
               {copied ? <Check size={10} /> : <Copy size={10} />}
               <span>{copied ? 'Copied' : 'RSS'}</span>

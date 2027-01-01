@@ -6058,7 +6058,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   )}
 
                   {selectedCloudSpaceId && hasLoadedTranscript && (cloudSummary || cloudSummaryAiConfigured !== false || cloudSummaryGenerating || cloudSummaryError) && (
-                    <div className="mx-3 sm:mx-4 md:mx-6 mt-2.5 rounded-xl border border-slate-800 bg-slate-900/75 overflow-hidden">
+                    <div className="shrink-0 mx-3 sm:mx-4 md:mx-6 mt-2.5 rounded-xl border border-slate-800 bg-slate-900/75 overflow-hidden">
                       <div className="flex items-center justify-between gap-2 px-3 py-2 flex-wrap">
                         <button
                           type="button"
@@ -6091,7 +6091,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             type="button"
                             onClick={() => setCloudBestClipsOpen(prev => !prev)}
                             aria-expanded={cloudBestClipsOpen}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[34px] sm:min-h-0 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
                               cloudBestClipsOpen
                                 ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
                                 : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
@@ -6106,7 +6106,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               type="button"
                               disabled={cloudSummaryGenerating}
                               onClick={() => void handleGenerateCloudSummary(true)}
-                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[34px] sm:min-h-0 text-[11px] rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
                               title="Regenerate summary and chapters"
                             >
                               <RefreshCw size={10} className={cloudSummaryGenerating ? 'animate-spin' : ''} />
@@ -6116,7 +6116,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </div>
                       </div>
                       {cloudSummary && !cloudSummaryOpen && (
-                        <p className="px-3 pb-2.5 text-xs text-slate-400 line-clamp-1">
+                        <p className="px-3 pb-2.5 text-xs text-slate-400 leading-relaxed truncate">
                           {cloudSummary.summary}
                         </p>
                       )}
@@ -6215,7 +6215,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
                   {/* Filter & Sync Toolbar (always visible on desktop; toggled via Search icon on phones) */}
                   <div className={`px-3 sm:px-4 py-2.5 md:px-6 bg-slate-900/60 border-b border-slate-800/80 ${mobileToolsOpen ? 'flex' : 'hidden sm:flex'} flex-wrap items-center justify-between gap-2.5`}>
-                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0 sm:min-w-[260px]">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
                       {/* Scope Toggle */}
                       <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800 flex-shrink-0">
                         <button
@@ -6235,12 +6235,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </button>
                       </div>
 
-                      <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px] max-w-md">
+                      <div className="relative flex-1 min-w-[160px] w-full sm:w-auto max-w-md">
                         <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                         <input
                           type="text"
                           aria-label="Search this episode"
-                          placeholder="Search this episode text or speaker…"
+                          placeholder="Search text or speaker…"
                           value={search}
                           onChange={e => setSearch(e.target.value)}
                           className="w-full pl-8 pr-7 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
@@ -6527,8 +6527,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                       const autoFailedErr = body.match(/METADATA::TRANSCRIBE_ERROR::([^\r\n]+)/)?.[1]?.trim() || '';
                       return (
                       <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-lg mx-auto py-16">
-                        <div className="w-14 h-14 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4 text-indigo-400 shadow-xl">
-                          {isWorkingLive ? (
+                        <div className={`w-14 h-14 rounded-xl flex items-center justify-center mb-4 shadow-xl border ${
+                          selectedProgress?.liveWait
+                            ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                            : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-400'
+                        }`}>
+                          {selectedProgress?.liveWait ? (
+                            <Radio size={26} className="text-amber-400" />
+                          ) : isWorkingLive ? (
                             <Loader
                               size={26}
                               className={`animate-spin ${
@@ -6545,18 +6551,22 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </div>
                         <h4 className="text-base font-bold text-white mb-1.5">
                           {selectedProgress
-                            ? selectedProgress.phase === 'downloading'
-                              ? 'Downloading Space Audio'
-                              : 'Transcribing on Parallel GPUs'
+                            ? selectedProgress.liveWait
+                              ? 'Waiting for Live Space to End'
+                              : selectedProgress.phase === 'downloading'
+                                ? 'Downloading Space Audio'
+                                : 'Transcribing on Parallel GPUs'
                             : episodeParts.length > 1 && activePart
                               ? `Queued for Auto-Transcription (${activePart.label})`
                               : 'Queued for Automatic Transcription'}
                         </h4>
                         <p className="text-slate-400 text-xs mb-5 leading-relaxed max-w-md">
                           {selectedProgress
-                            ? selectedProgress.phase === 'downloading'
-                              ? 'Saving high-speed audio to your cloud archive now. Parallel GPU speaker transcription starts automatically right after download.'
-                              : 'This page refreshes automatically and opens your speaker-labeled transcript as soon as it finishes.'
+                            ? selectedProgress.liveWait
+                              ? 'This Space is still live on X. SpacePipe checks automatically and will download and transcribe the finished replay right after it ends.'
+                              : selectedProgress.phase === 'downloading'
+                                ? 'Saving high-speed audio to your cloud archive now. Parallel GPU speaker transcription starts automatically right after download.'
+                                : 'This page refreshes automatically and opens your speaker-labeled transcript as soon as it finishes.'
                             : cloudUser
                               ? (autoFailedErr
                                   ? `Last transcription attempt hit an issue (${autoFailedErr}). Tap below to retry immediately.`

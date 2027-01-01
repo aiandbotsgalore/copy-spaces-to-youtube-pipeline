@@ -502,7 +502,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     <div
                       role="group"
                       aria-label="Sample Spaces"
-                      className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                      className="flex items-center gap-1.5 overflow-x-auto pb-0.5 snap-x"
                     >
                       {demoSpaces.map(space => {
                         const selected = space.release_tag === activeSpace?.release_tag;
@@ -512,7 +512,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                             type="button"
                             aria-pressed={selected}
                             onClick={() => handleSelectSpace(space)}
-                            className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
+                            className={`px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-[34px] rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 snap-start border ${
                               selected
                                 ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
                                 : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
@@ -711,7 +711,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                                 key={term}
                                 type="button"
                                 onClick={() => setSearchQuery(term)}
-                                className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300 hover:text-indigo-300 transition-colors cursor-pointer"
+                                className="px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[34px] sm:min-h-0 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300 hover:text-indigo-300 transition-colors cursor-pointer"
                               >
                                 {term}
                               </button>
@@ -1028,25 +1028,25 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <span>X Spaces to Podcasts</span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
             <button
               type="button"
               onClick={() => onOpenLegal('terms')}
-              className="hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Terms
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('privacy')}
-              className="hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Privacy
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('takedown')}
-              className="hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Takedown
             </button>
@@ -1054,7 +1054,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <button
               type="button"
               onClick={onOpenSelfHost}
-              className="hover:text-indigo-300 transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-indigo-300 transition-colors cursor-pointer"
             >
               Self-Host (Advanced)
             </button>

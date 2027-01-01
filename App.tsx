@@ -876,7 +876,7 @@ function AppContent() {
               data-tip="Search and jump straight to any page, setting, or audio action."
               data-tip-how="Click here or press Ctrl+K anywhere, type a page name, and hit Enter."
               data-tip-shortcut="Ctrl+K"
-              className="mt-3 w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+              className="mt-3 w-full flex items-center justify-between gap-2 px-2.5 py-2 md:py-1.5 min-h-[40px] md:min-h-0 rounded-lg bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-2 min-w-0">
                 <Search size={13} className="text-slate-500 shrink-0" />
@@ -1107,7 +1107,7 @@ function AppContent() {
                   data-tip={demoMode
                     ? 'Account settings, download activity, and the optional self-hosted GitHub Actions generator.'
                     : 'Show or hide GitHub Connection, Deploy Wizard, Configuration, Feature Toggles, Run History, and generated code files.'}
-                  className="w-full flex items-center justify-between px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between px-3 py-2 md:py-0 min-h-[36px] md:min-h-0 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400 md:text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
                 >
                   <span>{demoMode ? 'Advanced / Self-Host' : 'Setup & Settings'}</span>
                   <ChevronDown size={12} className={`transition-transform ${settingsExpanded ? 'rotate-180' : ''}`} />
@@ -1311,7 +1311,7 @@ function AppContent() {
             data-tip={demoMode
               ? 'Reopen the quick-start guide for saving Spaces, searching transcripts, and sharing podcast feeds.'
               : 'Reopen the quick-start tour and 3-step GitHub setup checklist anytime.'}
-            className={`w-full flex items-center ${isSidebarRail ? 'justify-center p-2' : 'gap-2 px-2.5 py-1.5'} rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-900/70 hover:bg-indigo-500/15 border border-slate-800 hover:border-indigo-500/30 transition-colors cursor-pointer`}
+            className={`w-full flex items-center ${isSidebarRail ? 'justify-center p-2' : 'gap-2 px-2.5 py-2 md:py-1.5 min-h-[40px] md:min-h-0'} rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-900/70 hover:bg-indigo-500/15 border border-slate-800 hover:border-indigo-500/30 transition-colors cursor-pointer`}
           >
             <Compass size={14} className="text-indigo-400 shrink-0" />
             {!isSidebarRail && <span className="truncate">Welcome &amp; Setup</span>}
@@ -1323,7 +1323,7 @@ function AppContent() {
             data-tip-title={`Hover Hints (${hintsEnabled ? 'ON' : 'OFF'})`}
             data-tip="Shows plain-English explanations when hovering over buttons, tabs, or icons."
             data-tip-how="Click to toggle hover popups on or off across the whole app."
-            className={`w-full flex items-center ${isSidebarRail ? 'justify-center p-2' : 'justify-between gap-2 px-2.5 py-1.5'} rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+            className={`w-full flex items-center ${isSidebarRail ? 'justify-center p-2' : 'justify-between gap-2 px-2.5 py-2 md:py-1.5 min-h-[40px] md:min-h-0'} rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
               hintsEnabled
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
                 : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
@@ -1340,27 +1340,27 @@ function AppContent() {
             )}
           </button>
           {(demoMode || __PUBLIC_BUILD__) && !isSidebarRail && (
-            <div className="pt-1 flex items-center justify-center gap-2 text-[10px] text-slate-500">
+            <div className="pt-1 flex items-center justify-center gap-1.5 text-[10px] text-slate-400">
               <button
                 type="button"
                 onClick={() => setLegalModalState({ open: true, tab: 'terms' })}
-                className="hover:text-slate-300 transition-colors cursor-pointer"
+                className="inline-flex items-center min-h-[34px] md:min-h-0 px-1.5 md:px-0.5 hover:text-slate-200 transition-colors cursor-pointer"
               >
                 Terms
               </button>
-              <span>·</span>
+              <span className="text-slate-600">·</span>
               <button
                 type="button"
                 onClick={() => setLegalModalState({ open: true, tab: 'privacy' })}
-                className="hover:text-slate-300 transition-colors cursor-pointer"
+                className="inline-flex items-center min-h-[34px] md:min-h-0 px-1.5 md:px-0.5 hover:text-slate-200 transition-colors cursor-pointer"
               >
                 Privacy
               </button>
-              <span>·</span>
+              <span className="text-slate-600">·</span>
               <button
                 type="button"
                 onClick={() => setLegalModalState({ open: true, tab: 'takedown' })}
-                className="hover:text-slate-300 transition-colors cursor-pointer"
+                className="inline-flex items-center min-h-[34px] md:min-h-0 px-1.5 md:px-0.5 hover:text-slate-200 transition-colors cursor-pointer"
               >
                 Takedown
               </button>

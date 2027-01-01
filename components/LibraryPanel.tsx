@@ -756,7 +756,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       ref={scrollParentRef}
       data-component="library-panel"
       data-state={status}
-      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-28 max-w-4xl mx-auto w-full"
+      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-48 md:pb-28 max-w-4xl mx-auto w-full"
     >
       <div className="mb-6 flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
         <div className="min-w-0">
@@ -1191,7 +1191,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                     <button
                       onClick={() => mp3 && play({ id: release.id, title: isMultiPart ? `${release.name || release.tag_name} (Part 1)` : (release.name || release.tag_name), audioUrl: mp3.browser_download_url })}
                       disabled={!mp3}
-                      className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-full mt-0.5 transition-colors cursor-pointer"
+                      className="flex-shrink-0 w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-full mt-0.5 transition-colors cursor-pointer"
                       title={
                         mp3
                           ? (isMultiPart ? 'Play Part 1' : 'Play episode')
@@ -1209,17 +1209,73 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                       )}
                     </button>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-white truncate">{release.name || release.tag_name}</p>
-                          <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                            {epDate && <span className="text-xs text-slate-400">{epDate}</span>}
-                            {duration && <span className="text-xs text-slate-400">· {duration}</span>}
-                            {mp3 && !isMultiPart && mp3.size > 0 && <span className="text-xs text-slate-500">· {formatSize(mp3.size)}</span>}
+                      <p className="text-sm font-semibold text-white truncate">{release.name || release.tag_name}</p>
+                      <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap mt-0.5">
+                        {epDate && <span className="text-xs text-slate-400">{epDate}</span>}
+                        {duration && <span className="text-xs text-slate-400">· {duration}</span>}
+                        {mp3 && !isMultiPart && mp3.size > 0 && <span className="text-xs text-slate-500">· {formatSize(mp3.size)}</span>}
+                      </div>
+                      {!cloudUser && sourceId && (
+                        <p className="text-[11px] text-slate-500 mt-0.5 font-mono truncate">ID: {sourceId}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
+                      {release.html_url && (
+                        <a
+                          href={release.html_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
+                          title={cloudUser ? 'Open original Space link' : 'View release on GitHub'}
+                        >
+                          <ExternalLink size={14} />
+                        </a>
+                      )}
+                      {mp3 && (
+                        <a
+                          href={mp3.browser_download_url}
+                          className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors"
+                          title={mp3.name.toLowerCase().endsWith('.m4a') ? 'Download M4A' : 'Download MP3'}
+                        >
+                          <Download size={14} />
+                        </a>
+                      )}
+                      {cloudUser && (
+                        confirmDeleteId === release.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => handleDeleteCloudRelease(release)}
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] font-medium bg-rose-600 hover:bg-rose-500 text-white rounded-md cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmDeleteId(release.id)}
+                            disabled={dispatching === release.id}
+                            className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 sm:text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                            title="Delete this Space from your cloud storage"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2.5 sm:pl-12">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                             {txt && (
                               <button
                                 onClick={() => onOpenTranscript?.(release.id)}
-                                className="flex items-center gap-1 text-[11px] px-2 py-0.5 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 rounded font-medium transition-colors cursor-pointer"
+                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 rounded font-medium transition-colors cursor-pointer"
                                 title="Open interactive transcript and sync audio"
                               >
                                 <FileText size={10} /> View Transcript{isMultiPart ? ` (${parts.length} Parts)` : ''}
@@ -1237,7 +1293,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                   }
                                 }}
                                 aria-expanded={isSummaryOpen}
-                                className={`flex items-center gap-1 text-[11px] px-2 py-0.5 border rounded font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                                className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 border rounded font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                                   epSummary
                                     ? 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border-indigo-500/30'
                                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
@@ -1261,7 +1317,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 type="button"
                                 onClick={() => setExpandedBestClipsId(prev => (prev === release.id ? null : release.id))}
                                 aria-expanded={isBestClipsOpen}
-                                className={`flex items-center gap-1 text-[11px] px-2 py-0.5 border rounded font-medium transition-colors cursor-pointer ${
+                                className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 border rounded font-medium transition-colors cursor-pointer ${
                                   isBestClipsOpen
                                     ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
                                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
@@ -1283,7 +1339,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                   onClick={() => setExportMenuId(prev => (prev === release.id ? null : release.id))}
                                   aria-haspopup="menu"
                                   aria-expanded={exportMenuId === release.id}
-                                  className="flex items-center gap-1 text-[11px] px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-medium transition-colors cursor-pointer disabled:opacity-50"
                                   title="Download transcript as .txt, .srt, .vtt, .md, or .json"
                                 >
                                   {exportingId === release.id
@@ -1335,9 +1391,6 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                               ) : null;
                             })()}
                           </div>
-                          {!cloudUser && sourceId && (
-                            <p className="text-[11px] text-slate-500 mt-0.5 font-mono truncate">ID: {sourceId}</p>
-                          )}
                           {cloudUser && epSummary && !isSummaryOpen && (
                             <p className="text-xs text-slate-400 mt-1.5 line-clamp-2 leading-relaxed">
                               {epSummary.summary}
@@ -1352,13 +1405,13 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 </div>
                               ) : epSummary ? (
                                 <>
-                                  <div className="flex items-start justify-between gap-2">
-                                    <p className="text-xs text-slate-200 leading-relaxed">{epSummary.summary}</p>
+                                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                                    <p className="text-xs text-slate-200 leading-relaxed min-w-0">{epSummary.summary}</p>
                                     <button
                                       type="button"
                                       onClick={() => void handleGenerateSummary(release, true)}
                                       disabled={isSummaryBusy}
-                                      className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                                      className="self-start flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-1 text-[11px] rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
                                       title="Regenerate summary and chapters"
                                     >
                                       <RefreshCw size={10} className={isSummaryBusy ? 'animate-spin' : ''} />
@@ -1375,7 +1428,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                         type="button"
                                         disabled={Boolean(cloudSpaceId && applyingTitleSpaceId === cloudSpaceId)}
                                         onClick={() => void handleApplySuggestedTitle(release, epSummary.suggestedTitle)}
-                                        className="flex-shrink-0 px-2 py-1 text-[11px] font-medium bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 rounded transition-colors cursor-pointer disabled:opacity-50"
+                                        className="flex-shrink-0 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-1 text-[11px] font-medium bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 rounded transition-colors cursor-pointer disabled:opacity-50"
                                       >
                                         {cloudSpaceId && applyingTitleSpaceId === cloudSpaceId ? 'Saving…' : 'Use Title'}
                                       </button>
@@ -1417,7 +1470,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                               <span className="font-mono text-[11px] text-indigo-300 flex-shrink-0 mt-0.5">
                                                 {formatChapterTimestamp(ch.startSec)}
                                               </span>
-                                              <span className="text-xs text-slate-200 truncate">{ch.title}</span>
+                                              <span className="text-xs text-slate-200 line-clamp-2 sm:truncate">{ch.title}</span>
                                             </button>
                                           );
                                         })}
@@ -1476,7 +1529,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                       audioUrl: p.mp3Asset.browser_download_url,
                                       parts: stitchedParts.length > 1 ? stitchedParts : undefined,
                                     }, p.partStartSec ?? 0)}
-                                    className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg transition-all border cursor-pointer ${
+                                    className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-xs rounded-lg transition-all border cursor-pointer ${
                                       isThisPartPlaying
                                         ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
                                         : 'bg-slate-800/90 hover:bg-indigo-600/20 text-indigo-300 border-slate-700 hover:border-indigo-500/40'
@@ -1492,56 +1545,6 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                             </div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 flex-shrink-0">
-                          {release.html_url && (
-                            <a
-                              href={release.html_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="p-1.5 text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
-                              title={cloudUser ? 'Open original Space link' : 'View release on GitHub'}
-                            >
-                              <ExternalLink size={13} />
-                            </a>
-                          )}
-                          {mp3 && (
-                            <a
-                              href={mp3.browser_download_url}
-                              className="p-1.5 text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors"
-                              title={mp3.name.toLowerCase().endsWith('.m4a') ? 'Download M4A' : 'Download MP3'}
-                            >
-                              <Download size={13} />
-                            </a>
-                          )}
-                          {cloudUser && (
-                            confirmDeleteId === release.id ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  onClick={() => handleDeleteCloudRelease(release)}
-                                  className="px-2 py-1 text-[11px] font-medium bg-rose-600 hover:bg-rose-500 text-white rounded-md cursor-pointer"
-                                >
-                                  Delete
-                                </button>
-                                <button
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="px-2 py-1 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                onClick={() => setConfirmDeleteId(release.id)}
-                                disabled={dispatching === release.id}
-                                className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
-                                title="Delete this Space from your cloud storage"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )
-                          )}
-                        </div>
-                      </div>
 
                       {workProgress && (
                         <EpisodeProgressBar
@@ -1577,7 +1580,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 <button
                                   onClick={() => (isCloudFailed ? void handleRerun(release) : setConfirmRerun(release.id))}
                                   disabled={dispatching === release.id}
-                                  className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded transition-colors disabled:opacity-50 cursor-pointer ${
+                                  className={`flex items-center gap-1 px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[36px] sm:min-h-0 text-[11px] rounded transition-colors disabled:opacity-50 cursor-pointer ${
                                     isCloudFailed
                                       ? 'bg-indigo-600/35 hover:bg-indigo-600 text-indigo-100 border border-indigo-500/40 font-medium px-2.5 py-1'
                                       : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'
@@ -1607,7 +1610,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                               <button
                                 onClick={() => handleTranscribe(release)}
                                 disabled={dispatching === release.id}
-                                className="flex items-center gap-1 px-2.5 py-1 text-[11px] text-indigo-200 hover:text-white bg-indigo-600/40 hover:bg-indigo-600 border border-indigo-500/40 rounded transition-colors disabled:opacity-60 cursor-pointer"
+                                className="flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] text-indigo-200 hover:text-white bg-indigo-600/40 hover:bg-indigo-600 border border-indigo-500/40 rounded transition-colors disabled:opacity-60 cursor-pointer"
                                 title={cloudUser ? 'Generate a searchable transcript with speaker labels' : 'Prioritize this episode immediately out of order'}
                               >
                                 {dispatching === release.id
@@ -1637,7 +1640,6 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                       )}
                     </div>
                   </div>
-                </div>
                 </div>
               );
             })}

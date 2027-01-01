@@ -117,7 +117,7 @@ export const CloudClipsView: React.FC = () => {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-8 pb-32 max-w-6xl mx-auto w-full space-y-5">
+    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-8 pb-48 md:pb-32 max-w-6xl mx-auto w-full space-y-5">
       <audio
         ref={audioRef}
         preload="none"

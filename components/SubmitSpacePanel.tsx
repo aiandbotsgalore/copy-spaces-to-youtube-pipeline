@@ -559,7 +559,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
     : null;
 
   return (
-    <div className="h-full overflow-y-auto p-4 md:p-8 xl:p-10 max-w-7xl mx-auto w-full pb-24">
+    <div className="h-full overflow-y-auto p-4 md:p-8 xl:p-10 max-w-7xl mx-auto w-full pb-48 md:pb-24">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3 mb-1.5">
@@ -576,7 +576,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
         <button
           type="button"
           onClick={onViewRunHistory}
-          className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-semibold rounded-lg border border-slate-800 transition-colors cursor-pointer shadow-sm"
+          className="flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] sm:min-h-0 bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-semibold rounded-lg border border-slate-800 transition-colors cursor-pointer shadow-sm"
         >
           <History size={14} className="text-indigo-400" />
           Run History
