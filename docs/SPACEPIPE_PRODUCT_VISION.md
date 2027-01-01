@@ -62,7 +62,7 @@
 - [x] **Streamlined Tri-Feed RSS Distribution Panel** (`0cdc946f5`):
   - Make copying `podcast.xml` (YouTube-safe), `clips.xml` (highlight clips), and `podcast_archive.xml` (full archive) effortless with 1-click copy + live feed health check.
   - Include concise, plain-English 3-step connection guides for **YouTube Studio (Podcasts via RSS)**, **Spotify for Creators**, and **Apple Podcasts**, clearly explaining automatic `10`-hour splitting (`Part 1`, `Part 2`, …) for YouTube's 12-hour cap.
-- [ ] **Tuck Self-Hosted Generator Under Advanced:**
+- [x] **Tuck Self-Hosted Generator Under Advanced** (`935567d54`):
   - Move or label the GitHub Actions Pipeline Generator (`Deploy Wizard` / config templates) cleanly under an **Advanced / Self-Host** area in public mode so primary navigation stays 100% focused on the hosted SaaS workflow (**Library, Ingest & Auto-Watch, Transcripts, Clips & Montage, Podcast Feeds**).
 
 ### Phase 4 — Polished Dark Landing Page & Mobile Experience
