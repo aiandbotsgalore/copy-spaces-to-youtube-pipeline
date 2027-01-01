@@ -1,4 +1,5 @@
 import type { ExtractedClip } from '../../types';
+import { formatSeconds } from '../../utils/transcriptData';
 import type {
   BorderlineSpeakerReview,
   ParsedUtterance,
@@ -141,10 +142,272 @@ export function buildTranscriptExportPayload(params: {
   };
 }
 
+export type TranscriptExportFormat = 'txt' | 'srt' | 'vtt' | 'md' | 'json';
+
+export interface TranscriptExportOption {
+  format: TranscriptExportFormat;
+  label: string;
+  hint: string;
+}
+
+export const TRANSCRIPT_EXPORT_OPTIONS: readonly TranscriptExportOption[] = [
+  { format: 'txt', label: 'Download .txt', hint: 'Speakers & timestamps' },
+  { format: 'srt', label: 'Download .srt', hint: 'YouTube subtitles' },
+  { format: 'vtt', label: 'Download .vtt', hint: 'WebVTT captions' },
+  { format: 'md', label: 'Download .md', hint: 'Markdown document' },
+  { format: 'json', label: 'Download .json', hint: 'Structured data' },
+] as const;
+
+export interface TranscriptExportMetadata {
+  title?: string;
+  hostHandle?: string;
+  recordedDate?: string;
+  durationLabel?: string;
+  sourceUrl?: string;
+}
+
+export function sanitizeExportFilename(raw: string): string {
+  const cleaned = (raw || '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80)
+    .replace(/_+$/g, '');
+  return cleaned || 'transcript';
+}
+
+export function formatSubtitleTimestamp(sec: number, separator: ',' | '.'): string {
+  const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
+  const totalMs = Math.round(safeSec * 1000);
+  const hours = Math.floor(totalMs / 3_600_000);
+  const minutes = Math.floor((totalMs % 3_600_000) / 60_000);
+  const seconds = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}${separator}${String(ms).padStart(3, '0')}`;
+}
+
+export function resolveCueRange(
+  utterances: ParsedUtterance[],
+  index: number,
+): { startSec: number; endSec: number } {
+  const current = utterances[index];
+  const startSec = Number.isFinite(current?.startSec) && current.startSec > 0 ? current.startSec : 0;
+  const rawEnd = current?.endSec;
+  if (typeof rawEnd === 'number' && Number.isFinite(rawEnd) && rawEnd > startSec) {
+    return { startSec, endSec: rawEnd };
+  }
+  const wordCount = (current?.text || '').trim().split(/\s+/).filter(Boolean).length;
+  const estimatedDuration = Math.max(2, Math.min(12, wordCount * 0.4));
+  let fallbackEnd = startSec + estimatedDuration;
+  for (let i = index + 1; i < utterances.length; i++) {
+    const nextStart = utterances[i]?.startSec;
+    if (typeof nextStart === 'number' && Number.isFinite(nextStart) && nextStart > startSec + 0.05) {
+      fallbackEnd = Math.min(fallbackEnd, nextStart);
+      break;
+    }
+  }
+  if (fallbackEnd <= startSec) fallbackEnd = startSec + 0.5;
+  return { startSec, endSec: fallbackEnd };
+}
+
+function normalizeCueLines(text: string): string {
+  return (text || '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function normalizeSingleLine(text: string): string {
+  return (text || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function escapeVttCueText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/-->/g, '→')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function safeHttpsOrHttpUrl(raw?: string): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function formatTranscriptPlainText(utterances: ParsedUtterance[]): string {
   return utterances
-    .map((u) => `[${u.startLabel}${u.endLabel ? ` - ${u.endLabel}` : ''}] ${u.speaker}: ${u.text}`)
+    .map((u) => {
+      const start = u.startLabel || formatSeconds(Number.isFinite(u.startSec) ? u.startSec : 0);
+      const timeLabel = u.endLabel ? `${start} - ${u.endLabel}` : start;
+      const body = (u.text || '').replace(/\r\n?/g, '\n').trim();
+      const speaker = normalizeSingleLine(u.speaker);
+      return `[${timeLabel}] ${speaker}: ${body}`;
+    })
     .join('\n\n');
+}
+
+export function formatTranscriptSrt(utterances: ParsedUtterance[]): string {
+  const blocks: string[] = [];
+  for (let i = 0; i < utterances.length; i++) {
+    const u = utterances[i];
+    const body = normalizeCueLines(u.text);
+    if (!body) continue;
+    const { startSec, endSec } = resolveCueRange(utterances, i);
+    const speaker = normalizeSingleLine(u.speaker);
+    const cueText = speaker ? `${speaker}: ${body}` : body;
+    blocks.push(
+      `${blocks.length + 1}\n${formatSubtitleTimestamp(startSec, ',')} --> ${formatSubtitleTimestamp(endSec, ',')}\n${cueText}`,
+    );
+  }
+  return blocks.length > 0 ? `${blocks.join('\n\n')}\n` : '';
+}
+
+export function formatTranscriptVtt(utterances: ParsedUtterance[]): string {
+  const blocks: string[] = [];
+  for (let i = 0; i < utterances.length; i++) {
+    const u = utterances[i];
+    const body = normalizeCueLines(u.text);
+    if (!body) continue;
+    const { startSec, endSec } = resolveCueRange(utterances, i);
+    const speaker = normalizeSingleLine(u.speaker);
+    const rawCueText = speaker ? `${speaker}: ${body}` : body;
+    blocks.push(
+      `${formatSubtitleTimestamp(startSec, '.')} --> ${formatSubtitleTimestamp(endSec, '.')}\n${escapeVttCueText(rawCueText)}`,
+    );
+  }
+  return blocks.length > 0 ? `WEBVTT\n\n${blocks.join('\n\n')}\n` : 'WEBVTT\n';
+}
+
+export function formatTranscriptMarkdown(
+  utterances: ParsedUtterance[],
+  meta?: TranscriptExportMetadata,
+): string {
+  const title = normalizeSingleLine(meta?.title || '') || 'Transcript';
+  const lines: string[] = [`# ${title}`];
+
+  const metaLines: string[] = [];
+  const host = normalizeSingleLine(meta?.hostHandle || '').replace(/^@+/, '');
+  if (host) metaLines.push(`- **Host:** @${host}`);
+  const recordedDate = normalizeSingleLine(meta?.recordedDate || '');
+  if (recordedDate) metaLines.push(`- **Date:** ${recordedDate}`);
+  const durationLabel = normalizeSingleLine(meta?.durationLabel || '');
+  if (durationLabel) metaLines.push(`- **Duration:** ${durationLabel}`);
+  const safeUrl = safeHttpsOrHttpUrl(meta?.sourceUrl);
+  if (safeUrl) metaLines.push(`- **Source:** ${safeUrl}`);
+
+  const seenSpeakers = new Set<string>();
+  const speakerList: string[] = [];
+  for (const u of utterances) {
+    const body = (u.text || '').trim();
+    if (!body) continue;
+    const spk = normalizeSingleLine(u.speaker);
+    if (spk && !seenSpeakers.has(spk.toLowerCase())) {
+      seenSpeakers.add(spk.toLowerCase());
+      speakerList.push(spk);
+    }
+  }
+  if (speakerList.length > 0) {
+    metaLines.push(`- **Speakers:** ${speakerList.join(', ')}`);
+  }
+
+  if (metaLines.length > 0) {
+    lines.push('', ...metaLines);
+  }
+
+  const turnBlocks: string[] = [];
+  for (const u of utterances) {
+    const body = (u.text || '').replace(/\r\n?/g, '\n').trim();
+    if (!body) continue;
+    const start = u.startLabel || formatSeconds(Number.isFinite(u.startSec) ? u.startSec : 0);
+    const timeRange = u.endLabel ? `${start} - ${u.endLabel}` : start;
+    const speaker = normalizeSingleLine(u.speaker) || 'Speaker';
+    turnBlocks.push(`**${speaker}** \`[${timeRange}]\`\n\n${body}`);
+  }
+
+  lines.push('', '---');
+  if (turnBlocks.length > 0) {
+    lines.push('', turnBlocks.join('\n\n'));
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function buildTranscriptExportFile(
+  format: TranscriptExportFormat,
+  params: {
+    episode: string;
+    tag: string;
+    published_at?: string;
+    utterances: ParsedUtterance[];
+    speakerMap?: Record<string, string>;
+    speakerAssignments?: SpeakerAssignments;
+    turnSpeakerAssignments?: SpeakerAssignments;
+    metadata?: TranscriptMetadata;
+    exportMeta?: TranscriptExportMetadata;
+  },
+): { content: string; mimeType: string; filename: string } {
+  const baseName = sanitizeExportFilename(params.episode || params.tag);
+  const meta: TranscriptExportMetadata = {
+    title: params.exportMeta?.title ?? params.episode ?? params.tag,
+    hostHandle: params.exportMeta?.hostHandle,
+    recordedDate: params.exportMeta?.recordedDate,
+    durationLabel: params.exportMeta?.durationLabel,
+    sourceUrl: params.exportMeta?.sourceUrl,
+  };
+
+  switch (format) {
+    case 'srt':
+      return {
+        content: formatTranscriptSrt(params.utterances),
+        mimeType: 'application/x-subrip;charset=utf-8',
+        filename: `${baseName}_transcript.srt`,
+      };
+    case 'vtt':
+      return {
+        content: formatTranscriptVtt(params.utterances),
+        mimeType: 'text/vtt;charset=utf-8',
+        filename: `${baseName}_transcript.vtt`,
+      };
+    case 'md':
+      return {
+        content: formatTranscriptMarkdown(params.utterances, meta),
+        mimeType: 'text/markdown;charset=utf-8',
+        filename: `${baseName}_transcript.md`,
+      };
+    case 'json': {
+      const data = buildTranscriptExportPayload({
+        episode: params.episode,
+        tag: params.tag,
+        published_at: params.published_at,
+        utterances: params.utterances,
+        speakerMap: params.speakerMap || {},
+        speakerAssignments: params.speakerAssignments || {},
+        turnSpeakerAssignments: params.turnSpeakerAssignments || {},
+        metadata: params.metadata,
+      });
+      return {
+        content: JSON.stringify(data, null, 2),
+        mimeType: 'application/json;charset=utf-8',
+        filename: `${baseName}_transcript.json`,
+      };
+    }
+    case 'txt':
+    default:
+      return {
+        content: formatTranscriptPlainText(params.utterances),
+        mimeType: 'text/plain;charset=utf-8',
+        filename: `${baseName}_transcript.txt`,
+      };
+  }
 }
 
 interface NormalizedClipEntry {

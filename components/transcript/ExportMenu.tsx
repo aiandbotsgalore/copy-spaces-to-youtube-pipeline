@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy, Download, ExternalLink, Podcast, Share2 } from 'lucide-react';
+import { TRANSCRIPT_EXPORT_OPTIONS, type TranscriptExportFormat } from './transcriptHelpers';
 
 export interface ExportMenuProps {
   disabled: boolean;
   copied: boolean;
   sourceUrl?: string;
   onCopy: () => void;
-  onDownload: (format: 'txt' | 'json') => void;
+  onDownload: (format: TranscriptExportFormat) => void;
   onPublishPreview?: () => void;
 }
 
@@ -38,7 +39,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ disabled, copied, source
         <ChevronDown size={12} />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full mt-1.5 w-44 py-1 rounded-lg border border-line bg-card shadow-2xl z-30">
+        <div role="menu" className="absolute right-0 top-full mt-1.5 w-52 py-1 rounded-lg border border-line bg-card shadow-2xl z-30">
           {onPublishPreview && (
             <button role="menuitem" className={item} onClick={() => { onPublishPreview(); setOpen(false); }}>
               <Podcast size={13} /> Publish preview
@@ -47,12 +48,20 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ disabled, copied, source
           <button role="menuitem" className={item} disabled={disabled} onClick={() => { onCopy(); setOpen(false); }}>
             {copied ? <Check size={13} className="text-emerald" /> : <Copy size={13} />} Copy
           </button>
-          <button role="menuitem" className={item} disabled={disabled} onClick={() => { onDownload('txt'); setOpen(false); }}>
-            <Download size={13} /> .txt
-          </button>
-          <button role="menuitem" className={item} disabled={disabled} onClick={() => { onDownload('json'); setOpen(false); }}>
-            <Download size={13} /> .json
-          </button>
+          {TRANSCRIPT_EXPORT_OPTIONS.map(opt => (
+            <button
+              key={opt.format}
+              role="menuitem"
+              className={item}
+              disabled={disabled}
+              title={opt.hint}
+              onClick={() => { onDownload(opt.format); setOpen(false); }}
+            >
+              <Download size={13} className="flex-shrink-0" />
+              <span className="flex-1">{opt.label}</span>
+              <span className="text-[10px] text-slate-500">.{opt.format}</span>
+            </button>
+          ))}
           {sourceUrl && (
             <a role="menuitem" className={item} href={sourceUrl} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>
               <ExternalLink size={13} /> Source Space

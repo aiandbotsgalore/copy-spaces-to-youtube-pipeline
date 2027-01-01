@@ -2,22 +2,29 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Library, RefreshCw, ExternalLink, Download, Play, AlertCircle,
-  CheckCircle, Loader, Music, FileText, RotateCcw, Copy, Trash2, X, Sparkles
+  CheckCircle, Loader, Music, FileText, RotateCcw, Copy, Trash2, X, Sparkles, ChevronDown
 } from 'lucide-react';
 import { Release, EnhancedConfig } from '../types';
 import { getReleases, dispatchWorkflow, deleteRelease, getReleaseParts, pickFullEpisodeMp3Asset, mergeReleasesWithSummaryIndex } from '../utils/github';
-import { fetchSummaryIndex } from '../utils/transcriptData';
+import { fetchSummaryIndex, formatSeconds, parseTranscriptPayload } from '../utils/transcriptData';
 import { usePlayerControls } from '../contexts/PlayerContext';
 import { useCloudAuth } from '../contexts/AuthContext';
 import {
   cloudSpaceToRelease,
   deleteCloudSpace,
   extractCloudSpaceIdFromRelease,
+  fetchCloudTranscriptText,
   ingestCloudSpaceUrl,
   listCloudSpaces,
   retryCloudSpace,
   triggerCloudTranscribe,
 } from '../utils/cloudApi';
+import { triggerBlobDownload } from '../utils/zipUtils';
+import {
+  buildTranscriptExportFile,
+  TRANSCRIPT_EXPORT_OPTIONS,
+  type TranscriptExportFormat,
+} from './transcript/transcriptHelpers';
 import { getEpisodeRecordedDate, sortReleasesByRecordedDate } from '../utils/dates';
 import { createMachine } from '../utils/stateMachine';
 import { fetchJsonCandidates } from '../utils/safeFetch';
@@ -128,6 +135,74 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const [search, setSearch] = useState('');
   const [confirmRerun, setConfirmRerun] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [exportMenuId, setExportMenuId] = useState<number | null>(null);
+  const [exportingId, setExportingId] = useState<number | null>(null);
+  const exportMenuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (exportMenuId === null) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (exportMenuContainerRef.current && !exportMenuContainerRef.current.contains(e.target as Node)) {
+        setExportMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuId(null);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuId]);
+
+  const handleExportCloudTranscript = async (release: Release, format: TranscriptExportFormat) => {
+    const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
+    if (!cloudSpaceId) return;
+    setExportMenuId(null);
+    setExportingId(release.id);
+    setDispatchMsg(m => {
+      const next = { ...m };
+      delete next[release.id];
+      return next;
+    });
+    try {
+      const rawText = await fetchCloudTranscriptText(cloudSpaceId);
+      if (!rawText) throw new Error('Transcript is not available yet.');
+      const parsed = parseTranscriptPayload(rawText);
+      if (!parsed.utterances.length) throw new Error('This transcript has no speech turns to export.');
+      const hostMatch = release.body?.match(/METADATA::HOST::@?([A-Za-z0-9_.\-]+)/);
+      const durationMatch = release.body?.match(/METADATA::DURATION::(\d+:\d{2}:\d{2})/);
+      const durationLabel = durationMatch?.[1]
+        || (parsed.metadata.audioDurationSec && parsed.metadata.audioDurationSec > 0
+          ? formatSeconds(parsed.metadata.audioDurationSec)
+          : undefined);
+      const file = buildTranscriptExportFile(format, {
+        episode: release.name || release.tag_name,
+        tag: release.tag_name,
+        published_at: release.published_at,
+        utterances: parsed.utterances,
+        metadata: parsed.metadata,
+        exportMeta: {
+          title: release.name || release.tag_name,
+          hostHandle: hostMatch?.[1] || undefined,
+          recordedDate: episodeDateDisplay(release),
+          durationLabel,
+          sourceUrl: release.html_url || undefined,
+        },
+      });
+      triggerBlobDownload(new Blob([file.content], { type: file.mimeType }), file.filename);
+      setDispatchMsg(m => ({ ...m, [release.id]: { text: `Downloaded .${format} transcript.` } }));
+    } catch (err) {
+      setDispatchMsg(m => ({
+        ...m,
+        [release.id]: { text: (err as Error).message || 'Could not export transcript.', isError: true },
+      }));
+    } finally {
+      setExportingId(null);
+    }
+  };
 
   const machineRef = useRef(
     createMachine<LibraryStatus, LibraryEvent>(
@@ -1027,6 +1102,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                     width: '100%',
                     transform: `translateY(${virtualRow.start}px)`,
                     paddingBottom: '8px',
+                    zIndex: exportMenuId === release.id ? 40 : undefined,
                   }}
                 >
                 <div
@@ -1075,6 +1151,48 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                               >
                                 <FileText size={10} /> View Transcript{isMultiPart ? ` (${parts.length} Parts)` : ''}
                               </button>
+                            )}
+                            {cloudUser && txt && (
+                              <div
+                                className="relative"
+                                ref={exportMenuId === release.id ? exportMenuContainerRef : undefined}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={exportingId === release.id}
+                                  onClick={() => setExportMenuId(prev => (prev === release.id ? null : release.id))}
+                                  aria-haspopup="menu"
+                                  aria-expanded={exportMenuId === release.id}
+                                  className="flex items-center gap-1 text-[11px] px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                  title="Download transcript as .txt, .srt, .vtt, .md, or .json"
+                                >
+                                  {exportingId === release.id
+                                    ? <Loader size={10} className="animate-spin text-indigo-300" />
+                                    : <Download size={10} className="text-slate-400" />}
+                                  <span>{exportingId === release.id ? 'Exporting…' : 'Export'}</span>
+                                  <ChevronDown size={10} className={`text-slate-400 transition-transform ${exportMenuId === release.id ? 'rotate-180' : ''}`} />
+                                </button>
+                                {exportMenuId === release.id && (
+                                  <div
+                                    role="menu"
+                                    className="absolute left-0 top-full mt-1 w-56 max-w-[calc(100vw-3rem)] bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1 z-50"
+                                  >
+                                    {TRANSCRIPT_EXPORT_OPTIONS.map(opt => (
+                                      <button
+                                        key={opt.format}
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => void handleExportCloudTranscript(release, opt.format)}
+                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-200 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                                      >
+                                        <Download size={12} className="flex-shrink-0 text-slate-400" />
+                                        <span className="flex-1 font-medium">{opt.label}</span>
+                                        <span className="text-[10px] text-slate-500 whitespace-nowrap">{opt.hint}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             )}
                             {(() => {
                               const ytMatch = release.body ? /METADATA::YOUTUBE(?:_STATUS)?::([A-Za-z0-9_-]+)/i.exec(release.body) : null;

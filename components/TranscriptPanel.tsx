@@ -57,8 +57,11 @@ import {
   getErrorMessage,
   findActiveWordIndex,
   buildTranscriptExportPayload,
+  buildTranscriptExportFile,
   formatTranscriptPlainText,
   buildClipMatcher,
+  TRANSCRIPT_EXPORT_OPTIONS,
+  type TranscriptExportFormat,
 } from './transcript/transcriptHelpers';
 import { TranscriptExportBar } from './transcript/TranscriptExportBar';
 import { useMontage } from '../contexts/MontageContext';
@@ -1327,6 +1330,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
 
   const activeCloudUserId = cloudUser?.id ?? null;
+  const selectedCloudSpaceId = useMemo(
+    () => (activeCloudUserId && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null),
+    [activeCloudUserId, selectedRelease],
+  );
   const effectiveSavedSpeakers = activeCloudUserId ? cloudSavedSpeakers : savedSpeakers;
   const suggestedHostSpeakers = useMemo(() => {
     if (!activeCloudUserId || !selectedHost) return [];
@@ -3481,31 +3488,31 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     } catch (e) { setTranscriptError(`Could not copy: ${(e as Error).message}`); }
   };
 
-  const handleDownloadTranscript = (format: 'txt' | 'json') => {
+  const handleDownloadTranscript = (format: TranscriptExportFormat) => {
     if (!utterances.length || !selectedRelease) return;
-    const baseName = (selectedRelease.name || selectedRelease.tag_name).replace(/[^a-zA-Z0-9_-]/g, '_');
-    let blob: Blob, filename: string;
-    if (format === 'json') {
-      const data = buildTranscriptExportPayload({
-        episode: selectedRelease.name || selectedRelease.tag_name,
-        tag: selectedRelease.tag_name,
-        published_at: selectedRelease.published_at,
-        utterances,
-        speakerMap,
-        speakerAssignments,
-        turnSpeakerAssignments,
-        metadata: transcriptMetadata,
-      });
-      blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      filename = `${baseName}_transcript.json`;
-    } else {
-      blob = new Blob([formatTranscriptPlainText(utterances)], { type: 'text/plain;charset=utf-8' });
-      filename = `${baseName}_transcript.txt`;
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = filename; a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    const durationMatch = selectedRelease.body?.match(/METADATA::DURATION::(\d+:\d{2}:\d{2})/);
+    const durationLabel = durationMatch?.[1]
+      || (transcriptMetadata.audioDurationSec && transcriptMetadata.audioDurationSec > 0
+        ? formatSeconds(transcriptMetadata.audioDurationSec)
+        : undefined);
+    const exportFile = buildTranscriptExportFile(format, {
+      episode: selectedRelease.name || selectedRelease.tag_name,
+      tag: selectedRelease.tag_name,
+      published_at: selectedRelease.published_at,
+      utterances,
+      speakerMap,
+      speakerAssignments,
+      turnSpeakerAssignments,
+      metadata: transcriptMetadata,
+      exportMeta: {
+        title: selectedRelease.name || selectedRelease.tag_name,
+        hostHandle: selectedHost || undefined,
+        recordedDate: getEpisodeRecordedDate(selectedRelease).displayDate,
+        durationLabel,
+        sourceUrl: selectedRelease.html_url || undefined,
+      },
+    });
+    triggerBlobDownload(new Blob([exportFile.content], { type: exportFile.mimeType }), exportFile.filename);
   };
 
   const handleDownloadSpeakerZip = useCallback(async (targetSpeaker?: string) => {
@@ -5873,9 +5880,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </button>
 
                         {exportDropdownOpen && (
-                          <div className="absolute right-0 mt-1.5 w-52 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                          <div role="menu" className="absolute right-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
                             <button
                               type="button"
+                              role="menuitem"
                               onClick={() => { handleCopyTranscript(); setExportDropdownOpen(false); }}
                               disabled={!utterances.length}
                               className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
@@ -5883,30 +5891,29 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
                               <span>{copied ? 'Copied to Clipboard!' : 'Copy Plaintext'}</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => { handleDownloadTranscript('txt'); setExportDropdownOpen(false); }}
-                              disabled={!utterances.length}
-                              className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
-                            >
-                              <Download size={13} />
-                              <span>Download .txt</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => { handleDownloadTranscript('json'); setExportDropdownOpen(false); }}
-                              disabled={!utterances.length}
-                              className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
-                            >
-                              <Download size={13} />
-                              <span>Download .json</span>
-                            </button>
+                            <div className="border-t border-slate-800 my-1" />
+                            {TRANSCRIPT_EXPORT_OPTIONS.map(opt => (
+                              <button
+                                key={opt.format}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => { handleDownloadTranscript(opt.format); setExportDropdownOpen(false); }}
+                                disabled={!utterances.length}
+                                title={opt.hint}
+                                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
+                              >
+                                <Download size={13} className="flex-shrink-0 text-slate-400" />
+                                <span className="flex-1 font-medium">{opt.label}</span>
+                                <span className="text-[10px] text-slate-500 whitespace-nowrap">{opt.hint}</span>
+                              </button>
+                            ))}
 
-                            {speakerStats.length > 0 && (
+                            {speakerStats.length > 0 && !selectedCloudSpaceId && (
                               <>
                                 <div className="border-t border-slate-800 my-1" />
                                 <button
                                   type="button"
+                                  role="menuitem"
                                   onClick={() => { handleSaveToGitHub(); setExportDropdownOpen(false); }}
                                   disabled={savingGitHub || (!Object.keys(speakerMap).length && !Object.keys(effectiveSpeakerMap).length && !Object.keys(turnSpeakerAssignments).length && timeOffsetSec === 0)}
                                   className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-emerald-300 hover:text-emerald-200 hover:bg-emerald-950/40 disabled:opacity-40 transition-colors font-medium cursor-pointer"
@@ -5920,11 +5927,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         )}
                       </div>
 
-                      <a href={selectedRelease.html_url} target="_blank" rel="noopener noreferrer"
-                        className="p-1.5 text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors border border-slate-800"
-                        title="View release on GitHub">
-                        <ExternalLink size={13} />
-                      </a>
+                      {selectedRelease.html_url && (
+                        <a href={selectedRelease.html_url} target="_blank" rel="noopener noreferrer"
+                          className="p-1.5 text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors border border-slate-800"
+                          title={selectedCloudSpaceId ? 'Open original Space link' : 'View release on GitHub'}>
+                          <ExternalLink size={13} />
+                        </a>
+                      )}
                     </div>
                   </div>
 

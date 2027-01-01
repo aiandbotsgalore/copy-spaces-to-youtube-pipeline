@@ -3,7 +3,14 @@ import {
   findActiveWordIndex,
   buildTranscriptExportSegments,
   buildTranscriptExportPayload,
+  buildTranscriptExportFile,
+  formatSubtitleTimestamp,
   formatTranscriptPlainText,
+  formatTranscriptSrt,
+  formatTranscriptVtt,
+  formatTranscriptMarkdown,
+  resolveCueRange,
+  sanitizeExportFilename,
   buildClipMatcher,
   getErrorMessage,
 } from '../transcriptHelpers';
@@ -244,5 +251,172 @@ describe('transcriptHelpers', () => {
     expect(reopened.metadata.borderlineSpeakers).toHaveLength(1);
     expect(reopened.metadata.borderlineSpeakers?.[0].speaker_label).toBe('UNKNOWN_00');
     expect(reopened.metadata.borderlineSpeakers?.[0].candidate_speaker).toBe('Angela');
+  });
+
+  it('formats subtitle timestamps safely across rollover, invalid values, and marathon 10h+ Spaces', () => {
+    expect(formatSubtitleTimestamp(-5, ',')).toBe('00:00:00,000');
+    expect(formatSubtitleTimestamp(Number.NaN, '.')).toBe('00:00:00.000');
+    expect(formatSubtitleTimestamp(Number.POSITIVE_INFINITY, ',')).toBe('00:00:00,000');
+    expect(formatSubtitleTimestamp(59.9999, ',')).toBe('00:01:00,000');
+    expect(formatSubtitleTimestamp(3661.25, '.')).toBe('01:01:01.250');
+    expect(formatSubtitleTimestamp(36615.5, ',')).toBe('10:10:15,500');
+  });
+
+  it('resolves missing subtitle end times without freezing across long gaps', () => {
+    const sample: ParsedUtterance[] = [
+      {
+        id: 'a',
+        rawStartSec: 10,
+        rawEndSec: null,
+        startSec: 10,
+        endSec: null,
+        startLabel: '00:10',
+        endLabel: '',
+        rawSpeaker: 'Speaker 1',
+        speaker: 'Maya',
+        text: 'One two three four five',
+        raw: '',
+      },
+      {
+        id: 'b',
+        rawStartSec: 11,
+        rawEndSec: 14,
+        startSec: 11,
+        endSec: 14,
+        startLabel: '00:11',
+        endLabel: '00:14',
+        rawSpeaker: 'Speaker 2',
+        speaker: 'Marcus',
+        text: 'Quick follow-up.',
+        raw: '',
+      },
+      {
+        id: 'c',
+        rawStartSec: 900,
+        rawEndSec: null,
+        startSec: 900,
+        endSec: null,
+        startLabel: '15:00',
+        endLabel: '',
+        rawSpeaker: 'Speaker 1',
+        speaker: 'Maya',
+        text: 'Closing thought.',
+        raw: '',
+      },
+    ];
+    expect(resolveCueRange(sample, 0)).toEqual({ startSec: 10, endSec: 11 });
+    expect(resolveCueRange(sample, 1)).toEqual({ startSec: 11, endSec: 14 });
+    expect(resolveCueRange(sample, 2)).toEqual({ startSec: 900, endSec: 902 });
+  });
+
+  it('exports valid .srt, .vtt, .md, .txt, and .json transcript files', () => {
+    const utterances: ParsedUtterance[] = [
+      {
+        id: 'u1',
+        rawStartSec: 0,
+        rawEndSec: 4.5,
+        startSec: 0,
+        endSec: 4.5,
+        startLabel: '00:00',
+        endLabel: '00:04',
+        rawSpeaker: 'Speaker 1',
+        speaker: 'Maya Lin',
+        text: 'Welcome back.\r\n\r\nCheck this arrow --> A < B & C',
+        raw: '',
+      },
+      {
+        id: 'u_empty',
+        rawStartSec: 5,
+        rawEndSec: 6,
+        startSec: 5,
+        endSec: 6,
+        startLabel: '00:05',
+        endLabel: '00:06',
+        rawSpeaker: 'Speaker 1',
+        speaker: 'Maya Lin',
+        text: '   \n  ',
+        raw: '',
+      },
+      {
+        id: 'u2',
+        rawStartSec: 62.125,
+        rawEndSec: 68.25,
+        startSec: 62.125,
+        endSec: 68.25,
+        startLabel: '01:02',
+        endLabel: '01:08',
+        rawSpeaker: 'Speaker 2',
+        speaker: 'Marcus Vance',
+        text: 'Great to be here.',
+        raw: '',
+      },
+    ];
+
+    // SRT skips blank turns, renumbers sequentially, and collapses internal blank lines
+    const srt = formatTranscriptSrt(utterances);
+    expect(srt).toBe(
+      '1\n00:00:00,000 --> 00:00:04,500\nMaya Lin: Welcome back.\nCheck this arrow --> A < B & C\n\n' +
+      '2\n00:01:02,125 --> 00:01:08,250\nMarcus Vance: Great to be here.\n',
+    );
+
+    // WebVTT includes header and escapes &, <, >, and --> inside cue text
+    const vtt = formatTranscriptVtt(utterances);
+    expect(vtt.startsWith('WEBVTT\n\n')).toBe(true);
+    expect(vtt).toContain('00:00:00.000 --> 00:00:04.500\nMaya Lin: Welcome back.\nCheck this arrow → A &lt; B &amp; C');
+    expect(vtt).toContain('00:01:02.125 --> 00:01:08.250\nMarcus Vance: Great to be here.');
+    expect(formatTranscriptVtt([])).toBe('WEBVTT\n');
+
+    // Markdown sanitizes single-line metadata, blocks javascript: URLs, and lists speakers once
+    const md = formatTranscriptMarkdown(utterances, {
+      title: 'Edge Audio\nDeep Dive',
+      hostHandle: '@@mayalin',
+      recordedDate: 'Dec 31, 2026',
+      durationLabel: '01:08:00',
+      sourceUrl: 'javascript:alert(1)',
+    });
+    expect(md).toContain('# Edge Audio Deep Dive\n');
+    expect(md).toContain('- **Host:** @mayalin');
+    expect(md).toContain('- **Date:** Dec 31, 2026');
+    expect(md).toContain('- **Duration:** 01:08:00');
+    expect(md).not.toContain('javascript:');
+    expect(md).toContain('- **Speakers:** Maya Lin, Marcus Vance');
+    expect(md).toContain('**Maya Lin** `[00:00 - 00:04]`');
+    expect(md).toContain('**Marcus Vance** `[01:02 - 01:08]`');
+
+    // Markdown preserves valid https:// source URLs
+    const mdWithUrl = formatTranscriptMarkdown(utterances, {
+      title: 'Space Title',
+      sourceUrl: 'https://x.com/i/spaces/1abcXYZ',
+    });
+    expect(mdWithUrl).toContain('- **Source:** https://x.com/i/spaces/1abcXYZ');
+
+    // Unified export file builder produces accurate MIME types and sanitized filenames
+    expect(sanitizeExportFilename('  My Space: Part #1 / Live!  ')).toBe('My_Space_Part_1_Live');
+    expect(sanitizeExportFilename('***')).toBe('transcript');
+
+    const txtFile = buildTranscriptExportFile('txt', { episode: 'My Space: #1', tag: 't1', utterances });
+    expect(txtFile.filename).toBe('My_Space_1_transcript.txt');
+    expect(txtFile.mimeType).toBe('text/plain;charset=utf-8');
+    expect(txtFile.content).toContain('[01:02 - 01:08] Marcus Vance: Great to be here.');
+
+    const srtFile = buildTranscriptExportFile('srt', { episode: 'My Space: #1', tag: 't1', utterances });
+    expect(srtFile.filename).toBe('My_Space_1_transcript.srt');
+    expect(srtFile.mimeType).toBe('application/x-subrip;charset=utf-8');
+    expect(srtFile.content).toBe(srt);
+
+    const vttFile = buildTranscriptExportFile('vtt', { episode: 'My Space: #1', tag: 't1', utterances });
+    expect(vttFile.filename).toBe('My_Space_1_transcript.vtt');
+    expect(vttFile.mimeType).toBe('text/vtt;charset=utf-8');
+    expect(vttFile.content).toBe(vtt);
+
+    const mdFile = buildTranscriptExportFile('md', { episode: 'My Space: #1', tag: 't1', utterances });
+    expect(mdFile.filename).toBe('My_Space_1_transcript.md');
+    expect(mdFile.mimeType).toBe('text/markdown;charset=utf-8');
+    expect(mdFile.content).toContain('# My Space: #1');
+
+    const jsonFile = buildTranscriptExportFile('json', { episode: 'My Space: #1', tag: 't1', utterances });
+    expect(jsonFile.filename).toBe('My_Space_1_transcript.json');
+    expect(jsonFile.mimeType).toBe('application/json;charset=utf-8');
+    expect(JSON.parse(jsonFile.content).segments).toHaveLength(3);
   });
 });
