@@ -71,7 +71,7 @@
     - Punchy value prop for X Spaces hosts, podcasters, and clip creators.
     - Interactive live demo preview (letting visitors explore a sample Space, play audio, search a speaker-labeled transcript, and inspect an RSS feed before signing in).
     - Clear **Free & Uncapped Beta** card (no credit card required, no usage caps during beta) + 1-click **Start Free with Google** CTA.
-- [ ] **Full Mobile (`390×844`) & Desktop (`1440×900`) QA Polish:**
+- [x] **Full Mobile (`390×844`) & Desktop (`1440×900`) QA Polish** (`b87bffe4c`):
   - Audit every core public screen (Landing Page, Submit Space, Auto-Watch, Library, Audio Player, Transcript Search & Export, AI Summaries/Chapters, Best Clips Auto-Finder, Podcast Feeds) for overflow, clipping, touch targets, and contrast on both desktop and mobile viewports.
   - Verify zero console errors, zero broken states, and fast initial load.
 
