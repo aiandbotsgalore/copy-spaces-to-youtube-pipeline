@@ -3,6 +3,8 @@ import { Mic, Bell, BellOff, Clock, Zap, Info, Rocket, FolderGit2, Radio, Plus, 
 import { EnhancedConfig } from '../types';
 import { KillSwitchCard } from './KillSwitchCard';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { shouldShowSelfHostGenerator } from '../utils/publicNav';
+import { useOptionalCloudAuth } from '../contexts/AuthContext';
 import { extractPublicListId } from '../utils/templates';
 
 const VALID_X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
@@ -53,6 +55,12 @@ const ToggleRow: React.FC<ToggleRowProps> = ({ enabled, onToggle, icon, title, d
 
 const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
   const demoMode = useMemo(() => isPublicDemoMode(), []);
+  const cloudAuth = useOptionalCloudAuth();
+  const showSelfHostGenerator = shouldShowSelfHostGenerator(
+    demoMode,
+    Boolean(cloudAuth?.advancedGitHubEnabled),
+    Boolean(config.githubToken),
+  );
   const [handleInput, setHandleInput] = useState('');
   const [handleError, setHandleError] = useState('');
   const [showCookieGuide, setShowCookieGuide] = useState(false);
@@ -87,11 +95,42 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
 
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-28 max-w-3xl mx-auto w-full">
-      <div className="mb-8">
-        <h2 className="text-2xl font-bold text-white mb-2">Pipeline Features</h2>
-        <p className="text-slate-400 text-sm">
-          Toggle optional pipeline steps. Enabled features are automatically injected into the generated workflow files.
-        </p>
+      <div className="mb-8 space-y-3">
+        <div>
+          <h2 className="text-2xl font-bold text-white mb-2">
+            {demoMode ? 'Self-Host Features (GitHub Actions)' : 'Pipeline Features'}
+          </h2>
+          <p className="text-slate-400 text-sm">
+            Toggle optional pipeline steps. Enabled features are automatically injected into the generated workflow files.
+          </p>
+        </div>
+        {demoMode && !showSelfHostGenerator && (
+          <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-300 leading-relaxed">
+              These toggles are only for the optional self-hosted GitHub Actions generator. SpacePipe Cloud handles transcription and Auto-Watch automatically.
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('submit-space')}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Open Ingest &amp; Auto-Watch
+                </button>
+              )}
+              {cloudAuth && (
+                <button
+                  type="button"
+                  onClick={() => cloudAuth.setAdvancedGitHubEnabled(true)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                >
+                  Enable Self-Host
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="space-y-4">

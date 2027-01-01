@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Archive, AlertCircle, CheckCircle2, Bookmark, Github, Mic2, BookOpen, Zap, FolderGit2, Rocket, RotateCcw, RefreshCw, ArrowRight
+  Archive, AlertCircle, CheckCircle2, Bookmark, Github, Mic2, BookOpen, Zap, FolderGit2, Rocket, RotateCcw, RefreshCw, ArrowRight, Rss, Cloud
 } from 'lucide-react';
 import { GitHubUser } from '../types';
 import { useConfig } from '../contexts/ConfigContext';
@@ -8,6 +8,7 @@ import { useCloudAuth } from '../contexts/AuthContext';
 import { deleteCloudAccount, updateCloudSettings } from '../utils/cloudApi';
 import { AccountStorageBar } from './AccountStorageBar';
 import { isPublicDemoMode } from '../utils/demoMode';
+import { shouldShowSelfHostGenerator } from '../utils/publicNav';
 import { useAccessibleRepos } from '../hooks/useAccessibleRepos';
 import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
 import SetupProgressBar from './SetupProgressBar';
@@ -45,11 +46,18 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
   const {
     cloudUser,
     cloudFeeds,
+    cloudAuthConfigured,
+    openAuthModal,
     refreshSession,
     logoutCloud,
     advancedGitHubEnabled,
     setAdvancedGitHubEnabled,
   } = useCloudAuth();
+  const showSelfHostGenerator = shouldShowSelfHostGenerator(
+    demoMode,
+    advancedGitHubEnabled,
+    Boolean(githubUser),
+  );
   const onboarding = useOnboardingStatus(config, githubUser, undefined, cloudUser);
   const {
     repos,
@@ -80,8 +88,14 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
       />
 
       {demoMode && (
-        <div className="mb-6 space-y-3">
-          {cloudUser && (
+        <div className="mb-6 space-y-4">
+          <div>
+            <h2 className="text-2xl font-bold text-white mb-1.5">Account &amp; Settings</h2>
+            <p className="text-slate-400 text-sm">
+              Manage your SpacePipe Cloud account and podcast feed link, or enable the optional self-hosted GitHub generator.
+            </p>
+          </div>
+          {cloudUser ? (
             <>
               <AccountStorageBar
                 user={cloudUser}
@@ -93,7 +107,17 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 }}
               />
               <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-3">
-                <h3 className="text-sm font-semibold text-white">Cloud Podcast Feed Settings</h3>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <h3 className="text-sm font-semibold text-white">Cloud Podcast Feed Settings</h3>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('rss-preview')}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer"
+                  >
+                    <Rss size={13} />
+                    <span>Open Podcast Feeds</span>
+                  </button>
+                </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
@@ -128,12 +152,32 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 {cloudMsg && <p className="text-xs text-slate-300">{cloudMsg}</p>}
               </div>
             </>
+          ) : (
+            <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="text-sm font-semibold text-white">Hosted Cloud Account</p>
+                <p className="text-xs text-slate-400">
+                  No GitHub account required. Sign in free with Google to save Spaces, transcripts, and your podcast RSS feeds.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (cloudAuthConfigured) window.location.href = '/api/auth/google/login';
+                  else openAuthModal();
+                }}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              >
+                <Cloud size={14} />
+                <span>Sign in Free with Google</span>
+              </button>
+            </div>
           )}
           <label className="flex items-center justify-between gap-3 rounded-xl bg-slate-900/60 border border-slate-800 px-4 py-3 cursor-pointer">
             <div>
               <p className="text-xs font-semibold text-white">Advanced: Self-Host on GitHub</p>
               <p className="text-[11px] text-slate-400">
-                Optional for power users who want to store Spaces in their own GitHub repository instead of SpacePipe Cloud.
+                Optional for power users who want to generate and deploy GitHub Actions workflows in their own repository instead of SpacePipe Cloud.
               </p>
             </div>
             <input
@@ -146,9 +190,13 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
         </div>
       )}
 
+      {showSelfHostGenerator && (
+      <>
       <div className="mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-white mb-2">Pipeline Configuration</h2>
+          <h2 className={demoMode ? 'text-lg font-bold text-white mb-1' : 'text-2xl font-bold text-white mb-2'}>
+            {demoMode ? 'Self-Hosted GitHub Pipeline Generator' : 'Pipeline Configuration'}
+          </h2>
           <p className="text-slate-400 text-sm">
             Fill in your repository details and podcast metadata. All values are injected into the generated workflow files.
           </p>
@@ -451,6 +499,8 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
           )}
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };

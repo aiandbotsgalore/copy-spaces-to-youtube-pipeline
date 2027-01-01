@@ -28,11 +28,13 @@ import {
   Rocket,
   Zap,
   Eye,
+  Rss,
   Compass,
 } from 'lucide-react';
 import { useCopilot } from '../../contexts/CopilotContext';
 import { useMontage } from '../../contexts/MontageContext';
 import { usePlayerControls } from '../../contexts/PlayerContext';
+import { useOptionalCloudAuth } from '../../contexts/AuthContext';
 import { isPublicDemoMode, isPanelVisibleInCurrentMode } from '../../utils/demoMode';
 
 interface PaletteItem {
@@ -41,7 +43,7 @@ interface PaletteItem {
   localOnly?: boolean;
   title: string;
   subtitle?: string;
-  category: 'Navigation' | 'Transport' | 'Copilot' | 'Pipeline';
+  category: 'Navigation' | 'Transport' | 'Copilot' | 'Pipeline' | 'Self-Host';
   icon: React.ReactNode;
   onSelect: () => void;
   keywords?: string[];
@@ -60,6 +62,7 @@ export const CopilotCommandPalette: React.FC = () => {
 
   const montage = useMontage();
   const player = usePlayerControls();
+  const cloudAuth = useOptionalCloudAuth();
   const inputRef = useRef<HTMLInputElement>(null);
   const demoMode = useMemo(() => isPublicDemoMode(), []);
 
@@ -114,8 +117,10 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_dashboard',
-        title: 'Command Center',
-        subtitle: 'Home dashboard, recent episodes, and quick Space submission',
+        title: demoMode ? 'Home' : 'Command Center',
+        subtitle: demoMode
+          ? 'Save a Space, check active downloads, and jump into recent episodes'
+          : 'Home dashboard, recent episodes, and quick Space submission',
         category: 'Navigation',
         icon: <LayoutDashboard size={15} className="text-indigo-300" />,
         onSelect: () => navigateTo('dashboard'),
@@ -123,7 +128,7 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_library',
-        title: 'Episode Library',
+        title: demoMode ? 'Library' : 'Episode Library',
         subtitle: 'Browse, play, and download all archived Twitter/X Spaces',
         category: 'Navigation',
         icon: <Library size={15} className="text-sky-400" />,
@@ -132,13 +137,28 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_submit_space',
-        title: 'Ingest / Submit a Space',
-        subtitle: 'Download a new Twitter/X Space or submit a batch of URLs',
-        category: 'Pipeline',
+        title: demoMode ? 'Ingest & Auto-Watch' : 'Ingest / Submit a Space',
+        subtitle: demoMode
+          ? 'Paste X Space links, batch submit URLs, or auto-watch @usernames'
+          : 'Download a new Twitter/X Space or submit a batch of URLs',
+        category: demoMode ? 'Navigation' : 'Pipeline',
         icon: <PlusCircle size={15} className="text-emerald-400" />,
         onSelect: () => navigateTo('submit-space'),
-        keywords: ['ingest', 'submit', 'upload', 'download', 'new', 'space', 'url'],
+        keywords: ['ingest', 'submit', 'upload', 'download', 'new', 'space', 'url', 'watch', 'auto-watch'],
       },
+      ...(demoMode
+        ? [
+            {
+              id: 'nav_rss_preview_primary',
+              title: 'Podcast Feeds',
+              subtitle: 'Copy podcast.xml, clips.xml, and podcast_archive.xml with live health checks',
+              category: 'Navigation' as const,
+              icon: <Rss size={15} className="text-sky-300" />,
+              onSelect: () => navigateTo('rss-preview'),
+              keywords: ['rss', 'podcast', 'youtube', 'spotify', 'apple', 'xml', 'feed', 'feeds'],
+            },
+          ]
+        : []),
       ...(__PUBLIC_BUILD__
         ? []
         : [
@@ -196,39 +216,55 @@ export const CopilotCommandPalette: React.FC = () => {
       {
         id: 'nav_github',
         title: 'GitHub Connection',
-        subtitle: 'Connect your GitHub Personal Access Token for saving & deploying',
-        category: 'Pipeline',
+        subtitle: demoMode
+          ? 'Advanced: Connect GitHub for optional self-hosted archiving'
+          : 'Connect your GitHub Personal Access Token for saving & deploying',
+        category: demoMode ? 'Self-Host' : 'Pipeline',
         icon: <Github size={15} className="text-slate-200" />,
-        onSelect: () => navigateTo('github'),
-        keywords: ['github', 'token', 'connect', 'auth', 'login', 'account'],
+        onSelect: () => {
+          if (demoMode) cloudAuth?.setAdvancedGitHubEnabled(true);
+          navigateTo('github');
+        },
+        keywords: ['github', 'token', 'connect', 'auth', 'login', 'account', 'self-host'],
       },
       {
         id: 'nav_deploy',
-        title: 'Deploy to GitHub',
-        subtitle: 'Push all generated SpacePipe workflows to your GitHub repository',
-        category: 'Pipeline',
+        title: demoMode ? 'Deploy Wizard (Self-Host)' : 'Deploy to GitHub',
+        subtitle: demoMode
+          ? 'Advanced: Push generated GitHub Actions workflows to your own repo'
+          : 'Push all generated SpacePipe workflows to your GitHub repository',
+        category: demoMode ? 'Self-Host' : 'Pipeline',
         icon: <Rocket size={15} className="text-emerald-400" />,
-        onSelect: () => navigateTo('deploy'),
-        keywords: ['deploy', 'wizard', 'push', 'install', 'setup', 'publish'],
+        onSelect: () => {
+          if (demoMode) cloudAuth?.setAdvancedGitHubEnabled(true);
+          navigateTo('deploy');
+        },
+        keywords: ['deploy', 'wizard', 'push', 'install', 'setup', 'publish', 'self-host'],
       },
       {
         id: 'nav_features',
-        title: 'Feature Toggles',
-        subtitle: 'Enable or disable auto-transcription, alerts, and scheduled checks',
-        category: 'Pipeline',
+        title: demoMode ? 'Self-Host Features' : 'Feature Toggles',
+        subtitle: demoMode
+          ? 'Advanced: Customize optional GitHub Actions workflow steps'
+          : 'Enable or disable auto-transcription, alerts, and scheduled checks',
+        category: demoMode ? 'Self-Host' : 'Pipeline',
         icon: <Zap size={15} className="text-indigo-400" />,
         onSelect: () => navigateTo('features'),
-        keywords: ['features', 'toggles', 'transcription', 'webhooks', 'monitoring'],
+        keywords: ['features', 'toggles', 'transcription', 'webhooks', 'monitoring', 'self-host'],
       },
-      {
-        id: 'nav_rss_preview',
-        title: 'RSS Feed Preview',
-        subtitle: 'Preview YouTube Podcasts-compatible RSS XML feeds',
-        category: 'Pipeline',
-        icon: <Eye size={15} className="text-sky-300" />,
-        onSelect: () => navigateTo('rss-preview'),
-        keywords: ['rss', 'podcast', 'youtube', 'xml', 'feed'],
-      },
+      ...(!demoMode
+        ? [
+            {
+              id: 'nav_rss_preview',
+              title: 'RSS Feed Preview',
+              subtitle: 'Preview YouTube Podcasts-compatible RSS XML feeds',
+              category: 'Pipeline' as const,
+              icon: <Eye size={15} className="text-sky-300" />,
+              onSelect: () => navigateTo('rss-preview'),
+              keywords: ['rss', 'podcast', 'youtube', 'xml', 'feed'],
+            },
+          ]
+        : []),
       {
         id: 'nav_montage',
         panelId: 'montage',
@@ -292,21 +328,25 @@ export const CopilotCommandPalette: React.FC = () => {
       },
       {
         id: 'nav_run_history',
-        title: 'Workflow Run History',
-        subtitle: 'Live status and logs for GitHub Actions runners',
-        category: 'Pipeline',
+        title: demoMode ? (cloudAuth?.cloudUser ? 'Download Activity' : 'Run History') : 'Workflow Run History',
+        subtitle: demoMode
+          ? 'Track recent downloads, transcription jobs, and watcher scans'
+          : 'Live status and logs for GitHub Actions runners',
+        category: demoMode ? 'Self-Host' : 'Pipeline',
         icon: <History size={15} className="text-violet-400" />,
         onSelect: () => navigateTo('run-history'),
-        keywords: ['runs', 'actions', 'github', 'history', 'logs'],
+        keywords: ['runs', 'actions', 'github', 'history', 'logs', 'activity', 'downloads'],
       },
       {
         id: 'nav_config',
-        title: 'Pipeline Configuration',
-        subtitle: 'Repository targets, cron schedule, and webhook notifications',
-        category: 'Pipeline',
+        title: demoMode ? 'Account & Settings' : 'Pipeline Configuration',
+        subtitle: demoMode
+          ? 'Cloud account, custom feed slug, or optional GitHub self-hosting'
+          : 'Repository targets, cron schedule, and webhook notifications',
+        category: demoMode ? 'Self-Host' : 'Pipeline',
         icon: <Settings size={15} className="text-slate-400" />,
         onSelect: () => navigateTo('config'),
-        keywords: ['config', 'settings', 'cron', 'webhooks', 'discord'],
+        keywords: ['config', 'settings', 'account', 'slug', 'self-host', 'cron', 'webhooks', 'discord'],
       },
       {
         id: 'transport_audition',
@@ -343,7 +383,7 @@ export const CopilotCommandPalette: React.FC = () => {
       if (item.panelId && !isPanelVisibleInCurrentMode(item.panelId, demoMode)) return false;
       return true;
     });
-  }, [montage, player, activePanelNavHandler, demoMode]);
+  }, [montage, player, cloudAuth, activePanelNavHandler, demoMode]);
 
   const filteredItems: PaletteItem[] = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -417,7 +457,7 @@ export const CopilotCommandPalette: React.FC = () => {
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
-            placeholder={demoMode ? "Jump to any page or setting (e.g. 'Transcripts', 'Library', 'Deploy')..." : "Type a command or ask Copilot (e.g. 'Hunt soundbites', 'Montage', 'Diagnose')..."}
+            placeholder={demoMode ? "Jump to any page or setting (e.g. 'Transcripts', 'Podcast Feeds', 'Library')..." : "Type a command or ask Copilot (e.g. 'Hunt soundbites', 'Montage', 'Diagnose')..."}
             className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
           />
           <button

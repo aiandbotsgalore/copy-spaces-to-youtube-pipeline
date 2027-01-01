@@ -5,7 +5,7 @@ import {
   Github, Eye, History, Rocket, ChevronRight, ChevronDown,
   Mic2, BookOpen, FlaskConical, Clock, Library, FileSearch, PlusCircle, LayoutDashboard, Flame, AudioWaveform,
   Film, Loader2, Archive, Bookmark, AlertCircle, CheckCircle2, Bot, Scale, Video, UserSearch,
-  PanelLeftClose, PanelLeftOpen, Search, HelpCircle, Compass, X, BarChart3
+  PanelLeftClose, PanelLeftOpen, Search, HelpCircle, Compass, X, BarChart3, Rss
 } from 'lucide-react';
 import PlayerBar from './components/PlayerBar';
 import { PlayerProvider } from './contexts/PlayerContext';
@@ -23,6 +23,12 @@ import { AccountStorageBar } from './components/AccountStorageBar';
 import { LegalModal, type LegalTab } from './components/LegalModal';
 import { PAGE_TOOLTIPS, RichTooltipInfo } from './utils/tooltipCatalog';
 import { isPublicDemoMode, isPanelVisibleInCurrentMode } from './utils/demoMode';
+import {
+  getPanelDisplayLabel,
+  getSidebarBrandSubtitle,
+  isSelfHostSectionPanel,
+  shouldShowSelfHostGenerator,
+} from './utils/publicNav';
 import { EnhancedConfig, GitHubUser, PipelineFile } from './types';
 import {
   loadStoredToken,
@@ -442,7 +448,7 @@ function AppContent() {
     setAdvancedGitHubEnabled,
     logoutCloud,
   } = useCloudAuth();
-  const showAdvancedGitHub = !demoMode || advancedGitHubEnabled || Boolean(githubUser);
+  const showAdvancedGitHub = shouldShowSelfHostGenerator(demoMode, advancedGitHubEnabled, Boolean(githubUser));
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [legalModalState, setLegalModalState] = useState<{ open: boolean; tab: LegalTab }>({ open: false, tab: 'terms' });
   const { hintsEnabled, toggleHints } = useTooltipSettings();
@@ -477,9 +483,10 @@ function AppContent() {
       return p.split('/').pop() || 'Code File';
     }
     if (activePanel === 'batch') return 'Batch Submit';
-    if (activePanel === 'live-queue') return 'Ingest Queue';
+    if (activePanel === 'live-queue') return demoMode ? 'Queue' : 'Ingest Queue';
     if (activePanel === 'site-analytics') return 'Site Analytics';
-    return PAGE_TOOLTIPS[activePanel]?.title || 'Command Center';
+    const fallback = PAGE_TOOLTIPS[activePanel]?.title || 'Command Center';
+    return getPanelDisplayLabel(activePanel, demoMode, Boolean(cloudUser), fallback);
   })();
   const [studioSidebarCollapsed, setStudioSidebarCollapsed] = useState(true);
   const [navSidebarCollapsed, setNavSidebarCollapsed] = useState<boolean>(() => {
@@ -509,20 +516,12 @@ function AppContent() {
     (activePanel === 'transcripts' && transcriptNavCollapsed) ||
     (activePanel !== 'script-studio' && activePanel !== 'transcripts' && navSidebarCollapsed);
 
-  // Panels that live in the collapsed "Settings & Pipeline" group: open it so the active item is visible.
+  // Expand the collapsible settings / Advanced / Self-Host group when its active item is selected.
   useEffect(() => {
-    if (
-      activePanel === 'run-history' ||
-      activePanel === 'rss-preview' ||
-      activePanel === 'config' ||
-      activePanel === 'features' ||
-      activePanel === 'deploy' ||
-      activePanel === 'github' ||
-      activePanel.startsWith('file:')
-    ) {
+    if (isSelfHostSectionPanel(activePanel, demoMode)) {
       setSettingsExpanded(true);
     }
-  }, [activePanel]);
+  }, [activePanel, demoMode]);
 
   // Auto-restore, validate, and silently refresh GitHub App tokens before they expire
   useEffect(() => {
@@ -699,7 +698,7 @@ function AppContent() {
               {!isSidebarRail && (
                 <div className="min-w-0">
                   <h1 className="font-bold text-base tracking-tight text-white leading-none truncate">SpacePipe Studio</h1>
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">Audio Pipeline Generator</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">{getSidebarBrandSubtitle(demoMode)}</p>
                 </div>
               )}
             </div>
@@ -775,15 +774,18 @@ function AppContent() {
             <div className="space-y-0.5">
               <NavItem
                 icon={<LayoutDashboard size={15} />}
-                label="Command Center"
+                label={getPanelDisplayLabel('dashboard', demoMode, Boolean(cloudUser), 'Command Center')}
                 active={activePanel === 'dashboard'}
                 onClick={() => setActivePanel('dashboard')}
                 collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS.dashboard}
+                tooltip={demoMode ? {
+                  title: 'Home',
+                  description: 'Save a new X Space, check active downloads, and jump back into recent episodes.',
+                } : PAGE_TOOLTIPS.dashboard}
               />
               <NavItem
                 icon={<Library size={15} />}
-                label="Episode Library"
+                label={getPanelDisplayLabel('library', demoMode, Boolean(cloudUser), 'Episode Library')}
                 active={activePanel === 'library'}
                 onClick={() => setActivePanel('library')}
                 collapsed={isSidebarRail}
@@ -799,7 +801,7 @@ function AppContent() {
               />
               <NavItem
                 icon={<Flame size={15} />}
-                label="Best Clips"
+                label={getPanelDisplayLabel('clips', demoMode, Boolean(cloudUser), 'Best Clips')}
                 active={activePanel === 'clips'}
                 onClick={() => setActivePanel('clips')}
                 collapsed={isSidebarRail}
@@ -861,7 +863,7 @@ function AppContent() {
           <div>
             {!isSidebarRail ? (
               <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                {demoMode ? 'Archive & Publish' : 'Create & Publish'}
+                {demoMode ? 'Capture & Publish' : 'Create & Publish'}
               </p>
             ) : (
               <div className="border-b border-slate-800/60 mb-2 mx-1" />
@@ -869,11 +871,14 @@ function AppContent() {
             <div className="space-y-0.5">
               <NavItem
                 icon={<PlusCircle size={15} />}
-                label={demoMode ? 'Save Space' : 'Ingest'}
+                label={getPanelDisplayLabel('submit-space', demoMode, Boolean(cloudUser), 'Ingest')}
                 active={activePanel === 'submit-space' || activePanel === 'batch' || activePanel === 'live-queue'}
                 onClick={() => setActivePanel('submit-space')}
                 collapsed={isSidebarRail}
-                tooltip={PAGE_TOOLTIPS['submit-space']}
+                tooltip={demoMode ? {
+                  title: 'Ingest & Auto-Watch',
+                  description: 'Paste X Space links, batch submit URLs, or auto-watch X @usernames for finished replays.',
+                } : PAGE_TOOLTIPS['submit-space']}
               />
               <NavItem
                 icon={<Film size={15} />}
@@ -883,6 +888,19 @@ function AppContent() {
                 collapsed={isSidebarRail}
                 tooltip={PAGE_TOOLTIPS.montage}
               />
+              {demoMode && (
+                <NavItem
+                  icon={<Rss size={15} />}
+                  label="Podcast Feeds"
+                  active={activePanel === 'rss-preview'}
+                  onClick={() => setActivePanel('rss-preview')}
+                  collapsed={isSidebarRail}
+                  tooltip={{
+                    title: 'Podcast Feeds',
+                    description: 'Copy your YouTube-safe podcast.xml, highlight clips.xml, and full archive RSS URLs with live health checks.',
+                  }}
+                />
+              )}
               {!__PUBLIC_BUILD__ && !demoMode && (
                 <>
                   <NavItem
@@ -930,17 +948,21 @@ function AppContent() {
             </div>
           </div>
 
-          {/* GROUP 4 — SETUP & SETTINGS */}
+          {/* GROUP 4 — SETUP & SETTINGS (LOCAL) / ADVANCED & SELF-HOST (PUBLIC) */}
           <div>
             {isSidebarRail ? (
               <div className="pt-2 border-t border-slate-800/60">
                 <NavItem
                   icon={<Settings size={15} />}
-                  label="Setup & Settings"
+                  label={demoMode ? 'Advanced / Self-Host' : 'Setup & Settings'}
                   active={settingsExpanded}
                   onClick={() => { setStudioSidebarCollapsed(false); setTranscriptNavCollapsed(false); setNavSidebarCollapsed(false); setSettingsExpanded(true); }}
                   collapsed={true}
-                  tooltip={{
+                  tooltip={demoMode ? {
+                    title: 'Advanced / Self-Host',
+                    description: 'Account settings, download activity, and optional GitHub Actions self-hosted pipeline generator.',
+                    how: 'Click to expand the sidebar and open Advanced / Self-Host.',
+                  } : {
                     title: 'Setup & Settings',
                     description: 'Connect GitHub, configure your podcast, deploy workflows, and view run logs.',
                     how: 'Click to expand the sidebar and open the Setup & Settings section.',
@@ -952,72 +974,147 @@ function AppContent() {
                 <button
                   type="button"
                   onClick={() => setSettingsExpanded(e => !e)}
-                  data-tip-title="Setup & Settings"
+                  aria-expanded={settingsExpanded}
+                  data-tip-title={demoMode ? 'Advanced / Self-Host' : 'Setup & Settings'}
                   data-tip={demoMode
-                    ? 'Show or hide GitHub Connection, Deploy Wizard, Configuration, Feature Toggles, Run History, and RSS Feed Preview.'
+                    ? 'Account settings, download activity, and the optional self-hosted GitHub Actions generator.'
                     : 'Show or hide GitHub Connection, Deploy Wizard, Configuration, Feature Toggles, Run History, and generated code files.'}
                   className="w-full flex items-center justify-between px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
                 >
-                  <span>Setup &amp; Settings</span>
+                  <span>{demoMode ? 'Advanced / Self-Host' : 'Setup & Settings'}</span>
                   <ChevronDown size={12} className={`transition-transform ${settingsExpanded ? 'rotate-180' : ''}`} />
                 </button>
                 {settingsExpanded && (
                   <div className="space-y-0.5">
-                    {showAdvancedGitHub && (
-                      <NavItem
-                        icon={<Github size={15} />}
-                        label="GitHub Connection"
-                        active={activePanel === 'github'}
-                        onClick={() => setActivePanel('github')}
-                        badge={githubUser ? githubUser.login.slice(0, 10) : 'Connect'}
-                        badgeColor={githubUser ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}
-                        tooltip={PAGE_TOOLTIPS.github}
-                      />
-                    )}
-                    <NavItem
-                      icon={<Settings size={15} />}
-                      label="Configuration"
-                      active={activePanel === 'config'}
-                      onClick={() => setActivePanel('config')}
-                      tooltip={PAGE_TOOLTIPS.config}
-                    />
-                    <NavItem
-                      icon={<Zap size={15} />}
-                      label="Feature Toggles"
-                      active={activePanel === 'features'}
-                      onClick={() => setActivePanel('features')}
-                      badge={featuresOn > 0 ? `${featuresOn} on` : undefined}
-                      badgeColor="bg-indigo-500/20 text-indigo-400"
-                      tooltip={PAGE_TOOLTIPS.features}
-                    />
-                    {showAdvancedGitHub && (
-                      <NavItem
-                        icon={<Rocket size={15} />}
-                        label="Deploy to GitHub"
-                        active={activePanel === 'deploy'}
-                        onClick={() => setActivePanel('deploy')}
-                        badge={githubUser ? 'Ready' : undefined}
-                        badgeColor="bg-emerald-500/20 text-emerald-400"
-                        tooltip={PAGE_TOOLTIPS.deploy}
-                      />
-                    )}
-                    <NavItem
-                      icon={<History size={15} />}
-                      label="Run History"
-                      active={activePanel === 'run-history'}
-                      onClick={() => setActivePanel('run-history')}
-                      tooltip={PAGE_TOOLTIPS['run-history']}
-                    />
-                    <NavItem
-                      icon={<Eye size={15} />}
-                      label="RSS Feed Preview"
-                      active={activePanel === 'rss-preview'}
-                      onClick={() => setActivePanel('rss-preview')}
-                      tooltip={PAGE_TOOLTIPS['rss-preview']}
-                    />
-
-                    {!demoMode && (
+                    {demoMode ? (
                       <>
+                        <NavItem
+                          icon={<History size={15} />}
+                          label={getPanelDisplayLabel('run-history', true, Boolean(cloudUser), 'Run History')}
+                          active={activePanel === 'run-history'}
+                          onClick={() => setActivePanel('run-history')}
+                          tooltip={{
+                            title: cloudUser ? 'Download Activity' : 'Run History',
+                            description: cloudUser
+                              ? 'Track Space downloads, transcription jobs, and auto-watcher activity.'
+                              : 'View recent download and workflow logs.',
+                          }}
+                        />
+                        <NavItem
+                          icon={<Settings size={15} />}
+                          label="Account & Settings"
+                          active={activePanel === 'config'}
+                          onClick={() => setActivePanel('config')}
+                          tooltip={{
+                            title: 'Account & Settings',
+                            description: 'Manage your SpacePipe Cloud account, custom feed slug, or optional GitHub self-hosting.',
+                          }}
+                        />
+                        <p className="px-3 mt-2 pt-2.5 pb-1 border-t border-slate-800/70 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Self-Host Generator
+                        </p>
+                        <NavItem
+                          icon={<Zap size={15} />}
+                          label="Self-Host Features"
+                          active={activePanel === 'features'}
+                          onClick={() => setActivePanel('features')}
+                          badge={featuresOn > 0 ? `${featuresOn} on` : undefined}
+                          badgeColor="bg-slate-800 text-slate-400"
+                          tooltip={{
+                            title: 'Self-Host Features',
+                            description: 'Customize optional GitHub Actions workflows if you choose to self-host.',
+                          }}
+                        />
+                        {showAdvancedGitHub ? (
+                          <>
+                            <NavItem
+                              icon={<Github size={15} />}
+                              label="GitHub Connection"
+                              active={activePanel === 'github'}
+                              onClick={() => setActivePanel('github')}
+                              badge={githubUser ? githubUser.login.slice(0, 10) : 'Connect'}
+                              badgeColor={githubUser ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}
+                              tooltip={PAGE_TOOLTIPS.github}
+                            />
+                            <NavItem
+                              icon={<Rocket size={15} />}
+                              label="Deploy Wizard"
+                              active={activePanel === 'deploy'}
+                              onClick={() => setActivePanel('deploy')}
+                              badge={githubUser ? 'Ready' : undefined}
+                              badgeColor="bg-emerald-500/20 text-emerald-400"
+                              tooltip={PAGE_TOOLTIPS.deploy}
+                            />
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdvancedGitHubEnabled(true);
+                              setActivePanel('github');
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-400 hover:text-indigo-300 hover:bg-slate-900 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Rocket size={14} className="text-slate-500 shrink-0" />
+                            <span className="truncate">Enable GitHub Self-Host</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {showAdvancedGitHub && (
+                          <NavItem
+                            icon={<Github size={15} />}
+                            label="GitHub Connection"
+                            active={activePanel === 'github'}
+                            onClick={() => setActivePanel('github')}
+                            badge={githubUser ? githubUser.login.slice(0, 10) : 'Connect'}
+                            badgeColor={githubUser ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}
+                            tooltip={PAGE_TOOLTIPS.github}
+                          />
+                        )}
+                        <NavItem
+                          icon={<Settings size={15} />}
+                          label="Configuration"
+                          active={activePanel === 'config'}
+                          onClick={() => setActivePanel('config')}
+                          tooltip={PAGE_TOOLTIPS.config}
+                        />
+                        <NavItem
+                          icon={<Zap size={15} />}
+                          label="Feature Toggles"
+                          active={activePanel === 'features'}
+                          onClick={() => setActivePanel('features')}
+                          badge={featuresOn > 0 ? `${featuresOn} on` : undefined}
+                          badgeColor="bg-indigo-500/20 text-indigo-400"
+                          tooltip={PAGE_TOOLTIPS.features}
+                        />
+                        {showAdvancedGitHub && (
+                          <NavItem
+                            icon={<Rocket size={15} />}
+                            label="Deploy to GitHub"
+                            active={activePanel === 'deploy'}
+                            onClick={() => setActivePanel('deploy')}
+                            badge={githubUser ? 'Ready' : undefined}
+                            badgeColor="bg-emerald-500/20 text-emerald-400"
+                            tooltip={PAGE_TOOLTIPS.deploy}
+                          />
+                        )}
+                        <NavItem
+                          icon={<History size={15} />}
+                          label="Run History"
+                          active={activePanel === 'run-history'}
+                          onClick={() => setActivePanel('run-history')}
+                          tooltip={PAGE_TOOLTIPS['run-history']}
+                        />
+                        <NavItem
+                          icon={<Eye size={15} />}
+                          label="RSS Feed Preview"
+                          active={activePanel === 'rss-preview'}
+                          onClick={() => setActivePanel('rss-preview')}
+                          tooltip={PAGE_TOOLTIPS['rss-preview']}
+                        />
+
                         <div className="flex items-center justify-between px-3 pt-3 pb-1">
                           <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Generated Code Files</p>
                           <button
@@ -1063,6 +1160,7 @@ function AppContent() {
                 user={cloudUser}
                 feeds={cloudFeeds}
                 onLogout={() => { void logoutCloud(); }}
+                onOpenSettings={() => setActivePanel('config')}
                 compact
               />
             ) : (
@@ -1080,7 +1178,9 @@ function AppContent() {
             onClick={() => { setShowWelcome(true); setMobileNavOpen(false); }}
             aria-label="Welcome & Setup Guide"
             data-tip-title="Welcome & Setup Guide"
-            data-tip="Reopen the quick-start tour and 3-step GitHub setup checklist anytime."
+            data-tip={demoMode
+              ? 'Reopen the quick-start guide for saving Spaces, searching transcripts, and sharing podcast feeds.'
+              : 'Reopen the quick-start tour and 3-step GitHub setup checklist anytime.'}
             className={`w-full flex items-center ${isSidebarRail ? 'justify-center p-2' : 'gap-2 px-2.5 py-1.5'} rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-900/70 hover:bg-indigo-500/15 border border-slate-800 hover:border-indigo-500/30 transition-colors cursor-pointer`}
           >
             <Compass size={14} className="text-indigo-400 shrink-0" />
@@ -1150,7 +1250,10 @@ function AppContent() {
               type="button"
               aria-label="Open navigation"
               aria-expanded={mobileNavOpen}
-              onClick={() => { setSettingsExpanded(true); setMobileNavOpen(true); }}
+              onClick={() => {
+                if (!demoMode) setSettingsExpanded(true);
+                setMobileNavOpen(true);
+              }}
               className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 active:bg-slate-800 cursor-pointer shrink-0"
             >
               <PanelLeftOpen size={20} />

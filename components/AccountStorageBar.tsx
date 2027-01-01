@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, HardDrive, LogOut, Trash2 } from 'lucide-react';
+import { Check, Copy, HardDrive, LogOut, Settings, Trash2 } from 'lucide-react';
 import { CloudFeeds, CloudUser, formatStorageBytes } from '../utils/cloudApi';
 
 interface AccountStorageBarProps {
   user: CloudUser;
   feeds: CloudFeeds | null;
   onLogout: () => void;
+  onOpenSettings?: () => void;
   onDeleteAccount?: () => Promise<void>;
   compact?: boolean;
 }
@@ -18,6 +19,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
   user,
   feeds,
   onLogout,
+  onOpenSettings,
   onDeleteAccount,
   compact = false,
 }) => {
@@ -84,15 +86,28 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
             <HardDrive size={12} className="text-indigo-400 shrink-0" />
             <span className="truncate">{user.displayName || user.email}</span>
           </span>
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Sign out"
-            aria-label="Sign out"
-            className="text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
-          >
-            <LogOut size={12} />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                title="Account & Settings"
+                aria-label="Account & Settings"
+                className="text-slate-400 hover:text-indigo-300 cursor-pointer"
+              >
+                <Settings size={12} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Sign out"
+              aria-label="Sign out"
+              className="text-slate-400 hover:text-rose-300 cursor-pointer"
+            >
+              <LogOut size={12} />
+            </button>
+          </div>
         </div>
         <div className="flex items-center justify-between text-[10px] text-slate-400">
           <span>
