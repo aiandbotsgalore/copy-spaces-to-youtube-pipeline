@@ -37,7 +37,7 @@
 
 ### Phase 1 — Reliability & Bulletproof Ingest / Auto-Watch (Finished Replays Only)
 - [x] Harden `PATCH /api/cloud/watchers/:id` so managed `@username` watchers reject unverified handle injections (`fa62c29e9`).
-- [ ] **Bulletproof Ingest & Live Progress UX:**
+- [x] **Bulletproof Ingest & Live Progress UX** (`3a0bdee12`):
   - Audit `SubmitSpacePanel.tsx`, `CloudWatchersPanel.tsx`, `functions/api/cloud/spaces/ingest.ts`, `functions/_shared/cloudRetry.ts`, and `functions/api/cloud/watchers/index.ts`.
   - Ensure partial-batch `@username` submissions handle mixed valid/invalid/private handles gracefully (report exactly which succeeded and why any failed instead of failing silently).
   - Surface clear, plain-English live stage labels (`Queued → Downloading → Splitting → Transcribing → Ready`, plus *"Space is still live — auto-retrying automatically when it ends"* for `live_wait_until`) and 1-click manual Retry on transient failures.
