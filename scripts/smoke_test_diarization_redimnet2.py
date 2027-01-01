@@ -160,11 +160,17 @@ def main() -> int:
         default=str(REPO_ROOT / "public" / "candidate_samples" / "shane_show_intro_first_minutes.mp3"),
         help="Path to a multi-speaker audio clip",
     )
-    parser.add_argument("--max-sec", type=float, default=90.0, help="Trim clip to first N seconds for fast smoke test")
+    parser.add_argument("--max-sec", type=float, default=90.0, help="Trim clip to first N seconds (0 = full audio)")
     parser.add_argument("--variant", default="b6", help="ReDimNet2 variant (b6, b2, b3, b0)")
+    parser.add_argument("--dataset", default=None, help="ReDimNet2 dataset (default: vb2+vox2_v0 for b6)")
+    parser.add_argument("--min-sim", type=float, default=0.65, help="Auto-assign cosine similarity threshold (default 0.65)")
+    parser.add_argument("--review-min-sim", type=float, default=0.55, help="Borderline review lower bound (default 0.55)")
+    parser.add_argument("--min-margin", type=float, default=0.06, help="Minimum lead over runner-up (default 0.06)")
     parser.add_argument("--gallery", default="", help="Optional ReDimNet2 candidate gallery JSON for cosine matching")
     parser.add_argument("--diar-model", default="pyannote/speaker-diarization-community-1")
     parser.add_argument("--skip-whisper", action="store_true", help="Skip faster-whisper step (diarization + ReDimNet2 only)")
+    parser.add_argument("--compare-fp16", action="store_true", help="Also run FP16 autocast comparison pass for PyAnnote")
+    parser.add_argument("--save-transcript", default="", help="Optional path to save full canary transcript JSON for ear review")
     parser.add_argument("--out", default=str(REPO_ROOT / ".cache" / "smoke_test_result.json"))
     args = parser.parse_args()
 
@@ -218,7 +224,7 @@ def main() -> int:
         diar_load_sec = round(time.perf_counter() - t_load, 3)
         print(f"[*] Loaded {args.diar_model} in {diar_load_sec}s", flush=True)
 
-        # 2. Run FP32 first, then FP16 mixed precision, and compare
+        # 2. Run PyAnnote Community-1 in FP32 (verified safe; FP16 autocast causes clustering NaNs)
         fp32_res = _run_pyannote_pass(diar_pipe, audio_data, sr, device, use_fp16=False)
         print(
             f"[FP32] {fp32_res['elapsed_sec']}s | peak VRAM alloc={fp32_res['peak_vram_allocated_mb']} MB "
@@ -228,28 +234,30 @@ def main() -> int:
             flush=True,
         )
 
-        fp16_res = _run_pyannote_pass(diar_pipe, audio_data, sr, device, use_fp16=True)
-        print(
-            f"[FP16] {fp16_res['elapsed_sec']}s | peak VRAM alloc={fp16_res['peak_vram_allocated_mb']} MB "
-            f"(reserved={fp16_res['peak_vram_reserved_mb']} MB) | exclusive={fp16_res['exclusive_turns_count']} turns "
-            f"(overlaps={fp16_res['exclusive_overlap_count']}) | regular={fp16_res['regular_turns_count']} turns "
-            f"(overlaps={fp16_res['regular_overlap_count']}, {fp16_res['regular_overlap_sec']}s)",
-            flush=True,
-        )
+        fp16_res = None
+        comparison = None
+        if args.compare_fp16:
+            fp16_res = _run_pyannote_pass(diar_pipe, audio_data, sr, device, use_fp16=True)
+            print(
+                f"[FP16] {fp16_res['elapsed_sec']}s | peak VRAM alloc={fp16_res['peak_vram_allocated_mb']} MB "
+                f"(reserved={fp16_res['peak_vram_reserved_mb']} MB) | exclusive={fp16_res['exclusive_turns_count']} turns "
+                f"(overlaps={fp16_res['exclusive_overlap_count']}) | regular={fp16_res['regular_turns_count']} turns "
+                f"(overlaps={fp16_res['regular_overlap_count']}, {fp16_res['regular_overlap_sec']}s)",
+                flush=True,
+            )
+            comparison = _frame_label_agreement(
+                fp32_res["dual"]["exclusive_turns"],
+                fp16_res["dual"]["exclusive_turns"],
+                duration_sec=duration_sec,
+            )
+            print(
+                f"[DIFF] FP32 vs FP16 agreement: all_frames={comparison['all_frame_agreement']:.4f}, "
+                f"speech_frames={comparison['speech_frame_agreement']:.4f}",
+                flush=True,
+            )
 
-        comparison = _frame_label_agreement(
-            fp32_res["dual"]["exclusive_turns"],
-            fp16_res["dual"]["exclusive_turns"],
-            duration_sec=duration_sec,
-        )
-        print(
-            f"[DIFF] FP32 vs FP16 agreement: all_frames={comparison['all_frame_agreement']:.4f}, "
-            f"speech_frames={comparison['speech_frame_agreement']:.4f}",
-            flush=True,
-        )
-
-        # Release PyAnnote before loading Whisper / ReDimNet2 (mirrors 8GB / 16GB safe VRAM lifecycle)
-        dual = fp16_res["dual"] if comparison["speech_frame_agreement"] >= 0.95 else fp32_res["dual"]
+        # Always use FP32 diarization output (FP16 autocast degrades PyAnnote clustering)
+        dual = fp32_res["dual"]
         del diar_pipe
         gc.collect()
         if device == "cuda":
@@ -259,14 +267,14 @@ def main() -> int:
         if device == "cuda":
             torch.cuda.reset_peak_memory_stats()
         t_rd_load = time.perf_counter()
-        rd_model = core.load_redimnet2_encoder(variant=args.variant, device=device)
+        rd_model = core.load_redimnet2_encoder(variant=args.variant, dataset=args.dataset, device=device)
         rd_load_sec = round(time.perf_counter() - t_rd_load, 3)
 
         t_rd_inf = time.perf_counter()
         cluster_centroids, cluster_stats = core.extract_cluster_embeddings_from_diarization(
             audio_16k=audio_data,
             regular_turns=dual["regular_turns"],
-            embed_fn=lambda sl: core.extract_redimnet2_embedding(rd_model, sl, device=device, use_fp16=(device == "cuda")),
+            embed_fn=lambda sl: core.extract_redimnet2_embedding(rd_model, sl, device=device, use_fp16=False),
             sample_rate=sr,
             min_duration_sec=2.0,
             max_segment_sec=12.0,
@@ -303,9 +311,9 @@ def main() -> int:
         match_res = core.match_biometrics_detailed(
             cluster_centroids=cluster_centroids,
             enrolled_profiles=gallery_profiles,
-            min_similarity=0.70,
-            review_min_similarity=0.55,
-            min_margin=0.06,
+            min_similarity=args.min_sim,
+            review_min_similarity=args.review_min_sim,
+            min_margin=args.min_margin,
             expected_embedding_model=model_ver,
         )
 
@@ -425,6 +433,12 @@ def main() -> int:
             assert isinstance(seg["text"], str)
             assert isinstance(seg.get("attribution"), dict)
 
+        if args.save_transcript:
+            tx_path = Path(args.save_transcript)
+            tx_path.parent.mkdir(parents=True, exist_ok=True)
+            tx_path.write_text(json.dumps(transcript_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            print(f"[✓] Saved full canary transcript JSON to {tx_path}", flush=True)
+
         summary = {
             "ok": True,
             "runtime": {
@@ -439,12 +453,14 @@ def main() -> int:
                 "model": args.diar_model,
                 "load_sec": diar_load_sec,
                 "fp32": {k: v for k, v in fp32_res.items() if k != "dual"},
-                "fp16_mixed": {k: v for k, v in fp16_res.items() if k != "dual"},
-                "fp32_vs_fp16": comparison,
+                **({"fp16_mixed": {k: v for k, v in fp16_res.items() if k != "dual"}} if fp16_res else {}),
+                **({"fp32_vs_fp16": comparison} if comparison else {}),
             },
             "redimnet2": {
                 "variant": args.variant,
+                "dataset": args.dataset or core.REDIMNET2_DATASETS_BY_VARIANT.get(args.variant.lower(), "vox2"),
                 "model_version": model_ver,
+                "thresholds": {"min_sim": args.min_sim, "review_min_sim": args.review_min_sim, "min_margin": args.min_margin},
                 "load_sec": rd_load_sec,
                 "embed_sec": rd_inf_sec,
                 "peak_vram_allocated_mb": rd_peak_mb,
@@ -455,7 +471,9 @@ def main() -> int:
                 "pairwise_cosine_sims": pairwise_sims,
                 "cross_model_ecapa_rejected": cross_model_matches == {},
                 "matches": match_res["matches"],
-                "borderline_count": len(borderline_speakers),
+                "match_scores": match_res["match_scores"],
+                "borderline": borderline_speakers,
+                "rejected": match_res["rejected"],
             },
             "whisper_sec": whisper_sec,
             "schema_check": {

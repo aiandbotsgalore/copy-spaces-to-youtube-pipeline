@@ -669,9 +669,13 @@ def shortlist_candidates_from_index(
 
 
 def run_scan_speaker(args) -> Dict[str, Any]:
-    from spacepipe_transcribe_core import match_biometrics_1to1
+    from spacepipe_transcribe_core import (
+        extract_profile_embedding,
+        is_generic_speaker_label,
+        match_biometrics_1to1,
+    )
     from scripts.fast_rescan_speaker import encode_pcm_list, pick_best_turns
-    from scripts.rescan_archive_speakers import load_profile_embedding, update_episode_speaker
+    from scripts.rescan_archive_speakers import update_episode_speaker
 
     t_start = time.time()
     index_path = Path(args.index)
@@ -680,12 +684,31 @@ def run_scan_speaker(args) -> Dict[str, Any]:
             f"Voiceprint index not found at {index_path}. Run build_voiceprint_index.yml first."
         )
 
+    meta_path = index_path.with_name(index_path.stem + "_meta.json")
+    index_model = EMBEDDING_MODEL
+    if meta_path.exists():
+        try:
+            index_model = str(json.loads(meta_path.read_text(encoding="utf-8")).get("model") or EMBEDDING_MODEL)
+        except Exception:
+            index_model = EMBEDDING_MODEL
+
     profiles_raw = json.loads(PROFILES_PATH.read_text(encoding="utf-8")).get("profiles", {})
-    verified_profiles = {n: p for n, p in profiles_raw.items() if load_profile_embedding(n) is not None}
+    verified_profiles = {
+        n: p
+        for n, p in profiles_raw.items()
+        if extract_profile_embedding(p, expected_embedding_model=index_model, require_verified=True) is not None
+    }
     speaker = resolve_verified_speaker_name(args.scan_speaker, verified_profiles)
 
-    target_emb = np.array(verified_profiles[speaker]["embedding"], dtype=np.float32)
-    target_emb /= np.linalg.norm(target_emb)
+    target_emb = extract_profile_embedding(
+        verified_profiles[speaker],
+        expected_embedding_model=index_model,
+        require_verified=True,
+    )
+    if target_emb is None:
+        raise RuntimeError(
+            f"Speaker '{speaker}' has no verified '{index_model}' embedding matching index {index_path}."
+        )
 
     summary_list = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
     summary_map = {ep.get("release_tag"): ep for ep in summary_list if ep.get("release_tag")}
@@ -711,7 +734,7 @@ def run_scan_speaker(args) -> Dict[str, Any]:
         (tag, ep, ep_file)
         for tag, ep, ep_file in unindexed_eps
         if not any(str(s).lower() == spk_low for s in ep.get("speakers", []))
-        and any(str(s).lower().startswith("speaker") for s in ep.get("speakers", []))
+        and any(is_generic_speaker_label(s) for s in ep.get("speakers", []))
         and len(ep.get("speakers", [])) > 1
     ]
     if args.max_unindexed_inline <= 0:

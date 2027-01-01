@@ -32,8 +32,12 @@ export type VoiceMatchingStatus = 'empty' | 'needs-preparation' | 'needs-verific
 
 export function voiceMatchingStatus(profile: VoiceProfile): VoiceMatchingStatus {
   const embedding = profile.embedding;
-  const isEcapa = !profile.embedding_model || profile.embedding_model === 'speechbrain/spkrec-ecapa-voxceleb';
-  const prepared = isEcapa
+  const model = profile.embedding_model ?? '';
+  const isSupportedModel =
+    !model ||
+    model === 'speechbrain/spkrec-ecapa-voxceleb' ||
+    /^redimnet2(?:-[a-z0-9]+)?$/i.test(model);
+  const prepared = isSupportedModel
     && Array.isArray(embedding) && embedding.length === 192
     && embedding.every(Number.isFinite) && Math.hypot(...embedding) > 1e-6;
   if (prepared && profile.identity_verified !== false) {

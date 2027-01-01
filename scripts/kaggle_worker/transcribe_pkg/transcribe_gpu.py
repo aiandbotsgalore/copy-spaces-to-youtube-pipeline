@@ -83,7 +83,22 @@ def main():
     ]
     if os.environ.get("ASR_ENGINE", "").strip().lower() == "parakeet":
         extra_pkgs.append("onnx-asr[hub]")
+    use_community1_canary = (
+        os.environ.get("DIARIZATION_ENGINE", "").strip().lower() in ("pyannote", "pyannote-community-1", "community-1")
+        or os.environ.get("VOICEPRINT_MODEL", "").strip().lower().startswith("redimnet2")
+    )
+    if use_community1_canary:
+        extra_pkgs.append("einops>=0.7.0")
     pip_install_fast(extra_pkgs, wheel_dir=wheel_dir)
+    if use_community1_canary:
+        print("[*] Opt-in canary enabled: installing pyannote.audio 4.x (--no-deps) without overwriting Kaggle CUDA torch...", flush=True)
+        pip_install_fast(["pyannote.audio>=4.0.0,<5.0.0"], wheel_dir=wheel_dir, no_deps=True)
+        pip_install_fast([
+            "pyannote-core>=5.0.0", "pyannote-database>=5.0.0", "pyannote-metrics>=3.2.0",
+            "pyannote-pipeline>=3.0.1", "asteroid-filterbanks>=0.4.0", "julius>=0.2.3",
+            "optuna>=3.1", "pytorch-metric-learning>=2.1.0", "rich>=12.0.0",
+            "semver>=3.0.0", "sortedcontainers>=2.0.4", "ruamel.yaml>=0.17.21",
+        ], wheel_dir=wheel_dir, no_deps=False)
     # Ensure CPU onnxruntime does not shadow onnxruntime-gpu CUDAExecutionProvider
     run([sys.executable, "-m", "pip", "uninstall", "-y", "onnxruntime"], check=False)
     pip_install_fast(["onnxruntime-gpu>=1.19.0"], wheel_dir=wheel_dir, force_reinstall=True)
@@ -110,15 +125,17 @@ def main():
 
     assert torch.cuda.is_available(), "CUDA torch was unexpectedly replaced during pip install!"
     # Smoke-test in a fresh child process so updated LD_LIBRARY_PATH is actually resolved by ld.so
-    run([
-        sys.executable, "-c",
+    smoke_expr = (
         "import ctypes, torch, ctranslate2; assert torch.cuda.is_available(); "
         "t = torch.zeros(2, device='cuda'); assert ctranslate2.get_cuda_device_count() >= 1; "
         "ctypes.CDLL('libcublas.so.12'); ctypes.CDLL('libcublasLt.so.12'); "
         "from speechbrain.inference.speaker import EncoderClassifier; "
         "from faster_whisper import WhisperModel, BatchedInferencePipeline; "
-        "print('Child CUDA12 + Whisper + SpeechBrain smoke OK')",
-    ], check=True)
+    )
+    if use_community1_canary:
+        smoke_expr += "import einops; from pyannote.audio import Pipeline; "
+    smoke_expr += "print('Child CUDA12 + Whisper + Diarizer smoke OK')"
+    run([sys.executable, "-c", smoke_expr], check=True)
     print("[✓] Kaggle GPU runtime + CUDA12 cuBLAS/Whisper/SpeechBrain/FFmpeg smoke test passed!", flush=True)
 
     repo = os.environ.get("GITHUB_REPOSITORY", "aiandbotsgalore/copy-spaces-to-youtube-pipeline")

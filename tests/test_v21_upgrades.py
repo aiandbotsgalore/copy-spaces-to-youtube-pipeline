@@ -306,3 +306,26 @@ def test_stable_unknown_labels_and_chunk_merger_compatibility():
     assert [s["speaker"] for s in p2_renum] == ["UNKNOWN_01", "UNKNOWN_02"]
     assert next_n2 == 4
 
+
+def test_dual_model_profile_keeps_legacy_ecapa_index_working_after_redimnet2_upgrade():
+    # Profile promoted to top-level redimnet2-b6 while preserving legacy ECAPA vector in embeddings_by_model
+    promoted_profile = {
+        "identity_verified": True,
+        "embedding_model": "redimnet2-b6",
+        "model_version": "redimnet2-b6",
+        "embedding": [0.0, 1.0, 0.0],
+        "embeddings_by_model": {
+            "speechbrain/spkrec-ecapa-voxceleb": {"embedding": [1.0, 0.0, 0.0], "embedding_dim": 3},
+            "redimnet2-b6": {"embedding": [0.0, 1.0, 0.0], "embedding_dim": 3},
+        },
+    }
+    ecapa_vec = core.extract_profile_embedding(
+        promoted_profile, expected_embedding_model=core.ECAPA_MODEL_ID, require_verified=True
+    )
+    rd_vec = core.extract_profile_embedding(
+        promoted_profile, expected_embedding_model="redimnet2-b6", require_verified=True
+    )
+    assert ecapa_vec is not None and np.allclose(ecapa_vec, [1.0, 0.0, 0.0])
+    assert rd_vec is not None and np.allclose(rd_vec, [0.0, 1.0, 0.0])
+
+

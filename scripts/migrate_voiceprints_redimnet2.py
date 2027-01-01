@@ -159,7 +159,7 @@ def main() -> int:
     parser.add_argument("--source", default=str(REPO_ROOT / "voice_profiles.json"), help="Source voice_profiles.json")
     parser.add_argument("--variant", default="b6", help="ReDimNet2 variant (b6, b2, b3, b0)")
     parser.add_argument("--train-type", default=core.REDIMNET2_PINNED_TRAIN_TYPE)
-    parser.add_argument("--dataset", default=core.REDIMNET2_PINNED_DATASET)
+    parser.add_argument("--dataset", default=None, help="Pinned PalabraAI dataset (default: vb2+vox2_v0 for b6)")
     parser.add_argument("--onnx-path", default="", help="Optional ONNX model path fallback")
     parser.add_argument("--out", default="", help="Output candidate gallery JSON path")
     parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
@@ -176,6 +176,7 @@ def main() -> int:
     if not source_path.exists():
         raise FileNotFoundError(f"Source gallery not found: {source_path}")
 
+    resolved_dataset = args.dataset or core.REDIMNET2_DATASETS_BY_VARIANT.get(args.variant.lower(), "vox2")
     model_ver = core.redimnet2_model_version(args.variant)
     out_path = Path(args.out) if args.out else (
         REPO_ROOT / ".cache" / f"candidate_voice_profiles_{model_ver.replace('-', '_')}.json"
@@ -186,7 +187,7 @@ def main() -> int:
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     print(f"[*] Source gallery: {source_path} ({len(profiles)} profiles)", flush=True)
-    print(f"[*] Target model:   {model_ver} (PalabraAI/redimnet2, train_type={args.train_type}, dataset={args.dataset})", flush=True)
+    print(f"[*] Target model:   {model_ver} (PalabraAI/redimnet2, train_type={args.train_type}, dataset={resolved_dataset})", flush=True)
     print(f"[*] Output mode:    {'PROMOTE TO PRODUCTION' if args.promote else f'PRIVATE CANDIDATE GALLERY ({out_path})'}", flush=True)
 
     import torch
@@ -194,7 +195,7 @@ def main() -> int:
     model = core.load_redimnet2_encoder(
         variant=args.variant,
         train_type=args.train_type,
-        dataset=args.dataset,
+        dataset=resolved_dataset,
         device=device,
         onnx_path=args.onnx_path or None,
     )
@@ -208,7 +209,7 @@ def main() -> int:
         "repo": "PalabraAI/redimnet2",
         "variant": args.variant.lower(),
         "train_type": args.train_type,
-        "dataset": args.dataset,
+        "dataset": resolved_dataset,
         "onnx_path": args.onnx_path or None,
         "fp16": bool(args.fp16 and device == "cuda"),
         "preprocessing": dict(core.REDIMNET2_PREPROCESSING_SPEC),

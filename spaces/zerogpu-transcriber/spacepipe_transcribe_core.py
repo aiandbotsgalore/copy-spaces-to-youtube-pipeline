@@ -206,7 +206,13 @@ def compute_cosine_similarity(vec1: np.ndarray, vec2: np.ndarray) -> float:
 ECAPA_MODEL_ID = "speechbrain/spkrec-ecapa-voxceleb"
 REDIMNET2_DEFAULT_VARIANT = "b6"
 REDIMNET2_PINNED_TRAIN_TYPE = "lm"
-REDIMNET2_PINNED_DATASET = "vox2"
+REDIMNET2_PINNED_DATASET = "vb2+vox2_v0"
+REDIMNET2_DATASETS_BY_VARIANT = {
+    "b6": "vb2+vox2_v0",
+    "b3": "vb2+vox2+cnc2_v0",
+    "b2": "vox2",
+    "b0": "vox2",
+}
 REDIMNET2_PREPROCESSING_SPEC = {
     "sample_rate": 16000,
     "mono": True,
@@ -1628,13 +1634,14 @@ class _OnnxRedimNet2Wrapper:
 def load_redimnet2_encoder(
     variant: Optional[str] = None,
     train_type: str = REDIMNET2_PINNED_TRAIN_TYPE,
-    dataset: str = REDIMNET2_PINNED_DATASET,
+    dataset: Optional[str] = None,
     device: str = "cuda",
     onnx_path: Optional[str] = None,
 ):
     """
     Loads a pinned PalabraAI ReDimNet2 speaker embedding encoder via torch.hub
-    (default 'b6' on GPU; configurable to 'b2'/'b3'/'b0' via variant or SPACEPIPE_REDIMNET2_VARIANT,
+    (default 'b6' with flagship multi-domain 'vb2+vox2_v0' large-margin weights on GPU;
+    configurable to 'b2'/'b3'/'b0' via variant or SPACEPIPE_REDIMNET2_VARIANT,
     or ONNX Runtime fallback via onnx_path / SPACEPIPE_REDIMNET2_ONNX_PATH).
     """
     resolved_onnx = onnx_path or os.environ.get("SPACEPIPE_REDIMNET2_ONNX_PATH", "").strip() or None
@@ -1650,13 +1657,18 @@ def load_redimnet2_encoder(
 
     raw_var = variant or os.environ.get("SPACEPIPE_REDIMNET2_VARIANT") or REDIMNET2_DEFAULT_VARIANT
     clean_var = str(raw_var).replace("ReDimNet2_", "").replace("redimnet2_", "").replace("redimnet2-", "").lower()
+    resolved_dataset = (
+        dataset
+        or os.environ.get("SPACEPIPE_REDIMNET2_DATASET")
+        or REDIMNET2_DATASETS_BY_VARIANT.get(clean_var, "vox2")
+    )
     dev = device if (str(device).startswith("cuda") and torch.cuda.is_available()) else "cpu"
     model = torch.hub.load(
         "PalabraAI/redimnet2",
         "redimnet2",
         model_name=clean_var,
         train_type=train_type,
-        dataset=dataset,
+        dataset=resolved_dataset,
         pretrained=True,
         trust_repo=True,
     )

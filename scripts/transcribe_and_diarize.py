@@ -1148,6 +1148,194 @@ def _run_batched_or_seq_whisper(model: Any, transcribe_input: Any, device: str, 
     return list(seg_iter), info
 
 
+def _is_opt_in_community1_redimnet2() -> bool:
+    """Returns True only when the opt-in PyAnnote Community-1 / ReDimNet2 canary lane is explicitly requested."""
+    diar_eng = os.environ.get("DIARIZATION_ENGINE", "").strip().lower()
+    vp_mod = os.environ.get("VOICEPRINT_MODEL", "").strip().lower()
+    return (
+        diar_eng in ("pyannote", "pyannote-community-1", "community-1")
+        or vp_mod.startswith("redimnet2")
+    )
+
+
+def _diarize_segments_community1_redimnet2(
+    audio_path: Path,
+    segments: List[Dict[str, Any]],
+    time_offset: float = 0.0,
+    predecoded_audio: Optional[Any] = None,
+    clear_encoder_cache: bool = True,
+) -> List[Dict[str, Any]]:
+    """
+    Opt-in canary diarizer + voiceprint matcher:
+      - PyAnnote `pyannote/speaker-diarization-community-1` in FP32 (never FP16 autocast)
+      - Exclusive timeline (`exclusive_speaker_diarization`) for clean word-speaker alignment
+      - Regular timeline (`speaker_diarization`) for crosstalk subtraction (>= 2.0s)
+      - ReDimNet2-B6 (`vb2+vox2_v0`, `lm`) cluster-level L2-normalized centroid matching
+      - Conservative 3-tier thresholds (default 0.65 auto-assign / 0.55-0.64 borderline / 0.06 margin)
+      - Stable `UNKNOWN_XX` labels for unassigned/borderline clusters with review metadata
+    """
+    if not segments:
+        return segments
+
+    import gc
+    import numpy as np
+    import torch
+    from pyannote.audio import Pipeline as PyannotePipeline
+    import spacepipe_transcribe_core as core
+
+    hf_token = (os.environ.get("HF_TOKEN") or "").strip()
+    if not hf_token:
+        print("[!] Opt-in community-1 requested without HF_TOKEN; falling back to legacy diarizer.", flush=True)
+        return _diarize_segments_speechbrain(
+            audio_path,
+            segments,
+            time_offset=time_offset,
+            predecoded_audio=predecoded_audio,
+            clear_encoder_cache=clear_encoder_cache,
+        )
+
+    sr = 16000
+    tmp_wav_dir = None
+    audio_data = predecoded_audio
+    if audio_data is None:
+        audio_data, _, tmp_wav_dir = _decode_audio_16k_mono(audio_path)
+    if audio_data is None or len(audio_data) == 0:
+        return segments
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    diar_model_id = os.environ.get("DIARIZATION_MODEL", "pyannote/speaker-diarization-community-1")
+    rd_variant = os.environ.get("SPACEPIPE_REDIMNET2_VARIANT", core.REDIMNET2_DEFAULT_VARIANT)
+    rd_dataset = os.environ.get("SPACEPIPE_REDIMNET2_DATASET") or core.REDIMNET2_DATASETS_BY_VARIANT.get(rd_variant.lower(), "vox2")
+    model_ver = core.redimnet2_model_version(rd_variant)
+    min_sim = float(os.environ.get("REDIMNET2_MIN_SIM", "0.65"))
+    review_min_sim = float(os.environ.get("REDIMNET2_REVIEW_MIN_SIM", "0.55"))
+    min_margin = float(os.environ.get("REDIMNET2_MIN_MARGIN", "0.06"))
+
+    diar_pipe = None
+    rd_model = None
+    try:
+        # 1. PyAnnote Community-1 in FP32 (verified safe; FP16 autocast corrupts clustering)
+        diar_pipe = PyannotePipeline.from_pretrained(diar_model_id, token=hf_token).to(torch.device(device))
+        for _attr in ("segmentation_batch_size", "embedding_batch_size"):
+            try:
+                setattr(diar_pipe, _attr, 32)
+            except Exception:
+                pass
+
+        waveform = torch.from_numpy(np.asarray(audio_data, dtype=np.float32)).unsqueeze(0)
+        with torch.inference_mode():
+            diar_out = diar_pipe({"waveform": waveform, "sample_rate": sr})
+        dual = core.normalize_pyannote_diarization(diar_out)
+        del diar_pipe
+        diar_pipe = None
+        gc.collect()
+        if device == "cuda":
+            torch.cuda.empty_cache()
+
+        # Shift exclusive turns to global timeline for word projection
+        shifted_exclusive = [
+            {"start": round(time_offset + float(t["start"]), 3), "end": round(time_offset + float(t["end"]), 3), "speaker": t["speaker"]}
+            for t in dual["exclusive_turns"]
+        ]
+        shifted_regular = [
+            {"start": round(time_offset + float(t["start"]), 3), "end": round(time_offset + float(t["end"]), 3), "speaker": t["speaker"]}
+            for t in dual["regular_turns"]
+        ]
+
+        projected = core.project_diarization_onto_segments(segments, shifted_exclusive)
+        projected = core.split_segments_by_word_speakers(projected, min_words_for_switch=2)
+
+        # 2. Cluster-level ReDimNet2 embeddings using REGULAR timeline to subtract all crosstalk (>= 2.0s)
+        rd_model = core.load_redimnet2_encoder(variant=rd_variant, dataset=rd_dataset, device=device)
+        cluster_centroids, _stats = core.extract_cluster_embeddings_from_diarization(
+            audio_16k=np.asarray(audio_data, dtype=np.float32),
+            regular_turns=dual["regular_turns"],
+            embed_fn=lambda sl: core.extract_redimnet2_embedding(rd_model, sl, device=device, use_fp16=False),
+            sample_rate=sr,
+            min_duration_sec=2.0,
+            max_segment_sec=12.0,
+            max_segments_per_cluster=8,
+        )
+        del rd_model
+        rd_model = None
+        gc.collect()
+        if device == "cuda":
+            torch.cuda.empty_cache()
+
+        # Load matching ReDimNet2 profiles (strictly rejects ECAPA-only galleries)
+        vp_candidates = []
+        env_vp = os.environ.get("VOICE_PROFILES_PATH", "").strip()
+        if env_vp:
+            vp_candidates.append(Path(env_vp))
+        vp_candidates.extend([
+            Path("voice_profiles.json"),
+            Path(__file__).resolve().parent.parent / "voice_profiles.json",
+            Path("public/voice_profiles.json"),
+        ])
+        profiles_dict: Dict[str, Any] = {}
+        for vp_p in vp_candidates:
+            if vp_p.exists():
+                try:
+                    raw_vp = json.loads(vp_p.read_text(encoding="utf-8"))
+                    profiles_dict = raw_vp.get("profiles", raw_vp) if isinstance(raw_vp, dict) else {}
+                    break
+                except Exception:
+                    continue
+
+        match_res = core.match_biometrics_detailed(
+            cluster_centroids=cluster_centroids,
+            enrolled_profiles=profiles_dict,
+            min_similarity=min_sim,
+            review_min_similarity=review_min_sim,
+            min_margin=min_margin,
+            require_verified=True,
+            expected_embedding_model=model_ver,
+        )
+
+        speaker_remap: Dict[str, str] = dict(match_res["matches"])
+        for seg in projected:
+            cid = str(seg.get("raw_speaker") or seg.get("speaker") or "")
+            if cid in match_res["matches"]:
+                assigned = match_res["matches"][cid]
+                info = match_res["match_scores"][cid]
+                seg["speaker"] = assigned
+                seg["attribution"] = {
+                    "method": "acoustic",
+                    "model": model_ver,
+                    "score": info["score"],
+                    "margin": info["margin"],
+                    "identity_verified": True,
+                }
+                for w in (seg.get("words") or []):
+                    w["speaker"] = assigned
+
+        pre_labels = [str(s.get("raw_speaker") or s.get("speaker") or "") for s in projected]
+        final_segments, _borderline = core.assign_stable_unknown_labels(
+            projected, borderline_by_cluster=match_res["borderline"], prefix="UNKNOWN"
+        )
+        for old_lbl, seg in zip(pre_labels, final_segments):
+            if old_lbl and old_lbl not in speaker_remap:
+                speaker_remap[old_lbl] = str(seg.get("speaker") or old_lbl)
+        core.attach_overlap_metadata(final_segments, shifted_regular, speaker_map=speaker_remap)
+
+        print(
+            f"[✓] Opt-in Community-1 (FP32) + {model_ver} ({rd_dataset}) finished: "
+            f"{len(cluster_centroids)} cluster(s), {len(match_res['matches'])} matched, "
+            f"{len(_borderline)} borderline review.",
+            flush=True,
+        )
+        return final_segments
+    finally:
+        if diar_pipe is not None:
+            del diar_pipe
+        if rd_model is not None:
+            del rd_model
+        if tmp_wav_dir is not None:
+            shutil.rmtree(tmp_wav_dir, ignore_errors=True)
+        if clear_encoder_cache:
+            _release_torch_cuda_cache()
+
+
 def transcribe_pcm_array_whisper(
     decoded_audio: Any,
     audio_label: str = "audio",
@@ -1218,13 +1406,22 @@ def transcribe_pcm_array_whisper(
             "words": words,
         })
     print(f"[✓] faster-whisper finished {len(results)} segment(s) ({exact_dur:.2f}s exact PCM)!")
-    results = _diarize_segments_speechbrain(
-        audio_path or Path(audio_label),
-        results,
-        time_offset=time_offset,
-        predecoded_audio=decoded_audio,
-        clear_encoder_cache=clear_encoder_cache,
-    )
+    if _is_opt_in_community1_redimnet2():
+        results = _diarize_segments_community1_redimnet2(
+            audio_path or Path(audio_label),
+            results,
+            time_offset=time_offset,
+            predecoded_audio=decoded_audio,
+            clear_encoder_cache=clear_encoder_cache,
+        )
+    else:
+        results = _diarize_segments_speechbrain(
+            audio_path or Path(audio_label),
+            results,
+            time_offset=time_offset,
+            predecoded_audio=decoded_audio,
+            clear_encoder_cache=clear_encoder_cache,
+        )
     return results, exact_dur
 
 

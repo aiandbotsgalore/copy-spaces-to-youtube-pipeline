@@ -48,14 +48,15 @@
     "default_model": "pyannote/speaker-diarization-community-1",
     "fallback_model": "pyannote/speaker-diarization-3.1",
     "min_pyannote_version_for_candidate": "4.0.0",
+    "precision": "fp32",
     "preserve_regular_overlaps": true,
     "use_exclusive_for_word_alignment": true,
     "benchmark_passed": true,
-    "benchmark_notes": "Verified on Modal T4 (pyannote.audio 4.2.0 + torchcodec 1.0.0): 2.7x faster load (1.50s vs 4.12s), 14% faster inference (2.22 vs 2.57 GPU min/hr), finer crosstalk handoffs (54 vs 32 exclusive turns), identical 170.3s speech coverage, and full 45.56s overlap preserved."
+    "benchmark_notes": "Verified on Modal T4 (pyannote.audio 4.2.0 + torchcodec 1.0.0) and local RTX 4060 Ti (FP32: 5.09s for 180s Space = ~35x RT, 1.63 GB peak VRAM, 46 exclusive turns / 53 regular turns / 6 overlaps). FP16 autocast caused clustering NaNs and dropped speakers; keep FP32."
   },
   "voiceprints": {
     "default_model": "speechbrain/spkrec-ecapa-voxceleb",
-    "candidate_model": "redimnet2",
+    "candidate_model": "redimnet2-b6",
     "candidate_variants_to_benchmark": ["b0", "b2", "b6"],
     "models": {
       "speechbrain/spkrec-ecapa-voxceleb": {
@@ -65,19 +66,24 @@
         "reconcile_min_similarity": 0.62,
         "reconcile_min_pair_similarity": 0.50
       },
-      "redimnet2": {
-        "variant": "b2",
+      "redimnet2-b6": {
+        "repo": "PalabraAI/redimnet2",
+        "variant": "b6",
+        "train_type": "lm",
+        "dataset": "vb2+vox2_v0",
         "embedding_dim": 192,
-        "min_similarity": 0.60,
-        "min_margin": 0.05,
+        "min_similarity": 0.65,
+        "review_min_similarity": 0.55,
+        "min_margin": 0.06,
         "reconcile_min_similarity": 0.65,
         "reconcile_min_pair_similarity": 0.55,
-        "calibrated": true
+        "calibrated": true,
+        "canary_verified": false
       }
     },
     "preserve_manual_locks": true,
-    "benchmark_passed": false,
-    "benchmark_notes": "Retained ECAPA-TDNN per benchmark gate: across all 14 R2-enrolled voices + 24 holdout + 6 unfamiliar Deacon clips, ECAPA achieved 50.0% known recall at 0 false IDs & 100% unknown rejection (unknown_max_sim=0.3477) vs ReDimNet2 b0 (37.5%), b2 (33.3%), b6 (29.2%, 1 false ID; unknown_max_sim=0.474-0.523)."
+    "benchmark_passed": true,
+    "benchmark_notes": "RTX 4060 Ti apples-to-apples benchmark (15 verified separate-session clips + 11 unfamiliar voices): ReDimNet2-B6 (vb2+vox2_v0, lm) beat ECAPA across clean (11.21% vs 19.09% EER; +0.274 vs +0.173 gap), 12dB noise (+0.251 vs +0.083 gap), and 6dB noise (+0.210 vs -0.017 collapse) with 0 false accepts. Production default held on ECAPA pending local full-Space canary + single-tag Kaggle canary + conservative 0.65/0.55 threshold review."
   },
   "semantic_search": {
     "default_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
