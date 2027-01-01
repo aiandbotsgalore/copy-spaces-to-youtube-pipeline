@@ -424,4 +424,34 @@ describe('cloud transcript, clips, space delete, complete-upload, and cleanup wo
     expect(stuckUpdate?.sql).toContain("COALESCE(failure_category, '') != 'live_wait'");
     expect(stuckUpdate?.sql).toContain('AND next_retry_at IS NULL');
   });
+
+  it('cleanup worker attaches an abort signal and cancels non-OK RUM telemetry response bodies', async () => {
+    const cancelSpy = vi.fn(async () => {});
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 500,
+      body: { cancel: cancelSpy },
+    } as unknown as Response);
+
+    const { db } = makeMockDb({});
+    const r2 = makeR2();
+    const pending: Promise<unknown>[] = [];
+
+    await cleanupWorker.scheduled(
+      { scheduledTime: Date.now(), cron: '0 4 * * *' },
+      {
+        CLOUD_DB: db,
+        CLOUD_R2: r2,
+        CF_ANALYTICS_API_TOKEN: 'dummy-token',
+        CF_ACCOUNT_ID: 'acct-1',
+      } as CloudEnv,
+      { waitUntil: p => pending.push(p) }
+    );
+    await Promise.all(pending);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, init] = fetchSpy.mock.calls[0];
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+  });
 });

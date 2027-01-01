@@ -368,6 +368,8 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
     let visits: number | null = null;
     let pageViews: number | null = null;
     if (env.CF_ANALYTICS_API_TOKEN && env.CF_ACCOUNT_ID) {
+      const rumController = new AbortController();
+      const rumTimer = setTimeout(() => rumController.abort(), 8000);
       try {
         const rumRes = await fetch('https://api.cloudflare.com/client/v4/graphql', {
           method: 'POST',
@@ -384,16 +386,36 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
               l: nowIso,
             },
           }),
+          signal: rumController.signal,
         });
         if (rumRes.ok) {
-          const json = (await rumRes.json()) as any;
+          const json = (await rumRes.json().catch(() => null)) as {
+            data?: {
+              viewer?: {
+                accounts?: Array<{
+                  rumPageloadEventsAdaptiveGroups?: Array<{
+                    count?: number;
+                    sum?: { visits?: number };
+                  }>;
+                }>;
+              };
+            };
+          } | null;
           const row = json?.data?.viewer?.accounts?.[0]?.rumPageloadEventsAdaptiveGroups?.[0];
           if (row) {
-            visits = Number(row?.sum?.visits || 0);
-            pageViews = Number(row?.count || 0);
+            const rawVisits = Number(row.sum?.visits ?? 0);
+            const rawViews = Number(row.count ?? 0);
+            visits = Number.isFinite(rawVisits) ? rawVisits : 0;
+            pageViews = Number.isFinite(rawViews) ? rawViews : 0;
           }
+        } else {
+          await rumRes.body?.cancel().catch(() => {});
         }
-      } catch {}
+      } catch {
+        // Optional RUM telemetry failure should never break the daily summary
+      } finally {
+        clearTimeout(rumTimer);
+      }
     }
 
     await sendDailySummary(env, {

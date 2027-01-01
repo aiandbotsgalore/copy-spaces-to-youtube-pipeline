@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AtSign,
@@ -65,25 +65,37 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
     suggestListFallback?: boolean;
   } | null>(null);
 
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+
   const load = useCallback(async (opts?: { preserveNotice?: boolean }) => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const data = await listCloudWatchers();
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setWatchers(data.watchers || []);
       if (typeof data.usernameWatchEnabled === 'boolean') {
         setUsernameWatchEnabled(data.usernameWatchEnabled);
       }
     } catch (e) {
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       if (!opts?.preserveNotice) {
         setNotice({ kind: 'error', text: (e as Error).message });
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void load();
+    return () => {
+      mountedRef.current = false;
+    };
   }, [load]);
 
   const isListFallbackCode = (code?: string) =>
@@ -300,9 +312,17 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
         </div>
 
         {/* Mode toggle: @Username (primary) vs Public X List (fallback) */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-lg">
+        <div
+          role="tablist"
+          aria-label="Auto-watch source type"
+          className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-lg"
+        >
           <button
+            id="cloud-watcher-tab-username"
             type="button"
+            role="tab"
+            aria-selected={inputMode === 'username'}
+            aria-controls="cloud-watcher-panel-username"
             onClick={() => {
               setInputMode('username');
               setNotice(null);
@@ -317,7 +337,11 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             <span>Track @Username</span>
           </button>
           <button
+            id="cloud-watcher-tab-list"
             type="button"
+            role="tab"
+            aria-selected={inputMode === 'list'}
+            aria-controls="cloud-watcher-panel-list"
             onClick={() => {
               setInputMode('list');
               setNotice(null);
@@ -334,7 +358,13 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
         </div>
 
         {inputMode === 'username' ? (
-          <form onSubmit={handleAddUsername} className="space-y-3 pt-1">
+          <form
+            id="cloud-watcher-panel-username"
+            role="tabpanel"
+            aria-labelledby="cloud-watcher-tab-username"
+            onSubmit={handleAddUsername}
+            className="space-y-3 pt-1"
+          >
             {!loading && !usernameWatchEnabled && (
               <div className="flex items-start justify-between gap-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
                 <div className="flex items-start gap-2">
@@ -349,7 +379,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                     setInputMode('list');
                     setNotice(null);
                   }}
-                  className="shrink-0 px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-semibold transition-colors cursor-pointer"
+                  className="shrink-0 px-3 py-2 sm:px-2.5 sm:py-1 min-h-[36px] sm:min-h-0 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-semibold transition-colors cursor-pointer"
                 >
                   Use Public List →
                 </button>
@@ -363,6 +393,8 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
               <input
                 id="cloud-watcher-username"
                 type="text"
+                autoComplete="off"
+                aria-describedby="cloud-watcher-username-help"
                 value={usernameInput}
                 onChange={e => {
                   setUsernameInput(e.target.value);
@@ -372,7 +404,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 disabled={saving}
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
               />
-              <p className="text-[11px] text-slate-400">
+              <p id="cloud-watcher-username-help" className="text-[11px] text-slate-400">
                 Separate multiple handles with commas or spaces (up to 10 at once). Works for any public X account.
               </p>
             </div>
@@ -387,7 +419,13 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             </button>
           </form>
         ) : (
-          <form onSubmit={handleAddList} className="space-y-3 pt-1">
+          <form
+            id="cloud-watcher-panel-list"
+            role="tabpanel"
+            aria-labelledby="cloud-watcher-tab-list"
+            onSubmit={handleAddList}
+            className="space-y-3 pt-1"
+          >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <p className="text-[11px] text-slate-400">
                 Paste any Public X List to watch everyone in it with zero X login or cookies.
@@ -411,6 +449,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 <input
                   id="cloud-watcher-url"
                   type="text"
+                  autoComplete="off"
                   value={listUrl}
                   onChange={e => {
                     setListUrl(e.target.value);
@@ -510,7 +549,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                           unretried
                         );
                       }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-2.5 sm:py-1 min-h-[36px] sm:min-h-0 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
                     >
                       <RefreshCw size={11} className={saving ? 'animate-spin' : ''} />
                       <span>
@@ -525,7 +564,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                         setInputMode('list');
                         setNotice(null);
                       }}
-                      className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition-colors cursor-pointer"
+                      className="px-3 py-2 sm:px-2.5 sm:py-1 min-h-[36px] sm:min-h-0 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition-colors cursor-pointer"
                     >
                       Switch to Public X List →
                     </button>
@@ -684,7 +723,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    disabled={busyWatcherId === w.id}
+                    disabled={isWatcherBusy(w.id)}
                     onClick={() => void handleToggle(w)}
                     className="inline-flex items-center gap-1 px-3 py-2 sm:px-2.5 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >

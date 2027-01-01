@@ -149,6 +149,25 @@ const SubmitSpacePanel: React.FC<Props> = ({
 
   const [activeAction, setActiveAction] = useState<Action | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
+  const focusTimerRef = useRef<number | null>(null);
+
+  const scheduleFocus = (ref: React.RefObject<HTMLInputElement | HTMLTextAreaElement | null>) => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
+      ref.current?.focus();
+    }, 30);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -615,12 +634,12 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   kind: 'success',
                   message: `Selected @${handle} — paste a specific Space URL (https://x.com/i/spaces/...) below or run Scan on their profile.`,
                 });
-                window.setTimeout(() => urlInputRef.current?.focus(), 30);
+                scheduleFocus(urlInputRef);
               }}
               onOpenTrackTab={() => {
                 setMode('track');
                 if (notice) setNotice(null);
-                window.setTimeout(() => trackInputRef.current?.focus(), 30);
+                scheduleFocus(trackInputRef);
               }}
             />
           </div>
@@ -632,12 +651,13 @@ const SubmitSpacePanel: React.FC<Props> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-slate-900/90 border border-slate-800 rounded-xl">
             <button
               type="button"
+              aria-pressed={mode === 'url'}
               onClick={() => {
                 setMode('url');
                 if (notice) setNotice(null);
               }}
               disabled={isLoading}
-              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 mode === 'url'
                   ? 'bg-indigo-600 text-white shadow-lg'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -654,19 +674,20 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 }
               }}
               disabled={isLoading}
-              className="flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-all cursor-pointer whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 py-2.5 px-2.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-all cursor-pointer whitespace-nowrap"
             >
               <ListPlus size={14} />
               Batch Submit
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'file'}
               onClick={() => {
                 setMode('file');
                 if (notice) setNotice(null);
               }}
               disabled={isLoading}
-              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 mode === 'file'
                   ? 'bg-indigo-600 text-white shadow-lg'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -677,13 +698,14 @@ const SubmitSpacePanel: React.FC<Props> = ({
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'track'}
               onClick={() => {
                 setMode('track');
                 if (notice) setNotice(null);
-                window.setTimeout(() => trackInputRef.current?.focus(), 30);
+                scheduleFocus(trackInputRef);
               }}
               disabled={isLoading}
-              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 mode === 'track'
                   ? 'bg-indigo-600 text-white shadow-lg'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -699,7 +721,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
           <>
             <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
               <div>
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
                   <label htmlFor="space-url" className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
                     Space or audio URL
                   </label>
@@ -755,7 +777,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                       type="button"
                       disabled={isLoading}
                       onClick={() => void submitTrackProfiles([detectedProfileUrlHandle])}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                     >
                       <UserPlus size={13} />
                       {activeAction === 'track' ? 'Tracking…' : `Track @${detectedProfileUrlHandle}`}
@@ -1034,9 +1056,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
             {/* Local Audio File Selection */}
             <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+                <h3 className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
                   1. Select Local Audio File
-                </label>
+                </h3>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1051,6 +1073,10 @@ const SubmitSpacePanel: React.FC<Props> = ({
 
                 {!selectedFile ? (
                   <div
+                    role="button"
+                    tabIndex={isLoading ? -1 : 0}
+                    aria-disabled={isLoading}
+                    aria-label="Browse or drop a local audio file"
                     onDragOver={e => {
                       e.preventDefault();
                       if (!isLoading) setDragOver(true);
@@ -1063,8 +1089,19 @@ const SubmitSpacePanel: React.FC<Props> = ({
                       const f = e.dataTransfer.files?.[0] || null;
                       void handleSelectFile(f);
                     }}
-                    onClick={() => !isLoading && fileInputRef.current?.click()}
-                    className={`flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl cursor-pointer transition-all ${
+                    onClick={() => {
+                      if (!isLoading) fileInputRef.current?.click();
+                    }}
+                    onKeyDown={e => {
+                      if (isLoading) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        fileInputRef.current?.click();
+                      }
+                    }}
+                    className={`flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 ${
+                      isLoading ? 'opacity-60 cursor-not-allowed border-slate-800 bg-slate-950/40' : 'cursor-pointer'
+                    } ${
                       dragOver
                         ? 'border-indigo-400 bg-indigo-500/10'
                         : 'border-slate-700/80 bg-slate-950/60 hover:border-indigo-500/50 hover:bg-slate-950'
@@ -1105,7 +1142,8 @@ const SubmitSpacePanel: React.FC<Props> = ({
                         type="button"
                         onClick={handleClearFile}
                         disabled={isLoading}
-                        className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+                        aria-label="Remove selected audio file"
+                        className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer shrink-0"
                         title="Remove file"
                       >
                         <Trash2 size={15} />
@@ -1125,10 +1163,10 @@ const SubmitSpacePanel: React.FC<Props> = ({
 
               {/* Metadata Form */}
               <div className="pt-2 border-t border-slate-800/80 space-y-4">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <h3 className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
                     2. Episode Metadata
-                  </label>
+                  </h3>
                   <span className="text-[11px] text-slate-400">
                     {cloudUser
                       ? 'Used for your library and podcast RSS feed'
@@ -1175,6 +1213,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   </div>
                 </div>
 
+                {!cloudUser && (
                 <div className="space-y-2">
                   <label htmlFor="local-speakers" className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
                     <Users size={13} className="text-indigo-400" />
@@ -1205,7 +1244,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                           type="button"
                           onClick={() => toggleSpeakerChip(spk)}
                           disabled={isLoading}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-all cursor-pointer ${
+                          className={`px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[34px] sm:min-h-0 rounded-md text-[11px] font-medium border transition-all cursor-pointer ${
                             active
                               ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
                               : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-700 hover:text-slate-300'
@@ -1217,6 +1256,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                     })}
                   </div>
                 </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label htmlFor="local-desc" className="block text-xs font-semibold text-slate-300">
@@ -1318,6 +1358,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 : 'text-rose-300';
           return (
             <div
+              role="status"
               aria-live="polite"
               className={`flex items-start gap-3 p-4 border rounded-xl ${wrapClass}`}
             >
@@ -1343,7 +1384,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                     type="button"
                     disabled={isLoading}
                     onClick={() => void submitTrackProfiles(retryableHandles.map(f => f.handle))}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-100 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-2.5 sm:py-1 min-h-[36px] sm:min-h-0 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-100 transition-colors cursor-pointer"
                   >
                     <RefreshCw size={12} className={activeAction === 'track' ? 'animate-spin' : ''} />
                     Retry failed ({retryableHandles.length})
