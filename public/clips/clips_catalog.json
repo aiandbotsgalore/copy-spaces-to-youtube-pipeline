@@ -2544,6 +2544,77 @@
     "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/02h17m23s_Ancient_Megaliths_and_High-Voltage_Chants_22584c.mp3"
   },
   {
+    "title": "Calling Out the UFO Engagement Farmer",
+    "category": "Passionate Rants",
+    "start_seconds": 276.7,
+    "end_seconds": 328.9,
+    "speakers": [
+      "Eric Hecker",
+      "Speaker 10"
+    ],
+    "viral_score": 6,
+    "reason": "Eric Hecker goes on a passionate, high-energy rant calling out a popular Twitter commentator for constantly spamming 'bombshell' clickbait to farm engagement.",
+    "transcript_snippet": "Eric Hecker: Somebody made a comment about how he writes bombshell every time he posts anything, right?... So somebody pointed out, like, bro, you're an engagement farmer, right? Cut it out... So I kind of just called him out... bro, a joke is something that's funny. And it really just looks like you're engagement farming and calling it a joke. And the more you dig your heels on this, the more you look dishonest.",
+    "provider": "gemini_api:gemini-3.6-flash",
+    "schema_version": 2,
+    "id": "20261229_1qVMEkRKVBqqBp::276700_2bd3e31d",
+    "release_tag": "20261229_1qVMEkRKVBqqBp",
+    "episode": "7 hells | 7 heavens |",
+    "episode_date": "2026-12-29",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 275.2,
+    "clip_end_seconds": 329.7,
+    "duration": 54.5,
+    "source_duration_sec": 25812.59,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/04m36s_Calling_Out_the_UFO_Engagement_Farmer_a552e3.mp3",
+    "decision_judge": "gemini-decision-2",
+    "decision_audio_judged": true,
+    "decision_breakdown": {
+      "entertainment_0_4": 1.69,
+      "audio_energy_0_3": 2.08,
+      "works_standalone": 0.79,
+      "not_filler": 0.97
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261229_1qVMEkRKVBqqBp/04m36s_Calling_Out_the_UFO_Engagement_Farmer_a552e3.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/04m36s_Calling_Out_the_UFO_Engagement_Farmer_a552e3.mp3"
+  },
+  {
+    "title": "Demonic Aliens and Dick Noses",
+    "category": "Humor & Banter",
+    "start_seconds": 783.8,
+    "end_seconds": 837.4,
+    "speakers": [
+      "Ophelia",
+      "Eric Hecker",
+      "Speaker 16"
+    ],
+    "viral_score": 6.8,
+    "reason": "Hilarious, absurd, and completely wild tangent where Ophelia rant-describes terrifying non-human entities as ugly 'demonic dicks' with 'dicks for fingers', leading to Eric Hecker's unforgettable reaction line.",
+    "transcript_snippet": "Ophelia: I know I cannot beat these things. I am not fucking with them... Some are nice, but the ones who are not nice are dickwads. Total dicks. Demonic dicks. Yep. With dick noses and dick faces and dick heads and dicks for fingers. Just one giant dick... Eric Hecker: Nothing worse than stinky sulfur alien dick.",
+    "provider": "gemini_api:gemini-3.6-flash",
+    "schema_version": 2,
+    "id": "20261229_1qVMEkRKVBqqBp::783800_45f9877d",
+    "release_tag": "20261229_1qVMEkRKVBqqBp",
+    "episode": "7 hells | 7 heavens |",
+    "episode_date": "2026-12-29",
+    "pre_roll_seconds": 1.5,
+    "clip_start_seconds": 782.3,
+    "clip_end_seconds": 838.2,
+    "duration": 55.9,
+    "source_duration_sec": 25812.59,
+    "file_path": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/13m03s_Demonic_Aliens_and_Dick_Noses_dd5acd.mp3",
+    "decision_judge": "gemini-decision-2",
+    "decision_audio_judged": true,
+    "decision_breakdown": {
+      "entertainment_0_4": 2.23,
+      "audio_energy_0_3": 2.07,
+      "works_standalone": 0.85,
+      "not_filler": 0.97
+    },
+    "source_release_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261229_1qVMEkRKVBqqBp/13m03s_Demonic_Aliens_and_Dick_Noses_dd5acd.mp3",
+    "download_url": "https://pub-b492226ab4ed45d692e9f14794366106.r2.dev/13m03s_Demonic_Aliens_and_Dick_Noses_dd5acd.mp3"
+  },
+  {
     "title": "VC Smart Crashes Space with Unhinged Energy",
     "category": "Humor & Banter",
     "start_seconds": 204.7,
