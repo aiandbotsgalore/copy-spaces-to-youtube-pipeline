@@ -1,26 +1,18 @@
 {
-  "last_updated": "2027-01-01T15:37:59.905507+00:00",
+  "last_updated": "2027-01-01T18:01:00.297954+00:00",
   "total_episodes_with_audio": 1128,
-  "transcribed_count": 1113,
-  "untranscribed_count": 15,
+  "transcribed_count": 1117,
+  "untranscribed_count": 11,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 15,
+  "recent_untranscribed_count": 11,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 98.7,
+  "percent_complete": 99.0,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261227_1AMNlpnYEWLOdv",
-      "name": "UFOx_THE_EARTH_IS_A_GLOBE_2026-12-28_00_00",
-      "date": "Dec 27, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 76730385
-    },
     {
       "tag": "20261227_1nQkmNverJbpza",
       "name": "444",
@@ -28,30 +20,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 56620133
-    },
-    {
-      "tag": "20261227_1kERmqazVNAQNP",
-      "name": "AIDS vs. GrokBot: 2026-12-27 19:47",
-      "date": "Dec 27, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 118422471
-    },
-    {
-      "tag": "20261227_1OdLVaajWNMqLQ",
-      "name": "Night Walker 2026-12-27 09:53",
-      "date": "Dec 27, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 198993439
-    },
-    {
-      "tag": "20261227_1peaOQVzMOZVqO",
-      "name": "Buried or Planted? \ud83c\udf31\u2744\ufe0f\ud83c\udf41TaoSaturdays 6/81\u262f\ufe0f 2026-12-27 07:12",
-      "date": "Dec 27, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 150278857
     },
     {
       "tag": "20261227_1NgdmvzglAYWOg",
