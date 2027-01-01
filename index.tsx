@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import * as Sentry from '@sentry/react';
 import './index.css';
 import App from './App';
+import { tryReloadForStaleChunk } from './utils/chunkRecovery';
 
 const EXTENSION_NOISE_MARKERS = [
   'FILE_ERROR_NO_SPACE',
@@ -43,7 +44,14 @@ if (typeof window !== 'undefined' && sentryDsn) {
 }
 
 // Shield application from third-party browser extension storage/LevelDB failures
+// and auto-recover once when a deploy replaces lazy-loaded chunk hashes mid-session.
 if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event: Event) => {
+    if (tryReloadForStaleChunk()) {
+      event.preventDefault();
+    }
+  });
+
   window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
     const reason = event.reason;
     const msg = (reason && (reason.message || reason.stack || String(reason))) || '';

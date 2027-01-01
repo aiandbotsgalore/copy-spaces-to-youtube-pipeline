@@ -12,6 +12,12 @@ interface LegalModalProps {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const LEGAL_TABS: ReadonlyArray<{ id: LegalTab; label: string; icon: React.ReactNode }> = [
+  { id: 'terms', label: 'Terms of Use', icon: <FileText size={13} aria-hidden="true" /> },
+  { id: 'privacy', label: 'Privacy Notice', icon: <ShieldCheck size={13} aria-hidden="true" /> },
+  { id: 'takedown', label: 'Copyright & Takedowns', icon: <Scale size={13} aria-hidden="true" /> },
+];
+
 export const LegalModal: React.FC<LegalModalProps> = ({
   isOpen,
   initialTab = 'terms',
@@ -19,9 +25,23 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 }) => {
   const [tab, setTab] = useState<LegalTab>(initialTab);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef<Partial<Record<LegalTab, HTMLButtonElement | null>>>({});
   const backdropMouseDownRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % LEGAL_TABS.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + LEGAL_TABS.length) % LEGAL_TABS.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = LEGAL_TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = LEGAL_TABS[nextIndex].id;
+    setTab(nextTab);
+    tabButtonRefs.current[nextTab]?.focus();
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -103,10 +123,10 @@ export const LegalModal: React.FC<LegalModalProps> = ({
         className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1425] border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100 outline-none"
         onClick={e => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-[#09101f]">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-4 border-b border-slate-800 bg-[#09101f]">
           <div className="flex items-center gap-3 min-w-0">
             <div className="p-2 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 shrink-0">
-              <ShieldCheck size={18} />
+              <ShieldCheck size={18} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 id="legal-modal-title" className="text-base font-bold text-white leading-tight">
@@ -121,31 +141,32 @@ export const LegalModal: React.FC<LegalModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close legal policy modal"
-            className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
-            <X size={17} />
+            <X size={17} aria-hidden="true" />
           </button>
         </div>
 
         <div
           role="tablist"
           aria-label="Legal policy sections"
-          className="flex items-center gap-1 px-5 pt-2.5 border-b border-slate-800/80 bg-[#0a1222] overflow-x-auto"
+          className="flex items-center gap-1 px-4 sm:px-5 pt-2.5 border-b border-slate-800/80 bg-[#0a1222] overflow-x-auto"
         >
-          {([
-            { id: 'terms', label: 'Terms of Use', icon: <FileText size={13} /> },
-            { id: 'privacy', label: 'Privacy Notice', icon: <ShieldCheck size={13} /> },
-            { id: 'takedown', label: 'Copyright & Takedowns', icon: <Scale size={13} /> },
-          ] as const).map(item => (
+          {LEGAL_TABS.map((item, index) => (
             <button
               key={item.id}
+              ref={el => {
+                tabButtonRefs.current[item.id] = el;
+              }}
               id={`legal-tab-${item.id}`}
               type="button"
               role="tab"
               aria-selected={tab === item.id}
               aria-controls={`legal-tabpanel-${item.id}`}
+              tabIndex={tab === item.id ? 0 : -1}
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              onKeyDown={e => handleTabKeyDown(e, index)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 ${
                 tab === item.id
                   ? 'border-indigo-400 text-white'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -161,7 +182,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({
           id={`legal-tabpanel-${tab}`}
           role="tabpanel"
           aria-labelledby={`legal-tab-${tab}`}
-          className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-slate-300 leading-relaxed"
+          tabIndex={0}
+          className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs text-slate-300 leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
         >
           {tab === 'terms' && (
             <>
@@ -229,22 +251,22 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                   href="https://github.com/SpacePipe"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-semibold"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 text-indigo-400 hover:text-indigo-300 font-semibold rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   <span>github.com/SpacePipe</span>
-                  <ExternalLink size={12} />
+                  <ExternalLink size={12} aria-hidden="true" />
                 </a>
               </div>
             </>
           )}
         </div>
 
-        <div className="flex items-center justify-between px-5 py-3 border-t border-slate-800 bg-[#09101f] text-[11px] text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-800 bg-[#09101f] text-[11px] text-slate-400">
           <span>&copy; {new Date().getFullYear()} SpacePipe. All rights reserved.</span>
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer transition-colors"
+            className="min-h-[40px] sm:min-h-0 px-4 py-2 sm:px-3.5 sm:py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             Close
           </button>

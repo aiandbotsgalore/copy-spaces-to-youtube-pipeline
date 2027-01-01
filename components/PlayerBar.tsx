@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -54,23 +54,28 @@ const PlayerBarClockText: React.FC<{ durationLabel?: string; isBuffering: boolea
 
 const PlayerBarScrubber: React.FC<{ onSeek: (t: number) => void }> = ({ onSeek }) => {
   const { currentTime, duration } = usePlayerTime();
+  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const safeCurrentTime =
+    Number.isFinite(currentTime) && currentTime > 0
+      ? Math.min(currentTime, safeDuration)
+      : 0;
   return (
     <div className="w-full flex items-center gap-2.5">
       <span className="text-[11px] text-slate-400 w-12 text-right tabular-nums flex-shrink-0">
-        {formatTime(currentTime)}
+        {formatTime(safeCurrentTime)}
       </span>
       <input
         type="range"
         min={0}
-        max={duration || 0}
+        max={safeDuration}
         step="any"
-        value={Math.min(currentTime, duration || 0)}
+        value={safeCurrentTime}
         onChange={e => onSeek(Number(e.target.value))}
-        className="flex-1 h-1.5 accent-indigo-500 hover:accent-indigo-400 bg-slate-800 rounded-lg cursor-pointer transition-all"
+        className="flex-1 h-2 md:h-1.5 accent-indigo-500 hover:accent-indigo-400 bg-slate-800 rounded-lg cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         aria-label="Seek time"
       />
       <span className="text-[11px] text-slate-400 w-12 tabular-nums flex-shrink-0">
-        {formatTime(duration)}
+        {formatTime(safeDuration)}
       </span>
     </div>
   );
@@ -96,11 +101,39 @@ const PlayerBar: React.FC = () => {
 
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
+  const speedContainerRef = useRef<HTMLDivElement | null>(null);
+  const speedButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!showSpeedMenu) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (speedContainerRef.current && !speedContainerRef.current.contains(event.target as Node)) {
+        setShowSpeedMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setShowSpeedMenu(false);
+        speedButtonRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showSpeedMenu]);
 
   if (!current) return null;
 
   return (
     <div
+      role="region"
+      aria-label="Audio player"
       data-component="player-bar"
       data-state={playbackState}
       className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0 left-0 right-0 md:left-64 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800/80 px-3 py-2 md:px-4 md:py-2.5 shadow-2xl transition-all"
@@ -110,15 +143,19 @@ const PlayerBar: React.FC = () => {
         {/* Left: Track Info (+ quick Close on phones) */}
         <div className="flex items-center gap-2.5 md:gap-3 min-w-0 w-full md:w-1/4">
           <div className="flex-shrink-0 w-8 h-8 md:w-9 md:h-9 flex items-center justify-center bg-indigo-600/20 border border-indigo-500/30 rounded-xl text-indigo-400 shadow-inner">
-            <Music size={15} />
+            <Music size={15} aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-white truncate" title={current.title}>
               {current.title}
             </p>
             {playbackState === 'error' ? (
-              <p className="text-[11px] text-rose-400 truncate flex items-center gap-1 mt-0.5" title={playerError || undefined}>
-                <AlertCircle size={11} className="shrink-0" />
+              <p
+                role="alert"
+                className="text-[11px] text-rose-400 truncate flex items-center gap-1 mt-0.5"
+                title={playerError || undefined}
+              >
+                <AlertCircle size={11} className="shrink-0" aria-hidden="true" />
                 <span>{playerError || 'Playback error. Click play to retry.'}</span>
               </p>
             ) : (
@@ -130,18 +167,19 @@ const PlayerBar: React.FC = () => {
               <a
                 href={current.audioUrl}
                 download
-                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-slate-400 hover:text-emerald-400 rounded-lg transition-colors"
+                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-slate-400 hover:text-emerald-400 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 aria-label="Download audio"
               >
-                <Download size={16} />
+                <Download size={16} aria-hidden="true" />
               </a>
             )}
             <button
+              type="button"
               onClick={close}
-              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               aria-label="Close player"
             >
-              <X size={17} />
+              <X size={17} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -149,26 +187,31 @@ const PlayerBar: React.FC = () => {
         {/* Center: Controls & Scrubber */}
         <div className="flex-1 w-full md:max-w-2xl flex flex-col items-center gap-1.5">
           {/* Controls row */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
             {/* Skip Back 15s */}
             <button
+              type="button"
               onClick={() => skip(-15)}
-              className="group relative p-2 text-slate-400 hover:text-white hover:bg-slate-800/70 rounded-full transition-all cursor-pointer"
+              className="group relative inline-flex items-center justify-center min-w-[40px] min-h-[40px] md:min-w-0 md:min-h-0 p-2 text-slate-400 hover:text-white hover:bg-slate-800/70 rounded-full transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               title="Skip back 15 seconds (Left Arrow)"
               aria-label="Skip back 15 seconds"
             >
-              <RotateCcw size={16} />
-              <span className="absolute -bottom-1 -right-0.5 text-[11px] font-bold text-slate-400 group-hover:text-indigo-300">
+              <RotateCcw size={16} aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 right-0 text-[10px] leading-none font-bold text-slate-400 group-hover:text-indigo-300"
+              >
                 15
               </span>
             </button>
 
             {/* Play / Pause */}
             <button
+              type="button"
               onClick={togglePlay}
               data-state={playbackState}
               data-agent-action="toggle-play"
-              className={`w-10 h-10 flex items-center justify-center rounded-full text-white shadow-lg transition-all hover:scale-105 cursor-pointer ${
+              className={`w-10 h-10 flex items-center justify-center rounded-full text-white shadow-lg transition-all hover:scale-105 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
                 playbackState === 'error' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
               }`}
               aria-label={
@@ -189,50 +232,69 @@ const PlayerBar: React.FC = () => {
               }
             >
               {playbackState === 'loading' || playbackState === 'buffering' ? (
-                <Loader2 size={18} className="animate-spin text-white" />
+                <Loader2 size={18} className="animate-spin text-white" aria-hidden="true" />
               ) : playbackState === 'error' ? (
-                <AlertCircle size={18} className="text-white" />
+                <AlertCircle size={18} className="text-white" aria-hidden="true" />
               ) : isPlaying ? (
-                <Pause size={18} />
+                <Pause size={18} aria-hidden="true" />
               ) : (
-                <Play size={18} className="translate-x-0.5" />
+                <Play size={18} className="translate-x-0.5" aria-hidden="true" />
               )}
             </button>
 
             {/* Skip Ahead 15s */}
             <button
+              type="button"
               onClick={() => skip(15)}
-              className="group relative p-2 text-slate-400 hover:text-white hover:bg-slate-800/70 rounded-full transition-all cursor-pointer"
+              className="group relative inline-flex items-center justify-center min-w-[40px] min-h-[40px] md:min-w-0 md:min-h-0 p-2 text-slate-400 hover:text-white hover:bg-slate-800/70 rounded-full transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               title="Skip ahead 15 seconds (Right Arrow)"
               aria-label="Skip ahead 15 seconds"
             >
-              <RotateCw size={16} />
-              <span className="absolute -bottom-1 -right-0.5 text-[11px] font-bold text-slate-400 group-hover:text-indigo-300">
+              <RotateCw size={16} aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 right-0 text-[10px] leading-none font-bold text-slate-400 group-hover:text-indigo-300"
+              >
                 15
               </span>
             </button>
 
             {/* Playback Speed Selector */}
-            <div className="relative ml-2">
+            <div ref={speedContainerRef} className="relative ml-1 sm:ml-2">
               <button
-                onClick={() => setShowSpeedMenu(!showSpeedMenu)}
-                className="px-2 py-1 text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-slate-800 hover:border-slate-700 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                ref={speedButtonRef}
+                type="button"
+                onClick={() => setShowSpeedMenu(prev => !prev)}
+                aria-label={`Playback speed: ${playbackRate}x`}
+                aria-haspopup="menu"
+                aria-expanded={showSpeedMenu}
+                aria-controls="player-speed-menu"
+                className="min-h-[36px] md:min-h-0 px-2.5 md:px-2 py-1 text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-slate-800 hover:border-slate-700 rounded-lg transition-colors flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 title="Playback Speed"
               >
-                <Gauge size={12} />
+                <Gauge size={12} aria-hidden="true" />
                 <span>{playbackRate}x</span>
               </button>
 
               {showSpeedMenu && (
-                <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-slate-900 border border-slate-800 rounded-xl p-1 shadow-2xl flex flex-col gap-0.5 z-50 min-w-[75px]">
+                <div
+                  id="player-speed-menu"
+                  role="menu"
+                  aria-label="Playback speed options"
+                  className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-slate-900 border border-slate-800 rounded-xl p-1 shadow-2xl flex flex-col gap-0.5 z-50 min-w-[84px]"
+                >
                   {SPEED_OPTIONS.map(rate => (
                     <button
                       key={rate}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={playbackRate === rate}
                       onClick={() => {
                         setPlaybackRate(rate);
                         setShowSpeedMenu(false);
+                        speedButtonRef.current?.focus();
                       }}
-                      className={`px-3 py-1 text-xs rounded-lg text-center font-medium transition-colors cursor-pointer ${
+                      className={`min-h-[36px] md:min-h-0 px-3 py-1.5 md:py-1 text-xs rounded-lg text-center font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                         playbackRate === rate
                           ? 'bg-indigo-600 text-white font-bold'
                           : 'text-slate-300 hover:bg-slate-800'
@@ -257,19 +319,26 @@ const PlayerBar: React.FC = () => {
             className="relative flex items-center gap-1.5"
             onMouseEnter={() => setShowVolumeSlider(true)}
             onMouseLeave={() => setShowVolumeSlider(false)}
+            onFocus={() => setShowVolumeSlider(true)}
+            onBlur={e => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setShowVolumeSlider(false);
+              }
+            }}
           >
             <button
+              type="button"
               onClick={toggleMute}
-              className="p-2 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer"
+              className="p-2 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
-              aria-label="Toggle mute"
+              aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
             >
               {isMuted || volume === 0 ? (
-                <VolumeX size={16} className="text-rose-400" />
+                <VolumeX size={16} className="text-rose-400" aria-hidden="true" />
               ) : volume < 0.5 ? (
-                <Volume1 size={16} />
+                <Volume1 size={16} aria-hidden="true" />
               ) : (
-                <Volume2 size={16} />
+                <Volume2 size={16} aria-hidden="true" />
               )}
             </button>
 
@@ -286,7 +355,7 @@ const PlayerBar: React.FC = () => {
                 step={0.05}
                 value={isMuted ? 0 : volume}
                 onChange={e => setVolume(parseFloat(e.target.value))}
-                className="w-16 h-1 accent-indigo-500 bg-slate-800 rounded-lg cursor-pointer"
+                className="w-16 h-1 accent-indigo-500 bg-slate-800 rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 aria-label="Volume slider"
               />
             </div>
@@ -297,22 +366,23 @@ const PlayerBar: React.FC = () => {
             <a
               href={current.audioUrl}
               download
-              className="p-2 text-slate-400 hover:text-emerald-400 hover:bg-slate-900 rounded-lg transition-colors cursor-pointer"
+              className="p-2 text-slate-400 hover:text-emerald-400 hover:bg-slate-900 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               title="Download Audio File"
               aria-label="Download audio"
             >
-              <Download size={16} />
+              <Download size={16} aria-hidden="true" />
             </a>
           )}
 
           {/* Close Player */}
           <button
+            type="button"
             onClick={close}
-            className="p-2 text-slate-400 hover:text-slate-300 hover:bg-slate-900 rounded-lg transition-colors cursor-pointer"
+            className="p-2 text-slate-400 hover:text-slate-300 hover:bg-slate-900 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             aria-label="Close player"
             title="Close Player"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
