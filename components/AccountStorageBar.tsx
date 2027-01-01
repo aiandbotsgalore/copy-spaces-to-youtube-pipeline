@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, HardDrive, LogOut, Trash2 } from 'lucide-react';
 import { CloudFeeds, CloudUser, formatStorageBytes } from '../utils/cloudApi';
 
@@ -10,6 +10,10 @@ interface AccountStorageBarProps {
   compact?: boolean;
 }
 
+function safeByteCount(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
   user,
   feeds,
@@ -18,28 +22,57 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
   compact = false,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const copyTimerRef = useRef<number | null>(null);
 
-  const used = Math.max(0, user.storageUsedBytes || 0);
-  const reserved = Math.max(0, user.storageReservedBytes || 0);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const used = safeByteCount(user.storageUsedBytes);
+  const reserved = safeByteCount(user.storageReservedBytes);
 
   const handleCopyRss = () => {
     if (!feeds?.podcast) return;
-    navigator.clipboard.writeText(feeds.podcast).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
+    setCopyError('');
+    if (!navigator.clipboard?.writeText) {
+      setCopyError('Clipboard unavailable. Copy your RSS link from Podcast Feeds.');
+      return;
+    }
+    navigator.clipboard.writeText(feeds.podcast).then(
+      () => {
+        setCopied(true);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopied(false);
+          copyTimerRef.current = null;
+        }, 1800);
+      },
+      () => {
+        setCopied(false);
+        setCopyError('Could not copy RSS link. Please allow clipboard access and try again.');
+      }
+    );
   };
 
   const handleConfirmDelete = async () => {
-    if (!onDeleteAccount) return;
+    if (!onDeleteAccount || deleting) return;
     setDeleting(true);
+    setDeleteError('');
     try {
       await onDeleteAccount();
+      setConfirmDelete(false);
+    } catch (err) {
+      setDeleteError((err as Error)?.message || 'Could not delete account right now. Please try again.');
     } finally {
       setDeleting(false);
-      setConfirmDelete(false);
     }
   };
 
@@ -55,6 +88,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
             type="button"
             onClick={onLogout}
             title="Sign out"
+            aria-label="Sign out"
             className="text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
           >
             <LogOut size={12} />
@@ -75,6 +109,11 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
             </button>
           )}
         </div>
+        {copyError && (
+          <p role="alert" className="text-[10px] text-amber-300 leading-snug">
+            {copyError}
+          </p>
+        )}
       </div>
     );
   }
@@ -84,7 +123,12 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3 min-w-0">
           {user.avatarUrl ? (
-            <img src={user.avatarUrl} alt={user.displayName} className="w-9 h-9 rounded-full ring-1 ring-slate-700 shrink-0" />
+            <img
+              src={user.avatarUrl}
+              alt={user.displayName}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-full ring-1 ring-slate-700 shrink-0"
+            />
           ) : (
             <div className="w-9 h-9 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center text-sm font-bold shrink-0">
               {(user.displayName || user.email).slice(0, 1).toUpperCase()}
@@ -143,8 +187,9 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="px-2 py-1 rounded-lg text-slate-400 hover:text-white text-xs cursor-pointer"
+                onClick={() => { setConfirmDelete(false); setDeleteError(''); }}
+                disabled={deleting}
+                className="px-2 py-1 rounded-lg text-slate-400 hover:text-white disabled:opacity-50 text-xs cursor-pointer disabled:cursor-not-allowed"
               >
                 Cancel
               </button>
@@ -152,7 +197,7 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => setConfirmDelete(true)}
+              onClick={() => { setConfirmDelete(true); setDeleteError(''); }}
               className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-300 cursor-pointer transition-colors"
             >
               <Trash2 size={12} />
@@ -161,6 +206,11 @@ export const AccountStorageBar: React.FC<AccountStorageBarProps> = ({
           )
         )}
       </div>
+      {(copyError || deleteError) && (
+        <p role="alert" className="text-xs text-rose-300 leading-snug">
+          {deleteError || copyError}
+        </p>
+      )}
     </div>
   );
 };

@@ -313,6 +313,46 @@ function AppContent() {
     return isPanelVisibleInCurrentMode(initial, isPublicDemoMode()) ? initial : 'dashboard';
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia('(min-width: 768px)').matches;
+  });
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const mobileNavTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mobileDrawerHidden = !isDesktop && !mobileNavOpen;
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const syncViewport = () => {
+      setIsDesktop(mq.matches);
+      if (mq.matches) setMobileNavOpen(false);
+    };
+    syncViewport();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', syncViewport);
+      return () => mq.removeEventListener('change', syncViewport);
+    }
+    mq.addListener(syncViewport);
+    return () => mq.removeListener(syncViewport);
+  }, []);
+  const closeMobileNav = useCallback(() => {
+    const focusWasInside = Boolean(sidebarRef.current?.contains(document.activeElement));
+    setMobileNavOpen(false);
+    if (focusWasInside && mobileNavTriggerRef.current?.isConnected) {
+      mobileNavTriggerRef.current.focus();
+    }
+  }, []);
+  useEffect(() => {
+    if (isDesktop || !mobileNavOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      closeMobileNav();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isDesktop, mobileNavOpen, closeMobileNav]);
   const activePanelRef = useRef(activePanel);
   activePanelRef.current = activePanel;
   // A panel with unsaved edits (Script Studio) is unmounted on switch, so ask before leaving it.
@@ -639,11 +679,16 @@ function AppContent() {
           type="button"
           aria-label="Close navigation"
           className="fixed inset-0 z-30 bg-slate-950/70 md:hidden"
-          onClick={() => setMobileNavOpen(false)}
+          onClick={closeMobileNav}
         />
       )}
       {/* ── Sidebar ── */}
-      <aside className={`fixed inset-y-0 left-0 z-50 w-[min(86vw,20rem)] flex-shrink-0 border-r border-slate-800/80 bg-slate-950 flex flex-col h-dvh transition-transform duration-200 md:z-40 md:relative md:sticky md:top-0 md:translate-x-0 ${isSidebarRail ? 'md:w-14' : 'md:w-[15.5rem]'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside
+        ref={sidebarRef}
+        inert={mobileDrawerHidden}
+        aria-hidden={mobileDrawerHidden || undefined}
+        className={`fixed inset-y-0 left-0 z-50 w-[min(86vw,20rem)] flex-shrink-0 border-r border-slate-800/80 bg-slate-950 flex flex-col h-dvh transition-transform duration-200 md:z-40 md:relative md:sticky md:top-0 md:translate-x-0 ${isSidebarRail ? 'md:w-14' : 'md:w-[15.5rem]'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      >
         {/* Logo & Collapse button */}
         <div className={`border-b border-slate-800/80 ${isSidebarRail ? 'p-2.5 flex flex-col items-center gap-2' : 'px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))] md:p-5'}`}>
           <div className="flex items-center justify-between w-full">
@@ -660,7 +705,7 @@ function AppContent() {
             </div>
             <button
               type="button"
-              onClick={() => setMobileNavOpen(false)}
+              onClick={closeMobileNav}
               className="md:hidden inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
               aria-label="Close menu"
             >
@@ -1101,8 +1146,10 @@ function AppContent() {
           <div className="flex items-center justify-between gap-2 h-12 px-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
+              ref={mobileNavTriggerRef}
               type="button"
               aria-label="Open navigation"
+              aria-expanded={mobileNavOpen}
               onClick={() => { setSettingsExpanded(true); setMobileNavOpen(true); }}
               className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 active:bg-slate-800 cursor-pointer shrink-0"
             >

@@ -104,7 +104,7 @@ export async function reserveQuotaAtomic(
     ]);
 
     if (!userRow || (userRow.status !== undefined && userRow.status !== 'active')) {
-      await releaseGlobalReservedOnly(db, delta).catch(() => {});
+      await releaseReservedQuotaAtomic(db, userId, delta).catch(() => {});
       return {
         ok: false,
         reason: 'db_error',

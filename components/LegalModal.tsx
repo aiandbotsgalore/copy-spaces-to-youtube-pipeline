@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, FileText, Scale, X, ExternalLink } from 'lucide-react';
 
 export type LegalTab = 'terms' | 'privacy' | 'takedown';
@@ -9,12 +9,74 @@ interface LegalModalProps {
   onClose: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const LegalModal: React.FC<LegalModalProps> = ({
   isOpen,
   initialTab = 'terms',
   onClose,
 }) => {
   const [tab, setTab] = useState<LegalTab>(initialTab);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const backdropMouseDownRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (isOpen) {
+      setTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+
+      const focusables = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      ).filter(el => el.offsetParent !== null || el === document.activeElement);
+
+      if (focusables.length === 0) {
+        event.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+
+      if (event.shiftKey) {
+        if (active === first || active === dialogRef.current || !dialogRef.current.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !dialogRef.current.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -24,10 +86,21 @@ export const LegalModal: React.FC<LegalModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="legal-modal-title"
-      onClick={onClose}
+      onMouseDown={e => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={e => {
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
-        className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1425] border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1425] border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100 outline-none"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-[#09101f]">
@@ -48,13 +121,17 @@ export const LegalModal: React.FC<LegalModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close legal policy modal"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
+            className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
           >
             <X size={17} />
           </button>
         </div>
 
-        <div className="flex items-center gap-1 px-5 pt-2.5 border-b border-slate-800/80 bg-[#0a1222]">
+        <div
+          role="tablist"
+          aria-label="Legal policy sections"
+          className="flex items-center gap-1 px-5 pt-2.5 border-b border-slate-800/80 bg-[#0a1222] overflow-x-auto"
+        >
           {([
             { id: 'terms', label: 'Terms of Use', icon: <FileText size={13} /> },
             { id: 'privacy', label: 'Privacy Notice', icon: <ShieldCheck size={13} /> },
@@ -62,9 +139,13 @@ export const LegalModal: React.FC<LegalModalProps> = ({
           ] as const).map(item => (
             <button
               key={item.id}
+              id={`legal-tab-${item.id}`}
               type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              aria-controls={`legal-tabpanel-${item.id}`}
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 tab === item.id
                   ? 'border-indigo-400 text-white'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -76,7 +157,12 @@ export const LegalModal: React.FC<LegalModalProps> = ({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-slate-300 leading-relaxed">
+        <div
+          id={`legal-tabpanel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`legal-tab-${tab}`}
+          className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-slate-300 leading-relaxed"
+        >
           {tab === 'terms' && (
             <>
               <div>
@@ -113,7 +199,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
               <div>
                 <h3 className="text-sm font-semibold text-white mb-1">2. Optional Self-Hosted GitHub Mode</h3>
                 <p>
-                  If you opt into Advanced GitHub self-hosting, your repository configuration and GitHub access tokens stay in your own browser (`localStorage`), and recordings run inside your own GitHub account.
+                  If you opt into Advanced GitHub self-hosting, your repository configuration and GitHub access tokens stay in your own browser (<code className="font-mono text-[11px] text-slate-200">localStorage</code>), and recordings run inside your own GitHub account.
                 </p>
               </div>
               <div>

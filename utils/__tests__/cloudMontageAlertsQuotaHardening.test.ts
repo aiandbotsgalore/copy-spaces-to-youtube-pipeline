@@ -218,6 +218,49 @@ describe('cloudQuota hardening', () => {
     expect(executedSql[0]).not.toMatch(/UPDATE users/i);
   });
 
+  it('releases both user and global reserved bytes if account turns inactive after batch update', async () => {
+    const batchCalls: string[][] = [];
+    const makeStmt = (sql: string): D1PreparedStatement => ({
+      bind() {
+        return makeStmt(sql);
+      },
+      async first<T>() {
+        if (/FROM users/i.test(sql)) {
+          return {
+            storage_bytes_used: 0,
+            storage_bytes_reserved: 1024,
+            storage_quota_bytes: 1_099_511_627_776,
+            status: 'deleting',
+          } as T;
+        }
+        return null as T;
+      },
+      async all<T>() {
+        return { results: [] as T[], success: true };
+      },
+      async run<T>() {
+        return { results: [] as T[], success: true, meta: { changes: 1 } };
+      },
+    });
+    const db: D1DatabaseLike = {
+      prepare: sql => makeStmt(sql),
+      async batch(stmts) {
+        batchCalls.push(stmts.map(() => 'stmt'));
+        return [
+          { results: [], success: true, meta: { changes: 1 } },
+          { results: [], success: true, meta: { changes: 1 } },
+        ];
+      },
+    };
+
+    const res = await reserveQuotaAtomic(db, 'flipped_user', 1024);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.message).toBe('Account is not active.');
+    }
+    expect(batchCalls).toHaveLength(2);
+  });
+
   it('does not show stale 500 MB copy on user CHECK constraint errors', async () => {
     const db: D1DatabaseLike = {
       prepare() {

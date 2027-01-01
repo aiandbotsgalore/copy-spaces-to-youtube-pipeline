@@ -39,7 +39,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
   } = useConfig();
 
   const [newProfileName, setNewProfileName] = useState('');
-  const [cloudSlug, setCloudSlug] = useState('');
+  const [cloudSlug, setCloudSlug] = useState<string | null>(null);
   const [cloudMsg, setCloudMsg] = useState('');
   const demoMode = useMemo(() => isPublicDemoMode(), []);
   const {
@@ -97,7 +97,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
-                    value={cloudSlug || cloudUser.feedSlug}
+                    value={cloudSlug ?? cloudUser.feedSlug}
                     onChange={e => setCloudSlug(e.target.value)}
                     placeholder="my-spaces-slug"
                     className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-400"
@@ -111,9 +111,10 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                           podcastTitle: config.podcastTitle,
                           podcastDescription: config.podcastDescription,
                           podcastAuthor: config.authorName,
-                          feedSlug: (cloudSlug || cloudUser.feedSlug).trim().toLowerCase(),
+                          feedSlug: (cloudSlug ?? cloudUser.feedSlug).trim().toLowerCase(),
                         });
                         await refreshSession();
+                        setCloudSlug(null);
                         setCloudMsg('Saved! Existing episode audio links keep working even if you rename your feed slug.');
                       } catch (e) {
                         setCloudMsg((e as Error).message);
