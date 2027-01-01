@@ -2,7 +2,7 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Library, RefreshCw, ExternalLink, Download, Play, AlertCircle,
-  CheckCircle, Loader, Music, FileText, RotateCcw, Copy, Trash2, X, Sparkles, ChevronDown
+  CheckCircle, Loader, Music, FileText, RotateCcw, Copy, Trash2, X, Sparkles, ChevronDown, Scissors
 } from 'lucide-react';
 import { Release, EnhancedConfig } from '../types';
 import { getReleases, dispatchWorkflow, deleteRelease, getReleaseParts, pickFullEpisodeMp3Asset, mergeReleasesWithSummaryIndex } from '../utils/github';
@@ -39,6 +39,7 @@ import {
   hasAnyActiveEpisodeWork,
 } from '../utils/episodeProgress';
 import EpisodeProgressBar from './EpisodeProgressBar';
+import { CloudBestClipsCard } from './CloudBestClipsCard';
 
 export type LibraryStatus = 'idle' | 'loading' | 'success' | 'error';
 type LibraryEvent = 'FETCH_START' | 'FETCH_SUCCESS' | 'FETCH_ERROR';
@@ -143,6 +144,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const [exportingId, setExportingId] = useState<number | null>(null);
   const [summariesBySpaceId, setSummariesBySpaceId] = useState<Record<string, CloudEpisodeSummary>>({});
   const [expandedSummaryId, setExpandedSummaryId] = useState<number | null>(null);
+  const [expandedBestClipsId, setExpandedBestClipsId] = useState<number | null>(null);
   const [summaryBusySpaceId, setSummaryBusySpaceId] = useState<string | null>(null);
   const [applyingTitleSpaceId, setApplyingTitleSpaceId] = useState<string | null>(null);
   const exportMenuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1157,6 +1159,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
               const cloudSpaceId = cloudUser ? extractCloudSpaceIdFromRelease(release) : null;
               const epSummary = cloudSpaceId ? summariesBySpaceId[cloudSpaceId] || null : null;
               const isSummaryOpen = expandedSummaryId === release.id;
+              const isBestClipsOpen = expandedBestClipsId === release.id;
               const isSummaryBusy = Boolean(cloudSpaceId && summaryBusySpaceId === cloudSpaceId);
 
               const isCurrent = current?.id === release.id;
@@ -1251,6 +1254,22 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                       ? `Summary${epSummary.chapters.length > 0 ? ` · ${epSummary.chapters.length}` : ''}`
                                       : 'Summary'}
                                 </span>
+                              </button>
+                            )}
+                            {cloudUser && txt && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedBestClipsId(prev => (prev === release.id ? null : release.id))}
+                                aria-expanded={isBestClipsOpen}
+                                className={`flex items-center gap-1 text-[11px] px-2 py-0.5 border rounded font-medium transition-colors cursor-pointer ${
+                                  isBestClipsOpen
+                                    ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                }`}
+                                title="Find standout highlight moments and cut straight to clips.xml"
+                              >
+                                <Scissors size={10} className="text-amber-400" />
+                                <span>Best Clips</span>
                               </button>
                             )}
                             {cloudUser && txt && (
@@ -1407,6 +1426,28 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                   )}
                                 </>
                               ) : null}
+                            </div>
+                          )}
+                          {cloudUser && cloudSpaceId && isBestClipsOpen && (
+                            <div className="mt-2.5">
+                              <CloudBestClipsCard
+                                spaceId={cloudSpaceId}
+                                autoFindIfMissing
+                                hasAudio={Boolean(mp3) && !/METADATA::AUDIO_CLEARED::1/.test(release.body || '')}
+                                parts={(() => {
+                                  const mapped = parts
+                                    .filter(item => Boolean(item.mp3Asset?.browser_download_url))
+                                    .map(item => ({
+                                      audioUrl: item.mp3Asset!.browser_download_url,
+                                      startSec: item.partStartSec ?? 0,
+                                      endSec: item.partEndSec ?? null,
+                                      durationSec: item.durationSec ?? 0,
+                                    }));
+                                  if (mapped.length > 0) return mapped;
+                                  return mp3 ? [{ audioUrl: mp3.browser_download_url, startSec: 0, endSec: null, durationSec: 0 }] : [];
+                                })()}
+                                onClose={() => setExpandedBestClipsId(null)}
+                              />
                             </div>
                           )}
                           {isMultiPart && (

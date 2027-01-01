@@ -43,6 +43,7 @@ import {
   type EpisodeDateSortField,
 } from '../utils/dates';
 import type { SlicerTurnTarget } from './AudioSlicerModal';
+import { CloudBestClipsCard } from './CloudBestClipsCard';
 import { TranscriptSearchBar, type ArchiveHostSummary } from './transcript/TranscriptSearchBar';
 import { TranscriptModals, QuickRenameTarget } from './transcript/TranscriptModals';
 import { FixOverlapModal, type FixOverlapTarget, type MappedOverlapTurn } from './transcript/FixOverlapModal';
@@ -533,6 +534,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const [cloudSummaryApplyingTitle, setCloudSummaryApplyingTitle] = useState(false);
   const [cloudSummaryError, setCloudSummaryError] = useState('');
   const [cloudSummaryOpen, setCloudSummaryOpen] = useState(false);
+  const [cloudBestClipsOpen, setCloudBestClipsOpen] = useState(false);
   const searchWorkerRef = useRef<SearchWorkerClient | null>(null);
   const [workerSearchResults, setWorkerSearchResults] = useState<GlobalSearchResult[] | null>(null);
   const [workerSearching, setWorkerSearching] = useState(false);
@@ -1350,6 +1352,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     setCloudSummary(null);
     setCloudSummaryError('');
     setCloudSummaryOpen(false);
+    setCloudBestClipsOpen(false);
     if (!selectedCloudSpaceId) {
       setCloudSummaryAiConfigured(null);
       return;
@@ -6083,18 +6086,34 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             <ChevronDown size={13} className={`text-slate-400 transition-transform flex-shrink-0 ${cloudSummaryOpen ? 'rotate-180' : ''}`} />
                           )}
                         </button>
-                        {cloudSummary && (
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
                           <button
                             type="button"
-                            disabled={cloudSummaryGenerating}
-                            onClick={() => void handleGenerateCloudSummary(true)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                            title="Regenerate summary and chapters"
+                            onClick={() => setCloudBestClipsOpen(prev => !prev)}
+                            aria-expanded={cloudBestClipsOpen}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                              cloudBestClipsOpen
+                                ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                            }`}
+                            title="Find standout highlight moments and cut straight to clips.xml"
                           >
-                            <RefreshCw size={10} className={cloudSummaryGenerating ? 'animate-spin' : ''} />
-                            <span>Refresh</span>
+                            <Scissors size={11} className="text-amber-400" />
+                            <span>Best Clips</span>
                           </button>
-                        )}
+                          {cloudSummary && (
+                            <button
+                              type="button"
+                              disabled={cloudSummaryGenerating}
+                              onClick={() => void handleGenerateCloudSummary(true)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                              title="Regenerate summary and chapters"
+                            >
+                              <RefreshCw size={10} className={cloudSummaryGenerating ? 'animate-spin' : ''} />
+                              <span>Refresh</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                       {cloudSummary && !cloudSummaryOpen && (
                         <p className="px-3 pb-2.5 text-xs text-slate-400 line-clamp-1">
@@ -6148,6 +6167,30 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           )}
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {selectedCloudSpaceId && hasLoadedTranscript && cloudBestClipsOpen && (
+                    <div className="mx-3 sm:mx-4 md:mx-6 mt-2.5">
+                      <CloudBestClipsCard
+                        spaceId={selectedCloudSpaceId}
+                        autoFindIfMissing
+                        hasAudio={Boolean(mp3Asset) && !/METADATA::AUDIO_CLEARED::1/.test(selectedRelease.body || '')}
+                        parts={(() => {
+                          const mapped = episodeParts
+                            .filter(p => Boolean(p.mp3Asset?.browser_download_url))
+                            .map(p => ({
+                              audioUrl: p.mp3Asset!.browser_download_url,
+                              startSec: p.partStartSec ?? 0,
+                              endSec: p.partEndSec ?? null,
+                              durationSec: p.durationSec ?? 0,
+                            }));
+                          if (mapped.length > 0) return mapped;
+                          return mp3Asset ? [{ audioUrl: mp3Asset.browser_download_url, startSec: 0, endSec: episodeDuration || null, durationSec: episodeDuration || 0 }] : [];
+                        })()}
+                        onJumpToSec={handlePlayUtterance}
+                        onClose={() => setCloudBestClipsOpen(false)}
+                      />
                     </div>
                   )}
 

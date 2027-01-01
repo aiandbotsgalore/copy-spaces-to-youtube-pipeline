@@ -550,6 +550,82 @@ export function formatChapterTimestamp(totalSeconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+export type CloudClipCategory = 'insight' | 'debate' | 'story' | 'takeaway' | 'humor' | 'highlight';
+
+export interface CloudClipSuggestion {
+  id: string;
+  title: string;
+  hook: string;
+  quote: string;
+  speaker: string;
+  category: CloudClipCategory;
+  score: number;
+  startSec: number;
+  endSec: number;
+}
+
+export interface CloudBestClipsData {
+  spaceId: string;
+  suggestions: CloudClipSuggestion[];
+  model: string;
+  updatedAt: string;
+}
+
+export interface CloudSavedClipRef {
+  id: string;
+  title: string;
+  startSec: number;
+  endSec: number;
+  sizeBytes: number;
+  mediaUrl: string;
+  createdAt: string;
+}
+
+export async function fetchCloudBestClips(spaceId: string): Promise<{
+  aiConfigured: boolean;
+  hasTranscript: boolean;
+  hasAudio: boolean;
+  bestClips: CloudBestClipsData | null;
+  savedClips: CloudSavedClipRef[];
+}> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/best-clips`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function findCloudBestClips(
+  spaceId: string,
+  options?: { force?: boolean }
+): Promise<{
+  ok: boolean;
+  cached: boolean;
+  bestClips: CloudBestClipsData;
+  savedClips: CloudSavedClipRef[];
+}> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/best-clips`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ force: Boolean(options?.force) }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function cutCloudClipFromSpace(
+  spaceId: string,
+  input: { startSec: number; endSec: number; title: string }
+): Promise<{ ok: boolean; clip: CloudClip }> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/clips/cut`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
 export interface CloudUserSpeaker {
   id: string;
   name: string;

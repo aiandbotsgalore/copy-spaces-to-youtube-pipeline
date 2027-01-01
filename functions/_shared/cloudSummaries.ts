@@ -33,8 +33,8 @@ export type SummaryGenerationResult =
   | { ok: true; summary: CloudEpisodeSummary; cached: boolean }
   | { ok: false; code: SummaryGenerationCode; error: string; retryAfterSec?: number };
 
-const DEFAULT_GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'] as const;
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'] as const;
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const AI_TIMEOUT_MS = 25_000;
 const MAX_PROMPT_CHARS = 24_000;
 const MAX_SUMMARY_CHARS = 600;
@@ -46,7 +46,7 @@ const MIN_CHAPTER_GAP_SEC = 15;
 
 const CTRL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
-function cleanSingleLine(raw: unknown, maxLen: number): string {
+export function cleanSingleLine(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
   return raw
     .replace(CTRL_CHARS_RE, '')
@@ -67,7 +67,7 @@ function cleanParagraph(raw: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
-function scrubSecret(text: string, secret: string): string {
+export function scrubSecret(text: string, secret: string): string {
   if (!secret || secret.length < 6) return text;
   return text.split(secret).join('[redacted]');
 }
@@ -167,7 +167,7 @@ export function condenseTranscriptForSummary(
   };
 }
 
-function parseJsonObjectLoose(raw: string): Record<string, unknown> | null {
+export function parseJsonObjectLoose(raw: string): Record<string, unknown> | null {
   const trimmed = (raw || '').trim();
   if (!trimmed) return null;
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -272,7 +272,7 @@ function buildPrompts(meta: {
   return { system, user };
 }
 
-async function fetchWithTimeout(
+export async function fetchWithTimeout(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,

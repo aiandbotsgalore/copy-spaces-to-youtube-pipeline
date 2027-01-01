@@ -66,6 +66,8 @@ import { ClipFilterBar } from "./clips/ClipFilterBar";
 import { AvatarModal } from "./clips/AvatarModal";
 import { AvatarCropModal } from './AvatarCropModal';
 import { SocialShortModal } from './SocialShortModal';
+import { useCloudAuth } from '../contexts/AuthContext';
+import { CloudClipsView } from './CloudClipsView';
 
 export type { ClipItem };
 
@@ -74,6 +76,14 @@ export interface ClipsPanelProps {
 }
 
 export const ClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
+  const { cloudUser } = useCloudAuth();
+  if (cloudUser) {
+    return <CloudClipsView />;
+  }
+  return <CatalogClipsPanel config={config} />;
+};
+
+const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   const [clips, setClips] = useState<ClipItem[]>([]);
   const [loading, setLoading] = useState(true);
 

@@ -251,3 +251,11 @@ export interface CloudSpaceSummaryRow {
   model: string;
   updated_at: string;
 }
+
+export interface CloudSpaceClipSuggestionsRow {
+  space_id: string;
+  user_id: string;
+  suggestions_json: string;
+  model: string;
+  updated_at: string;
+}
