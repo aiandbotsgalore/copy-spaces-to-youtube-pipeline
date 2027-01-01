@@ -12,7 +12,7 @@ import {
   Star,
   RotateCcw,
 } from 'lucide-react';
-import { formatEpisodeTitle, getCategoryColor } from './clipUtils';
+import { formatEpisodeTitle } from './clipUtils';
 
 export interface ClipFilterBarProps {
   search: string;
@@ -71,9 +71,10 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
       {/* Row 1: Search Bar & Views */}
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
         <div className="relative flex-1">
-          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
           <input
             type="text"
+            aria-label="Search clips by quote, title, topic, or speaker"
             placeholder="Search quotes, titles, topics, or speakers..."
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -81,59 +82,68 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
           />
           {search && (
             <button
+              type="button"
               onClick={() => setSearch('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+              aria-label="Clear clip search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
             >
-              <X size={14} />
+              <X size={14} aria-hidden="true" />
             </button>
           )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* View Mode Toggle */}
-          <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+          <div role="group" aria-label="Clip layout" className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
             <button
+              type="button"
+              aria-pressed={viewMode === 'grouped'}
               onClick={() => setViewMode('grouped')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                 viewMode === 'grouped'
                   ? 'bg-indigo-600 text-white shadow-md'
                   : 'text-slate-400 hover:text-white'
               }`}
               title="Group by Space Episode (Accordion)"
             >
-              <Layers size={13} />
+              <Layers size={13} aria-hidden="true" />
               <span className="hidden sm:inline">By Space</span>
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === 'grid'}
               onClick={() => setViewMode('grid')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                 viewMode === 'grid'
                   ? 'bg-indigo-600 text-white shadow-md'
                   : 'text-slate-400 hover:text-white'
               }`}
               title="Grid Cards View"
             >
-              <LayoutGrid size={13} />
+              <LayoutGrid size={13} aria-hidden="true" />
               <span className="hidden sm:inline">Grid</span>
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === 'list'}
               onClick={() => setViewMode('list')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                 viewMode === 'list'
                   ? 'bg-indigo-600 text-white shadow-md'
                   : 'text-slate-400 hover:text-white'
               }`}
               title="Compact List / Tracklist View"
             >
-              <LayoutList size={13} />
+              <LayoutList size={13} aria-hidden="true" />
               <span className="hidden sm:inline">List</span>
             </button>
           </div>
 
           {/* Sort Dropdown */}
           <div className="flex items-center gap-1.5 px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-300">
-            <ArrowUpDown size={13} className="text-indigo-400 flex-shrink-0" />
+            <ArrowUpDown size={13} className="text-indigo-400 flex-shrink-0" aria-hidden="true" />
             <select
+              aria-label="Sort clips"
               value={sortBy}
               onChange={e => setSortBy(e.target.value as any)}
               className="bg-transparent text-white font-medium focus:outline-none cursor-pointer text-xs pr-1"
@@ -157,15 +167,17 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
           return (
             <button
               key={cat}
+              type="button"
+              aria-pressed={isSelected}
               onClick={() => setSelectedCategory(cat)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg font-medium transition-all whitespace-nowrap cursor-pointer ${
+              className={`flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs rounded-lg font-medium transition-all whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                 isSelected
                   ? 'bg-indigo-600 text-white shadow-lg font-semibold'
                   : 'bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800/80'
               }`}
             >
               <span>{cat === 'ALL' ? 'All moments' : cat}</span>
-              <span className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
+              <span className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold ${
                 isSelected ? 'bg-indigo-800 text-indigo-100' : 'bg-slate-800 text-slate-400'
               }`}>
                 {count}
@@ -178,13 +190,14 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
       {/* Row 3: Space Episode Selector + Speaker Filter + Top Rated Toggle */}
       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80 text-xs text-slate-400">
         <span className="flex items-center gap-1 text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
-          <SlidersHorizontal size={11} /> Filters:
+          <SlidersHorizontal size={11} aria-hidden="true" /> Filters:
         </span>
 
         {/* Episode Select */}
         <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-800 w-full sm:w-auto min-w-0">
-          <Radio size={12} className="text-slate-300 flex-shrink-0" />
+          <Radio size={12} className="text-slate-300 flex-shrink-0" aria-hidden="true" />
           <select
+            aria-label="Filter clips by Space episode"
             value={selectedEpisode}
             onChange={e => setSelectedEpisode(e.target.value)}
             className="bg-transparent text-white font-medium focus:outline-none cursor-pointer w-full sm:w-auto sm:max-w-[260px] truncate text-xs"
@@ -200,8 +213,9 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
 
         {/* Speaker Select */}
         <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-800 w-full sm:w-auto min-w-0">
-          <User size={12} className="text-emerald-400 flex-shrink-0" />
+          <User size={12} className="text-emerald-400 flex-shrink-0" aria-hidden="true" />
           <select
+            aria-label="Filter clips by speaker"
             value={selectedSpeaker}
             onChange={e => setSelectedSpeaker(e.target.value)}
             className="bg-transparent text-white font-medium focus:outline-none cursor-pointer w-full sm:w-auto text-xs"
@@ -217,14 +231,16 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
 
         {/* Top-Rated Toggle */}
         <button
+          type="button"
+          aria-pressed={onlyTopRated}
           onClick={() => setOnlyTopRated(!onlyTopRated)}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
             onlyTopRated
               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
               : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
           }`}
         >
-          <Star size={12} className={onlyTopRated ? 'text-amber-400 fill-amber-400' : 'text-slate-400'} />
+          <Star size={12} className={onlyTopRated ? 'text-amber-400 fill-amber-400' : 'text-slate-400'} aria-hidden="true" />
           <span>Top Viral (8+)</span>
         </button>
 
@@ -235,10 +251,11 @@ export const ClipFilterBar: React.FC<ClipFilterBarProps> = ({
           </span>
           {hasActiveFilters && (
             <button
+              type="button"
               onClick={onResetFilters}
-              className="flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 transition-colors"
+              className="flex items-center gap-1 min-h-[36px] sm:min-h-0 px-1.5 text-[11px] text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
             >
-              <RotateCcw size={10} /> Reset
+              <RotateCcw size={10} aria-hidden="true" /> Reset
             </button>
           )}
         </div>

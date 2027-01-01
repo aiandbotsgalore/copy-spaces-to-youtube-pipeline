@@ -11,31 +11,16 @@ import {
   VolumeX,
   Sparkles,
   Film,
-  Clock,
-  User,
   RefreshCw,
   Radio,
-  ArrowUpDown,
   RotateCcw,
   RotateCw,
   Gauge,
-  LayoutGrid,
-  LayoutList,
-  Layers,
   ChevronDown,
   ChevronRight,
   SkipForward,
   SkipBack,
-  SlidersHorizontal,
-  Star,
-  Repeat,
-  X,
-  Share2,
   Video,
-  Upload,
-  Camera,
-  Image as ImageIcon,
-  ExternalLink
 } from 'lucide-react';
 import { writeRepositoryBinaryFile } from '../utils/github';
 import { usePlayerControls } from '../contexts/PlayerContext';
@@ -107,10 +92,37 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   const [clipSpeed, setClipSpeed] = useState(1);
   const [volume, setVolume] = useState(1.0);
   const [isMuted, setIsMuted] = useState(false);
-  const [autoNext, setAutoNext] = useState(true);
+  const [autoNext] = useState(true);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedRss, setCopiedRss] = useState(false);
+  const mountedRef = useRef(true);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const playReqIdRef = useRef(0);
+  const copiedIdTimerRef = useRef<number | null>(null);
+  const copiedRssTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+      playReqIdRef.current += 1;
+      if (copiedIdTimerRef.current !== null) {
+        window.clearTimeout(copiedIdTimerRef.current);
+        copiedIdTimerRef.current = null;
+      }
+      if (copiedRssTimerRef.current !== null) {
+        window.clearTimeout(copiedRssTimerRef.current);
+        copiedRssTimerRef.current = null;
+      }
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
+      }
+    };
+  }, []);
 
   // EchoMimicV3 Cloud Talking Avatar Modal state
   const [avatarModalClip, setAvatarModalClip] = useState<ClipItem | null>(null);
@@ -331,7 +343,14 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     }
   };
 
-  const loadClips = async (signal?: AbortSignal) => {
+  const loadClips = async (overrideSignal?: AbortSignal) => {
+    if (!overrideSignal) {
+      loadAbortRef.current?.abort();
+      const nextController = new AbortController();
+      loadAbortRef.current = nextController;
+      overrideSignal = nextController.signal;
+    }
+    const signal = overrideSignal;
     setLoading(true);
     try {
       // Single authoritative source of truth: public/clips/clips_catalog.json
@@ -401,9 +420,14 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   };
 
   useEffect(() => {
+    loadAbortRef.current?.abort();
     const controller = new AbortController();
-    loadClips(controller.signal);
-    return () => controller.abort();
+    loadAbortRef.current = controller;
+    void loadClips(controller.signal);
+    return () => {
+      controller.abort();
+      if (loadAbortRef.current === controller) loadAbortRef.current = null;
+    };
   }, [owner, repo]);
 
   // Filter Categories & Counts
@@ -447,7 +471,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   }, [clips]);
 
   // Memoized speaker counts and junk suspect count (avoids O(speakers * clips) work on 4Hz audio ticks)
-  const { speakerList, speakerOptions, junkSuspectCount } = useMemo(() => {
+  const { speakerOptions, junkSuspectCount } = useMemo(() => {
     const displayName = (speaker: string) => {
       const canonical = canonicalizeSpeakerName(speaker);
       return (/^[A-Za-z]$/.test(canonical) || /^speaker[_ ]\d+$/i.test(canonical) ? 'Unverified / unmapped' : canonical);
@@ -470,7 +494,6 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     });
     const list = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
     return {
-      speakerList: list,
       speakerOptions: list.map(name => ({ name, count: counts.get(name) || 0 })),
       junkSuspectCount: junkCount,
     };
@@ -613,6 +636,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
   const handlePlayClip = (clip: ClipItem) => {
     const clipKey = getClipKey(clip);
+    const reqId = ++playReqIdRef.current;
     if (activeClip && activeClipKey === clipKey && audioRef.current) {
       if (isPlaying) {
         audioRef.current.pause();
@@ -622,12 +646,14 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
           globalPlayer.close();
         }
         setAudioError(null);
-        audioRef.current.play().catch(err => {
+        audioRef.current.play().then(() => {
+          if (mountedRef.current && reqId === playReqIdRef.current) setIsPlaying(true);
+        }).catch(err => {
           console.warn('Clip playback prevented or stalled:', err);
+          if (!mountedRef.current || reqId !== playReqIdRef.current) return;
           setAudioError('Could not play this clip audio.');
           setIsPlaying(false);
         });
-        setIsPlaying(true);
       }
       return;
     }
@@ -638,7 +664,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
     setActiveClip(clip);
     setCurrentTime(0);
-    setDuration(clip.duration || 0);
+    setDuration(Number.isFinite(clip.duration) && (clip.duration || 0) > 0 ? (clip.duration || 0) : 0);
     setAudioError(null);
     const url = getAudioUrl(clip);
     if (audioRef.current) {
@@ -646,12 +672,14 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
       audioRef.current.load();
       audioRef.current.playbackRate = clipSpeed;
       audioRef.current.volume = isMuted ? 0 : volume;
-      audioRef.current.play().catch(err => {
+      audioRef.current.play().then(() => {
+        if (mountedRef.current && reqId === playReqIdRef.current) setIsPlaying(true);
+      }).catch(err => {
         console.warn('Clip playback prevented or stalled:', err);
+        if (!mountedRef.current || reqId !== playReqIdRef.current) return;
         setAudioError('Could not load this clip audio.');
         setIsPlaying(false);
       });
-      setIsPlaying(true);
     }
   };
 
@@ -671,8 +699,14 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
   const handleSkipClip = (deltaSeconds: number) => {
     if (audioRef.current) {
-      const maxDur = audioRef.current.duration || duration || Infinity;
-      const target = Math.max(0, Math.min(audioRef.current.currentTime + deltaSeconds, maxDur));
+      const elDur = audioRef.current.duration;
+      const maxDur = Number.isFinite(elDur) && elDur > 0
+        ? elDur
+        : Number.isFinite(duration) && duration > 0
+          ? duration
+          : Infinity;
+      const baseTime = Number.isFinite(audioRef.current.currentTime) ? audioRef.current.currentTime : 0;
+      const target = Math.max(0, Math.min(baseTime + deltaSeconds, maxDur));
       audioRef.current.currentTime = target;
       setCurrentTime(target);
     }
@@ -705,9 +739,45 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
   };
 
   const handleCopyQuote = (clipId: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(clipId);
-    setTimeout(() => setCopiedId(null), 2000);
+    if (!navigator.clipboard?.writeText) {
+      setAudioError('Clipboard access is unavailable in this browser.');
+      return;
+    }
+    navigator.clipboard.writeText(text).then(() => {
+      if (!mountedRef.current) return;
+      setCopiedId(clipId);
+      if (copiedIdTimerRef.current !== null) window.clearTimeout(copiedIdTimerRef.current);
+      copiedIdTimerRef.current = window.setTimeout(() => {
+        copiedIdTimerRef.current = null;
+        if (mountedRef.current) setCopiedId(null);
+      }, 2000);
+    }).catch(() => {
+      if (mountedRef.current) setAudioError('Could not copy quote to clipboard.');
+    });
+  };
+
+  const handleCopyRss = () => {
+    const url =
+      owner && repo
+        ? `https://${owner}.github.io/${repo}/clips.xml`
+        : typeof window !== 'undefined'
+          ? new URL('./clips.xml', window.location.href).toString()
+          : './clips.xml';
+    if (!navigator.clipboard?.writeText) {
+      setAudioError('Clipboard access is unavailable in this browser.');
+      return;
+    }
+    navigator.clipboard.writeText(url).then(() => {
+      if (!mountedRef.current) return;
+      setCopiedRss(true);
+      if (copiedRssTimerRef.current !== null) window.clearTimeout(copiedRssTimerRef.current);
+      copiedRssTimerRef.current = window.setTimeout(() => {
+        copiedRssTimerRef.current = null;
+        if (mountedRef.current) setCopiedRss(false);
+      }, 2500);
+    }).catch(() => {
+      if (mountedRef.current) setAudioError('Could not copy feed URL to clipboard.');
+    });
   };
 
   const toggleEpisodeExpand = (epKey: string) => {
@@ -717,18 +787,10 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
     }));
   };
 
-  const toggleExpandAll = () => {
-    const allExpanded = groupedClips.length > 0 && groupedClips.every(g => expandedEpisodes[g.epKey]);
-    const next: Record<string, boolean> = {};
-    groupedClips.forEach(g => {
-      next[g.epKey] = !allExpanded;
-    });
-    setExpandedEpisodes(next);
-  };
-
   const formatSec = (s: number) => {
-    const mins = Math.floor(s / 60);
-    const secs = Math.floor(s % 60);
+    const safe = Number.isFinite(s) && s > 0 ? Math.floor(s) : 0;
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   };
 
@@ -753,8 +815,10 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
         }}
         onTimeUpdate={() => {
           if (audioRef.current) {
-            setCurrentTime(audioRef.current.currentTime);
-            setDuration(audioRef.current.duration || 0);
+            setCurrentTime(Number.isFinite(audioRef.current.currentTime) ? audioRef.current.currentTime : 0);
+            if (Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
+              setDuration(audioRef.current.duration);
+            }
           }
         }}
         onEnded={() => {
@@ -772,47 +836,41 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
         <div>
           <div className="flex items-center gap-2.5 sm:gap-3 mb-1.5 flex-wrap">
             <div className="p-2 bg-amber-500/20 border border-amber-500/30 rounded-xl text-amber-400">
-              <Flame size={20} className="animate-pulse" />
+              <Flame size={20} className="animate-pulse" aria-hidden="true" />
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">Best Saved Clips &amp; Highlights</h1>
             <span className="px-2.5 py-0.5 text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full flex items-center gap-1">
-              <Sparkles size={11} /> {clips.length} Curated Moments
+              <Sparkles size={11} aria-hidden="true" /> {clips.length} Curated Moments
             </span>
             <span className="px-2.5 py-0.5 text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded-full">
               {episodeList.length} Spaces
             </span>
           </div>
           <p className="text-slate-400 text-xs sm:text-sm max-w-3xl">
-            Viral punchlines, wild stories, passionate rants, and golden moments curated by Gemini 4 &amp; calibrated audio scoring from your Space archives.
+            {__PUBLIC_BUILD__
+              ? 'Sample standout moments, quotes, and highlights showing how SpacePipe turns X Spaces into clip-ready feeds.'
+              : 'Viral punchlines, wild stories, passionate rants, and golden moments curated by Gemini 4 & calibrated audio scoring from your Space archives.'}
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-stretch sm:self-start md:self-auto flex-shrink-0">
           <button
-            onClick={() => {
-              const url =
-                owner && repo
-                  ? `https://${owner}.github.io/${repo}/clips.xml`
-                  : typeof window !== 'undefined'
-                    ? new URL('./clips.xml', window.location.href).toString()
-                    : './clips.xml';
-              navigator.clipboard.writeText(url);
-              setCopiedRss(true);
-              setTimeout(() => setCopiedRss(false), 2500);
-            }}
-            className="flex items-center gap-2 px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 hover:text-amber-200 text-xs font-semibold rounded-lg transition-all cursor-pointer shadow-sm"
+            type="button"
+            onClick={handleCopyRss}
+            className="flex items-center gap-2 min-h-[40px] sm:min-h-0 px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 hover:text-amber-200 text-xs font-semibold rounded-lg transition-all cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
             title="Copy dedicated Clips RSS feed URL for YouTube Studio Podcasts"
           >
-            {copiedRss ? <Check size={14} className="text-emerald-400" /> : <Radio size={14} className="text-amber-400" />}
+            {copiedRss ? <Check size={14} className="text-emerald-400" aria-hidden="true" /> : <Radio size={14} className="text-amber-400" aria-hidden="true" />}
             <span>{copiedRss ? 'Copied clips.xml URL!' : 'Clips RSS Feed (YouTube)'}</span>
           </button>
           <button
+            type="button"
             onClick={() => void loadClips()}
             disabled={loading}
-            className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white text-xs font-medium rounded-lg transition-all cursor-pointer shadow-sm"
-            title="Refresh clip library from GitHub Releases"
+            className="flex items-center gap-2 min-h-[40px] sm:min-h-0 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white text-xs font-medium rounded-lg transition-all cursor-pointer shadow-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
+            title={__PUBLIC_BUILD__ ? 'Refresh sample clips catalog' : 'Refresh clip library from GitHub Releases'}
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin text-indigo-400' : ''} />
+            <RefreshCw size={13} className={loading ? 'animate-spin text-indigo-400' : ''} aria-hidden="true" />
             <span>Refresh</span>
           </button>
         </div>
@@ -848,42 +906,49 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
         }}
       />
       {/* Results Count Bar */}
-      <div className="flex items-center justify-between text-xs text-slate-400 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 px-1">
         <span>
           Showing <strong className="text-white">{filteredClips.length}</strong> of {clips.length} highlight moments
           {selectedEpisode !== 'ALL' && ` in "${formatEpisodeTitle(selectedEpisode)}"`}
           {selectedCategory !== 'ALL' && ` • ${selectedCategory}`}
         </span>
-        <span className="text-amber-300" title="Reviewable only; suspected clips remain searchable">Junk suspects: {junkSuspectCount}</span>
+        {!__PUBLIC_BUILD__ && (
+          <span className="text-amber-300" title="Reviewable only; suspected clips remain searchable">Junk suspects: {junkSuspectCount}</span>
+        )}
         {activeClip && (
-          <span className="flex items-center gap-1.5 text-indigo-400">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span>Now Playing: <strong>{activeClip.title}</strong></span>
+          <span className="flex items-center gap-1.5 text-indigo-400 max-w-full truncate">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping flex-shrink-0" aria-hidden="true" />
+            <span className="truncate">Now Playing: <strong>{activeClip.title}</strong></span>
           </span>
         )}
       </div>
 
       {/* Loading State */}
       {loading && (
-        <div className="text-center py-24 bg-slate-900/30 border border-slate-800/80 rounded-xl">
-          <RefreshCw size={28} className="animate-spin text-amber-400 mx-auto mb-3" />
+        <div role="status" className="text-center py-24 bg-slate-900/30 border border-slate-800/80 rounded-xl">
+          <RefreshCw size={28} className="animate-spin text-amber-400 mx-auto mb-3" aria-hidden="true" />
           <h3 className="text-sm font-semibold text-white mb-1">Loading Highlight Clips...</h3>
-          <p className="text-xs text-slate-400">Aggregating curated moments from GitHub Releases and local catalog</p>
+          <p className="text-xs text-slate-400">
+            {__PUBLIC_BUILD__
+              ? 'Loading curated sample clips catalog'
+              : 'Aggregating curated moments from GitHub Releases and local catalog'}
+          </p>
         </div>
       )}
 
       {/* Empty State */}
       {!loading && filteredClips.length === 0 && (
         <div className="text-center py-20 bg-slate-900/40 border border-slate-800 rounded-xl p-8 max-w-md mx-auto">
-          <Sparkles size={36} className="text-amber-400/70 mx-auto mb-3" />
+          <Sparkles size={36} className="text-amber-400/70 mx-auto mb-3" aria-hidden="true" />
           <h3 className="text-base font-bold text-white mb-1">No Moments Found</h3>
           <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-            {search || selectedCategory !== 'ALL' || selectedEpisode !== 'ALL'
+            {search || selectedCategory !== 'ALL' || selectedEpisode !== 'ALL' || selectedSpeaker !== 'ALL' || onlyTopRated
               ? 'No clips match your active filters. Try clearing your search or resetting category filters.'
               : 'No highlight clips have been generated yet. Process an episode to create your first highlights.'}
           </p>
-          {(search || selectedCategory !== 'ALL' || selectedEpisode !== 'ALL' || onlyTopRated) && (
+          {(search || selectedCategory !== 'ALL' || selectedEpisode !== 'ALL' || selectedSpeaker !== 'ALL' || onlyTopRated) && (
             <button
+              type="button"
               onClick={() => {
                 setSearch('');
                 setSelectedCategory('ALL');
@@ -891,7 +956,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                 setSelectedSpeaker('ALL');
                 setOnlyTopRated(false);
               }}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-all shadow-md cursor-pointer"
+              className="min-h-[40px] sm:min-h-0 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-all shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
             >
               Reset All Filters
             </button>
@@ -913,53 +978,54 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
               >
                 {/* Episode Accordion Header */}
                 <div className="flex items-center justify-between p-4 bg-slate-900/80 hover:bg-slate-850/90 transition-colors border-b border-slate-800/60 flex-wrap sm:flex-nowrap gap-3">
-                  <div
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={`clip-ep-panel-${epIdx}`}
                     onClick={() => toggleEpisodeExpand(epKey)}
-                    className="flex items-center gap-3 cursor-pointer flex-1 min-w-0"
+                    className="flex items-center gap-3 cursor-pointer flex-1 min-w-0 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   >
-                    <button
-                      className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
-                      title={isExpanded ? 'Collapse Space' : 'Expand Space'}
-                    >
+                    <span className="p-1 text-slate-400 rounded-lg transition-colors flex-shrink-0" aria-hidden="true">
                       {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-                    </button>
+                    </span>
                     <div className="p-2 bg-slate-500/10 border border-slate-500/20 rounded-xl text-slate-300 flex-shrink-0">
-                      <Radio size={16} />
+                      <Radio size={16} aria-hidden="true" />
                     </div>
                     <div className="min-w-0">
                       <h2 className="text-sm sm:text-base font-bold text-white truncate flex items-center gap-2">
-                        <span>{formatEpisodeTitle(epTitle)}</span>
+                        <span className="truncate">{formatEpisodeTitle(epTitle)}</span>
                         {isPlayingThisEpisode && (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
-                            <Volume2 size={11} className="animate-bounce" /> Playing
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full flex-shrink-0">
+                            <Volume2 size={11} className="animate-bounce" aria-hidden="true" /> Playing
                           </span>
                         )}
                       </h2>
-                      <p className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                      <p className="text-[11px] text-slate-400 flex items-center flex-wrap gap-2 mt-0.5">
                         {epClips.length > 0 && (
                           <>
-                            <span className="text-amber-400 font-medium">📅 {getClipRecordedDate(epClips[0]).displayDate}</span>
-                            <span>•</span>
+                            <span className="text-amber-400 font-medium">{getClipRecordedDate(epClips[0]).displayDate}</span>
+                            <span aria-hidden="true">•</span>
                           </>
                         )}
                         <span className="font-semibold text-indigo-300">{epClips.length} {epClips.length === 1 ? 'Highlight' : 'Highlights'}</span>
-                        <span>•</span>
+                        <span aria-hidden="true">•</span>
                         <span>Avg Rating: {(epClips.reduce((acc, c) => acc + (c.viral_score || 8), 0) / epClips.length).toFixed(1)}/10</span>
                       </p>
                     </div>
-                  </div>
+                  </button>
 
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <button
+                      type="button"
                       onClick={() => {
                         if (epClips.length > 0) {
                           handlePlayClip(epClips[0]);
                         }
                       }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600/90 hover:bg-indigo-600 text-white rounded-lg text-xs font-semibold transition-all shadow-sm cursor-pointer"
+                      className="flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 bg-indigo-600/90 hover:bg-indigo-600 text-white rounded-lg text-xs font-semibold transition-all shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                       title="Play all clips from this Space sequentially"
                     >
-                      <Play size={12} className="translate-x-0.2" />
+                      <Play size={12} className="translate-x-0.5" aria-hidden="true" />
                       <span>Play Space Highlights</span>
                     </button>
                   </div>
@@ -967,7 +1033,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
                 {/* Episode Clips Grid */}
                 {isExpanded && (
-                  <div className="p-4 bg-slate-950/30 space-y-4">
+                  <div id={`clip-ep-panel-${epIdx}`} className="p-4 bg-slate-950/30 space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {(expandedAllClips[epKey] ? epClips : epClips.slice(0, 16)).map((clip, idx) => {
                         const cKey = getClipKey(clip);
@@ -1093,15 +1159,18 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                       {/* Play / Index */}
                       <td className="py-3 px-4 text-center">
                         <button
+                          type="button"
                           onClick={() => handlePlayClip(clip)}
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
+                          aria-pressed={isThisPlaying}
+                          aria-label={isThisPlaying ? `Pause ${clip.title}` : `Play ${clip.title}`}
+                          className={`w-9 h-9 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                             isThisPlaying
                               ? 'bg-amber-500 text-slate-950 shadow-md'
                               : 'bg-slate-800 group-hover:bg-indigo-600 text-slate-300 group-hover:text-white'
                           }`}
                           title={isThisPlaying ? 'Pause' : 'Play'}
                         >
-                          {isThisPlaying ? <Pause size={13} /> : <Play size={13} className="translate-x-0.2" />}
+                          {isThisPlaying ? <Pause size={13} aria-hidden="true" /> : <Play size={13} className="translate-x-0.5" aria-hidden="true" />}
                         </button>
                       </td>
 
@@ -1155,38 +1224,45 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
+                            type="button"
                             onClick={() => handleCopyQuote(cKey, clip.transcript_snippet)}
-                            className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Copy quote from ${clip.title}`}
+                            className="p-2 sm:p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                             title="Copy Quote"
                           >
-                            {copiedId === cKey ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                            {copiedId === cKey ? <Check size={13} className="text-emerald-400" aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                           </button>
                           <a
                             href={getAudioUrl(clip)}
                             download
-                            className="p-1.5 text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors"
+                            aria-label={`Download ${clip.title}`}
+                            className="p-2 sm:p-1.5 text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
                             title="Download MP3"
                           >
-                            <Download size={13} />
+                            <Download size={13} aria-hidden="true" />
                           </a>
                           {!__PUBLIC_BUILD__ && (
                             <button
+                              type="button"
                               onClick={() => {
                                 setAvatarModalClip(clip);
                                 setAvatarDispatchStatus(null);
                               }}
-                              className="p-1.5 text-slate-400 hover:text-purple-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                              aria-label={`Animate talking avatar for ${clip.title}`}
+                              className="p-2 sm:p-1.5 text-slate-400 hover:text-purple-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/70"
                               title="Animate Talking Avatar (EchoMimicV3 Cloud GPU)"
                             >
-                              <Video size={13} />
+                              <Video size={13} aria-hidden="true" />
                             </button>
                           )}
                           <button
+                            type="button"
                             onClick={() => setShortModalClip(clip)}
-                            className="p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Create social short for ${clip.title}`}
+                            className="p-2 sm:p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                             title="Create 9:16 Social Video Short (Audiogram)"
                           >
-                            <Film size={13} />
+                            <Film size={13} aria-hidden="true" />
                           </button>
                         </div>
                       </td>
@@ -1217,20 +1293,22 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
       {/* PERSISTENT PRO AUDIO DOCK (Docked inside layout above global bottom overlays) */}
       {activeClip && (
-        <div className="sticky bottom-2 md:bottom-4 max-w-5xl mx-auto z-30 animate-in fade-in slide-in-from-bottom-5 duration-300">
+        <div role="region" aria-label="Clip audio player" className="sticky bottom-2 md:bottom-4 max-w-5xl mx-auto z-30 animate-in fade-in slide-in-from-bottom-5 duration-300">
           <div className="p-3.5 sm:p-4 bg-slate-950/95 border border-indigo-500/40 rounded-xl shadow-2xl shadow-black/80 backdrop-blur-xl flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-4">
             {/* Left: Info & Soundwave */}
             <div className="flex items-center gap-3 min-w-0 w-full md:w-auto">
               <div className="relative">
                 <button
+                  type="button"
                   onClick={() => handlePlayClip(activeClip)}
-                  className="w-11 h-11 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center flex-shrink-0 shadow-lg cursor-pointer transition-all hover:scale-105 active:scale-95"
+                  aria-label={isPlaying ? `Pause ${activeClip.title}` : `Play ${activeClip.title}`}
+                  className="w-11 h-11 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center flex-shrink-0 shadow-lg cursor-pointer transition-all hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title={isPlaying ? 'Pause' : 'Play'}
                 >
-                  {isPlaying ? <Pause size={20} /> : <Play size={20} className="translate-x-0.5" />}
+                  {isPlaying ? <Pause size={20} aria-hidden="true" /> : <Play size={20} className="translate-x-0.5" aria-hidden="true" />}
                 </button>
                 {isPlaying && (
-                  <span className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-500 rounded-full border-2 border-slate-950 animate-pulse" />
+                  <span className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-500 rounded-full border-2 border-slate-950 animate-pulse" aria-hidden="true" />
                 )}
               </div>
 
@@ -1239,20 +1317,20 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                   <h4 className="text-xs sm:text-sm font-bold text-white truncate max-w-[280px]">
                     {activeClip.title}
                   </h4>
-                  <span className={`hidden sm:inline-block px-2 py-0.2 text-[11px] font-bold uppercase rounded-md border ${getCategoryColor(activeClip.category).badge}`}>
+                  <span className={`hidden sm:inline-block px-2 py-0.5 text-[11px] font-bold uppercase rounded-md border ${getCategoryColor(activeClip.category).badge}`}>
                     {normalizeCategory(activeClip.category)}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 truncate flex items-center gap-1.5 mt-0.5">
                   <span className="text-slate-300 font-medium">{formatEpisodeTitle(activeClip.episode)}</span>
-                  <span>•</span>
+                  <span aria-hidden="true">•</span>
                   <span className="font-mono text-slate-300">
                     {formatSec(currentTime)} / {formatSec(duration || activeClip.duration || 0)}
                   </span>
                   {audioError && (
                     <>
-                      <span>•</span>
-                      <span className="text-rose-400 font-medium">{audioError}</span>
+                      <span aria-hidden="true">•</span>
+                      <span role="alert" className="text-rose-400 font-medium">{audioError}</span>
                     </>
                   )}
                 </p>
@@ -1261,52 +1339,62 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
             {/* Middle: Controls & Timeline */}
             <div className="flex flex-col items-center gap-2 w-full md:w-1/2">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 sm:gap-3">
                 {/* Prev */}
                 <button
+                  type="button"
                   onClick={handlePrevClip}
-                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer"
+                  aria-label="Previous clip"
+                  className="p-2 sm:p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Previous Clip"
                 >
-                  <SkipBack size={16} />
+                  <SkipBack size={16} aria-hidden="true" />
                 </button>
 
                 {/* Back 15s */}
                 <button
+                  type="button"
                   onClick={() => handleSkipClip(-15)}
-                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer relative"
+                  aria-label="Skip back 15 seconds"
+                  className="p-2 sm:p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Skip back 15s"
                 >
-                  <RotateCcw size={15} />
-                  <span className="text-[11px] font-bold absolute -bottom-1 -right-0.5 text-indigo-300">15</span>
+                  <RotateCcw size={15} aria-hidden="true" />
+                  <span className="text-[11px] font-bold absolute -bottom-1 -right-0.5 text-indigo-300" aria-hidden="true">15</span>
                 </button>
 
                 {/* Ahead 15s */}
                 <button
+                  type="button"
                   onClick={() => handleSkipClip(15)}
-                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer relative"
+                  aria-label="Skip ahead 15 seconds"
+                  className="p-2 sm:p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Skip ahead 15s"
                 >
-                  <RotateCw size={15} />
-                  <span className="text-[11px] font-bold absolute -bottom-1 -right-0.5 text-indigo-300">15</span>
+                  <RotateCw size={15} aria-hidden="true" />
+                  <span className="text-[11px] font-bold absolute -bottom-1 -right-0.5 text-indigo-300" aria-hidden="true">15</span>
                 </button>
 
                 {/* Next */}
                 <button
+                  type="button"
                   onClick={handleNextClip}
-                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer"
+                  aria-label="Next clip"
+                  className="p-2 sm:p-1.5 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Next Clip"
                 >
-                  <SkipForward size={16} />
+                  <SkipForward size={16} aria-hidden="true" />
                 </button>
 
                 {/* Speed toggle */}
                 <button
+                  type="button"
                   onClick={handleCycleClipSpeed}
-                  className="px-2 py-0.5 bg-slate-900 hover:bg-slate-850 text-indigo-300 border border-slate-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  aria-label={`Playback speed ${clipSpeed}x. Click to cycle speed`}
+                  className="min-h-[36px] sm:min-h-0 px-2 py-0.5 bg-slate-900 hover:bg-slate-850 text-indigo-300 border border-slate-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Cycle Playback Speed"
                 >
-                  <Gauge size={10} />
+                  <Gauge size={10} aria-hidden="true" />
                   <span>{clipSpeed}x</span>
                 </button>
               </div>
@@ -1318,11 +1406,13 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                 </span>
                 <input
                   type="range"
+                  aria-label="Seek clip position"
                   min="0"
-                  max={duration || 100}
-                  value={currentTime}
+                  max={Number.isFinite(duration) && duration > 0 ? duration : (Number.isFinite(activeClip.duration) && (activeClip.duration || 0) > 0 ? activeClip.duration : 100)}
+                  value={Number.isFinite(currentTime) ? currentTime : 0}
                   onChange={e => {
                     const val = parseFloat(e.target.value);
+                    if (!Number.isFinite(val)) return;
                     setCurrentTime(val);
                     if (audioRef.current) audioRef.current.currentTime = val;
                   }}
@@ -1339,19 +1429,25 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
               {/* Volume Slider */}
               <div className="hidden sm:flex items-center gap-2">
                 <button
+                  type="button"
                   onClick={handleToggleMute}
-                  className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+                  aria-label={isMuted || volume === 0 ? 'Unmute clip audio' : 'Mute clip audio'}
+                  className="text-slate-400 hover:text-white p-1 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title={isMuted ? 'Unmute' : 'Mute'}
                 >
-                  {isMuted || volume === 0 ? <VolumeX size={15} className="text-rose-400" /> : <Volume2 size={15} />}
+                  {isMuted || volume === 0 ? <VolumeX size={15} className="text-rose-400" aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
                 </button>
                 <input
                   type="range"
+                  aria-label="Clip volume"
                   min="0"
                   max="1"
                   step="0.05"
                   value={isMuted ? 0 : volume}
-                  onChange={e => handleVolumeChange(parseFloat(e.target.value))}
+                  onChange={e => {
+                    const nextVol = parseFloat(e.target.value);
+                    if (Number.isFinite(nextVol)) handleVolumeChange(nextVol);
+                  }}
                   className="w-16 accent-indigo-500 cursor-pointer h-1 bg-slate-800 rounded-lg"
                   title={`Volume: ${Math.round(volume * 100)}%`}
                 />
@@ -1359,29 +1455,33 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
 
               {/* Social Short / Video Generator */}
               <button
+                type="button"
                 onClick={() => setShortModalClip(activeClip)}
-                className="p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-pink-400 border border-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-pink-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400/70"
                 title="Create 9:16 Social Short Video"
                 aria-label="Create 9:16 Social Short Video"
               >
-                <Film size={15} />
+                <Film size={15} aria-hidden="true" />
               </button>
 
               <a
                 href={getAudioUrl(activeClip)}
                 download
-                className="p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-emerald-400 border border-slate-800 rounded-xl transition-colors cursor-pointer"
+                aria-label={`Download ${activeClip.title} MP3`}
+                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-emerald-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
                 title="Download MP3"
               >
-                <Download size={15} />
+                <Download size={15} aria-hidden="true" />
               </a>
 
               <button
+                type="button"
                 onClick={() => handleCopyQuote(activeClipKey, activeClip.transcript_snippet)}
-                className="p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-indigo-400 border border-slate-800 rounded-xl transition-colors cursor-pointer"
+                aria-label={`Copy quote snippet from ${activeClip.title}`}
+                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-indigo-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 title="Copy Quote Snippet"
               >
-                {copiedId === activeClipKey ? <Check size={15} className="text-emerald-400" /> : <Copy size={15} />}
+                {copiedId === activeClipKey ? <Check size={15} className="text-emerald-400" aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
               </button>
             </div>
           </div>

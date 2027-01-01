@@ -1,43 +1,21 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Film,
-  Play,
-  Pause,
-  ArrowUp,
-  ArrowDown,
   Trash2,
-  Download,
-  FileText,
   Sparkles,
   Clock,
-  Volume2,
-  VolumeX,
   Search,
-  SlidersHorizontal,
-  Plus,
-  Check,
   X,
-  AlertTriangle,
-  RotateCcw,
-  SkipForward,
-  SkipBack,
   Loader2,
   ShieldAlert,
-  Calendar,
   Layers,
-  Flame,
   Radio,
-  ExternalLink,
-  ChevronRight,
-  GripVertical,
-  Lock,
-  Unlock,
   Wand2,
   Undo2,
   Redo2,
   Bot,
 } from 'lucide-react';
-import { useMontage, MontageClipItem, HARD_EXCLUDE_PHRASE, AutoCuratorMode, DIRECTOR_LAST_PROMPT_KEY } from '../contexts/MontageContext';
+import { useMontage, MontageClipItem, HARD_EXCLUDE_PHRASE, DIRECTOR_LAST_PROMPT_KEY } from '../contexts/MontageContext';
 import { useCopilot } from '../contexts/CopilotContext';
 import { useOptionalCloudAuth } from '../contexts/AuthContext';
 import { EnhancedConfig } from '../types';
@@ -45,18 +23,15 @@ import { PromptDirector } from './PromptDirector';
 import { TensionArc } from './TensionArc';
 import { Splitter } from './Splitter';
 import { TargetWindowGauge } from './TargetWindowGauge';
-import { VisualWaveformTrim } from './VisualWaveformTrim';
 import { SilenceGapBlock } from './SilenceGapBlock';
 import { FloatingTransportBar } from './FloatingTransportBar';
 import { buildSequencePlan } from '../utils/sequencePlan';
-import { categoryDotClass } from '../utils/uiTokens';
 import { TimelineClipCard } from './montage/TimelineClipCard';
 import { CandidateClipCard } from './montage/CandidateClipCard';
 import { StudioExportBar } from './montage/StudioExportBar';
 import { probeFileDuration, reconcileWindow } from '../utils/clipProbe';
 import { toSliceableUrl } from '../utils/audioUrl';
 import { isStandaloneClipUrl } from './clips/clipUtils';
-import { getClipRecordedDate } from '../utils/dates';
 import { SORT_MAX_CLIPS, SORT_MIN_CLIPS, applySortOrder, buildSortItems, orderChangesTimeline } from '../utils/aiSort';
 import { callSortClips } from '../utils/directorClient';
 import {
@@ -96,8 +71,6 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
     removeClip,
     moveClip,
     reorderClips,
-    nudgeClipStart,
-    nudgeClipEnd,
     clearClips,
     setClipGap,
     toggleClipLock,
@@ -208,16 +181,26 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
   const [failedAudioUrls, setFailedAudioUrls] = useState<Record<string, boolean>>({});
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const soloTimeUpdateRef = useRef<(() => void) | null>(null);
+  const soloPlaySeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      soloPlaySeqRef.current += 1;
+      sortAbortRef.current?.abort();
       const audio = previewAudioRef.current;
       if (audio) {
         if (soloTimeUpdateRef.current) {
           audio.removeEventListener('timeupdate', soloTimeUpdateRef.current);
           soloTimeUpdateRef.current = null;
         }
+        audio.oncanplay = null;
+        audio.onerror = null;
         audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
       }
     };
   }, []);
@@ -228,6 +211,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
 
   // Reset solo playback and demo toggle when the active cloud account changes
   useEffect(() => {
+    soloPlaySeqRef.current += 1;
     setUseDemoClipsWhileSignedIn(false);
     setFailedAudioUrls({});
     setPreviewClipId(null);
@@ -238,8 +222,11 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
         audio.removeEventListener('timeupdate', soloTimeUpdateRef.current);
         soloTimeUpdateRef.current = null;
       }
+      audio.oncanplay = null;
+      audio.onerror = null;
       audio.pause();
-      audio.src = '';
+      audio.removeAttribute('src');
+      audio.load();
     }
   }, [cloudUser?.id]);
 
@@ -350,15 +337,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
 
   // Timeline runtime calculations
   const plan = useMemo(() => buildSequencePlan<MontageClipItem>(timelineClips, gapSeconds), [timelineClips, gapSeconds]);
-  const cumulativeSec = plan.totalSec;
-  const runtimeMins = Math.floor(cumulativeSec / 60);
-  const runtimeSecs = Math.round(cumulativeSec % 60);
-  const formattedRuntime = `${runtimeMins}:${runtimeSecs.toString().padStart(2, '0')}`;
-
-  // Visual Duration Gauge metrics
-  const durationPct = targetDurationSec > 0 ? (cumulativeSec / targetDurationSec) * 100 : 0;
-  const isOverflow = cumulativeSec > targetDurationSec;
-  const overflowSec = (cumulativeSec - targetDurationSec).toFixed(1);
+  const cumulativeSec = Number.isFinite(plan.totalSec) ? plan.totalSec : 0;
 
   const { timelineIdSet, timelineQuoteSet } = useMemo(() => {
     const ids = new Set<string>();
@@ -371,12 +350,15 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
   }, [timelineClips]);
 
   // Playback handler for solo clip auditioning in browser
-  const playSoloPreview = async (rawClip: MontageClipItem) => {
+  const playSoloPreview = useCallback(async (rawClip: MontageClipItem) => {
+    const reqSeq = ++soloPlaySeqRef.current;
     let clip = rawClip;
     if (clip.audioUrl && !clip.windowVerified) {
       const dur = await probeFileDuration(clip.audioUrl);
+      if (!mountedRef.current || reqSeq !== soloPlaySeqRef.current) return;
       if (dur) clip = reconcileWindow(clip, dur);
     }
+    if (!mountedRef.current || reqSeq !== soloPlaySeqRef.current) return;
     if (previewClipId === clip.id && isPreviewPlaying) {
       if (previewAudioRef.current) previewAudioRef.current.pause();
       setIsPreviewPlaying(false);
@@ -397,45 +379,73 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
       audio.removeEventListener('timeupdate', soloTimeUpdateRef.current);
       soloTimeUpdateRef.current = null;
     }
+    audio.oncanplay = null;
+    audio.onerror = null;
 
-    const skipSlicing = isStandaloneClipUrl(clip.audioUrl) && clip.startSec <= 0;
+    const safeStart = Number.isFinite(clip.startSec) && clip.startSec > 0 ? clip.startSec : 0;
+    const safeEnd = Number.isFinite(clip.endSec) && clip.endSec > 0 ? clip.endSec : 0;
+    const skipSlicing = isStandaloneClipUrl(clip.audioUrl) && safeStart <= 0;
     const playUrl = skipSlicing
       ? clip.audioUrl
-      : toSliceableUrl(clip.audioUrl, clip.startSec, clip.endSec, clip.sourceDurationSec);
+      : toSliceableUrl(clip.audioUrl, safeStart, safeEnd, clip.sourceDurationSec);
     const isSliced = playUrl !== clip.audioUrl && (playUrl.includes('/slice?') || playUrl.includes('/api/montage/audio?'));
     audio.src = playUrl;
-    audio.currentTime = isSliced ? 0 : Math.max(0, clip.startSec);
+    const desiredStart = isSliced ? 0 : safeStart;
+    if (desiredStart > 0) {
+      try {
+        audio.currentTime = desiredStart;
+      } catch {
+        // Browser may require loadedmetadata before seeking; handled in oncanplay below.
+      }
+    }
 
+    let didSeek = desiredStart <= 0;
     audio.oncanplay = () => {
+      if (!mountedRef.current || reqSeq !== soloPlaySeqRef.current) return;
+      if (!didSeek) {
+        didSeek = true;
+        try {
+          audio.currentTime = desiredStart;
+        } catch {
+          /* ignore unsupported initial seek */
+        }
+      }
       audio.play().catch(e => {
         console.warn('Playback error:', e);
+        if (!mountedRef.current || reqSeq !== soloPlaySeqRef.current) return;
         setFailedAudioUrls(prev => ({ ...prev, [clip.id]: true }));
         setIsPreviewPlaying(false);
       });
     };
 
     const handleTimeUpdate = () => {
-      const current = isSliced ? (clip.startSec + audio.currentTime) : audio.currentTime;
-      if (clip.endSec > 0 && current >= clip.endSec) {
+      const current = isSliced ? (safeStart + audio.currentTime) : audio.currentTime;
+      if (safeEnd > 0 && current >= safeEnd) {
         audio.pause();
         audio.removeEventListener('timeupdate', handleTimeUpdate);
         if (soloTimeUpdateRef.current === handleTimeUpdate) {
           soloTimeUpdateRef.current = null;
         }
-        setIsPreviewPlaying(false);
+        if (mountedRef.current && reqSeq === soloPlaySeqRef.current) {
+          setIsPreviewPlaying(false);
+        }
       }
     };
     soloTimeUpdateRef.current = handleTimeUpdate;
     audio.addEventListener('timeupdate', handleTimeUpdate);
 
     audio.onerror = () => {
+      if (!mountedRef.current || reqSeq !== soloPlaySeqRef.current) return;
       setFailedAudioUrls(prev => ({ ...prev, [clip.id]: true }));
       setIsPreviewPlaying(false);
     };
 
     setPreviewClipId(clip.id);
     setIsPreviewPlaying(true);
-  };
+  }, [previewClipId, isPreviewPlaying]);
+
+  const playSoloPreviewRef = useRef(playSoloPreview);
+  playSoloPreviewRef.current = playSoloPreview;
 
   // Drag and drop timeline handlers (both reordering and library clip insertion)
   const handleDragStart = (idx: number) => {
@@ -513,12 +523,14 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
       theme = localStorage.getItem(DIRECTOR_LAST_PROMPT_KEY) || '';
     } catch {}
     const { items, refToId } = buildSortItems(movable);
+    sortAbortRef.current?.abort();
     const ctl = new AbortController();
     sortAbortRef.current = ctl;
     setIsSorting(true);
     setSortMsg(null);
     try {
       const res = await callSortClips({ items, theme: theme || undefined }, ctl.signal);
+      if (!mountedRef.current || sortAbortRef.current !== ctl) return;
       if (res.ok === false) {
         setSortMsg(res.code === 'ABORTED' ? { kind: 'info', text: 'AI Sort cancelled.' } : { kind: 'err', text: res.message });
         return;
@@ -532,14 +544,17 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
       replaceClips(applySortOrder(latest, idOrder));
       setSortMsg({ kind: 'ok', text: res.rationale || 'Timeline sequence re-ordered by AI narrative flow.' });
     } finally {
-      setIsSorting(false);
-      if (sortAbortRef.current === ctl) sortAbortRef.current = null;
+      if (sortAbortRef.current === ctl) {
+        sortAbortRef.current = null;
+        if (mountedRef.current) setIsSorting(false);
+      }
     }
   };
 
   // Keyboard navigation & transport hotkeys (Space, Shift+Space, J/K/L, Arrows)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -551,12 +566,22 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
         return;
       }
 
-      if (e.code === 'Space' && !e.ctrlKey && !e.metaKey) {
+      if (e.code === 'Space') {
+        if (
+          target &&
+          (target.tagName === 'BUTTON' ||
+            target.tagName === 'A' ||
+            target.tagName === 'SUMMARY' ||
+            target.getAttribute('role') === 'button' ||
+            target.getAttribute('role') === 'slider')
+        ) {
+          return;
+        }
         e.preventDefault();
         if (e.shiftKey) {
           const targetClip = timelineClips[currentAuditionIndex >= 0 ? currentAuditionIndex : 0];
           if (targetClip) {
-            playSoloPreview(targetClip);
+            void playSoloPreviewRef.current(targetClip);
           }
         } else {
           if (isAuditioning) {
@@ -565,20 +590,20 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
             startAudition();
           }
         }
-      } else if (!e.ctrlKey && !e.metaKey && (e.key === 'k' || e.key === 'K')) {
+      } else if (e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         if (isAuditioning) {
           stopAudition();
         } else if (timelineClips.length > 0) {
           startAudition();
         }
-      } else if (!e.ctrlKey && !e.metaKey && (e.key === 'j' || e.key === 'J' || e.key === 'ArrowLeft')) {
+      } else if (e.key === 'j' || e.key === 'J' || e.key === 'ArrowLeft') {
         e.preventDefault();
         if (timelineClips.length > 0) {
           const prevIdx = Math.max(0, currentAuditionIndex - 1);
           skipAudition(prevIdx);
         }
-      } else if (!e.ctrlKey && !e.metaKey && (e.key === 'l' || e.key === 'L' || e.key === 'ArrowRight')) {
+      } else if (e.key === 'l' || e.key === 'L' || e.key === 'ArrowRight') {
         e.preventDefault();
         if (timelineClips.length > 0) {
           const nextIdx = Math.min(timelineClips.length - 1, currentAuditionIndex + 1);
@@ -605,14 +630,14 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
       className="flex-1 flex flex-col h-full bg-slate-950 text-slate-200 overflow-hidden font-sans"
     >
       {/* ── STUDIO HEADER / TOP METRICS BAR ── */}
-      <header className="px-6 py-4 bg-slate-900/80 border-b border-indigo-500/20 backdrop-blur-md flex flex-wrap items-center justify-between gap-4 flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-indigo-500/15 text-indigo-400 rounded-xl border border-indigo-500/30 shadow-lg">
-            <Film size={22} />
+      <header className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-900/80 border-b border-indigo-500/20 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2.5 bg-indigo-500/15 text-indigo-400 rounded-xl border border-indigo-500/30 shadow-lg flex-shrink-0">
+            <Film size={22} aria-hidden="true" />
           </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight flex items-center gap-2">
                 {MONTAGE_IS_PUBLIC_EDITION ? 'Montage Studio & Highlight Curator' : 'Montage Studio & Audio Documentary Curator'}
               </h1>
               <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono text-[11px] uppercase font-bold border border-indigo-500/30">
@@ -643,9 +668,9 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
           className="w-full lg:flex-none flex flex-col bg-slate-950 min-h-0 min-w-0"
         >
           {/* Timeline Toolbar */}
-          <div className="px-5 py-3 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between gap-2 flex-wrap text-xs">
+          <div className="px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between gap-2 flex-wrap text-xs">
             <div className="flex items-center gap-2">
-              <Layers size={15} className="text-indigo-400" />
+              <Layers size={15} className="text-indigo-400" aria-hidden="true" />
               <h2 className="font-bold text-white text-sm">Sequence Timeline</h2>
               <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono text-[11px]">
                 {timelineClips.length}
@@ -657,88 +682,100 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
               {/* Undo & Redo */}
               <div className="flex items-center gap-0.5 border-r border-slate-800 pr-1.5 mr-1">
                 <button
+                  type="button"
                   onClick={undo}
                   disabled={!canUndo}
-                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-20 transition-colors cursor-pointer"
+                  aria-label="Undo last timeline change"
+                  className="p-1.5 sm:p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Undo last change"
                 >
-                  <Undo2 size={13} />
+                  <Undo2 size={13} aria-hidden="true" />
                 </button>
                 <button
+                  type="button"
                   onClick={redo}
                   disabled={!canRedo}
-                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-20 transition-colors cursor-pointer"
+                  aria-label="Redo timeline change"
+                  className="p-1.5 sm:p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Redo change"
                 >
-                  <Redo2 size={13} />
+                  <Redo2 size={13} aria-hidden="true" />
                 </button>
               </div>
 
               {/* AI Narrative Sort */}
               <button
+                type="button"
                 onClick={runAiSort}
                 disabled={isSorting || timelineClips.length < SORT_MIN_CLIPS}
-                className="flex items-center gap-1.5 px-2.5 py-1 bg-gradient-to-r from-indigo-900/60 to-purple-900/60 hover:from-indigo-800 hover:to-purple-800 text-indigo-200 hover:text-white border border-indigo-500/40 rounded-lg text-[11px] font-semibold transition-all disabled:opacity-30 cursor-pointer shadow-sm mr-1"
+                className="flex items-center gap-1.5 min-h-[34px] sm:min-h-0 px-2.5 py-1 bg-gradient-to-r from-indigo-900/60 to-purple-900/60 hover:from-indigo-800 hover:to-purple-800 text-indigo-200 hover:text-white border border-indigo-500/40 rounded-lg text-[11px] font-semibold transition-all disabled:opacity-30 cursor-pointer shadow-sm mr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 title={`AI Sort: Order ${timelineClips.length} clips into dramatic tension flow`}
               >
-                {isSorting ? <Loader2 size={11} className="animate-spin text-indigo-400" /> : <Wand2 size={11} className="text-amber-400" />}
+                {isSorting ? <Loader2 size={11} className="animate-spin text-indigo-400" aria-hidden="true" /> : <Wand2 size={11} className="text-amber-400" aria-hidden="true" />}
                 <span>AI Sort</span>
               </button>
 
               {!MONTAGE_IS_PUBLIC_EDITION && (
                 <button
+                  type="button"
                   onClick={() => {
                     if (copilot.activePanelNavHandler) {
                       copilot.activePanelNavHandler('ai-copilot');
                     }
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-1 bg-gradient-to-r from-violet-900/60 to-indigo-900/60 hover:from-violet-800 hover:to-indigo-800 text-violet-200 hover:text-white border border-violet-500/40 rounded-lg text-[11px] font-semibold transition-all cursor-pointer shadow-sm mr-1"
+                  className="flex items-center gap-1.5 min-h-[34px] sm:min-h-0 px-2.5 py-1 bg-gradient-to-r from-violet-900/60 to-indigo-900/60 hover:from-violet-800 hover:to-indigo-800 text-violet-200 hover:text-white border border-violet-500/40 rounded-lg text-[11px] font-semibold transition-all cursor-pointer shadow-sm mr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
                   title="Open AI Studio Copilot for this montage reel"
                 >
-                  <Bot size={11} className="text-violet-400" />
+                  <Bot size={11} className="text-violet-400" aria-hidden="true" />
                   <span>AI Producer</span>
                 </button>
               )}
 
               <span className="text-[11px] text-slate-400 flex items-center gap-1 ml-1">
-                <Sparkles size={12} className="text-amber-400" /> Auto-Curate:
+                <Sparkles size={12} className="text-amber-400" aria-hidden="true" /> Auto-Curate:
               </span>
               <button
+                type="button"
                 onClick={() => autoCurate('escalation', availableClips)}
-                className="px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-300 hover:text-white border border-indigo-500/30 rounded-lg text-[11px] font-semibold transition-all cursor-pointer"
+                className="min-h-[34px] sm:min-h-0 px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-300 hover:text-white border border-indigo-500/30 rounded-lg text-[11px] font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 title={MONTAGE_ESCALATION_TOOLTIP}
               >
                 Escalation Arc
               </button>
               <button
+                type="button"
                 onClick={() => autoCurate('target_fit', availableClips)}
-                className="px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-300 hover:text-white border border-indigo-500/30 rounded-lg text-[11px] font-semibold transition-all cursor-pointer"
+                className="min-h-[34px] sm:min-h-0 px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-300 hover:text-white border border-indigo-500/30 rounded-lg text-[11px] font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 title="Automatically fits highest-priority non-excluded clips into selected target length"
               >
                 Fit {targetDurationSec}s
               </button>
               <button
+                type="button"
                 onClick={() => autoCurate('chronological', availableClips)}
-                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-lg text-[11px] font-semibold transition-all cursor-pointer"
+                className="min-h-[34px] sm:min-h-0 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-lg text-[11px] font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 title="Sort sequence in chronological order of recording date and timestamp"
               >
                 Chronological
               </button>
 
               <button
+                type="button"
                 onClick={() => setLayout(DEFAULT_LAYOUT)}
-                className="px-2 py-1 text-[11px] text-slate-400 hover:text-white border border-transparent hover:border-slate-700 rounded-lg cursor-pointer ml-1"
+                className="min-h-[34px] sm:min-h-0 px-2 py-1 text-[11px] text-slate-400 hover:text-white border border-transparent hover:border-slate-700 rounded-lg cursor-pointer ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 title="Reset pane sizes"
               >
                 Reset layout
               </button>
               {timelineClips.length > 0 && (
                 <button
+                  type="button"
                   onClick={clearClips}
-                  className="p-1 hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 border border-transparent hover:border-rose-500/30 rounded-lg text-xs transition-colors cursor-pointer ml-1"
+                  aria-label="Clear timeline"
+                  className="p-1.5 sm:p-1 hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 border border-transparent hover:border-rose-500/30 rounded-lg text-xs transition-colors cursor-pointer ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70"
                   title="Clear timeline"
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={13} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -747,6 +784,7 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
           {/* AI Sort Feedback Banner */}
           {sortMsg && (
             <div
+              role={sortMsg.kind === 'err' ? 'alert' : 'status'}
               className={`px-4 py-2 text-xs border-b flex items-center justify-between gap-2 animate-in fade-in duration-150 ${
                 sortMsg.kind === 'ok'
                   ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300'
@@ -757,22 +795,25 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
             >
               <span className="leading-snug">{sortMsg.text}</span>
               <button
+                type="button"
+                aria-label="Dismiss AI Sort message"
                 onClick={() => setSortMsg(null)}
-                className="text-slate-400 hover:text-white p-0.5 rounded cursor-pointer flex-shrink-0"
+                className="text-slate-400 hover:text-white p-1 rounded cursor-pointer flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70"
               >
-                <X size={13} />
+                <X size={13} aria-hidden="true" />
               </button>
             </div>
           )}
 
           {/* Master Sequence Controls: Silence Gap, Normalization, Micro-fades */}
-          <div className="px-5 py-2.5 bg-slate-900/40 border-b border-slate-800/80 flex items-center justify-between gap-3 flex-wrap text-xs">
+          <div className="px-4 sm:px-5 py-2.5 bg-slate-900/40 border-b border-slate-800/80 flex items-center justify-between gap-3 flex-wrap text-xs">
             {/* Silence gap slider */}
             <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-800 rounded-lg px-3 py-1">
-              <Clock size={13} className="text-indigo-400" />
+              <Clock size={13} className="text-indigo-400" aria-hidden="true" />
               <span className="text-[11px] text-slate-400">Inter-Clip Silence:</span>
               <input
                 type="range"
+                aria-label="Inter-clip silence duration in seconds"
                 min="0.0"
                 max="1.5"
                 step="0.05"
@@ -786,32 +827,34 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
             </div>
 
             {/* Loudness & Micro-fades toggles */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
+                aria-pressed={normalizeAudio}
                 onClick={() => setNormalizeAudio(!normalizeAudio)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 min-h-[34px] sm:min-h-0 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                   normalizeAudio
                     ? 'bg-indigo-950/70 border-indigo-500/60 text-indigo-300 shadow-sm'
                     : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
                 title="Level all clips with broadcast gain matching (~-16 LUFS / -1.0 dB True Peak)"
               >
-                <span className={`w-1.5 h-1.5 rounded-full ${normalizeAudio ? 'bg-indigo-400 animate-pulse' : 'bg-slate-600'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${normalizeAudio ? 'bg-indigo-400 animate-pulse' : 'bg-slate-600'}`} aria-hidden="true" />
                 <span>Norm (~-16 LUFS)</span>
               </button>
 
               <button
                 type="button"
+                aria-pressed={antiClickFades}
                 onClick={() => setAntiClickFades(!antiClickFades)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 min-h-[34px] sm:min-h-0 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 ${
                   antiClickFades
                     ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-300 shadow-sm'
                     : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
                 title="Eliminate digital pops with 18ms raised-cosine boundary micro-fades"
               >
-                <span className={`w-1.5 h-1.5 rounded-full ${antiClickFades ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${antiClickFades ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} aria-hidden="true" />
                 <span>18ms Micro-Fades</span>
               </button>
             </div>
@@ -869,8 +912,10 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
                 </p>
                 <div className="flex gap-2">
                   <button
+                    type="button"
+                    disabled={availableClips.length === 0}
                     onClick={() => autoCurate('escalation', availableClips)}
-                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition-all shadow-md cursor-pointer"
+                    className="min-h-[40px] sm:min-h-0 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold transition-all shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   >
                     Auto-Generate Opening Montage
                   </button>
@@ -984,26 +1029,32 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
               </div>
 
               {/* Status filter tabs */}
-              <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-[11px]">
+              <div role="group" aria-label="Clip availability filter" className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-[11px]">
                 <button
+                  type="button"
+                  aria-pressed={selectedStatusFilter === 'ALL'}
                   onClick={() => setSelectedStatusFilter('ALL')}
-                  className={`px-2.5 py-0.5 rounded-lg font-medium cursor-pointer transition-colors ${
+                  className={`min-h-[32px] sm:min-h-0 px-2.5 py-0.5 rounded-lg font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                     selectedStatusFilter === 'ALL' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   All Status
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={selectedStatusFilter === 'EXISTS'}
                   onClick={() => setSelectedStatusFilter('EXISTS')}
-                  className={`px-2 py-0.5 rounded-lg font-medium cursor-pointer transition-colors ${
+                  className={`min-h-[32px] sm:min-h-0 px-2 py-0.5 rounded-lg font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 ${
                     selectedStatusFilter === 'EXISTS' ? 'bg-emerald-600/30 text-emerald-300 font-bold' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   EXISTS
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={selectedStatusFilter === 'READY_FOR_EXTRACTION'}
                   onClick={() => setSelectedStatusFilter('READY_FOR_EXTRACTION')}
-                  className={`px-2 py-0.5 rounded-lg font-medium cursor-pointer transition-colors ${
+                  className={`min-h-[32px] sm:min-h-0 px-2 py-0.5 rounded-lg font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70 ${
                     selectedStatusFilter === 'READY_FOR_EXTRACTION' ? 'bg-slate-600/30 text-slate-300 font-bold' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -1014,9 +1065,10 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
 
             {/* Search Bar */}
             <div className="relative">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} aria-hidden="true" />
               <input
                 type="text"
+                aria-label="Search clips"
                 placeholder={MONTAGE_SEARCH_PLACEHOLDER}
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
@@ -1024,10 +1076,12 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
               />
               {searchQuery && (
                 <button
+                  type="button"
+                  aria-label="Clear search"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 >
-                  <X size={13} />
+                  <X size={13} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -1038,8 +1092,10 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
                 {MONTAGE_CATEGORY_PRESETS.map(c => (
                   <button
                     key={c.id}
+                    type="button"
+                    aria-pressed={selectedCategory === c.id}
                     onClick={() => setSelectedCategory(c.id)}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+                    className={`min-h-[34px] sm:min-h-0 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 ${
                       selectedCategory === c.id
                         ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
                         : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'
@@ -1053,14 +1109,15 @@ export const MontageStudio: React.FC<{ config?: EnhancedConfig }> = ({ config })
               {/* Hide blacklisted toggle */}
               <button
                 type="button"
+                aria-pressed={hideBlacklisted}
                 onClick={() => setHideBlacklisted(!hideBlacklisted)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 min-h-[34px] sm:min-h-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70 ${
                   hideBlacklisted
                     ? 'bg-rose-950/60 border-rose-500/50 text-rose-300'
                     : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <ShieldAlert size={12} />
+                <ShieldAlert size={12} aria-hidden="true" />
                 <span>Hide Excluded ({blacklistedQuoteIds.length})</span>
               </button>
             </div>
