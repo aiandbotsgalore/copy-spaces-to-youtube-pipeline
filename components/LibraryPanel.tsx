@@ -14,10 +14,14 @@ import {
   deleteCloudSpace,
   extractCloudSpaceIdFromRelease,
   fetchCloudTranscriptText,
+  formatChapterTimestamp,
+  generateCloudSpaceSummary,
   ingestCloudSpaceUrl,
   listCloudSpaces,
   retryCloudSpace,
   triggerCloudTranscribe,
+  updateCloudSpace,
+  type CloudEpisodeSummary,
 } from '../utils/cloudApi';
 import { triggerBlobDownload } from '../utils/zipUtils';
 import {
@@ -137,6 +141,10 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [exportMenuId, setExportMenuId] = useState<number | null>(null);
   const [exportingId, setExportingId] = useState<number | null>(null);
+  const [summariesBySpaceId, setSummariesBySpaceId] = useState<Record<string, CloudEpisodeSummary>>({});
+  const [expandedSummaryId, setExpandedSummaryId] = useState<number | null>(null);
+  const [summaryBusySpaceId, setSummaryBusySpaceId] = useState<string | null>(null);
+  const [applyingTitleSpaceId, setApplyingTitleSpaceId] = useState<string | null>(null);
   const exportMenuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -156,6 +164,52 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [exportMenuId]);
+
+  const handleGenerateSummary = async (release: Release, force = false) => {
+    const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
+    if (!cloudSpaceId) return;
+    setExpandedSummaryId(release.id);
+    setSummaryBusySpaceId(cloudSpaceId);
+    setDispatchMsg(m => {
+      const next = { ...m };
+      delete next[release.id];
+      return next;
+    });
+    try {
+      const res = await generateCloudSpaceSummary(cloudSpaceId, { force });
+      setSummariesBySpaceId(prev => ({ ...prev, [cloudSpaceId]: res.summary }));
+      setDispatchMsg(m => ({
+        ...m,
+        [release.id]: { text: force ? 'Summary & chapters updated.' : 'Summary & chapters ready.' },
+      }));
+    } catch (err) {
+      setDispatchMsg(m => ({
+        ...m,
+        [release.id]: { text: (err as Error).message || 'Could not generate summary right now.', isError: true },
+      }));
+    } finally {
+      setSummaryBusySpaceId(null);
+    }
+  };
+
+  const handleApplySuggestedTitle = async (release: Release, suggestedTitle: string) => {
+    const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
+    const trimmed = suggestedTitle.trim();
+    if (!cloudSpaceId || !trimmed) return;
+    setApplyingTitleSpaceId(cloudSpaceId);
+    try {
+      await updateCloudSpace(cloudSpaceId, { title: trimmed });
+      setReleases(prev => prev.map(r => (r.id === release.id ? { ...r, name: trimmed } : r)));
+      setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Episode title updated.' } }));
+    } catch (err) {
+      setDispatchMsg(m => ({
+        ...m,
+        [release.id]: { text: (err as Error).message || 'Could not update title.', isError: true },
+      }));
+    } finally {
+      setApplyingTitleSpaceId(null);
+    }
+  };
 
   const handleExportCloudTranscript = async (release: Release, format: TranscriptExportFormat) => {
     const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
@@ -251,6 +305,11 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       if (cloudUser) {
         const cloudSpaces = await listCloudSpaces();
         const visibleSpaces = cloudSpaces.filter(s => !(s.status === 'failed' && (!s.parts || s.parts.length === 0)));
+        const nextSummaries: Record<string, CloudEpisodeSummary> = {};
+        for (const s of visibleSpaces) {
+          if (s.summary) nextSummaries[s.id] = s.summary;
+        }
+        setSummariesBySpaceId(nextSummaries);
         const mapped = sortReleasesByRecordedDate(visibleSpaces.map(cloudSpaceToRelease), 'desc');
         setReleases(mapped);
       } else if (canLoadDemo) {
@@ -350,6 +409,13 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         const cloudSpaces = await listCloudSpaces();
         if (cancelled) return;
         const visibleSpaces = cloudSpaces.filter(s => !(s.status === 'failed' && (!s.parts || s.parts.length === 0)));
+        setSummariesBySpaceId(prev => {
+          const next = { ...prev };
+          for (const s of visibleSpaces) {
+            if (s.summary) next[s.id] = s.summary;
+          }
+          return next;
+        });
         const mapped = sortReleasesByRecordedDate(visibleSpaces.map(cloudSpaceToRelease), 'desc');
         setReleases(mapped);
         const completedTrIds = new Set<number>();
@@ -1088,6 +1154,10 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
               const sourceId = parseSourceId(release.body);
               const epDate = episodeDateDisplay(release);
               const workProgress = getEpisodeWorkProgress(release, progressOptions);
+              const cloudSpaceId = cloudUser ? extractCloudSpaceIdFromRelease(release) : null;
+              const epSummary = cloudSpaceId ? summariesBySpaceId[cloudSpaceId] || null : null;
+              const isSummaryOpen = expandedSummaryId === release.id;
+              const isSummaryBusy = Boolean(cloudSpaceId && summaryBusySpaceId === cloudSpaceId);
 
               const isCurrent = current?.id === release.id;
               return (
@@ -1150,6 +1220,37 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 title="Open interactive transcript and sync audio"
                               >
                                 <FileText size={10} /> View Transcript{isMultiPart ? ` (${parts.length} Parts)` : ''}
+                              </button>
+                            )}
+                            {cloudUser && txt && (
+                              <button
+                                type="button"
+                                disabled={isSummaryBusy}
+                                onClick={() => {
+                                  if (epSummary) {
+                                    setExpandedSummaryId(prev => (prev === release.id ? null : release.id));
+                                  } else {
+                                    void handleGenerateSummary(release, false);
+                                  }
+                                }}
+                                aria-expanded={isSummaryOpen}
+                                className={`flex items-center gap-1 text-[11px] px-2 py-0.5 border rounded font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                                  epSummary
+                                    ? 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border-indigo-500/30'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                }`}
+                                title={epSummary ? 'View AI summary, suggested title, and chapters' : 'Generate AI summary, suggested title, and chapters'}
+                              >
+                                {isSummaryBusy
+                                  ? <Loader size={10} className="animate-spin text-indigo-300" />
+                                  : <Sparkles size={10} className={epSummary ? 'text-indigo-300' : 'text-amber-400'} />}
+                                <span>
+                                  {isSummaryBusy
+                                    ? 'Summarizing…'
+                                    : epSummary
+                                      ? `Summary${epSummary.chapters.length > 0 ? ` · ${epSummary.chapters.length}` : ''}`
+                                      : 'Summary'}
+                                </span>
                               </button>
                             )}
                             {cloudUser && txt && (
@@ -1217,6 +1318,96 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                           </div>
                           {!cloudUser && sourceId && (
                             <p className="text-[11px] text-slate-500 mt-0.5 font-mono truncate">ID: {sourceId}</p>
+                          )}
+                          {cloudUser && epSummary && !isSummaryOpen && (
+                            <p className="text-xs text-slate-400 mt-1.5 line-clamp-2 leading-relaxed">
+                              {epSummary.summary}
+                            </p>
+                          )}
+                          {cloudUser && isSummaryOpen && (
+                            <div className="mt-2.5 p-3 bg-slate-950/70 border border-slate-800 rounded-lg space-y-2.5">
+                              {isSummaryBusy && !epSummary ? (
+                                <div className="flex items-center gap-2 text-xs text-slate-400">
+                                  <Loader size={12} className="animate-spin text-indigo-400" />
+                                  <span>Generating summary, title idea, and chapters…</span>
+                                </div>
+                              ) : epSummary ? (
+                                <>
+                                  <div className="flex items-start justify-between gap-2">
+                                    <p className="text-xs text-slate-200 leading-relaxed">{epSummary.summary}</p>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleGenerateSummary(release, true)}
+                                      disabled={isSummaryBusy}
+                                      className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                                      title="Regenerate summary and chapters"
+                                    >
+                                      <RefreshCw size={10} className={isSummaryBusy ? 'animate-spin' : ''} />
+                                      <span>Refresh</span>
+                                    </button>
+                                  </div>
+                                  {epSummary.suggestedTitle && epSummary.suggestedTitle !== (release.name || '').trim() && (
+                                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 flex-wrap">
+                                      <div className="min-w-0 text-[11px] text-slate-400">
+                                        <span className="text-slate-500 mr-1.5">Suggested title:</span>
+                                        <span className="text-slate-200 font-medium">{epSummary.suggestedTitle}</span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(cloudSpaceId && applyingTitleSpaceId === cloudSpaceId)}
+                                        onClick={() => void handleApplySuggestedTitle(release, epSummary.suggestedTitle)}
+                                        className="flex-shrink-0 px-2 py-1 text-[11px] font-medium bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 rounded transition-colors cursor-pointer disabled:opacity-50"
+                                      >
+                                        {cloudSpaceId && applyingTitleSpaceId === cloudSpaceId ? 'Saving…' : 'Use Title'}
+                                      </button>
+                                    </div>
+                                  )}
+                                  {epSummary.chapters.length > 0 && (
+                                    <div className="pt-2 border-t border-slate-800/80">
+                                      <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                                        Chapters ({epSummary.chapters.length})
+                                      </p>
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                        {epSummary.chapters.map((ch, idx) => {
+                                          const stitched = isMultiPart
+                                            ? parts
+                                                .filter(item => Boolean(item.mp3Asset?.browser_download_url))
+                                                .map(item => ({
+                                                  partNumber: item.partNumber,
+                                                  label: item.label,
+                                                  audioUrl: item.mp3Asset!.browser_download_url,
+                                                  startSec: item.partStartSec ?? 0,
+                                                  endSec: item.partEndSec ?? null,
+                                                  durationSec: item.durationSec,
+                                                }))
+                                            : undefined;
+                                          return (
+                                            <button
+                                              key={`${ch.startSec}-${idx}`}
+                                              type="button"
+                                              disabled={!mp3}
+                                              onClick={() => mp3 && play({
+                                                id: release.id,
+                                                baseTitle: release.name || release.tag_name,
+                                                title: isMultiPart ? `${release.name || release.tag_name} (Part 1)` : (release.name || release.tag_name),
+                                                audioUrl: mp3.browser_download_url,
+                                                parts: stitched && stitched.length > 1 ? stitched : undefined,
+                                              }, ch.startSec)}
+                                              className="flex items-start gap-2 text-left px-2 py-1.5 rounded-md bg-slate-900/90 hover:bg-slate-800 border border-slate-800/90 transition-colors cursor-pointer disabled:opacity-60"
+                                            >
+                                              <span className="font-mono text-[11px] text-indigo-300 flex-shrink-0 mt-0.5">
+                                                {formatChapterTimestamp(ch.startSec)}
+                                              </span>
+                                              <span className="text-xs text-slate-200 truncate">{ch.title}</span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+                                </>
+                              ) : null}
+                            </div>
                           )}
                           {isMultiPart && (
                             <div className="flex items-center gap-1.5 flex-wrap mt-2.5 pt-2 border-t border-slate-800/60">

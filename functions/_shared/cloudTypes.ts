@@ -98,6 +98,10 @@ export interface CloudEnv {
   DIRECTOR_MODEL?: string;
   DIRECTOR_DAILY_USER_LIMIT?: string;
   DIRECTOR_DAILY_GLOBAL_LIMIT?: string;
+  GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;
   SENTRY_RELEASE?: string;
@@ -236,4 +240,14 @@ export interface CloudWatcherRow {
   last_error: string | null;
   spaces_queued_count: number;
   created_at: string;
+}
+
+export interface CloudSpaceSummaryRow {
+  space_id: string;
+  user_id: string;
+  summary: string;
+  suggested_title: string;
+  chapters_json: string;
+  model: string;
+  updated_at: string;
 }

@@ -6,6 +6,7 @@
  *   - clips.xml           (non-cleared highlight clips only)
  */
 import { buildTriFeedRss, type FeedKind, type SpaceWithParts } from '../../_shared/rssBuilder';
+import { listUserSpaceSummariesMap } from '../../_shared/cloudSummaries';
 import type {
   CloudClipRow,
   CloudEnv,
@@ -65,7 +66,7 @@ async function handleFeedRequest(
       .all<CloudClipRow>();
     clips = clipRes.results || [];
   } else {
-    const [spaceRes, partRes] = await Promise.all([
+    const [spaceRes, partRes, summariesMap] = await Promise.all([
       db
         .prepare(
           `SELECT * FROM spaces
@@ -90,6 +91,7 @@ async function handleFeedRequest(
         )
         .bind(user.id)
         .all<CloudSpacePartRow>(),
+      listUserSpaceSummariesMap(db, user.id),
     ]);
 
     const partMap = new Map<string, CloudSpacePartRow[]>();
@@ -102,6 +104,7 @@ async function handleFeedRequest(
     spacesWithParts = (spaceRes.results || []).map(space => ({
       space,
       parts: partMap.get(space.id) || [],
+      summary: summariesMap.get(space.id) || null,
     }));
   }
 

@@ -24,6 +24,7 @@ import {
   LIVE_WAIT_MAX_HOURS,
   sanitizeUserFacingError,
 } from '../../../_shared/cloudRetry';
+import { generateAndSaveSpaceSummary, isSummaryAiConfigured } from '../../../_shared/cloudSummaries';
 import { enqueueCloudTranscription } from '../../../_shared/cloudTranscribe';
 import type { CloudEnv, CloudIngestJobRow, D1Result, PagesEventContext } from '../../../_shared/cloudTypes';
 import { isSafeScopedR2Key, normalizeStoredAudioMime } from '../../../_shared/cloudUrlPolicy';
@@ -373,6 +374,15 @@ export const onRequestPost = async (context: PagesEventContext<CloudEnv>): Promi
     }
     if (isZeroChanges(batchRes[0])) {
       return jsonResponse({ ok: true, duplicate: true });
+    }
+    if (context.env.CLOUD_R2 && isSummaryAiConfigured(context.env)) {
+      context.waitUntil(
+        generateAndSaveSpaceSummary(context.env, {
+          spaceId: job.space_id,
+          userId: job.user_id,
+          transcriptR2Key: trKey,
+        }).catch(() => {})
+      );
     }
     return jsonResponse({ ok: true, status: 'ready', transcriptKey: trKey });
   }

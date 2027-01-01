@@ -21,13 +21,18 @@ import {
   deleteCloudSpeaker,
   extractCloudSpaceIdFromRelease,
   fetchCloudSearchIndex,
+  fetchCloudSpaceSummary,
   fetchCloudTranscriptText,
+  formatChapterTimestamp,
+  generateCloudSpaceSummary,
   listCloudSpaces,
   listCloudSpeakers,
   searchCloudTranscripts,
   triggerCloudTranscribe,
+  updateCloudSpace,
   updateCloudTranscriptSpeakers,
   upsertCloudSpeaker,
+  type CloudEpisodeSummary,
   type CloudUserSpeaker,
 } from '../utils/cloudApi';
 import {
@@ -522,6 +527,12 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const [globalIndexError, setGlobalIndexError] = useState('');
   const [summaryIndex, setSummaryIndex] = useState<EpisodeSummary[] | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
+  const [cloudSummary, setCloudSummary] = useState<CloudEpisodeSummary | null>(null);
+  const [cloudSummaryAiConfigured, setCloudSummaryAiConfigured] = useState<boolean | null>(null);
+  const [cloudSummaryGenerating, setCloudSummaryGenerating] = useState(false);
+  const [cloudSummaryApplyingTitle, setCloudSummaryApplyingTitle] = useState(false);
+  const [cloudSummaryError, setCloudSummaryError] = useState('');
+  const [cloudSummaryOpen, setCloudSummaryOpen] = useState(false);
   const searchWorkerRef = useRef<SearchWorkerClient | null>(null);
   const [workerSearchResults, setWorkerSearchResults] = useState<GlobalSearchResult[] | null>(null);
   const [workerSearching, setWorkerSearching] = useState(false);
@@ -1334,6 +1345,62 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     () => (activeCloudUserId && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null),
     [activeCloudUserId, selectedRelease],
   );
+
+  useEffect(() => {
+    setCloudSummary(null);
+    setCloudSummaryError('');
+    setCloudSummaryOpen(false);
+    if (!selectedCloudSpaceId) {
+      setCloudSummaryAiConfigured(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchCloudSpaceSummary(selectedCloudSpaceId)
+      .then(res => {
+        if (cancelled) return;
+        setCloudSummaryAiConfigured(res.aiConfigured);
+        setCloudSummary(res.summary);
+      })
+      .catch(() => {
+        if (!cancelled) setCloudSummaryAiConfigured(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCloudSpaceId]);
+
+  const handleGenerateCloudSummary = useCallback(async (force = false) => {
+    if (!selectedCloudSpaceId) return;
+    setCloudSummaryGenerating(true);
+    setCloudSummaryError('');
+    setCloudSummaryOpen(true);
+    try {
+      const res = await generateCloudSpaceSummary(selectedCloudSpaceId, { force });
+      setCloudSummary(res.summary);
+    } catch (err) {
+      setCloudSummaryError((err as Error).message || 'Could not generate summary right now.');
+    } finally {
+      setCloudSummaryGenerating(false);
+    }
+  }, [selectedCloudSpaceId]);
+
+  const handleApplyCloudSuggestedTitle = useCallback(async (suggestedTitle: string) => {
+    if (!selectedCloudSpaceId || !selectedRelease) return;
+    const trimmed = suggestedTitle.trim();
+    if (!trimmed) return;
+    setCloudSummaryApplyingTitle(true);
+    setCloudSummaryError('');
+    try {
+      await updateCloudSpace(selectedCloudSpaceId, { title: trimmed });
+      setReleases(prev => prev.map(r => (r.id === selectedRelease.id ? { ...r, name: trimmed } : r)));
+      setSaveGitHubSuccess('Episode title updated.');
+      window.setTimeout(() => setSaveGitHubSuccess(''), 3000);
+    } catch (err) {
+      setCloudSummaryError((err as Error).message || 'Could not update title.');
+    } finally {
+      setCloudSummaryApplyingTitle(false);
+    }
+  }, [selectedCloudSpaceId, selectedRelease]);
   const effectiveSavedSpeakers = activeCloudUserId ? cloudSavedSpeakers : savedSpeakers;
   const suggestedHostSpeakers = useMemo(() => {
     if (!activeCloudUserId || !selectedHost) return [];
@@ -5987,6 +6054,103 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div>
                   )}
 
+                  {selectedCloudSpaceId && hasLoadedTranscript && (cloudSummary || cloudSummaryAiConfigured !== false || cloudSummaryGenerating || cloudSummaryError) && (
+                    <div className="mx-3 sm:mx-4 md:mx-6 mt-2.5 rounded-xl border border-slate-800 bg-slate-900/75 overflow-hidden">
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (cloudSummary) {
+                              setCloudSummaryOpen(prev => !prev);
+                            } else if (!cloudSummaryGenerating) {
+                              void handleGenerateCloudSummary(false);
+                            }
+                          }}
+                          aria-expanded={cloudSummaryOpen}
+                          className="flex items-center gap-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer min-w-0"
+                        >
+                          {cloudSummaryGenerating
+                            ? <Loader size={13} className="animate-spin text-indigo-400 flex-shrink-0" />
+                            : <Sparkles size={13} className={cloudSummary ? 'text-indigo-400 flex-shrink-0' : 'text-amber-400 flex-shrink-0'} />}
+                          <span className="truncate">
+                            {cloudSummaryGenerating
+                              ? 'Generating summary & chapters…'
+                              : cloudSummary
+                                ? `AI Summary${cloudSummary.chapters.length > 0 ? ` · ${cloudSummary.chapters.length} chapters` : ''}`
+                                : 'Generate AI Summary & Chapters'}
+                          </span>
+                          {cloudSummary && (
+                            <ChevronDown size={13} className={`text-slate-400 transition-transform flex-shrink-0 ${cloudSummaryOpen ? 'rotate-180' : ''}`} />
+                          )}
+                        </button>
+                        {cloudSummary && (
+                          <button
+                            type="button"
+                            disabled={cloudSummaryGenerating}
+                            onClick={() => void handleGenerateCloudSummary(true)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                            title="Regenerate summary and chapters"
+                          >
+                            <RefreshCw size={10} className={cloudSummaryGenerating ? 'animate-spin' : ''} />
+                            <span>Refresh</span>
+                          </button>
+                        )}
+                      </div>
+                      {cloudSummary && !cloudSummaryOpen && (
+                        <p className="px-3 pb-2.5 text-xs text-slate-400 line-clamp-1">
+                          {cloudSummary.summary}
+                        </p>
+                      )}
+                      {cloudSummaryError && (
+                        <div className="px-3 pb-2.5 text-xs text-rose-400 flex items-center gap-1.5">
+                          <AlertCircle size={12} className="flex-shrink-0" />
+                          <span>{cloudSummaryError}</span>
+                        </div>
+                      )}
+                      {cloudSummary && cloudSummaryOpen && (
+                        <div className="px-3 pb-3 pt-1 border-t border-slate-800/80 space-y-2.5">
+                          <p className="text-xs text-slate-200 leading-relaxed">{cloudSummary.summary}</p>
+                          {cloudSummary.suggestedTitle && cloudSummary.suggestedTitle !== (selectedRelease.name || '').trim() && (
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70 flex-wrap">
+                              <span className="text-[11px] text-slate-400">
+                                <span className="text-slate-500 mr-1.5">Suggested title:</span>
+                                <span className="text-slate-200 font-medium">{cloudSummary.suggestedTitle}</span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={cloudSummaryApplyingTitle}
+                                onClick={() => void handleApplyCloudSuggestedTitle(cloudSummary.suggestedTitle)}
+                                className="px-2 py-1 text-[11px] font-medium rounded-md bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                {cloudSummaryApplyingTitle ? 'Saving…' : 'Use Title'}
+                              </button>
+                            </div>
+                          )}
+                          {cloudSummary.chapters.length > 0 && (
+                            <div className="pt-2 border-t border-slate-800/70">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                                {cloudSummary.chapters.map((ch, idx) => (
+                                  <button
+                                    key={`${ch.startSec}-${idx}`}
+                                    type="button"
+                                    onClick={() => handlePlayUtterance(ch.startSec)}
+                                    className="flex items-start gap-2 text-left px-2.5 py-1.5 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-800 transition-colors cursor-pointer"
+                                    title={ch.summary || `Jump to ${formatChapterTimestamp(ch.startSec)}`}
+                                  >
+                                    <span className="font-mono text-[11px] text-indigo-300 flex-shrink-0 mt-0.5">
+                                      {formatChapterTimestamp(ch.startSec)}
+                                    </span>
+                                    <span className="text-xs text-slate-200 truncate">{ch.title}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {mp3Asset && (
                     <div className={`sp-wave ${mobileToolsOpen ? 'block' : 'hidden sm:block'}`} aria-label="Audio timeline">
                       <div className="sp-wave-caption"><span>EPISODE TIMELINE · {utterances.length} turns</span><span>{isCurrentEpisodePlaying ? 'PLAYING' : 'READY'}</span></div>
@@ -6721,7 +6885,52 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           <a className="sp-module-action" href={selectedRelease.html_url} target="_blank" rel="noopener noreferrer"><ExternalLink size={13}/> View source <ArrowRight size={13}/></a>
                         </div>}
                       </section>
-                      {!demoMode && (
+                      {selectedCloudSpaceId && hasLoadedTranscript && (
+                        <section className="sp-module">
+                          <button className="sp-module-h" onClick={() => toggleSection('actions')} aria-expanded={layout.sections.actions}>AI Summary <ChevronDown size={15}/></button>
+                          {layout.sections.actions && <div className="sp-module-content space-y-2">
+                            {cloudSummary ? (
+                              <>
+                                <p className="text-xs text-slate-300 leading-relaxed">{cloudSummary.summary}</p>
+                                {cloudSummary.suggestedTitle && cloudSummary.suggestedTitle !== (selectedRelease.name || '').trim() && (
+                                  <button
+                                    type="button"
+                                    disabled={cloudSummaryApplyingTitle}
+                                    className="sp-module-action"
+                                    onClick={() => void handleApplyCloudSuggestedTitle(cloudSummary.suggestedTitle)}
+                                  >
+                                    <Pencil size={12} />
+                                    <span className="truncate flex-1">Use "{cloudSummary.suggestedTitle}"</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={cloudSummaryGenerating}
+                                  className="sp-small-btn"
+                                  onClick={() => void handleGenerateCloudSummary(true)}
+                                >
+                                  <RefreshCw size={11} className={cloudSummaryGenerating ? 'animate-spin' : ''} />
+                                  {cloudSummaryGenerating ? 'Refreshing…' : 'Refresh summary'}
+                                </button>
+                              </>
+                            ) : cloudSummaryAiConfigured === false ? (
+                              <p className="sp-inspector-note">AI summaries are not configured on this server yet.</p>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!utterances.length || cloudSummaryGenerating}
+                                className="sp-module-action"
+                                onClick={() => void handleGenerateCloudSummary(false)}
+                              >
+                                {cloudSummaryGenerating ? <Loader size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                                <span>{cloudSummaryGenerating ? 'Generating…' : 'Generate Summary & Chapters'}</span>
+                                <ArrowRight size={13} />
+                              </button>
+                            )}
+                          </div>}
+                        </section>
+                      )}
+                      {!demoMode && !selectedCloudSpaceId && (
                         <section className="sp-module">
                           <button className="sp-module-h" onClick={() => toggleSection('actions')} aria-expanded={layout.sections.actions}>Quick Actions <ChevronDown size={15}/></button>
                           {layout.sections.actions && <div className="sp-module-content">
@@ -6751,9 +6960,50 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div></div>
                   )}
                   {layout.inspectorTab==='chapters' && <div className="sp-module"><div className="sp-module-content">
-                    <p className="sp-inspector-note">{demoMode ? 'Jump straight to high-activity moments in the transcript timeline.' : 'Use AI Copilot to generate a source-linked chapter outline, or jump to a location in the transcript timeline.'}</p>
-                    {!demoMode && (
-                      <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Build a chronological chapter outline with accurate timestamps for this transcript.')}><BookOpen size={13}/> Generate chapters <ArrowRight size={13}/></button>
+                    {selectedCloudSpaceId ? (
+                      <>
+                        {cloudSummary && cloudSummary.chapters.length > 0 ? (
+                          <div className="space-y-1">
+                            {cloudSummary.chapters.map((ch, idx) => (
+                              <button
+                                key={`${ch.startSec}-${idx}`}
+                                type="button"
+                                className="sp-module-action"
+                                onClick={() => handlePlayUtterance(ch.startSec)}
+                                title={ch.summary || ch.title}
+                              >
+                                <span className="font-mono text-[11px] text-indigo-300 flex-shrink-0">{formatChapterTimestamp(ch.startSec)}</span>
+                                <span className="truncate flex-1">{ch.title}</span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="sp-inspector-note">
+                            {cloudSummaryAiConfigured === false
+                              ? 'Jump straight to high-activity moments in the timeline.'
+                              : 'Generate timestamped chapters from this transcript to jump right to each topic.'}
+                          </p>
+                        )}
+                        {cloudSummaryAiConfigured !== false && (
+                          <button
+                            type="button"
+                            className="sp-module-action mt-2"
+                            disabled={!utterances.length || cloudSummaryGenerating}
+                            onClick={() => void handleGenerateCloudSummary(Boolean(cloudSummary))}
+                          >
+                            {cloudSummaryGenerating ? <Loader size={13} className="animate-spin" /> : <BookOpen size={13} />}
+                            <span>{cloudSummaryGenerating ? 'Generating…' : cloudSummary ? 'Regenerate chapters' : 'Generate chapters'}</span>
+                            <ArrowRight size={13} />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <p className="sp-inspector-note">{demoMode ? 'Jump straight to high-activity moments in the transcript timeline.' : 'Use AI Copilot to generate a source-linked chapter outline, or jump to a location in the transcript timeline.'}</p>
+                        {!demoMode && (
+                          <button className="sp-module-action" disabled={!utterances.length||copilot.loading} onClick={() => askEpisodeCopilot('Build a chronological chapter outline with accurate timestamps for this transcript.')}><BookOpen size={13}/> Generate chapters <ArrowRight size={13}/></button>
+                        )}
+                      </>
                     )}
                     {conversationHeatmap.filter(bucket=>bucket.isHot).slice(0,12).map(bucket=><button key={bucket.index} className="sp-module-action" onClick={()=>handlePlayUtterance(bucket.startSec)}><Clock size={13}/>{bucket.label}<span className="text-slate-400 ml-auto">{bucket.count} turns</span></button>)}
                   </div></div>}

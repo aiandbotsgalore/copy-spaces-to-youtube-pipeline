@@ -5,6 +5,7 @@
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../_shared/cloudAuth';
 import { sanitizeUserFacingError } from '../../../_shared/cloudRetry';
+import { listUserSpaceSummariesMap } from '../../../_shared/cloudSummaries';
 import type { CloudEnv, CloudSpacePartRow, CloudSpaceRow, PagesEventContext } from '../../../_shared/cloudTypes';
 import { extensionForMime } from '../../../_shared/cloudUrlPolicy';
 
@@ -32,7 +33,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
     return jsonResponse({ ok: true, spaces: [] });
   }
 
-  const [partsRes, jobsRes] = await Promise.all([
+  const [partsRes, jobsRes, summariesMap] = await Promise.all([
     db
       .prepare(
         `SELECT p.*
@@ -63,6 +64,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         started_at: string | null;
         created_at: string;
       }>(),
+    listUserSpaceSummariesMap(db, user.id),
   ]);
 
   type JobSummary = {
@@ -186,6 +188,7 @@ export const onRequestGet = async (context: PagesEventContext<CloudEnv>): Promis
         audioClearedAt: s.audio_cleared_at,
         totalBytes: s.total_bytes,
         createdAt: s.created_at,
+        summary: summariesMap.get(s.id) || null,
         parts: audioCleared ? [] : (partsBySpace.get(s.id) || []),
       };
     }),

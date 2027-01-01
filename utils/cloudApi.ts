@@ -47,6 +47,21 @@ export interface CloudSpacePart {
   downloadUrl: string;
 }
 
+export interface CloudChapterMarker {
+  startSec: number;
+  title: string;
+  summary?: string;
+}
+
+export interface CloudEpisodeSummary {
+  spaceId: string;
+  summary: string;
+  suggestedTitle: string;
+  chapters: CloudChapterMarker[];
+  model: string;
+  updatedAt: string;
+}
+
 export interface CloudSpace {
   id: string;
   sourceUrl: string | null;
@@ -76,6 +91,7 @@ export interface CloudSpace {
   audioClearedAt: string | null;
   totalBytes: number;
   createdAt: string;
+  summary?: CloudEpisodeSummary | null;
   parts: CloudSpacePart[];
 }
 
@@ -492,6 +508,46 @@ export async function fetchCloudTranscriptText(spaceId: string): Promise<string 
   const text = await res.text();
   if (/^\s*<!doctype\s+html/i.test(text) || /^\s*<html[\s>]/i.test(text)) return null;
   return text;
+}
+
+export async function fetchCloudSpaceSummary(spaceId: string): Promise<{
+  aiConfigured: boolean;
+  hasTranscript: boolean;
+  summary: CloudEpisodeSummary | null;
+}> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/summary`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function generateCloudSpaceSummary(
+  spaceId: string,
+  options?: { force?: boolean }
+): Promise<{
+  ok: boolean;
+  cached: boolean;
+  summary: CloudEpisodeSummary;
+}> {
+  const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/summary`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ force: Boolean(options?.force) }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export function formatChapterTimestamp(totalSeconds: number): string {
+  const secs = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0;
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 export interface CloudUserSpeaker {

@@ -278,3 +278,17 @@ CREATE TABLE IF NOT EXISTS user_speakers (
 
 CREATE INDEX IF NOT EXISTS idx_user_speakers_user_recent
   ON user_speakers(user_id, use_count DESC, last_used_at DESC);
+
+-- Per-Space AI episode summaries, suggested titles, and timestamped chapters (strictly scoped by user_id)
+CREATE TABLE IF NOT EXISTS space_summaries (
+  space_id TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  summary TEXT NOT NULL,
+  suggested_title TEXT NOT NULL DEFAULT '',
+  chapters_json TEXT NOT NULL DEFAULT '[]',
+  model TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_space_summaries_user_updated
+  ON space_summaries(user_id, updated_at DESC);

@@ -9,6 +9,7 @@
  * so renaming a user's podcast slug never breaks YouTube/Apple Podcasts enclosures.
  */
 import type { CloudClipRow, CloudSpacePartRow, CloudSpaceRow, CloudUserRow } from './cloudTypes';
+import { buildRssDescriptionWithSummary, type CloudEpisodeSummary } from './cloudSummaries';
 import { extensionForMime } from './cloudUrlPolicy';
 
 export type FeedKind = 'podcast.xml' | 'podcast_archive.xml' | 'clips.xml';
@@ -48,6 +49,7 @@ function toRfc2822(iso: string): string {
 export interface SpaceWithParts {
   space: CloudSpaceRow;
   parts: CloudSpacePartRow[];
+  summary?: CloudEpisodeSummary | null;
 }
 
 export interface BuildRssInput {
@@ -103,7 +105,7 @@ export function buildTriFeedRss(input: BuildRssInput): string {
       .filter(entry => (feed === 'podcast.xml' ? entry.space.youtube_status === 'approved' : true))
       .sort((a, b) => (Date.parse(b.space.recorded_at) || 0) - (Date.parse(a.space.recorded_at) || 0));
 
-    for (const { space, parts } of eligibleSpaces) {
+    for (const { space, parts, summary } of eligibleSpaces) {
       const sortedParts = [...parts].sort((a, b) => a.part_number - b.part_number);
       for (const part of sortedParts) {
         if (part.size_bytes <= 0) continue;
@@ -124,7 +126,13 @@ export function buildTriFeedRss(input: BuildRssInput): string {
             ? ` ${part.label || `(Part ${part.part_number})`}`
             : '';
         const itemTitle = `${space.title}${labelSuffix}`.trim();
-        const desc = space.description?.trim() || (space.host_handle ? `Hosted by @${space.host_handle}` : 'Archived Space');
+        const desc = buildRssDescriptionWithSummary({
+          customDescription: space.description,
+          hostHandle: space.host_handle,
+          summary: summary || null,
+          partStartSec: sortedParts.length > 1 ? part.start_sec : 0,
+          partEndSec: sortedParts.length > 1 ? part.end_sec : null,
+        });
 
         items.push(
           [
