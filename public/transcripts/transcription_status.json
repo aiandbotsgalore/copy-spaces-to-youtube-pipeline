@@ -1,42 +1,18 @@
 {
-  "last_updated": "2027-01-01T07:56:10.174844+00:00",
+  "last_updated": "2027-01-01T08:00:25.096787+00:00",
   "total_episodes_with_audio": 1126,
-  "transcribed_count": 1108,
-  "untranscribed_count": 18,
+  "transcribed_count": 1111,
+  "untranscribed_count": 15,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 18,
+  "recent_untranscribed_count": 15,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 98.4,
+  "percent_complete": 98.7,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261229_1qVMEkRKVBqqBp",
-      "name": "7 hells | 7 heavens |",
-      "date": "Dec 29, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 307030829
-    },
-    {
-      "tag": "20261228_1VNdXnYkOpegyW",
-      "name": "Flat Earthers are Feds or Fools! Change my mind!!! 2026-12-28 01:32",
-      "date": "Dec 28, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 196552713
-    },
-    {
-      "tag": "20261227_1aWaMjlMWJVXnP",
-      "name": "Flat Earth Takeover 2026-12-28 01:08",
-      "date": "Dec 27, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 63116671
-    },
     {
       "tag": "20261227_1AMNlpnYEWLOdv",
       "name": "UFOx_THE_EARTH_IS_A_GLOBE_2026-12-28_00_00",
