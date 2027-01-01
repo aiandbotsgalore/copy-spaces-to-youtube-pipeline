@@ -1,13 +1,13 @@
 {
-  "last_updated": "2027-01-01T05:18:10.342168+00:00",
+  "last_updated": "2027-01-01T07:56:10.174844+00:00",
   "total_episodes_with_audio": 1126,
-  "transcribed_count": 1106,
-  "untranscribed_count": 20,
+  "transcribed_count": 1108,
+  "untranscribed_count": 18,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 20,
+  "recent_untranscribed_count": 18,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 98.2,
+  "percent_complete": 98.4,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
@@ -20,22 +20,6 @@
       "is_recent": true,
       "mp3_count": 1,
       "total_audio_bytes": 307030829
-    },
-    {
-      "tag": "20261228_1KoNZezBeEmkMY",
-      "name": "UFO COLD COFFEE",
-      "date": "Dec 28, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 54383347
-    },
-    {
-      "tag": "20261228_1evrJgozRkJRbp",
-      "name": "MIDNIGHT SEANCE \ud83d\udc7e 2026-12-28 06:05",
-      "date": "Dec 28, 2026",
-      "is_recent": true,
-      "mp3_count": 1,
-      "total_audio_bytes": 23166653
     },
     {
       "tag": "20261228_1VNdXnYkOpegyW",
