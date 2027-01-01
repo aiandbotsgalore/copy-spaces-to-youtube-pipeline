@@ -47,7 +47,7 @@
 ### Phase 2 — Pro Transcript, Speaker & AI Workspace
 - [x] **Fast Cross-Space Transcript Search** (`5e902a490`):
   - Audit cloud transcript search across all of a signed-in user's ready Spaces (`TranscriptPanel` / search overlay in public mode) so users can search keywords across their entire cloud library, jump straight to the exact timestamp, and play audio immediately.
-- [ ] **Effortless Speaker Renaming & Per-User Voice Memory:**
+- [x] **Effortless Speaker Renaming & Per-User Voice Memory** (`1c6ab0904`):
   - Verify 1-click inline speaker renaming saves cleanly to the user's cloud transcript in R2/D1 and persists across reloads.
   - Add lightweight per-user speaker name suggestions/memory (scoped strictly per signed-in `user_id` in D1 — zero cross-user leakage!) so recurring hosts/co-hosts auto-suggest cleanly on new Spaces.
 - [ ] **1-Click Transcript Exports:**
