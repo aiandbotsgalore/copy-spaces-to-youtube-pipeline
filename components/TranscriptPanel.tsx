@@ -19,8 +19,10 @@ import { useCloudAuth } from '../contexts/AuthContext';
 import {
   cloudSpaceToRelease,
   extractCloudSpaceIdFromRelease,
+  fetchCloudSearchIndex,
   fetchCloudTranscriptText,
   listCloudSpaces,
+  searchCloudTranscripts,
   triggerCloudTranscribe,
   updateCloudTranscriptSpeakers,
 } from '../utils/cloudApi';
@@ -60,7 +62,7 @@ import { useCopilot } from '../contexts/CopilotContext';
 import { appDialog } from '../contexts/DialogContext';
 import { fetchJsonCandidates } from '../utils/safeFetch';
 import { isAudioCached, cacheAudioFile, removeCachedAudio } from '../utils/audioCache';
-import { toSliceableUrl } from '../utils/audioUrl';
+import { toSliceableUrl, isSameOriginCloudMediaUrl } from '../utils/audioUrl';
 import {
   formatSeconds,
   SPEAKER_COLOR_MAP,
@@ -1354,25 +1356,62 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   const summaryAttemptedKeyRef = useRef<string | null>(null);
   const globalIndexAttemptedKeyRef = useRef<string | null>(null);
-  const repoIndexKey = `${owner}/${repo}`;
+  const activeCloudUserId = cloudUser?.id ?? null;
+  const repoIndexKey = activeCloudUserId ? `cloud:${activeCloudUserId}` : `${owner}/${repo}`;
+
+  const prevCloudUserIdRef = useRef<string | null>(activeCloudUserId);
+  useEffect(() => {
+    if (prevCloudUserIdRef.current !== activeCloudUserId) {
+      prevCloudUserIdRef.current = activeCloudUserId;
+      summaryAttemptedKeyRef.current = null;
+      globalIndexAttemptedKeyRef.current = null;
+      setSummaryIndex(null);
+      setGlobalIndex(null);
+      setGlobalIndexError('');
+      setServerSearchResults(null);
+      setSearchFallbackNotice(null);
+      setWorkerSearchResults(null);
+    }
+  }, [activeCloudUserId]);
 
   const loadGlobalIndex = useCallback(async (force = false) => {
-    if (globalIndex || globalIndexLoading) return;
-    if (!force && globalIndexAttemptedKeyRef.current === repoIndexKey) return;
+    if (globalIndexLoading) return;
+    if (!force && (globalIndex || globalIndexAttemptedKeyRef.current === repoIndexKey)) return;
     globalIndexAttemptedKeyRef.current = repoIndexKey;
     setGlobalIndexLoading(true);
     setGlobalIndexError('');
     try {
-      const data = await fetchSearchIndex(owner, repo);
-      setGlobalIndex(data);
+      if (activeCloudUserId) {
+        const res = await fetchCloudSearchIndex();
+        const mapped: SearchIndexEpisode[] = (res.summaries || []).map(ep => ({
+          release_id: ep.release_id,
+          release_tag: ep.release_tag,
+          title: ep.title,
+          published_at: ep.published_at,
+          audio_url: ep.audio_url,
+          segment_count: ep.segment_count,
+          segments: [],
+        }));
+        setSummaryIndex(res.summaries || []);
+        setGlobalIndex(mapped);
+        if (res.partial) {
+          setSearchFallbackNotice(
+            `Showing your ${res.scannedSpaces ?? 40} most recent transcribed Spaces (${res.totalSpaces ?? 'more'} total). Filter by host or episode to search older ones.`
+          );
+        }
+      } else {
+        const data = await fetchSearchIndex(owner, repo);
+        setGlobalIndex(data);
+      }
     } catch (e) {
       setGlobalIndexError((e as Error).message);
     } finally {
       setGlobalIndexLoading(false);
     }
-  }, [globalIndex, globalIndexLoading, owner, repo, repoIndexKey]);
+  }, [activeCloudUserId, globalIndex, globalIndexLoading, owner, repo, repoIndexKey]);
 
   const loadSegmentsForEpisodes = useCallback(async (tags: string[]) => {
+    if (activeCloudUserId) return;
     const limitedTags = tags.slice(0, 5);
     const needed = limitedTags.filter(tag => !EPISODE_SEGMENTS_CACHE.has(tag));
     if (needed.length > 0) {
@@ -1394,26 +1433,42 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         return ep;
       });
     });
-  }, [owner, repo]);
+  }, [activeCloudUserId, owner, repo]);
 
   const loadSummaryIndex = useCallback(async (force = false) => {
-    if (cloudUser) return;
-    if (summaryIndex || summaryLoading) return;
-    if (!force && summaryAttemptedKeyRef.current === repoIndexKey) return;
+    if (summaryLoading) return;
+    if (!force && (summaryIndex || summaryAttemptedKeyRef.current === repoIndexKey)) return;
     summaryAttemptedKeyRef.current = repoIndexKey;
     setSummaryLoading(true);
     try {
-      const data = await fetchSummaryIndex(owner, repo);
-      setSummaryIndex(data);
+      if (activeCloudUserId) {
+        const res = await fetchCloudSearchIndex();
+        setSummaryIndex(res.summaries || []);
+        setGlobalIndex(
+          (res.summaries || []).map(ep => ({
+            release_id: ep.release_id,
+            release_tag: ep.release_tag,
+            title: ep.title,
+            published_at: ep.published_at,
+            audio_url: ep.audio_url,
+            segment_count: ep.segment_count,
+            segments: [],
+          }))
+        );
+        globalIndexAttemptedKeyRef.current = repoIndexKey;
+      } else {
+        const data = await fetchSummaryIndex(owner, repo);
+        setSummaryIndex(data);
+      }
     } catch (e) {
       console.warn('Failed to load summary index, will fallback to global index if needed:', e);
-      if (!releases.length) {
+      if (!activeCloudUserId && !releases.length) {
         void loadGlobalIndex(force);
       }
     } finally {
       setSummaryLoading(false);
     }
-  }, [cloudUser, summaryIndex, summaryLoading, owner, repo, repoIndexKey, releases.length, loadGlobalIndex]);
+  }, [activeCloudUserId, summaryIndex, summaryLoading, owner, repo, repoIndexKey, releases.length, loadGlobalIndex]);
 
   useEffect(() => {
     if (summaryAttemptedKeyRef.current === repoIndexKey) return;
@@ -2538,16 +2593,16 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     };
   }, []);
 
-  // Ship loaded globalIndex to Web Worker
+  // Ship loaded globalIndex to Web Worker (skip in Cloud mode where search runs server-side)
   useEffect(() => {
-    if (globalIndex && searchWorkerRef.current) {
+    if (!activeCloudUserId && globalIndex && searchWorkerRef.current) {
       searchWorkerRef.current.index(globalIndex);
     }
-  }, [globalIndex]);
+  }, [activeCloudUserId, globalIndex]);
 
-  // Execute search queries off-thread in background Web Worker
+  // Execute search queries off-thread in background Web Worker (non-Cloud mode)
   useEffect(() => {
-    if (!globalIndex) {
+    if (activeCloudUserId || !globalIndex) {
       setWorkerSearchResults(null);
       setWorkerSearching(false);
       return;
@@ -2592,9 +2647,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       setWorkerSearchResults(results as GlobalSearchResult[]);
       setWorkerSearching(false);
     });
-  }, [globalIndex, deferredSearch, selectedGlobalHostTags, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
+  }, [activeCloudUserId, globalIndex, deferredSearch, selectedGlobalHostTags, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget]);
 
-  // Server-side archive search (Local Express or Cloudflare Worker + D1 FTS5)
+  // Server-side archive search (SpacePipe Cloud `/api/cloud/search`, Local Express, or Cloudflare Worker + D1 FTS5)
   useEffect(() => {
     const rawQuery = deferredSearch.trim();
     const parsed = extractSpeakerPrefix(rawQuery);
@@ -2614,6 +2669,73 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       setServerSearching(false);
       setSearchFallbackNotice(null);
       return;
+    }
+
+    if (activeCloudUserId) {
+      let isCancelled = false;
+      const controller = new AbortController();
+      setServerSearching(true);
+      setSearchFallbackNotice(null);
+
+      searchCloudTranscripts(
+        {
+          query,
+          host: selectedGlobalHost,
+          speaker: effectiveSpeaker,
+          tag: selectedGlobalTag,
+          limit: 200,
+        },
+        controller.signal
+      )
+        .then(data => {
+          if (isCancelled) return;
+          if (Array.isArray(data.summaries) && data.summaries.length > 0) {
+            setSummaryIndex(prev => (prev && prev.length >= data.summaries.length ? prev : data.summaries));
+          }
+          const releaseByTag = new Map(effectiveReleases.map((relItem) => [relItem.tag_name, relItem]));
+          const mapped: GlobalSearchResult[] = (data.results || []).map((r, idx) => {
+            const rel = releaseByTag.get(r.releaseTag);
+            return {
+              release_id: rel?.id ?? r.releaseId,
+              release_tag: r.releaseTag,
+              title: r.episodeTitle || rel?.name || r.releaseTag,
+              published_at: r.publishedAt || rel?.published_at || '',
+              audio_url: r.audioUrl || pickFullEpisodeMp3Asset(rel?.assets)?.browser_download_url || '',
+              segmentIndex: idx,
+              segment: {
+                start: r.startSec,
+                end: r.endSec,
+                speaker: r.speaker,
+                text: r.text,
+                matchType: r.matchType,
+              },
+            };
+          });
+          if (data.partial) {
+            setSearchFallbackNotice(
+              `Searched your ${data.scannedSpaces ?? 40} most recent matching Spaces (${data.totalSpaces ?? 'more'} total). Narrow by host or episode to search older ones.`
+            );
+          } else if (data.totalMatches > mapped.length) {
+            setSearchFallbackNotice(
+              `Showing the first ${mapped.length.toLocaleString()} of ${data.totalMatches.toLocaleString()} matches. Narrow your query or filter by speaker/episode.`
+            );
+          } else {
+            setSearchFallbackNotice(null);
+          }
+          setServerSearchResults(mapped);
+          setServerSearching(false);
+        })
+        .catch((err: unknown) => {
+          if (isCancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
+          setSearchFallbackNotice((err as Error)?.message || 'Could not search your Cloud transcripts right now.');
+          setServerSearchResults([]);
+          setServerSearching(false);
+        });
+
+      return () => {
+        isCancelled = true;
+        controller.abort();
+      };
     }
 
     const hasCloudOnlyFilters = hasHostFilter || hasCategoryFilter || hasMentionFilter;
@@ -2743,7 +2865,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       isCancelled = true;
       controller.abort();
     };
-  }, [deferredSearch, searchEngineMode, selectedGlobalHost, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget, effectiveReleases]);
+  }, [activeCloudUserId, deferredSearch, searchEngineMode, selectedGlobalHost, selectedGlobalSpeaker, selectedGlobalTag, selectedCategory, selectedMentionTarget, effectiveReleases]);
 
   const deferredSearchAst = useMemo(() => parseGoogleQuery(deferredSearch), [deferredSearch]);
   const hasActiveDeferredSearch = useMemo(() => hasActiveQuery(deferredSearchAst), [deferredSearchAst]);
@@ -2894,6 +3016,31 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const startSec = Math.max(0, res.segment.start - partOffset);
     const rawEnd = res.segment.end !== null ? Math.max(0, res.segment.end - partOffset) : startSec + 12;
     const endSec = rawEnd > startSec ? rawEnd : startSec + 12;
+    const isCloudMedia = isSameOriginCloudMediaUrl(baseAudioUrl);
+
+    if (isCloudMedia) {
+      const globalSec = Math.max(0, res.segment.start);
+      const relStitchedParts: StitchedAudioPart[] | undefined = parts.length > 1
+        ? parts.filter(p => Boolean(p.mp3Asset?.browser_download_url)).map(p => ({
+            partNumber: p.partNumber,
+            label: p.label,
+            audioUrl: p.mp3Asset!.browser_download_url,
+            startSec: p.partStartSec ?? 0,
+            endSec: p.partEndSec ?? null,
+            durationSec: p.durationSec,
+          }))
+        : undefined;
+      const nowPlaying: NowPlayingEpisode = {
+        id: res.release_id,
+        baseTitle: res.title,
+        title: parts.length > 1 && hitPart ? `${res.title} (${hitPart.label})` : res.title,
+        audioUrl: baseAudioUrl,
+        parts: relStitchedParts && relStitchedParts.length > 1 ? relStitchedParts : undefined,
+      };
+      play(nowPlaying, globalSec);
+      return;
+    }
+
     const sliceId = `slice_${res.release_tag}_p${hitPart?.partNumber || 1}_${startSec.toFixed(1)}_${endSec.toFixed(1)}`;
     const sliceUrl = toSliceableUrl(baseAudioUrl, startSec, endSec);
 
@@ -2929,6 +3076,19 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     const globalSec = Math.max(0, res.segment.start);
     const targetAudioUrl = hitPart?.mp3Asset?.browser_download_url || res.audio_url;
 
+    let targetOffset = res.release_id === selectedId ? audioSeekOffsetSec : 0;
+    if (res.release_id !== selectedId) {
+      try {
+        const pNum = hitPart?.partNumber ?? 1;
+        const saved = localStorage.getItem(`spk_seek_offset_${res.release_id}_p${pNum}`)
+          || localStorage.getItem(`spk_seek_offset_${res.release_id}`)
+          || (res.release_tag ? localStorage.getItem(`spk_seek_offset_${res.release_tag}_p${pNum}`) : null)
+          || (res.release_tag ? localStorage.getItem(`spk_seek_offset_${res.release_tag}`) : null);
+        const parsedOffset = saved !== null ? Number.parseFloat(saved) : 0;
+        if (Number.isFinite(parsedOffset)) targetOffset = parsedOffset;
+      } catch { targetOffset = 0; }
+    }
+
     targetScrollRef.current = { releaseId: res.release_id, tag: res.release_tag, sec: globalSec };
     targetScrollSecRef.current = globalSec;
     if (rel) {
@@ -2945,7 +3105,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         audioUrl: targetAudioUrl,
         parts: relStitchedParts && relStitchedParts.length > 1 ? relStitchedParts : undefined,
       };
-      const targetSeekSec = Math.max(0, globalSec + audioSeekOffsetSec);
+      const targetSeekSec = Math.max(0, globalSec + targetOffset);
       play(nowPlaying, targetSeekSec);
     }
   };
@@ -4270,6 +4430,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   setResultSort={setGlobalResultSort}
                   collapsed={globalSearchBarCollapsed}
                   onToggleCollapse={() => setGlobalSearchBarCollapsed(prev => !prev)}
+                  isCloudUser={Boolean(activeCloudUserId)}
                 />
 
                 {!globalSearchBarCollapsed && (
@@ -4475,36 +4636,39 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                         </div>
                       )}
 
-                      {/* Popular topics */}
-                      <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4 space-y-2.5">
-                        <div className="flex items-center gap-2 text-xs font-bold text-slate-300 uppercase tracking-wider">
-                          <Sparkles size={13} className="text-amber-400" />
-                          <span>Suggested Searches</span>
+                      {/* Popular topics (hidden in Cloud mode so users only see their own library) */}
+                      {!activeCloudUserId && (
+                        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4 space-y-2.5">
+                          <div className="flex items-center gap-2 text-xs font-bold text-slate-300 uppercase tracking-wider">
+                            <Sparkles size={13} className="text-amber-400" />
+                            <span>Suggested Searches</span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {POPULAR_SEARCH_TOPICS.map(topic => (
+                              <button
+                                type="button"
+                                key={topic}
+                                onClick={() => setSearch(topic)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-indigo-600/20 border border-slate-800 hover:border-indigo-500/40 rounded-lg text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Search size={11} className="text-slate-500" />
+                                <span>{topic}</span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          {POPULAR_SEARCH_TOPICS.map(topic => (
-                            <button
-                              type="button"
-                              key={topic}
-                              onClick={() => setSearch(topic)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-indigo-600/20 border border-slate-800 hover:border-indigo-500/40 rounded-lg text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
-                            >
-                              <Search size={11} className="text-slate-500" />
-                              <span>{topic}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      )}
 
                       {/* Featured Speaker Archive & Bulk Downloads */}
+                      {(!activeCloudUserId || allArchiveSpeakers.length > 0) && (
                       <div className="bg-slate-900/60 border border-emerald-500/25 rounded-xl p-4 space-y-3">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-300 uppercase tracking-wider flex-wrap gap-2">
                           <div className="flex items-center gap-2">
                             <Users size={14} className="text-emerald-400" />
-                            <span>Featured Speaker Archives</span>
+                            <span>{activeCloudUserId ? 'Top Speakers in Your Spaces' : 'Featured Speaker Archives'}</span>
                           </div>
                           <span className="text-[11px] text-slate-400 normal-case font-normal">
-                            Browse speaker turns or download complete ZIP archives
+                            {activeCloudUserId ? 'Jump directly to any speaker across your library' : 'Browse speaker turns or download complete ZIP archives'}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -4596,20 +4760,23 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                 >
                                   View Turns
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDownloadSpeakerZip(spk.name)}
-                                  disabled={speakerZipLoading}
-                                  className="flex-1 py-1.5 bg-slate-800 hover:bg-emerald-600 text-slate-300 hover:text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                                >
-                                  <Download size={11} />
-                                  <span>Download .zip</span>
-                                </button>
+                                {!activeCloudUserId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadSpeakerZip(spk.name)}
+                                    disabled={speakerZipLoading}
+                                    className="flex-1 py-1.5 bg-slate-800 hover:bg-emerald-600 text-slate-300 hover:text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                  >
+                                    <Download size={11} />
+                                    <span>Download .zip</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           ))}
                         </div>
                       </div>
+                      )}
 
                       {/* Episode Directory Overview */}
                       <div className="space-y-3">
@@ -4663,8 +4830,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                     </div>
                   )}
 
-                  {/* Loading State when globalIndex is still fetching */}
-                  {isGlobalFilteringActive && globalIndexLoading && (
+                  {/* Loading State when globalIndex or Cloud search is fetching */}
+                  {isGlobalFilteringActive && (globalIndexLoading || (activeCloudUserId && serverSearching && globalSearchResults.length === 0)) && (
                     <div className="flex flex-col items-center justify-center py-20 text-center max-w-md mx-auto space-y-3">
                       <Loader size={32} className="animate-spin text-indigo-400" />
                       <p className="text-sm font-semibold text-slate-200">
@@ -4679,7 +4846,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   )}
 
                   {/* Active Filtering: 0 matches */}
-                  {isGlobalFilteringActive && !globalIndexLoading && globalSearchResults.length === 0 && (
+                  {isGlobalFilteringActive && !globalIndexLoading && !(activeCloudUserId && serverSearching) && globalSearchResults.length === 0 && (
                     <div className="flex flex-col items-center justify-center py-24 text-center text-slate-400 max-w-md mx-auto">
                       <Search size={36} className="mb-3 text-slate-500" />
                       <p className="text-sm font-semibold text-slate-300">
@@ -4930,8 +5097,8 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           const matchedClip = getMatchingExtractedClip(res);
                           const startSec = Math.max(0, res.segment.start);
                           const endSec = res.segment.end !== null && res.segment.end > startSec ? res.segment.end : startSec + 12;
-                          const sliceId = `slice_${res.release_tag}_${startSec.toFixed(1)}_${endSec.toFixed(1)}`;
-                          const isSlicePlaying = current?.id === sliceId || (typeof current?.id === 'string' && current.id.startsWith(`slice_${res.release_tag}_${startSec.toFixed(1)}`));
+                          const sliceId = `slice_${res.release_tag}_p1_${startSec.toFixed(1)}_${endSec.toFixed(1)}`;
+                          const isSlicePlaying = current?.id === sliceId || (typeof current?.id === 'string' && current.id.startsWith(`slice_${res.release_tag}_`) && current.id.includes(`_${startSec.toFixed(1)}_`));
                           const isTrackCandidate = isPlaying && (
                             (matchedClip && current?.audioUrl === `./${matchedClip.url}`) ||
                             isSlicePlaying ||

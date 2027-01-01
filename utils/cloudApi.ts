@@ -514,6 +514,81 @@ export async function updateCloudTranscriptSpeakers(
   return parseJsonOrThrow(res);
 }
 
+export interface CloudSearchSummary {
+  release_id: number;
+  release_tag: string;
+  space_id: string;
+  title: string;
+  host_handle: string;
+  published_at: string;
+  episode_date: string;
+  audio_url: string;
+  segment_count: number;
+  speakers: string[];
+}
+
+export interface CloudSearchHit {
+  releaseId: number;
+  releaseTag: string;
+  spaceId: string;
+  episodeTitle: string;
+  hostHandle: string;
+  publishedAt: string;
+  audioUrl: string;
+  startSec: number;
+  endSec: number | null;
+  speaker: string;
+  text: string;
+  matchType?: string;
+}
+
+export interface CloudSearchResponse {
+  ok: boolean;
+  results: CloudSearchHit[];
+  summaries: CloudSearchSummary[];
+  totalMatches: number;
+  totalSegments: number;
+  partial?: boolean;
+  scannedSpaces?: number;
+  totalSpaces?: number;
+}
+
+export async function fetchCloudSearchIndex(signal?: AbortSignal): Promise<CloudSearchResponse> {
+  const res = await fetch('/api/cloud/search?mode=index', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+  return parseJsonOrThrow<CloudSearchResponse>(res);
+}
+
+export async function searchCloudTranscripts(
+  params: { query?: string; host?: string; speaker?: string; tag?: string; limit?: number },
+  signal?: AbortSignal
+): Promise<CloudSearchResponse> {
+  const qs = new URLSearchParams();
+  const q = (params.query || '').trim();
+  if (q) qs.set('q', q);
+  const host = (params.host || '').trim().replace(/^@+/, '');
+  if (host && host.toUpperCase() !== 'ALL') qs.set('host', host);
+  const speaker = (params.speaker || '').trim();
+  if (speaker && speaker.toUpperCase() !== 'ALL') qs.set('speaker', speaker);
+  const tag = (params.tag || '').trim();
+  if (tag && tag.toUpperCase() !== 'ALL') qs.set('tag', tag);
+  const rawLimit = params.limit ?? 200;
+  const clampedLimit = Number.isFinite(rawLimit)
+    ? Math.min(Math.max(1, Math.floor(rawLimit)), 300)
+    : 200;
+  qs.set('limit', String(clampedLimit));
+
+  const res = await fetch(`/api/cloud/search?${qs.toString()}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+  return parseJsonOrThrow<CloudSearchResponse>(res);
+}
+
 export function extractCloudSpaceIdFromRelease(release: Pick<Release, 'body' | 'tag_name'>): string | null {
   const m = release.body?.match(/METADATA::CLOUD_ID::([^\s]+)/);
   if (m && m[1]) return m[1];
@@ -544,6 +619,7 @@ export function cloudSpaceToRelease(space: CloudSpace): Release {
         : null;
   const metaLines = [
     `METADATA::DURATION::${durationLabel}`,
+    space.hostHandle ? `METADATA::HOST::@${space.hostHandle.replace(/^@+/, '')}` : '',
     space.sourceId ? `METADATA::SOURCE_ID::${space.sourceId}` : '',
     `METADATA::CLOUD_ID::${space.id}`,
     `METADATA::CLOUD_STATUS::${space.status}`,

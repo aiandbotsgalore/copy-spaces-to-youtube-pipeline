@@ -5,15 +5,8 @@
  *                                          refreshes and sync across all devices.
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../../_shared/cloudAuth';
+import { isSafeUserTranscriptKey, transcriptSearchCacheKey } from '../../../../_shared/cloudTranscriptSearch';
 import type { CloudEnv, CloudSpaceRow, PagesEventContext } from '../../../../_shared/cloudTypes';
-import { isSafeScopedR2Key } from '../../../../_shared/cloudUrlPolicy';
-
-function isSafeUserTranscriptKey(key: string, userId: string): boolean {
-  return (
-    isSafeScopedR2Key(key, `u/${userId}/`) ||
-    isSafeScopedR2Key(key, `users/${userId}/`)
-  );
-}
 
 interface TranscriptWord {
   word?: string;
@@ -227,6 +220,13 @@ export const onRequestPatch = async (
       cacheControl: 'private, no-store',
     },
   });
+
+  // Invalidate compact cross-space search cache so renamed speakers show immediately
+  try {
+    await r2.delete(transcriptSearchCacheKey(space.transcript_r2_key));
+  } catch {
+    // Non-fatal: cache rebuilds on next search if deletion fails transiently
+  }
 
   return jsonResponse({ ok: true, updatedCount });
 };

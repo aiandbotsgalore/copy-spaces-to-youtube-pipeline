@@ -114,6 +114,7 @@ export const onRequestDelete = async (context: PagesEventContext<CloudEnv, { id:
   }
   if (existing.transcript_r2_key) {
     r2Keys.push(existing.transcript_r2_key);
+    r2Keys.push(`${existing.transcript_r2_key}.search.json`);
   }
 
   // Step 2: Confirm R2 deletion before removing D1 records (chunked for R2 batch limits)

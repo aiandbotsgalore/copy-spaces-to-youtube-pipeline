@@ -179,7 +179,10 @@ async function runDailyCleanup(env: PublicCleanupEnv): Promise<void> {
         if (c.r2_key) keys.push(c.r2_key);
         freed += Math.max(0, c.size_bytes || 0);
       }
-      if (s.transcript_r2_key) keys.push(s.transcript_r2_key);
+      if (s.transcript_r2_key) {
+        keys.push(s.transcript_r2_key);
+        keys.push(`${s.transcript_r2_key}.search.json`);
+      }
       for (let i = 0; i < keys.length; i += 500) {
         await r2.delete(keys.slice(i, i + 500));
       }

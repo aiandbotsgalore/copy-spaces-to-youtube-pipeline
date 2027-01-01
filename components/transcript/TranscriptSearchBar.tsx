@@ -73,6 +73,7 @@ export interface TranscriptSearchBarProps {
   setResultSort?: (mode: GlobalSearchSortMode) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  isCloudUser?: boolean;
 }
 
 function getThemeIcon(categoryId: string) {
@@ -137,6 +138,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
   setResultSort,
   collapsed = false,
   onToggleCollapse,
+  isCloudUser = false,
 }) => {
   const [themesExpanded, setThemesExpanded] = useState(false);
   const demoMode = isPublicDemoMode();
@@ -306,9 +308,11 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
             autoFocus
             aria-label="Search all transcripts"
             placeholder={
-              __PUBLIC_BUILD__
-                ? `Search across ${totalIndexedEpisodes || 'all'} transcripts (e.g. Whisper, speaker:Maya, "exact phrase")…`
-                : `Search across ${totalIndexedEpisodes || 'all'} transcripts (e.g. aliens, speaker:Angela, "exact phrase")…`
+              isCloudUser
+                ? `Search across ${totalIndexedEpisodes || 'your'} Space transcripts (e.g. speaker:Host, "exact phrase", -word)…`
+                : __PUBLIC_BUILD__
+                  ? `Search across ${totalIndexedEpisodes || 'all'} transcripts (e.g. Whisper, speaker:Maya, "exact phrase")…`
+                  : `Search across ${totalIndexedEpisodes || 'all'} transcripts (e.g. aliens, speaker:Angela, "exact phrase")…`
             }
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -338,24 +342,26 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
           )}
         </div>
 
-        {/* Search Engine Retrieval Mode */}
-        <div
-          className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-1.5 sm:py-2 transition-colors"
-          title="Search retrieval algorithm"
-        >
-          <SlidersHorizontal size={13} className={searchEngineMode === 'rerank' ? 'text-amber-400' : 'text-slate-400'} />
-          <select
-            aria-label="Search mode"
-            value={searchEngineMode}
-            onChange={e => setSearchEngineMode(e.target.value as SearchEngineMode)}
-            className="bg-transparent text-xs text-slate-300 focus:outline-none cursor-pointer"
+        {/* Search Engine Retrieval Mode (hidden in Cloud mode where search runs exact/boolean matching) */}
+        {!isCloudUser && (
+          <div
+            className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-1.5 sm:py-2 transition-colors"
+            title="Search retrieval algorithm"
           >
-            <option value="hybrid" className="bg-slate-900 text-white">Hybrid Search</option>
-            <option value="rerank" className="bg-slate-900 text-white">Deep Rerank</option>
-            <option value="lexical" className="bg-slate-900 text-white">Keyword Only</option>
-            <option value="vector" className="bg-slate-900 text-white">Semantic Only</option>
-          </select>
-        </div>
+            <SlidersHorizontal size={13} className={searchEngineMode === 'rerank' ? 'text-amber-400' : 'text-slate-400'} />
+            <select
+              aria-label="Search mode"
+              value={searchEngineMode}
+              onChange={e => setSearchEngineMode(e.target.value as SearchEngineMode)}
+              className="bg-transparent text-xs text-slate-300 focus:outline-none cursor-pointer"
+            >
+              <option value="hybrid" className="bg-slate-900 text-white">Hybrid Search</option>
+              <option value="rerank" className="bg-slate-900 text-white">Deep Rerank</option>
+              <option value="lexical" className="bg-slate-900 text-white">Keyword Only</option>
+              <option value="vector" className="bg-slate-900 text-white">Semantic Only</option>
+            </select>
+          </div>
+        )}
 
         {/* Result Sort by Original Episode Air Date */}
         {setResultSort && (
@@ -525,8 +531,8 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
           </button>
         )}
 
-        {/* Contextual Speaker ZIP Actions (only shown when a speaker is actively filtered) */}
-        {selectedGlobalSpeaker !== 'ALL' && (
+        {/* Contextual Speaker ZIP Actions (Local/GitHub archive mode only) */}
+        {!isCloudUser && selectedGlobalSpeaker !== 'ALL' && (
           <div className="flex items-center gap-1.5 ml-auto">
             <button
               type="button"
