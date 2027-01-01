@@ -20,6 +20,7 @@ export interface ParsedUtterance {
   rawSpeaker: string;
   attribution?: Record<string, unknown>;
   speakerVerified?: boolean;
+  speakerOverride?: boolean;
   sourceIndex?: number;
   text: string;
   raw: string;
@@ -58,6 +59,7 @@ export interface TranscriptMetadata {
   transcriptId?: string;
   voiceMatching?: VoiceMatchingMetadata;
   borderlineSpeakers?: BorderlineSpeakerReview[];
+  speakerNames?: Record<string, string>;
 }
 
 export interface ParsedTranscriptPayload {
@@ -81,6 +83,9 @@ export interface SavedSpeaker {
   avatarUrl?: string;
   color?: string;
   role?: string;
+  hostHandles?: string[];
+  useCount?: number;
+  hostMatch?: boolean;
 }
 
 export interface SpeakerTheme {
@@ -1109,6 +1114,12 @@ export function extractTranscriptMetadata(json: any, scale?: 1 | 1000): Transcri
         ...(borderlineSpeakers ? { borderline_speakers: borderlineSpeakers } : {}),
       }
     : undefined;
+  const speakerNames: Record<string, string> = {};
+  if (json.speakerNames && typeof json.speakerNames === 'object' && !Array.isArray(json.speakerNames)) {
+    for (const [k, v] of Object.entries(json.speakerNames)) {
+      if (typeof v === 'string' && v.trim()) speakerNames[k] = v.trim();
+    }
+  }
   return {
     model: json.speech_model ?? json.model ?? json.model_id,
     language: json.language_code ?? json.language ?? json.detected_language,
@@ -1117,6 +1128,7 @@ export function extractTranscriptMetadata(json: any, scale?: 1 | 1000): Transcri
     transcriptId: json.id ?? json.transcript_id,
     ...(voiceMatching ? { voiceMatching } : {}),
     ...(borderlineSpeakers ? { borderlineSpeakers } : {}),
+    ...(Object.keys(speakerNames).length > 0 ? { speakerNames } : {}),
   };
 }
 
@@ -1208,6 +1220,7 @@ export function parseTranscriptPayload(rawOrObject: string | unknown): ParsedTra
             speaker: formattedSpeaker, rawSpeaker,
             attribution: seg?.attribution && typeof seg.attribution === 'object' ? seg.attribution : undefined,
             speakerVerified: seg?.speaker_verified === true,
+            ...(seg?.speaker_override === true ? { speakerOverride: true } : {}),
             sourceIndex: idx,
             text,
             raw: `[${formatSeconds(startSec)}${endSec !== null ? ` - ${formatSeconds(endSec)}` : ''}] ${formattedSpeaker}: ${text}`,

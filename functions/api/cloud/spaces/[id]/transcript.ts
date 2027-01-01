@@ -5,6 +5,7 @@
  *                                          refreshes and sync across all devices.
  */
 import { getAuthenticatedUser, jsonResponse } from '../../../../_shared/cloudAuth';
+import { rememberUserSpeaker, type CloudUserSpeaker } from '../../../../_shared/cloudSpeakers';
 import { isSafeUserTranscriptKey, transcriptSearchCacheKey } from '../../../../_shared/cloudTranscriptSearch';
 import type { CloudEnv, CloudSpaceRow, PagesEventContext } from '../../../../_shared/cloudTypes';
 
@@ -21,6 +22,7 @@ interface TranscriptSegment {
   end?: number;
   speaker?: string;
   raw_speaker?: string;
+  speaker_override?: boolean;
   text?: string;
   words?: TranscriptWord[];
   [k: string]: unknown;
@@ -37,6 +39,10 @@ interface SpeakerPatchPayload {
   scope?: 'cluster' | 'segment';
   rawSpeaker?: string;
   resolvedName?: string;
+  color?: string;
+  avatarEmoji?: string;
+  role?: string;
+  rememberSpeaker?: boolean;
   startSec?: number;
   endSec?: number;
 }
@@ -98,11 +104,11 @@ export const onRequestPatch = async (
 
   const space = await db
     .prepare(
-      `SELECT id, transcript_r2_key FROM spaces
+      `SELECT id, transcript_r2_key, host_handle FROM spaces
         WHERE id = ? AND user_id = ? AND status != 'deleting' LIMIT 1`
     )
     .bind(spaceId, user.id)
-    .first<Pick<CloudSpaceRow, 'id' | 'transcript_r2_key'>>();
+    .first<Pick<CloudSpaceRow, 'id' | 'transcript_r2_key' | 'host_handle'>>();
 
   if (!space || !space.transcript_r2_key) {
     return jsonResponse({ ok: false, error: 'Transcript not available for this Space yet.' }, 404);
@@ -111,12 +117,16 @@ export const onRequestPatch = async (
     return jsonResponse({ ok: false, error: 'Invalid transcript path.' }, 403);
   }
 
-  let body: SpeakerPatchPayload;
+  let rawBody: unknown;
   try {
-    body = (await context.request.json()) as SpeakerPatchPayload;
+    rawBody = await context.request.json();
   } catch {
     return jsonResponse({ ok: false, error: 'Invalid JSON request.' }, 400);
   }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return jsonResponse({ ok: false, error: 'Invalid request body.' }, 400);
+  }
+  const body = rawBody as SpeakerPatchPayload;
 
   const action = body.action;
   if (action !== 'relabel' && action !== 'undo' && action !== 'reset_all') {
@@ -128,37 +138,51 @@ export const onRequestPatch = async (
     return jsonResponse({ ok: false, error: 'Transcript file not found.' }, 404);
   }
 
-  let doc: TranscriptDocument;
+  let parsedDoc: unknown;
   try {
-    doc = JSON.parse(await new Response(obj.body).text()) as TranscriptDocument;
+    parsedDoc = JSON.parse(await new Response(obj.body).text());
   } catch {
     return jsonResponse({ ok: false, error: 'Saved transcript is not valid JSON.' }, 500);
   }
+  if (!parsedDoc || typeof parsedDoc !== 'object' || Array.isArray(parsedDoc)) {
+    return jsonResponse({ ok: false, error: 'Saved transcript format is invalid.' }, 500);
+  }
+  const doc = parsedDoc as TranscriptDocument;
 
   const segments = Array.isArray(doc.segments) ? doc.segments : [];
-  const speakerNames: Record<string, string> =
-    doc.speakerNames && typeof doc.speakerNames === 'object' && !Array.isArray(doc.speakerNames)
-      ? { ...doc.speakerNames }
-      : {};
+  const speakerNames: Record<string, string> = {};
+  if (doc.speakerNames && typeof doc.speakerNames === 'object' && !Array.isArray(doc.speakerNames)) {
+    for (const [k, v] of Object.entries(doc.speakerNames)) {
+      if (typeof v === 'string' && v.trim()) speakerNames[k] = v.trim();
+    }
+  }
 
   let updatedCount = 0;
+  let savedSpeaker: CloudUserSpeaker | null = null;
 
   if (action === 'reset_all') {
     for (const seg of segments) {
+      if (!seg || typeof seg !== 'object') continue;
       const orig = seg.raw_speaker || seg.speaker || 'Speaker 1';
       if (seg.speaker !== orig) {
         seg.speaker = orig;
         updatedCount++;
       }
+      if (seg.speaker_override) delete seg.speaker_override;
       if (Array.isArray(seg.words)) {
-        for (const w of seg.words) w.speaker = orig;
+        for (const w of seg.words) {
+          if (w && typeof w === 'object') w.speaker = orig;
+        }
       }
     }
     doc.speakerNames = {};
   } else {
-    const rawSpeaker = String(body.rawSpeaker || '').trim();
+    const rawSpeaker = typeof body.rawSpeaker === 'string' ? body.rawSpeaker.trim() : '';
     const scope = body.scope === 'segment' ? 'segment' : 'cluster';
-    const resolvedName = String(body.resolvedName || '').trim().slice(0, 80);
+    const resolvedName =
+      typeof body.resolvedName === 'string'
+        ? body.resolvedName.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
 
     if (!rawSpeaker) {
       return jsonResponse({ ok: false, error: 'Missing rawSpeaker.' }, 400);
@@ -174,7 +198,10 @@ export const onRequestPatch = async (
         delete speakerNames[rawSpeaker];
       }
       for (const seg of segments) {
+        if (!seg || typeof seg !== 'object') continue;
         if (!seg.raw_speaker && seg.speaker) seg.raw_speaker = seg.speaker;
+        // Preserve explicit single-turn overrides during cluster renames
+        if (seg.speaker_override === true) continue;
         const matches = seg.raw_speaker === rawSpeaker || seg.speaker === rawSpeaker;
         if (!matches) continue;
         const nextName = action === 'relabel' ? resolvedName : (seg.raw_speaker || rawSpeaker);
@@ -183,7 +210,9 @@ export const onRequestPatch = async (
           updatedCount++;
         }
         if (Array.isArray(seg.words)) {
-          for (const w of seg.words) w.speaker = nextName;
+          for (const w of seg.words) {
+            if (w && typeof w === 'object') w.speaker = nextName;
+          }
         }
       }
       doc.speakerNames = speakerNames;
@@ -194,20 +223,47 @@ export const onRequestPatch = async (
         return jsonResponse({ ok: false, error: 'Missing startSec for segment relabel.' }, 400);
       }
       for (const seg of segments) {
+        if (!seg || typeof seg !== 'object') continue;
         const s = typeof seg.start === 'number' ? seg.start : -999;
         const e = typeof seg.end === 'number' ? seg.end : s;
         const startClose = Math.abs(s - startSec) <= 0.15;
         const endClose = endSec === null || Math.abs(e - endSec) <= 0.25;
         if (!startClose || !endClose) continue;
         if (!seg.raw_speaker && seg.speaker) seg.raw_speaker = seg.speaker;
-        const nextName = action === 'relabel' ? resolvedName : (seg.raw_speaker || rawSpeaker);
+        const baseSpeaker = seg.raw_speaker || rawSpeaker;
+        // Undoing a single turn restores the cluster display name when one exists
+        const nextName = action === 'relabel'
+          ? resolvedName
+          : (speakerNames[baseSpeaker] || baseSpeaker);
+        if (action === 'relabel') {
+          seg.speaker_override = true;
+        } else if (seg.speaker_override) {
+          delete seg.speaker_override;
+        }
         if (seg.speaker !== nextName) {
           seg.speaker = nextName;
           updatedCount++;
         }
         if (Array.isArray(seg.words)) {
-          for (const w of seg.words) w.speaker = nextName;
+          for (const w of seg.words) {
+            if (w && typeof w === 'object') w.speaker = nextName;
+          }
         }
+      }
+    }
+
+    if (action === 'relabel' && body.rememberSpeaker !== false) {
+      try {
+        savedSpeaker = await rememberUserSpeaker(db, user.id, {
+          name: resolvedName,
+          role: typeof body.role === 'string' ? body.role : undefined,
+          color: typeof body.color === 'string' ? body.color : undefined,
+          avatarEmoji: typeof body.avatarEmoji === 'string' ? body.avatarEmoji : undefined,
+          hostHandle: space.host_handle || '',
+          incrementUse: true,
+        });
+      } catch {
+        // Non-fatal: R2 transcript save must still succeed even if speaker-memory table is migrating
       }
     }
   }
@@ -228,5 +284,10 @@ export const onRequestPatch = async (
     // Non-fatal: cache rebuilds on next search if deletion fails transiently
   }
 
-  return jsonResponse({ ok: true, updatedCount });
+  return jsonResponse({
+    ok: true,
+    updatedCount,
+    speakerNames: doc.speakerNames || {},
+    ...(savedSpeaker ? { savedSpeaker } : {}),
+  });
 };

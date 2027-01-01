@@ -113,7 +113,7 @@ function makeDb(options: {
       if (sql.includes('FROM users')) {
         return activeUser as unknown as T;
       }
-      if (sql.includes('SELECT id, transcript_r2_key FROM spaces')) {
+      if (sql.includes('transcript_r2_key') && sql.includes('FROM spaces')) {
         const spaceId = args[0];
         const uid = args[1];
         const found = (options.spaces || []).find(s => s.id === spaceId && s.user_id === uid);

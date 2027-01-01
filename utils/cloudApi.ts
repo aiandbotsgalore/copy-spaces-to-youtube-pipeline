@@ -494,6 +494,55 @@ export async function fetchCloudTranscriptText(spaceId: string): Promise<string 
   return text;
 }
 
+export interface CloudUserSpeaker {
+  id: string;
+  name: string;
+  role: string;
+  color: string;
+  avatarEmoji: string;
+  hostHandles: string[];
+  useCount: number;
+  lastUsedAt: string;
+  hostMatch?: boolean;
+}
+
+export async function listCloudSpeakers(hostHandle?: string): Promise<CloudUserSpeaker[]> {
+  const qs = hostHandle && hostHandle.trim()
+    ? `?host=${encodeURIComponent(hostHandle.trim().replace(/^@+/, ''))}`
+    : '';
+  const res = await fetch(`/api/cloud/speakers${qs}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ speakers: CloudUserSpeaker[] }>(res);
+  return Array.isArray(data.speakers) ? data.speakers : [];
+}
+
+export async function upsertCloudSpeaker(input: {
+  name: string;
+  role?: string;
+  color?: string;
+  avatarEmoji?: string;
+  hostHandle?: string;
+}): Promise<CloudUserSpeaker> {
+  const res = await fetch('/api/cloud/speakers', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await parseJsonOrThrow<{ speaker: CloudUserSpeaker }>(res);
+  return data.speaker;
+}
+
+export async function deleteCloudSpeaker(idOrName: string): Promise<void> {
+  const res = await fetch(`/api/cloud/speakers/${encodeURIComponent(idOrName)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  await parseJsonOrThrow(res);
+}
+
 export async function updateCloudTranscriptSpeakers(
   spaceId: string,
   payload: {
@@ -501,10 +550,19 @@ export async function updateCloudTranscriptSpeakers(
     scope?: 'cluster' | 'segment';
     rawSpeaker?: string;
     resolvedName?: string;
+    color?: string;
+    avatarEmoji?: string;
+    role?: string;
+    rememberSpeaker?: boolean;
     startSec?: number;
     endSec?: number;
   }
-): Promise<{ ok: boolean; updatedCount: number }> {
+): Promise<{
+  ok: boolean;
+  updatedCount: number;
+  speakerNames?: Record<string, string>;
+  savedSpeaker?: CloudUserSpeaker | null;
+}> {
   const res = await fetch(`/api/cloud/spaces/${encodeURIComponent(spaceId)}/transcript`, {
     method: 'PATCH',
     credentials: 'same-origin',

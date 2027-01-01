@@ -30,6 +30,9 @@ export interface TranscriptModalsProps {
   ) => void;
   onResetRename: (rawSpeaker: string, scope?: RenameScope, turnKey?: string) => void;
   savedSpeakers: SavedSpeaker[];
+  suggestedHostSpeakers?: SavedSpeaker[];
+  spaceHostHandle?: string;
+  isCloudMode?: boolean;
   showSavedSpeakersModal: boolean;
   setShowSavedSpeakersModal: (open: boolean) => void;
   onDeletePermanentSpeaker: (idOrName: string) => void;
@@ -46,6 +49,9 @@ export const TranscriptModals: React.FC<TranscriptModalsProps> = ({
   onApplyRename,
   onResetRename,
   savedSpeakers,
+  suggestedHostSpeakers,
+  spaceHostHandle,
+  isCloudMode,
   showSavedSpeakersModal,
   setShowSavedSpeakersModal,
   onDeletePermanentSpeaker,
@@ -68,6 +74,9 @@ export const TranscriptModals: React.FC<TranscriptModalsProps> = ({
           setShowSavedSpeakersModal(true);
         }}
         savedSpeakers={savedSpeakers}
+        suggestedHostSpeakers={suggestedHostSpeakers}
+        spaceHostHandle={spaceHostHandle}
+        isCloudMode={isCloudMode}
         defaultSavedSpeakers={DEFAULT_SAVED_SPEAKERS}
         speakerColorMap={SPEAKER_COLOR_MAP}
         dynamicColorOrder={DYNAMIC_COLOR_ORDER}

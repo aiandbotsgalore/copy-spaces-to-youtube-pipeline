@@ -18,13 +18,17 @@ import { usePlayerControls, usePlayerTime, usePlayerTimeSelector, NowPlayingEpis
 import { useCloudAuth } from '../contexts/AuthContext';
 import {
   cloudSpaceToRelease,
+  deleteCloudSpeaker,
   extractCloudSpaceIdFromRelease,
   fetchCloudSearchIndex,
   fetchCloudTranscriptText,
   listCloudSpaces,
+  listCloudSpeakers,
   searchCloudTranscripts,
   triggerCloudTranscribe,
   updateCloudTranscriptSpeakers,
+  upsertCloudSpeaker,
+  type CloudUserSpeaker,
 } from '../utils/cloudApi';
 import {
   getEpisodeRecordedDate,
@@ -605,6 +609,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     return DEFAULT_SAVED_SPEAKERS;
   });
   const [showSavedSpeakersModal, setShowSavedSpeakersModal] = useState(false);
+  const [cloudSavedSpeakers, setCloudSavedSpeakers] = useState<SavedSpeaker[]>([]);
 
   // Sync enrolled profiles and avatars from /voice_profiles.json
   useEffect(() => {
@@ -1321,7 +1326,89 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   };
 
 
+  const activeCloudUserId = cloudUser?.id ?? null;
+  const effectiveSavedSpeakers = activeCloudUserId ? cloudSavedSpeakers : savedSpeakers;
+  const suggestedHostSpeakers = useMemo(() => {
+    if (!activeCloudUserId || !selectedHost) return [];
+    return cloudSavedSpeakers.filter(s => s.hostMatch);
+  }, [activeCloudUserId, selectedHost, cloudSavedSpeakers]);
+
+  const toSavedSpeaker = useCallback((s: CloudUserSpeaker): SavedSpeaker => ({
+    id: s.id,
+    name: s.name,
+    role: s.role || 'Speaker',
+    color: s.color || getAutoSpeakerColor(s.name),
+    avatarEmoji: s.avatarEmoji || getAutoSpeakerEmoji(s.name),
+    hostHandles: s.hostHandles,
+    useCount: s.useCount,
+    hostMatch: s.hostMatch,
+  }), []);
+
+  useEffect(() => {
+    if (!activeCloudUserId) {
+      setCloudSavedSpeakers([]);
+      return;
+    }
+    let cancelled = false;
+    void listCloudSpeakers(selectedHost || undefined)
+      .then(items => {
+        if (!cancelled) {
+          setCloudSavedSpeakers(items.map(toSavedSpeaker));
+        }
+      })
+      .catch(() => {
+        /* keep previous in-memory list on transient offline blip */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCloudUserId, selectedHost, toSavedSpeaker]);
+
+  const mergeCloudSavedSpeaker = useCallback((saved: CloudUserSpeaker | null | undefined, hostHint?: string) => {
+    if (!saved) return;
+    const normHost = (hostHint || '').trim().replace(/^@+/, '').toLowerCase();
+    const mapped = toSavedSpeaker({
+      ...saved,
+      hostMatch: Boolean(
+        saved.hostMatch ||
+          (normHost &&
+            ((saved.hostHandles || []).includes(normHost) || saved.name.trim().toLowerCase() === normHost))
+      ),
+    });
+    setCloudSavedSpeakers(prev => {
+      const idx = prev.findIndex(s => s.id === mapped.id || s.name.toLowerCase() === mapped.name.toLowerCase());
+      const next = idx >= 0 ? [...prev] : [mapped, ...prev];
+      if (idx >= 0) next[idx] = mapped;
+      next.sort((a, b) => {
+        if (Boolean(a.hostMatch) !== Boolean(b.hostMatch)) return a.hostMatch ? -1 : 1;
+        const countDiff = (b.useCount ?? 1) - (a.useCount ?? 1);
+        if (countDiff !== 0) return countDiff;
+        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+      });
+      return next;
+    });
+  }, [toSavedSpeaker]);
+
   const addOrUpdatePermanentSpeaker = (speaker: SavedSpeaker) => {
+    if (activeCloudUserId) {
+      const trimmed = speaker.name.trim();
+      if (!trimmed) return;
+      void upsertCloudSpeaker({
+        name: trimmed,
+        role: speaker.role,
+        color: speaker.color,
+        avatarEmoji: speaker.avatarEmoji,
+        hostHandle: selectedHost || undefined,
+      })
+        .then(saved => {
+          mergeCloudSavedSpeaker(saved, selectedHost || undefined);
+          appDialog.toast(`Saved "${saved.name}" to your speaker list.`, 'success');
+        })
+        .catch(err => {
+          appDialog.toast(`Could not save speaker: ${getErrorMessage(err, 'Request failed')}`, 'error');
+        });
+      return;
+    }
     setSavedSpeakers(prev => {
       const existing = prev.findIndex(s => s.name.toLowerCase() === speaker.name.toLowerCase());
       const updated = existing >= 0 ? [...prev] : [...prev, speaker];
@@ -1332,6 +1419,19 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   };
 
   const deletePermanentSpeaker = (idOrName: string) => {
+    if (activeCloudUserId) {
+      const prev = cloudSavedSpeakers;
+      setCloudSavedSpeakers(cur => cur.filter(s => s.id !== idOrName && s.name.toLowerCase() !== idOrName.toLowerCase()));
+      void deleteCloudSpeaker(idOrName)
+        .then(() => {
+          appDialog.toast('Removed saved speaker.', 'info');
+        })
+        .catch(err => {
+          setCloudSavedSpeakers(prev);
+          appDialog.toast(`Could not remove speaker: ${getErrorMessage(err, 'Request failed')}`, 'error');
+        });
+      return;
+    }
     setSavedSpeakers(prev => {
       const updated = prev.filter(s => s.id !== idOrName && s.name.toLowerCase() !== idOrName.toLowerCase());
       try { localStorage.setItem('spacepipe_saved_speakers', JSON.stringify(updated)); } catch {}
@@ -1356,7 +1456,6 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   const summaryAttemptedKeyRef = useRef<string | null>(null);
   const globalIndexAttemptedKeyRef = useRef<string | null>(null);
-  const activeCloudUserId = cloudUser?.id ?? null;
   const repoIndexKey = activeCloudUserId ? `cloud:${activeCloudUserId}` : `${owner}/${repo}`;
 
   const prevCloudUserIdRef = useRef<string | null>(activeCloudUserId);
@@ -1371,6 +1470,9 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       setServerSearchResults(null);
       setSearchFallbackNotice(null);
       setWorkerSearchResults(null);
+      setCloudSavedSpeakers([]);
+      setSpeakerEdits({ releaseId: null, entries: {} });
+      setTurnSpeakerEdits({ releaseId: null, entries: {} });
     }
   }, [activeCloudUserId]);
 
@@ -1483,6 +1585,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   useEffect(() => {
     if (!selectedId) return;
+    const isCloudSpace = Boolean(activeCloudUserId && selectedRelease && extractCloudSpaceIdFromRelease(selectedRelease));
+    if (isCloudSpace) {
+      // Cloud transcripts store speaker names directly in private R2 JSON; never leak shared localStorage edits across accounts.
+      setSpeakerEdits({ releaseId: selectedId, entries: {} });
+      setTurnSpeakerEdits({ releaseId: selectedId, entries: {} });
+      return;
+    }
     let entries: SpeakerAssignments = {};
     let turnEntries: SpeakerAssignments = {};
     try {
@@ -1495,21 +1604,134 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     } catch { /* browser storage unavailable */ }
     setSpeakerEdits({ releaseId: selectedId, entries });
     setTurnSpeakerEdits({ releaseId: selectedId, entries: turnEntries });
-  }, [selectedId, selectedRelease?.tag_name]);
+  }, [activeCloudUserId, selectedId, selectedRelease]);
 
-  const persistSpeakerOverrideToDisk = (payload: {
-    action: 'relabel' | 'undo';
-    rawSpeaker: string;
-    resolvedName?: string;
-    scope: 'cluster' | 'segment';
-    startSec?: number;
-    endSec?: number;
-  }) => {
-    const cloudSpaceId = cloudUser && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
-    if (cloudSpaceId && payload.rawSpeaker) {
-      void updateCloudTranscriptSpeakers(cloudSpaceId, payload).catch(() => {
-        /* localStorage fallback still applies if offline */
-      });
+  const invalidateCloudSearchCache = () => {
+    summaryAttemptedKeyRef.current = null;
+    globalIndexAttemptedKeyRef.current = null;
+    setSummaryIndex(null);
+    setGlobalIndex(null);
+    setServerSearchResults(null);
+  };
+
+  const applyCloudTranscriptPatchLocal = (
+    payload: {
+      action: 'relabel' | 'undo' | 'reset_all';
+      rawSpeaker?: string;
+      resolvedName?: string;
+      scope?: 'cluster' | 'segment';
+      startSec?: number;
+      endSec?: number;
+    },
+    releaseId: number,
+    serverSpeakerNames?: Record<string, string>
+  ) => {
+    setTranscript(prev => {
+      if (prev.releaseId !== releaseId || !prev.payload) return prev;
+      const prevNames = { ...(prev.payload.metadata.speakerNames || {}) };
+      const nextNames = serverSpeakerNames ? { ...serverSpeakerNames } : prevNames;
+      let nextUtterances = prev.payload.utterances;
+
+      if (payload.action === 'reset_all') {
+        nextUtterances = prev.payload.utterances.map(u => ({
+          ...u,
+          speaker: u.rawSpeaker,
+          speakerOverride: undefined,
+        }));
+      } else if (payload.scope === 'segment' && typeof payload.startSec === 'number') {
+        const startSec = payload.startSec;
+        const endSec = typeof payload.endSec === 'number' && Number.isFinite(payload.endSec) ? payload.endSec : null;
+        nextUtterances = prev.payload.utterances.map(u => {
+          const startClose = Math.abs(u.rawStartSec - startSec) <= 0.15;
+          const endClose = endSec === null || Math.abs((u.rawEndSec ?? u.rawStartSec) - endSec) <= 0.25;
+          if (!startClose || !endClose) return u;
+          if (payload.action === 'relabel' && payload.resolvedName) {
+            return { ...u, speaker: payload.resolvedName, speakerOverride: true };
+          }
+          return { ...u, speaker: nextNames[u.rawSpeaker] || u.rawSpeaker, speakerOverride: undefined };
+        });
+      } else if (payload.rawSpeaker) {
+        const rawSpeaker = payload.rawSpeaker;
+        if (!serverSpeakerNames) {
+          if (payload.action === 'relabel' && payload.resolvedName) nextNames[rawSpeaker] = payload.resolvedName;
+          else delete nextNames[rawSpeaker];
+        }
+        nextUtterances = prev.payload.utterances.map(u => {
+          if (u.speakerOverride) return u;
+          if (u.rawSpeaker !== rawSpeaker && u.speaker !== rawSpeaker) return u;
+          return {
+            ...u,
+            speaker: payload.action === 'relabel' && payload.resolvedName ? payload.resolvedName : u.rawSpeaker,
+          };
+        });
+      }
+
+      return {
+        releaseId: prev.releaseId,
+        payload: {
+          ...prev.payload,
+          utterances: nextUtterances,
+          metadata: {
+            ...prev.payload.metadata,
+            speakerNames: Object.keys(nextNames).length > 0 ? nextNames : undefined,
+          },
+        },
+      };
+    });
+  };
+
+  const persistSpeakerOverrideToDisk = (
+    payload: {
+      action: 'relabel' | 'undo';
+      rawSpeaker: string;
+      resolvedName?: string;
+      color?: string;
+      avatarEmoji?: string;
+      role?: string;
+      scope: 'cluster' | 'segment';
+      startSec?: number;
+      endSec?: number;
+    },
+    onCloudRollback?: () => void
+  ) => {
+    const cloudSpaceId = activeCloudUserId && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
+    if (cloudSpaceId && selectedId && payload.rawSpeaker) {
+      const targetReleaseId = selectedId;
+      const hostHint = selectedHost || undefined;
+      void updateCloudTranscriptSpeakers(cloudSpaceId, {
+        ...payload,
+        rememberSpeaker: true,
+      })
+        .then(res => {
+          applyCloudTranscriptPatchLocal(payload, targetReleaseId, res.speakerNames);
+          setSpeakerEdits(prev => {
+            if (prev.releaseId !== targetReleaseId) return prev;
+            const next = { ...prev.entries };
+            if (payload.scope === 'cluster') delete next[payload.rawSpeaker];
+            return { releaseId: prev.releaseId, entries: next };
+          });
+          if (payload.scope === 'segment' && typeof payload.startSec === 'number') {
+            const turnKey = makeTurnOverrideKey(payload.startSec, payload.endSec ?? null, payload.rawSpeaker);
+            setTurnSpeakerEdits(prev => {
+              if (prev.releaseId !== targetReleaseId) return prev;
+              const next = { ...prev.entries };
+              delete next[turnKey];
+              return { releaseId: prev.releaseId, entries: next };
+            });
+          }
+          if (res.savedSpeaker) {
+            mergeCloudSavedSpeaker(res.savedSpeaker, hostHint);
+          }
+          invalidateCloudSearchCache();
+          appDialog.toast(
+            payload.action === 'undo' ? 'Speaker reset saved to cloud.' : 'Speaker name saved to cloud.',
+            'success'
+          );
+        })
+        .catch(err => {
+          onCloudRollback?.();
+          appDialog.toast(`Could not save speaker rename: ${getErrorMessage(err, 'Network error')}`, 'error');
+        });
       return;
     }
     const epTag = selectedRelease?.tag_name || (typeof selectedId === 'string' ? selectedId : '');
@@ -1529,53 +1751,97 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     }).catch(() => { /* static hosting or offline: localStorage fallback still applies */ });
   };
 
-  const saveSpeakerRename = (rawSpeaker: string, newName: string, profileId?: string) => {
+  const saveSpeakerRename = (
+    rawSpeaker: string,
+    newName: string,
+    profileId?: string,
+    themeMeta?: { color?: string; avatarEmoji?: string; role?: string }
+  ) => {
     const name = newName.trim();
     if (!selectedId) return;
+    const cloudSpaceId = activeCloudUserId && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
+    const prevEntries = speakerAssignments;
     const next = { ...speakerAssignments };
     if (name && (name !== rawSpeaker || profileId)) next[rawSpeaker] = profileId ? { name, profileId } : { name };
     else delete next[rawSpeaker];
     setSpeakerEdits({ releaseId: selectedId, entries: next });
-    try {
-      const data = JSON.stringify(next);
-      localStorage.setItem(`spk_names_${selectedId}`, data);
-      if (selectedRelease?.tag_name) localStorage.setItem(`spk_names_${selectedRelease.tag_name}`, data);
-    } catch { /* the edit is still available for this session */ }
+    if (!cloudSpaceId) {
+      try {
+        const data = JSON.stringify(next);
+        localStorage.setItem(`spk_names_${selectedId}`, data);
+        if (selectedRelease?.tag_name) localStorage.setItem(`spk_names_${selectedRelease.tag_name}`, data);
+      } catch { /* the edit is still available for this session */ }
+    }
+    const targetReleaseId = selectedId;
     persistSpeakerOverrideToDisk(
       name && name !== rawSpeaker
-        ? { action: 'relabel', rawSpeaker, resolvedName: name, scope: 'cluster' }
-        : { action: 'undo', rawSpeaker, scope: 'cluster' }
+        ? {
+            action: 'relabel',
+            rawSpeaker,
+            resolvedName: name,
+            scope: 'cluster',
+            ...(themeMeta?.color ? { color: themeMeta.color } : {}),
+            ...(themeMeta?.avatarEmoji ? { avatarEmoji: themeMeta.avatarEmoji } : {}),
+            ...(themeMeta?.role ? { role: themeMeta.role } : {}),
+          }
+        : { action: 'undo', rawSpeaker, scope: 'cluster' },
+      cloudSpaceId
+        ? () => setSpeakerEdits({ releaseId: targetReleaseId, entries: prevEntries })
+        : undefined
     );
   };
 
-  const saveTurnSpeakerRename = (turnKey: string, newName: string, profileId?: string) => {
+  const saveTurnSpeakerRename = (
+    turnKey: string,
+    newName: string,
+    profileId?: string,
+    themeMeta?: { color?: string; avatarEmoji?: string; role?: string }
+  ) => {
     const name = newName.trim();
     if (!selectedId || !turnKey) return;
+    const cloudSpaceId = activeCloudUserId && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
+    const prevEntries = turnSpeakerAssignments;
     const next = { ...turnSpeakerAssignments };
     if (name) next[turnKey] = profileId ? { name, profileId } : { name };
     else delete next[turnKey];
     setTurnSpeakerEdits({ releaseId: selectedId, entries: next });
-    try {
-      if (Object.keys(next).length > 0) {
-        const data = JSON.stringify(next);
-        localStorage.setItem(`spk_turn_names_${selectedId}`, data);
-        if (selectedRelease?.tag_name) localStorage.setItem(`spk_turn_names_${selectedRelease.tag_name}`, data);
-      } else {
-        localStorage.removeItem(`spk_turn_names_${selectedId}`);
-        if (selectedRelease?.tag_name) localStorage.removeItem(`spk_turn_names_${selectedRelease.tag_name}`);
-      }
-    } catch { /* the edit is still available for this session */ }
+    if (!cloudSpaceId) {
+      try {
+        if (Object.keys(next).length > 0) {
+          const data = JSON.stringify(next);
+          localStorage.setItem(`spk_turn_names_${selectedId}`, data);
+          if (selectedRelease?.tag_name) localStorage.setItem(`spk_turn_names_${selectedRelease.tag_name}`, data);
+        } else {
+          localStorage.removeItem(`spk_turn_names_${selectedId}`);
+          if (selectedRelease?.tag_name) localStorage.removeItem(`spk_turn_names_${selectedRelease.tag_name}`);
+        }
+      } catch { /* the edit is still available for this session */ }
+    }
     // turnKey format: "<start>_<end>_<rawSpeaker>"
     const parts = turnKey.split('_');
     if (parts.length >= 3) {
       const startSec = Number.parseFloat(parts[0]);
       const endSec = parts[1] ? Number.parseFloat(parts[1]) : undefined;
       const rawSpeaker = parts.slice(2).join('_');
+      const targetReleaseId = selectedId;
       if (rawSpeaker && Number.isFinite(startSec)) {
         persistSpeakerOverrideToDisk(
           name
-            ? { action: 'relabel', rawSpeaker, resolvedName: name, scope: 'segment', startSec, endSec }
-            : { action: 'undo', rawSpeaker, scope: 'segment', startSec, endSec }
+            ? {
+                action: 'relabel',
+                rawSpeaker,
+                resolvedName: name,
+                scope: 'segment',
+                startSec,
+                endSec,
+                ...(themeMeta?.color ? { color: themeMeta.color } : {}),
+                ...(themeMeta?.avatarEmoji ? { avatarEmoji: themeMeta.avatarEmoji } : {}),
+                ...(themeMeta?.role ? { role: themeMeta.role } : {}),
+              }
+            : { action: 'undo', rawSpeaker, scope: 'segment', startSec, endSec },
+          cloudSpaceId
+            ? () => setTurnSpeakerEdits({ releaseId: targetReleaseId, entries: prevEntries })
+            : undefined
         );
       }
     }
@@ -1583,6 +1849,22 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
 
   const resetAllSpeakerNames = () => {
     if (!selectedId) return;
+    const cloudSpaceId = activeCloudUserId && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
+    if (cloudSpaceId) {
+      const targetReleaseId = selectedId;
+      void updateCloudTranscriptSpeakers(cloudSpaceId, { action: 'reset_all' })
+        .then(() => {
+          setSpeakerEdits({ releaseId: targetReleaseId, entries: {} });
+          setTurnSpeakerEdits({ releaseId: targetReleaseId, entries: {} });
+          applyCloudTranscriptPatchLocal({ action: 'reset_all' }, targetReleaseId, {});
+          invalidateCloudSearchCache();
+          appDialog.toast('All speaker names reset in cloud.', 'info');
+        })
+        .catch(err => {
+          appDialog.toast(`Could not reset speaker names: ${getErrorMessage(err, 'Network error')}`, 'error');
+        });
+      return;
+    }
     setSpeakerEdits({ releaseId: selectedId, entries: {} });
     setTurnSpeakerEdits({ releaseId: selectedId, entries: {} });
     try {
@@ -1591,14 +1873,6 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       localStorage.removeItem(`spk_turn_names_${selectedId}`);
       if (selectedRelease?.tag_name) localStorage.removeItem(`spk_turn_names_${selectedRelease.tag_name}`);
     } catch {}
-    const cloudSpaceId = cloudUser && selectedRelease ? extractCloudSpaceIdFromRelease(selectedRelease) : null;
-    if (cloudSpaceId) {
-      void updateCloudTranscriptSpeakers(cloudSpaceId, { action: 'reset_all' })
-        .then(() => {
-          if (selectedRelease) void loadTranscript(selectedRelease);
-        })
-        .catch(() => {});
-    }
   };
 
   const setAndSaveTimeOffset = (offset: number | ((prev: number) => number)) => {
@@ -2047,10 +2321,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const parsedUtterances = transcriptPayload?.utterances ?? [];
 
   useEffect(() => {
-    if (!selectedRelease || speakerEdits.releaseId !== selectedRelease.id || !parsedUtterances.length) return;
+    if (activeCloudUserId || !selectedRelease || speakerEdits.releaseId !== selectedRelease.id || !parsedUtterances.length) return;
     const episode = `${owner}/${repo}/${selectedRelease.tag_name || selectedRelease.id}`;
     recordConfirmedProfiles(episode, collectConfirmedProfiles(parsedUtterances, speakerAssignments), selectedPartNum);
-  }, [selectedRelease, selectedPartNum, owner, repo, parsedUtterances, speakerAssignments, speakerEdits.releaseId]);
+  }, [activeCloudUserId, selectedRelease, selectedPartNum, owner, repo, parsedUtterances, speakerAssignments, speakerEdits.releaseId]);
 
   useEffect(() => () => {
     if (sidebarPrefetchTimerRef.current !== null) window.clearTimeout(sidebarPrefetchTimerRef.current);
@@ -2162,13 +2436,27 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
     };
   }, [selectedRelease, transcriptPayload?.wordsSidecar, isSelectedEpisodeInPlayer, isPlaying, sidecarWords.releaseId, sidecarWords.words, owner, repo]);
 
+  const docSpeakerNames = transcriptPayload?.metadata?.speakerNames ?? {};
   const speakerStats = useMemo(() => {
     const counts = new Map<string, number>();
-    parsedUtterances.forEach(u => counts.set(u.rawSpeaker, (counts.get(u.rawSpeaker) || 0) + 1));
+    const persistedNames = new Map<string, string>();
+    parsedUtterances.forEach(u => {
+      counts.set(u.rawSpeaker, (counts.get(u.rawSpeaker) || 0) + 1);
+      if (!u.speakerOverride && !persistedNames.has(u.rawSpeaker) && u.speaker && u.speaker !== u.rawSpeaker) {
+        persistedNames.set(u.rawSpeaker, u.speaker);
+      }
+    });
     return Array.from(counts.entries()).map(([rawSpeaker, count]) => ({
-      rawSpeaker, displayName: effectiveSpeakerMap[rawSpeaker] || speakerMap[rawSpeaker] || rawSpeaker, count,
+      rawSpeaker,
+      displayName:
+        effectiveSpeakerMap[rawSpeaker] ||
+        speakerMap[rawSpeaker] ||
+        docSpeakerNames[rawSpeaker] ||
+        persistedNames.get(rawSpeaker) ||
+        rawSpeaker,
+      count,
     }));
-  }, [parsedUtterances, speakerMap, effectiveSpeakerMap]);
+  }, [parsedUtterances, speakerMap, effectiveSpeakerMap, docSpeakerNames]);
 
   const uniqueDisplaySpeakers = useMemo(() => {
     const s = new Set<string>();
@@ -2179,14 +2467,14 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
   const openQuickRename = (
     rawSpeaker: string,
     currentName: string,
-    turnCtx?: { rawStartSec: number; rawEndSec: number | null; startLabel: string; text: string },
+    turnCtx?: { rawStartSec: number; rawEndSec: number | null; startLabel: string; text: string; speakerOverride?: boolean },
   ) => {
     const turns = speakerStats.find(st => st.rawSpeaker === rawSpeaker)?.count || 0;
-    const effectiveName = effectiveSpeakerMap[rawSpeaker] || speakerMap[rawSpeaker] || currentName;
+    const effectiveName = effectiveSpeakerMap[rawSpeaker] || speakerMap[rawSpeaker] || docSpeakerNames[rawSpeaker] || currentName;
     if (turnCtx) {
       const turnKey = makeTurnOverrideKey(turnCtx.rawStartSec, turnCtx.rawEndSec, rawSpeaker);
       const turnOv = turnSpeakerAssignments[turnKey];
-      const resolvedTurnName = turnOv ? resolveSpeakerName(voiceProfiles, turnOv.name, turnOv.profileId) : effectiveName;
+      const resolvedTurnName = turnOv ? resolveSpeakerName(voiceProfiles, turnOv.name, turnOv.profileId) : currentName;
       setQuickRenameTarget({
         rawSpeaker,
         currentName: resolvedTurnName,
@@ -2195,7 +2483,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         turnKey,
         turnTimeLabel: turnCtx.startLabel,
         turnPreview: turnCtx.text.slice(0, 90),
-        hasTurnOverride: Boolean(turnOv),
+        hasTurnOverride: Boolean(turnOv) || Boolean(turnCtx.speakerOverride),
       });
       return;
     }
@@ -5093,7 +5381,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                       ) : (
                         <>
                           {globalSearchResults.map((res, idx) => {
-                          const theme = getSpeakerTheme(res.segment.speaker, savedSpeakers);
+                          const theme = getSpeakerTheme(res.segment.speaker, effectiveSavedSpeakers);
                           const matchedClip = getMatchingExtractedClip(res);
                           const startSec = Math.max(0, res.segment.start);
                           const endSec = res.segment.end !== null && res.segment.end > startSec ? res.segment.end : startSec + 12;
@@ -5546,7 +5834,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                 <Star size={13} className="text-amber-400" />
                                 <span>Saved Speakers</span>
                               </span>
-                              <span className="text-[11px] text-slate-400">{savedSpeakers.length}</span>
+                              <span className="text-[11px] text-slate-400">{effectiveSavedSpeakers.length}</span>
                             </button>
                             {utterances.length > 0 && mp3Asset && !(__PUBLIC_BUILD__ && (cloudUser || !config.githubToken)) && (
                               <>
@@ -6138,7 +6426,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                           if (!utterance) return null;
                           const isPlayingThisUtterance = activeUtteranceId === utterance.id;
                           const isEven = vItem.index % 2 === 1;
-                          const theme = getSpeakerTheme(utterance.speaker, savedSpeakers);
+                          const theme = getSpeakerTheme(utterance.speaker, effectiveSavedSpeakers);
                           const initialChar = utterance.speaker.replace(/^Speaker\s+/i, '').trim().charAt(0).toUpperCase() || 'S';
                           const turnPart = partSlice.sliced ? resolvePartForGlobalSec(episodeParts, utterance.rawStartSec) : undefined;
                           const prevUtterance = vItem.index > 0 ? filteredUtterances[vItem.index - 1] : null;
@@ -6179,7 +6467,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                             >
                               {/* Avatar */}
                               <div
-                                onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text }); }}
+                                onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text, speakerOverride: utterance.speakerOverride }); }}
                                 className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs flex-shrink-0 shadow-sm mt-0.5 transition-transform group-hover:scale-105 ${theme.avatar} cursor-pointer hover:ring-2 hover:ring-indigo-400`}
                                 title={`Click to rename ${utterance.speaker}`}>
                                 {theme.avatarUrl ? (
@@ -6199,7 +6487,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                                     {/* Speaker Tag */}
                                     <button
                                       type="button"
-                                      onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text }); }}
+                                      onClick={e => { e.stopPropagation(); openQuickRename(utterance.rawSpeaker, utterance.speaker, { rawStartSec: utterance.rawStartSec, rawEndSec: utterance.rawEndSec, startLabel: utterance.startLabel, text: utterance.text, speakerOverride: utterance.speakerOverride }); }}
                                       className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-bold whitespace-nowrap max-w-full ${theme.badge} hover:ring-2 hover:ring-indigo-400/60 hover:brightness-110 transition-all cursor-pointer group/tag shadow-sm`}
                                       title={`Click to rename ${utterance.speaker} across this episode`}
                                     >
@@ -6450,7 +6738,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                       {[...speakerStats].sort((a,b)=>b.count-a.count).map(stat => (
                         <button className="sp-module-action" key={stat.rawSpeaker} onClick={() => openQuickRename(stat.rawSpeaker,stat.displayName)}><User size={13}/><span className="truncate flex-1">{stat.displayName}</span><span>{stat.count}</span><Pencil size={12}/></button>
                       ))}
-                      <button className="sp-small-btn mt-2" onClick={() => setShowSavedSpeakersModal(true)}>Saved speakers ({savedSpeakers.length})</button>
+                      <button className="sp-small-btn mt-2" onClick={() => setShowSavedSpeakersModal(true)}>Saved speakers ({effectiveSavedSpeakers.length})</button>
                     </div></div>
                   )}
                   {layout.inspectorTab==='chapters' && <div className="sp-module"><div className="sp-module-content">
@@ -6477,12 +6765,13 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
         quickRenameTarget={quickRenameTarget}
         onCloseRenameModal={() => setQuickRenameTarget(null)}
         onApplyRename={(rawSpeaker: string, newName: string, color: string, emoji: string, addToSaved: boolean, profileId?: string, scope?: RenameScope, turnKey?: string) => {
+          const themeMeta = { color, avatarEmoji: emoji };
           if (scope === 'turn' && turnKey) {
-            saveTurnSpeakerRename(turnKey, newName, profileId);
+            saveTurnSpeakerRename(turnKey, newName, profileId, themeMeta);
           } else {
-            saveSpeakerRename(rawSpeaker, newName, profileId);
+            saveSpeakerRename(rawSpeaker, newName, profileId, themeMeta);
           }
-          if (addToSaved) {
+          if (addToSaved && !activeCloudUserId) {
             addOrUpdatePermanentSpeaker({
               id: newName.toLowerCase().replace(/\s+/g, '-'),
               name: newName,
@@ -6500,7 +6789,10 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
             saveSpeakerRename(rawSpeaker, '');
           }
         }}
-        savedSpeakers={savedSpeakers}
+        savedSpeakers={effectiveSavedSpeakers}
+        suggestedHostSpeakers={suggestedHostSpeakers}
+        spaceHostHandle={selectedHost || undefined}
+        isCloudMode={Boolean(activeCloudUserId)}
         showSavedSpeakersModal={showSavedSpeakersModal}
         setShowSavedSpeakersModal={setShowSavedSpeakersModal}
         onDeletePermanentSpeaker={(idOrName: string) => deletePermanentSpeaker(idOrName)}
@@ -6515,7 +6807,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       <FixOverlapModal
         target={overlapTarget}
         episodeSpeakers={speakerStats.map(s => s.displayName)}
-        savedSpeakers={savedSpeakers}
+        savedSpeakers={effectiveSavedSpeakers}
         hasCredentials={hasCredentials}
         githubToken={config.githubToken}
         onPlaySec={sec => {

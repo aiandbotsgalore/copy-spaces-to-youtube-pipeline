@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Star, X, Trash2, UserPlus, Plus } from 'lucide-react';
 import type { SpeakerTheme } from '../../utils/transcriptData';
 
@@ -9,6 +9,9 @@ export interface SavedSpeaker {
   role?: string;
   color?: string;
   avatarEmoji?: string;
+  hostHandles?: string[];
+  useCount?: number;
+  hostMatch?: boolean;
 }
 
 /** Sort saved speakers alphabetically by display name (case-insensitive, natural numbers). */
@@ -39,7 +42,20 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
   const [newSpeakerRole, setNewSpeakerRole] = useState('Speaker');
   const [newSpeakerColor, setNewSpeakerColor] = useState('indigo');
   const [newSpeakerEmoji, setNewSpeakerEmoji] = useState('🎙️');
+  const backdropPressRef = useRef(false);
   const sortedSavedSpeakers = useMemo(() => sortSavedSpeakersAlphabetically(savedSpeakers), [savedSpeakers]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -57,8 +73,20 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      onMouseDown={(e) => { backdropPressRef.current = e.target === e.currentTarget; }}
+      onClick={(e) => {
+        if (backdropPressRef.current && e.target === e.currentTarget) onClose();
+        backdropPressRef.current = false;
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Saved Speakers"
+        className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl space-y-5"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -78,35 +106,46 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
         </div>
 
         <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-          {sortedSavedSpeakers.map((s) => {
-            const theme = getSpeakerTheme(s.name, savedSpeakers);
-            return (
-              <div key={s.id || s.name} className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl">
-                <div className="flex items-center gap-3">
-                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg shadow-sm ${theme.avatar}`}>
-                    {s.avatarEmoji || '🎙️'}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-white">{s.name}</span>
-                      {s.role && (
-                        <span className="px-2 py-0.5 text-[11px] rounded-full bg-slate-800 text-slate-300 font-medium border border-slate-700">
-                          {s.role}
-                        </span>
-                      )}
+          {sortedSavedSpeakers.length === 0 ? (
+            <div className="p-4 text-center rounded-xl bg-slate-950/60 border border-dashed border-slate-800 text-xs text-slate-400">
+              No saved speakers yet. Rename any speaker in a transcript and it will be remembered here automatically.
+            </div>
+          ) : (
+            sortedSavedSpeakers.map((s) => {
+              const theme = getSpeakerTheme(s.name, savedSpeakers);
+              return (
+                <div key={s.id || s.name} className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg shadow-sm shrink-0 ${theme.avatar}`}>
+                      {s.avatarEmoji || '🎙️'}
                     </div>
-                    <span className="text-[11px] text-slate-400 capitalize">{s.color || 'indigo'} theme</span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-white truncate">{s.name}</span>
+                        {s.role && (
+                          <span className="px-2 py-0.5 text-[11px] rounded-full bg-slate-800 text-slate-300 font-medium border border-slate-700">
+                            {s.role}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-slate-400 capitalize">
+                        {s.color || 'indigo'} theme
+                        {typeof s.useCount === 'number' && s.useCount > 1 ? ` · used ${s.useCount}×` : ''}
+                      </span>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${s.name}`}
+                    onClick={() => onDeleteSpeaker(s.id || s.name)}
+                    className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer shrink-0"
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 </div>
-                <button
-                  onClick={() => onDeleteSpeaker(s.id || s.name)}
-                  className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
         <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl space-y-3">
@@ -116,9 +155,15 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
-              placeholder="Speaker Name (e.g. Rick)"
+              placeholder={__PUBLIC_BUILD__ ? 'Speaker Name (e.g. Jordan Reyes)' : 'Speaker Name (e.g. Rick)'}
               value={newSpeakerName}
               onChange={(e) => setNewSpeakerName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newSpeakerName.trim()) {
+                  e.preventDefault();
+                  handleAdd();
+                }
+              }}
               className="col-span-2 px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
             />
             <select

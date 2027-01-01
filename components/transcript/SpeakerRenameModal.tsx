@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Pencil, X, Star, RotateCcw, Check } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Pencil, X, Star, RotateCcw, Check, Sparkles } from 'lucide-react';
 import { SavedSpeaker, sortSavedSpeakersAlphabetically } from './SavedSpeakersModal';
 import { RenameScope } from './turnOverrides';
 import type { SpeakerTheme } from '../../utils/transcriptData';
@@ -31,6 +31,9 @@ interface SpeakerRenameModalProps {
   onReset: (rawSpeaker: string, scope?: RenameScope, turnKey?: string) => void;
   onOpenSavedModal: () => void;
   savedSpeakers: SavedSpeaker[];
+  suggestedHostSpeakers?: SavedSpeaker[];
+  spaceHostHandle?: string;
+  isCloudMode?: boolean;
   defaultSavedSpeakers: SavedSpeaker[];
   speakerColorMap: Record<string, { bg: string; text: string; border: string; badge: string; dot: string; avatar: string }>;
   dynamicColorOrder: string[];
@@ -46,6 +49,9 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
   onReset,
   onOpenSavedModal,
   savedSpeakers,
+  suggestedHostSpeakers = [],
+  spaceHostHandle,
+  isCloudMode = false,
   defaultSavedSpeakers,
   speakerColorMap,
   dynamicColorOrder,
@@ -59,7 +65,30 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
   const [quickRenameEmoji, setQuickRenameEmoji] = useState('🎙️');
   const [quickRenameAddToSaved, setQuickRenameAddToSaved] = useState(false);
   const [renameScope, setRenameScope] = useState<RenameScope>('all');
+  const backdropPressRef = useRef(false);
   const sortedSavedSpeakers = useMemo(() => sortSavedSpeakersAlphabetically(savedSpeakers), [savedSpeakers]);
+  const suggestedNames = useMemo(
+    () => new Set(suggestedHostSpeakers.map((s) => s.name.toLowerCase())),
+    [suggestedHostSpeakers]
+  );
+  const remainingSavedSpeakers = useMemo(
+    () => (suggestedHostSpeakers.length > 0
+      ? sortedSavedSpeakers.filter((s) => !suggestedNames.has(s.name.toLowerCase()))
+      : sortedSavedSpeakers),
+    [sortedSavedSpeakers, suggestedHostSpeakers.length, suggestedNames]
+  );
+
+  useEffect(() => {
+    if (!target) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [target, onClose]);
 
   useEffect(() => {
     if (target) {
@@ -100,9 +129,36 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
   const theme = speakerColorMap[activeColor] || speakerColorMap.indigo;
   const activeEmoji = quickRenameEmoji || getAutoSpeakerEmoji(displayName);
 
+  const handleQuickPickApply = (speaker: SavedSpeaker) => {
+    const color = speaker.color && speakerColorMap[speaker.color] ? speaker.color : getAutoSpeakerColor(speaker.name);
+    const emoji = speaker.avatarEmoji || getAutoSpeakerEmoji(speaker.name);
+    onApply(
+      target.rawSpeaker,
+      speaker.name,
+      color,
+      emoji,
+      false,
+      speaker.voiceProfileId,
+      activeScope,
+      activeScope === 'turn' ? target.turnKey : undefined,
+    );
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700/80 rounded-xl max-w-md w-full p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+    <div
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      onMouseDown={(e) => { backdropPressRef.current = e.target === e.currentTarget; }}
+      onClick={(e) => {
+        if (backdropPressRef.current && e.target === e.currentTarget) onClose();
+        backdropPressRef.current = false;
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Rename Speaker"
+        className="bg-slate-900 border border-slate-700/80 rounded-xl max-w-md w-full p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -273,64 +329,105 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
           </div>
         </div>
 
-        {/* One-click Saved Speakers Quick Pick */}
+        {/* One-click Host Suggestions & Saved Speakers Quick Pick */}
         {savedSpeakers.length > 0 && (
-          <div className="p-3.5 bg-slate-950/80 border border-slate-800 rounded-xl space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                <Star size={12} className="text-amber-400 fill-amber-400" /> Quick-Pick Saved Speaker:
-              </span>
-              <button
-                type="button"
-                onClick={onOpenSavedModal}
-                className="text-[11px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
-              >
-                Manage List
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {sortedSavedSpeakers.map((s) => {
-                const isSelected = s.voiceProfileId ? profileId === s.voiceProfileId : !profileId && quickRenameVal.trim().toLowerCase() === s.name.toLowerCase();
-                const sTheme = getSpeakerTheme(s.name, savedSpeakers);
-                return (
-                  <button
-                    key={s.id || s.name}
-                    type="button"
-                    onClick={() => {
-                      setQuickRenameVal(s.name);
-                      setProfileId(s.voiceProfileId);
-                      const color = s.color && speakerColorMap[s.color] ? s.color : getAutoSpeakerColor(s.name);
-                      const emoji = s.avatarEmoji || getAutoSpeakerEmoji(s.name);
-                      setQuickRenameColor(color);
-                      setQuickRenameEmoji(emoji);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      isSelected
-                        ? `${sTheme.badge} ring-2 ring-white scale-105 shadow-lg brightness-110`
-                        : `${sTheme.badge} opacity-75 hover:opacity-100 hover:scale-105`
-                    }`}
-                  >
-                    <span className="text-sm">{s.avatarEmoji || sTheme.emoji || '🎙️'}</span>
-                    <span>{s.name}</span>
-                    {s.role && <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300 font-normal">{s.role}</span>}
-                  </button>
-                );
-              })}
+          <div className="p-3.5 bg-slate-950/80 border border-slate-800 rounded-xl space-y-3">
+            {suggestedHostSpeakers.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <Sparkles size={12} className="text-indigo-400" />
+                    {spaceHostHandle ? `Suggested for @${spaceHostHandle.replace(/^@+/, '')}` : 'Suggested Speakers'}
+                  </span>
+                  <span className="text-[11px] text-slate-400">1 click applies</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {suggestedHostSpeakers.map((s) => {
+                    const isSelected = s.voiceProfileId ? profileId === s.voiceProfileId : !profileId && quickRenameVal.trim().toLowerCase() === s.name.toLowerCase();
+                    const sTheme = getSpeakerTheme(s.name, savedSpeakers);
+                    return (
+                      <button
+                        key={`sug-${s.id || s.name}`}
+                        type="button"
+                        title={`Rename to ${s.name} in one click`}
+                        onClick={() => handleQuickPickApply(s)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          isSelected
+                            ? `${sTheme.badge} ring-2 ring-white scale-105 shadow-lg brightness-110`
+                            : `${sTheme.badge} hover:ring-2 hover:ring-indigo-400/70 hover:brightness-110`
+                        }`}
+                      >
+                        <span className="text-sm">{s.avatarEmoji || sTheme.emoji || '🎙️'}</span>
+                        <span>{s.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className={suggestedHostSpeakers.length > 0 ? 'pt-2.5 border-t border-slate-800/80 space-y-2' : 'space-y-2.5'}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <Star size={12} className="text-amber-400 fill-amber-400" />
+                  {suggestedHostSpeakers.length > 0 ? 'Other Saved Speakers' : 'Quick-Pick Saved Speaker'}
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenSavedModal}
+                  className="text-[11px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                >
+                  Manage List
+                </button>
+              </div>
+              {remainingSavedSpeakers.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {remainingSavedSpeakers.map((s) => {
+                    const isSelected = s.voiceProfileId ? profileId === s.voiceProfileId : !profileId && quickRenameVal.trim().toLowerCase() === s.name.toLowerCase();
+                    const sTheme = getSpeakerTheme(s.name, savedSpeakers);
+                    return (
+                      <button
+                        key={s.id || s.name}
+                        type="button"
+                        title={`Rename to ${s.name} in one click`}
+                        onClick={() => handleQuickPickApply(s)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          isSelected
+                            ? `${sTheme.badge} ring-2 ring-white scale-105 shadow-lg brightness-110`
+                            : `${sTheme.badge} opacity-85 hover:opacity-100 hover:ring-2 hover:ring-indigo-400/60`
+                        }`}
+                      >
+                        <span className="text-sm">{s.avatarEmoji || sTheme.emoji || '🎙️'}</span>
+                        <span>{s.name}</span>
+                        {s.role && s.role !== 'Speaker' && <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300 font-normal">{s.role}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400">All saved speakers are shown above.</p>
+              )}
             </div>
           </div>
         )}
 
-        {/* Permanent directory checkbox */}
+        {/* Permanent directory notice or local checkbox */}
         {quickRenameVal.trim() && !savedSpeakers.some((s) => s.name.toLowerCase() === quickRenameVal.trim().toLowerCase()) && (
-          <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer p-2 rounded-xl bg-slate-950/50 border border-slate-800 hover:border-slate-700 transition-colors">
-            <input
-              type="checkbox"
-              checked={quickRenameAddToSaved}
-              onChange={(e) => setQuickRenameAddToSaved(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-900 cursor-pointer"
-            />
-            <span>Also add <strong className="text-white font-bold">"{quickRenameVal.trim()}"</strong> to Permanent Saved Speakers</span>
-          </label>
+          isCloudMode ? (
+            <p className="text-[11px] text-emerald-300/90 px-2.5 py-2 rounded-xl bg-emerald-950/30 border border-emerald-500/20">
+              Saves to this Space and remembers <strong className="text-white font-semibold">&ldquo;{quickRenameVal.trim()}&rdquo;</strong> privately in your account for future Spaces.
+            </p>
+          ) : (
+            <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer p-2 rounded-xl bg-slate-950/50 border border-slate-800 hover:border-slate-700 transition-colors">
+              <input
+                type="checkbox"
+                checked={quickRenameAddToSaved}
+                onChange={(e) => setQuickRenameAddToSaved(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-900 cursor-pointer"
+              />
+              <span>Also add <strong className="text-white font-bold">"{quickRenameVal.trim()}"</strong> to Permanent Saved Speakers</span>
+            </label>
+          )
         )}
 
         {/* Actions */}
