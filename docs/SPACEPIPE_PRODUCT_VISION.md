@@ -50,7 +50,7 @@
 - [x] **Effortless Speaker Renaming & Per-User Voice Memory** (`54b97b72b`):
   - Verify 1-click inline speaker renaming saves cleanly to the user's cloud transcript in R2/D1 and persists across reloads.
   - Add lightweight per-user speaker name suggestions/memory (scoped strictly per signed-in `user_id` in D1 — zero cross-user leakage!) so recurring hosts/co-hosts auto-suggest cleanly on new Spaces.
-- [ ] **1-Click Transcript Exports:**
+- [x] **1-Click Transcript Exports** (`7668e6683`):
   - Ensure every ready cloud transcript offers clean 1-click downloads in **`.txt`** (speaker-labeled with timestamps), **`.srt`**, **`.vtt`**, and **`.md`** (Markdown), verified with unit tests.
 - [ ] **AI Episode Summaries, Titles & Chapter Markers:**
   - Generate concise, accurate episode summaries, suggested titles, and timestamped chapter markers from each ready cloud transcript (cached per Space in R2/D1; zero cross-user leakage; gracefully skipped if no free AI provider key is configured).
