@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Search,
   Bot,
@@ -60,7 +60,6 @@ export const CopilotCommandPalette: React.FC = () => {
   const cloudAuth = useOptionalCloudAuth();
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
-  const focusTimerRef = useRef<number | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const demoMode = useMemo(() => isPublicDemoMode(), []);
 
@@ -80,6 +79,8 @@ export const CopilotCommandPalette: React.FC = () => {
         if (!prev) {
           previousFocusRef.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          setQuery('');
+          setSelectedIndex(0);
           return true;
         }
         const prevEl = previousFocusRef.current;
@@ -100,6 +101,8 @@ export const CopilotCommandPalette: React.FC = () => {
     const handleOpenEvent = () => {
       previousFocusRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setQuery('');
+      setSelectedIndex(0);
       setIsOpen(true);
     };
 
@@ -111,26 +114,11 @@ export const CopilotCommandPalette: React.FC = () => {
     };
   }, [isOpen, dismissPalette]);
 
-  // Focus input when opened and always clear pending timer
-  useEffect(() => {
-    if (focusTimerRef.current !== null) {
-      window.clearTimeout(focusTimerRef.current);
-      focusTimerRef.current = null;
-    }
+  // Focus search input synchronously on open so immediate ArrowDown/typing never drops
+  useLayoutEffect(() => {
     if (isOpen) {
-      setQuery('');
-      setSelectedIndex(0);
-      focusTimerRef.current = window.setTimeout(() => {
-        focusTimerRef.current = null;
-        inputRef.current?.focus();
-      }, 50);
+      inputRef.current?.focus();
     }
-    return () => {
-      if (focusTimerRef.current !== null) {
-        window.clearTimeout(focusTimerRef.current);
-        focusTimerRef.current = null;
-      }
-    };
   }, [isOpen]);
 
   const navigateTo = useCallback((panel: string) => {

@@ -44,12 +44,14 @@ function resolvePartSlice(
   globalStartSec: number,
   globalEndSec: number
 ): { url: string; localStart: number; localEnd: number } | null {
+  if (!Number.isFinite(globalStartSec) || !Number.isFinite(globalEndSec)) return null;
   const usable = parts.filter(p => Boolean(p.audioUrl));
   if (usable.length === 0) return null;
   const sorted = [...usable].sort((a, b) => a.startSec - b.startSec);
   let target = sorted[0];
   for (const p of sorted) {
-    const pEnd = p.endSec !== null && p.endSec > p.startSec ? p.endSec : p.startSec + (p.durationSec || Infinity);
+    const pDur = Number.isFinite(p.durationSec) && p.durationSec > 0 ? p.durationSec : Infinity;
+    const pEnd = p.endSec !== null && Number.isFinite(p.endSec) && p.endSec > p.startSec ? p.endSec : p.startSec + pDur;
     if (globalStartSec >= p.startSec && globalStartSec < pEnd) {
       target = p;
       break;
@@ -58,7 +60,9 @@ function resolvePartSlice(
   const offset = Number.isFinite(target.startSec) ? Math.max(0, target.startSec) : 0;
   const localStart = Math.max(0, globalStartSec - offset);
   const rawEnd = Math.max(localStart + 1, globalEndSec - offset);
-  const localEnd = target.durationSec > 0 ? Math.min(target.durationSec, rawEnd) : rawEnd;
+  const localEnd = Number.isFinite(target.durationSec) && target.durationSec > 0
+    ? Math.min(target.durationSec, rawEnd)
+    : rawEnd;
   return { url: target.audioUrl, localStart, localEnd };
 }
 
@@ -89,26 +93,45 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
   // Lightweight scoped audio preview player for exact `[startSec, endSec]` snippet playback
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const previewEndRef = useRef<number | null>(null);
+  const previewSeqRef = useRef(0);
+  const previewCleanupRef = useRef<(() => void) | null>(null);
   const savedMsgTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const spaceIdRef = useRef(spaceId);
+  const findSeqRef = useRef(0);
+  const cutSeqRef = useRef(0);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState('');
   const autoRanForRef = useRef<string | null>(null);
 
+  spaceIdRef.current = spaceId;
+
   const stopPreview = useCallback(() => {
+    previewSeqRef.current += 1;
+    previewCleanupRef.current?.();
+    previewCleanupRef.current = null;
     const el = audioRef.current;
     if (el) {
       el.pause();
     }
     previewEndRef.current = null;
-    setPreviewingId(null);
-    setPreviewLoadingId(null);
+    if (mountedRef.current) {
+      setPreviewingId(null);
+      setPreviewLoadingId(null);
+    }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      previewSeqRef.current += 1;
+      previewCleanupRef.current?.();
+      previewCleanupRef.current = null;
       if (savedMsgTimerRef.current !== null) {
         window.clearTimeout(savedMsgTimerRef.current);
+        savedMsgTimerRef.current = null;
       }
       if (audioRef.current) {
         audioRef.current.pause();
@@ -118,29 +141,39 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
   }, []);
 
   const runFind = useCallback(async (force: boolean) => {
+    const reqSpaceId = spaceId;
+    const seq = ++findSeqRef.current;
     setFinding(true);
     setError('');
     try {
-      const res = await findCloudBestClips(spaceId, { force });
+      const res = await findCloudBestClips(reqSpaceId, { force });
+      if (!mountedRef.current || spaceIdRef.current !== reqSpaceId || findSeqRef.current !== seq) return;
       setData(res.bestClips);
       if (Array.isArray(res.savedClips)) setSavedClips(res.savedClips);
     } catch (err) {
+      if (!mountedRef.current || spaceIdRef.current !== reqSpaceId || findSeqRef.current !== seq) return;
       setError((err as Error).message || 'Could not find standout clips right now.');
     } finally {
-      setFinding(false);
+      if (mountedRef.current && spaceIdRef.current === reqSpaceId && findSeqRef.current === seq) {
+        setFinding(false);
+      }
     }
   }, [spaceId]);
 
   useEffect(() => {
     let cancelled = false;
+    findSeqRef.current += 1;
+    cutSeqRef.current += 1;
     stopPreview();
     setLoading(true);
+    setFinding(false);
+    setCuttingId(null);
     setError('');
     setPreviewError('');
     setJustSavedMsg('');
     void fetchCloudBestClips(spaceId)
       .then(res => {
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current) return;
         setAiConfigured(res.aiConfigured);
         setServerHasAudio(res.hasAudio);
         setData(res.bestClips);
@@ -158,7 +191,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
         }
       })
       .catch(err => {
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current) return;
         setError((err as Error).message || 'Could not load clip suggestions.');
         setLoading(false);
       });
@@ -180,6 +213,7 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
     }
 
     stopPreview();
+    const seq = ++previewSeqRef.current;
     if (globalPlayer.isPlaying) {
       globalPlayer.togglePlay();
     }
@@ -200,17 +234,29 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
           const cleanup = () => {
             el.removeEventListener('loadedmetadata', onLoaded);
             el.removeEventListener('error', onErr);
+            if (previewCleanupRef.current === cleanup) {
+              previewCleanupRef.current = null;
+            }
           };
+          previewCleanupRef.current = cleanup;
           el.addEventListener('loadedmetadata', onLoaded, { once: true });
           el.addEventListener('error', onErr, { once: true });
           el.load();
         });
       }
-      el.currentTime = slice.localStart;
+      if (!mountedRef.current || previewSeqRef.current !== seq) return;
+      if (Number.isFinite(slice.localStart)) {
+        el.currentTime = slice.localStart;
+      }
       await el.play();
+      if (!mountedRef.current || previewSeqRef.current !== seq) {
+        el.pause();
+        return;
+      }
       setPreviewLoadingId(null);
       setPreviewingId(suggestion.id);
     } catch (err) {
+      if (!mountedRef.current || previewSeqRef.current !== seq) return;
       previewEndRef.current = null;
       setPreviewLoadingId(null);
       setPreviewingId(null);
@@ -222,15 +268,18 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
 
   const handleCutClip = async (suggestion: CloudClipSuggestion) => {
     if (cuttingId) return;
+    const reqSpaceId = spaceId;
+    const seq = ++cutSeqRef.current;
     setCuttingId(suggestion.id);
     setError('');
     setJustSavedMsg('');
     try {
-      const res = await cutCloudClipFromSpace(spaceId, {
+      const res = await cutCloudClipFromSpace(reqSpaceId, {
         startSec: suggestion.startSec,
         endSec: suggestion.endSec,
         title: suggestion.title,
       });
+      if (!mountedRef.current || spaceIdRef.current !== reqSpaceId || cutSeqRef.current !== seq) return;
       const savedRef: CloudSavedClipRef = {
         id: res.clip.id,
         title: res.clip.title,
@@ -245,13 +294,16 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
       onClipSaved?.(savedRef);
       if (savedMsgTimerRef.current !== null) window.clearTimeout(savedMsgTimerRef.current);
       savedMsgTimerRef.current = window.setTimeout(() => {
-        setJustSavedMsg('');
+        if (mountedRef.current) setJustSavedMsg('');
         savedMsgTimerRef.current = null;
       }, 4000);
     } catch (err) {
+      if (!mountedRef.current || spaceIdRef.current !== reqSpaceId || cutSeqRef.current !== seq) return;
       setError((err as Error).message || 'Could not cut this clip right now.');
     } finally {
-      setCuttingId(null);
+      if (mountedRef.current && spaceIdRef.current === reqSpaceId && cutSeqRef.current === seq) {
+        setCuttingId(null);
+      }
     }
   };
 
@@ -284,13 +336,13 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <Sparkles size={13} className="text-amber-400 flex-shrink-0" />
+          <Sparkles size={13} aria-hidden="true" className="text-amber-400 flex-shrink-0" />
           <span className="text-xs font-semibold text-slate-100 truncate">
             AI Best Clips{suggestions.length > 0 ? ` (${suggestions.length})` : ''}
           </span>
           {justSavedMsg && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
-              <Check size={11} /> {justSavedMsg}
+            <span role="status" className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
+              <Check size={11} aria-hidden="true" /> {justSavedMsg}
             </span>
           )}
         </div>
@@ -300,11 +352,11 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
               type="button"
               disabled={finding || loading}
               onClick={() => void runFind(suggestions.length > 0)}
-              className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1 text-[11px] font-medium rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1 text-[11px] font-medium rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               {finding
-                ? <Loader2 size={11} className="animate-spin text-amber-300" />
-                : <RefreshCw size={11} />}
+                ? <Loader2 size={11} aria-hidden="true" className="animate-spin text-amber-300" />
+                : <RefreshCw size={11} aria-hidden="true" />}
               <span>{finding ? 'Scanning…' : suggestions.length > 0 ? 'Refresh' : 'Find Best Clips'}</span>
             </button>
           )}
@@ -313,9 +365,9 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
               type="button"
               onClick={() => { stopPreview(); onClose(); }}
               aria-label="Close Best Clips"
-              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
-              <X size={13} />
+              <X size={13} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -323,21 +375,21 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
 
       {error && (
         <div role="alert" className="flex items-center gap-1.5 text-xs text-rose-400">
-          <AlertCircle size={12} className="flex-shrink-0" />
+          <AlertCircle size={12} aria-hidden="true" className="flex-shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {previewError && (
-        <div className="flex items-center gap-1.5 text-[11px] text-amber-300">
-          <AlertCircle size={11} className="flex-shrink-0" />
+        <div role="alert" className="flex items-center gap-1.5 text-[11px] text-amber-300">
+          <AlertCircle size={11} aria-hidden="true" className="flex-shrink-0" />
           <span>{previewError}</span>
         </div>
       )}
 
       {loading || (finding && suggestions.length === 0) ? (
         <div className="flex items-center gap-2 py-2 text-xs text-slate-400">
-          <Loader2 size={13} className="animate-spin text-amber-400" />
+          <Loader2 size={13} aria-hidden="true" className="animate-spin text-amber-400" />
           <span>{finding ? 'Scanning transcript for standout moments…' : 'Loading clip suggestions…'}</span>
         </div>
       ) : aiConfigured === false && suggestions.length === 0 ? (
@@ -353,9 +405,9 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
             type="button"
             disabled={finding}
             onClick={() => void runFind(false)}
-            className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
-            <Scissors size={12} />
+            <Scissors size={12} aria-hidden="true" />
             <span>Find Best Clips</span>
           </button>
         </div>
@@ -405,19 +457,21 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                   {audioAvailable && (
                     <button
                       type="button"
+                      aria-pressed={isPreviewing}
+                      aria-label={isPreviewing ? `Stop previewing ${s.title}` : `Preview ${s.title}`}
                       onClick={() => void handleTogglePreview(s)}
-                      className={`inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                         isPreviewing
                           ? 'bg-amber-500 text-slate-950 border-amber-400'
                           : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
                       }`}
                     >
                       {isPreviewLoading ? (
-                        <Loader2 size={11} className="animate-spin" />
+                        <Loader2 size={11} aria-hidden="true" className="animate-spin" />
                       ) : isPreviewing ? (
-                        <Pause size={11} />
+                        <Pause size={11} aria-hidden="true" />
                       ) : (
-                        <Play size={11} />
+                        <Play size={11} aria-hidden="true" />
                       )}
                       <span>{isPreviewLoading ? 'Loading…' : isPreviewing ? 'Stop' : 'Preview'}</span>
                     </button>
@@ -426,8 +480,9 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                   {onJumpToSec && (
                     <button
                       type="button"
+                      aria-label={`Jump to ${s.title} at ${formatChapterTimestamp(s.startSec)}`}
                       onClick={() => { stopPreview(); onJumpToSec(s.startSec); }}
-                      className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-md bg-slate-800/70 hover:bg-slate-700 text-slate-300 border border-slate-700/80 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-md bg-slate-800/70 hover:bg-slate-700 text-slate-300 border border-slate-700/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
                       Jump
                     </button>
@@ -436,15 +491,15 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                   {savedMatch ? (
                     <div className="inline-flex items-center gap-1.5 ml-auto">
                       <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                        <Check size={11} /> In clips.xml
+                        <Check size={11} aria-hidden="true" /> In clips.xml
                       </span>
                       <a
                         href={`${savedMatch.mediaUrl}${savedMatch.mediaUrl.includes('?') ? '&' : '?'}download=1`}
-                        className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 sm:p-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+                        className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 sm:p-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                         title="Download clip audio"
                         aria-label={`Download ${savedMatch.title}`}
                       >
-                        <Download size={11} />
+                        <Download size={11} aria-hidden="true" />
                       </a>
                     </div>
                   ) : audioAvailable ? (
@@ -452,9 +507,9 @@ export const CloudBestClipsCard: React.FC<CloudBestClipsCardProps> = ({
                       type="button"
                       disabled={Boolean(cuttingId)}
                       onClick={() => void handleCutClip(s)}
-                      className="inline-flex items-center gap-1 ml-auto min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-semibold rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition-colors cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 ml-auto min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 text-[11px] font-semibold rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
-                      {isCutting ? <Loader2 size={11} className="animate-spin" /> : <Scissors size={11} />}
+                      {isCutting ? <Loader2 size={11} aria-hidden="true" className="animate-spin" /> : <Scissors size={11} aria-hidden="true" />}
                       <span>{isCutting ? 'Cutting…' : 'Cut to clips.xml'}</span>
                     </button>
                   ) : null}

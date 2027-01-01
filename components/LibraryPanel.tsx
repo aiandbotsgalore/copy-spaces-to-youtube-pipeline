@@ -148,6 +148,17 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const [summaryBusySpaceId, setSummaryBusySpaceId] = useState<string | null>(null);
   const [applyingTitleSpaceId, setApplyingTitleSpaceId] = useState<string | null>(null);
   const exportMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchSeqRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (exportMenuId === null) return;
@@ -157,7 +168,11 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExportMenuId(null);
+      if (e.key === 'Escape') {
+        setExportMenuId(null);
+        const trigger = exportTriggerRef.current;
+        if (trigger && document.contains(trigger)) trigger.focus();
+      }
     };
     document.addEventListener('mousedown', onMouseDown);
     document.addEventListener('keydown', onKeyDown);
@@ -179,18 +194,20 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     });
     try {
       const res = await generateCloudSpaceSummary(cloudSpaceId, { force });
+      if (!mountedRef.current) return;
       setSummariesBySpaceId(prev => ({ ...prev, [cloudSpaceId]: res.summary }));
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: force ? 'Summary & chapters updated.' : 'Summary & chapters ready.' },
       }));
     } catch (err) {
+      if (!mountedRef.current) return;
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: (err as Error).message || 'Could not generate summary right now.', isError: true },
       }));
     } finally {
-      setSummaryBusySpaceId(null);
+      if (mountedRef.current) setSummaryBusySpaceId(null);
     }
   };
 
@@ -201,15 +218,17 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     setApplyingTitleSpaceId(cloudSpaceId);
     try {
       await updateCloudSpace(cloudSpaceId, { title: trimmed });
+      if (!mountedRef.current) return;
       setReleases(prev => prev.map(r => (r.id === release.id ? { ...r, name: trimmed } : r)));
       setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Episode title updated.' } }));
     } catch (err) {
+      if (!mountedRef.current) return;
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: (err as Error).message || 'Could not update title.', isError: true },
       }));
     } finally {
-      setApplyingTitleSpaceId(null);
+      if (mountedRef.current) setApplyingTitleSpaceId(null);
     }
   };
 
@@ -249,14 +268,16 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         },
       });
       triggerBlobDownload(new Blob([file.content], { type: file.mimeType }), file.filename);
+      if (!mountedRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: `Downloaded .${format} transcript.` } }));
     } catch (err) {
+      if (!mountedRef.current) return;
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: (err as Error).message || 'Could not export transcript.', isError: true },
       }));
     } finally {
-      setExportingId(null);
+      if (mountedRef.current) setExportingId(null);
     }
   };
 
@@ -271,7 +292,9 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           success: { FETCH_START: 'loading' },
           error: { FETCH_START: 'loading' },
         },
-        onTransition: (_from, to) => setStatus(to),
+        onTransition: (_from, to) => {
+          if (mountedRef.current) setStatus(to);
+        },
       },
       {}
     )
@@ -301,11 +324,13 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
 
   const fetchLibrary = useCallback(async () => {
     if (!cloudUser && !hasCredentials && !canLoadDemo) return;
+    const seq = ++fetchSeqRef.current;
     machineRef.current.send('FETCH_START');
     setError('');
     try {
       if (cloudUser) {
         const cloudSpaces = await listCloudSpaces();
+        if (!mountedRef.current || seq !== fetchSeqRef.current) return;
         const visibleSpaces = cloudSpaces.filter(s => !(s.status === 'failed' && (!s.parts || s.parts.length === 0)));
         const nextSummaries: Record<string, CloudEpisodeSummary> = {};
         for (const s of visibleSpaces) {
@@ -316,6 +341,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         setReleases(mapped);
       } else if (canLoadDemo) {
         const summaryIndex = await fetchSummaryIndex('', '').catch(() => []);
+        if (!mountedRef.current || seq !== fetchSeqRef.current) return;
         const merged = mergeReleasesWithSummaryIndex([], summaryIndex, '', '');
         setReleases(merged);
       } else {
@@ -323,6 +349,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           getReleases(config.githubToken, owner, repo),
           fetchSummaryIndex(owner, repo).catch(() => []),
         ]);
+        if (!mountedRef.current || seq !== fetchSeqRef.current) return;
         const merged = mergeReleasesWithSummaryIndex(liveReleases, summaryIndex, owner, repo);
         setReleases(merged);
       }
@@ -331,6 +358,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       setSelected(new Set());
       machineRef.current.send('FETCH_SUCCESS');
     } catch (e) {
+      if (!mountedRef.current || seq !== fetchSeqRef.current) return;
       const msg = (e as Error).message;
       setError(msg);
       machineRef.current.send('FETCH_ERROR');
@@ -497,35 +525,36 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   };
 
   const handleBulkDelete = async () => {
-    if (selected.size === 0) return;
+    if (deleting || selected.size === 0) return;
     setDeleting(true);
     setDeleteError('');
     setDeleteProgress({ done: 0, total: selected.size });
     const ids = [...selected];
     let done = 0;
     const errors: string[] = [];
-      for (const id of ids) {
-        try {
-          if (cloudUser) {
-            const rel = releases.find(r => r.id === id);
-            const cloudIdMatch = rel?.body?.match(/METADATA::CLOUD_ID::([^\s]+)/);
-            if (!cloudIdMatch) throw new Error('Missing cloud Space ID.');
-            await deleteCloudSpace(cloudIdMatch[1]);
-          } else {
-            await deleteRelease(config.githubToken, owner, repo, id);
-          }
-          done++;
-        setDeleteProgress({ done, total: ids.length });
+    for (const id of ids) {
+      try {
+        if (cloudUser) {
+          const rel = releases.find(r => r.id === id);
+          const cloudIdMatch = rel?.body?.match(/METADATA::CLOUD_ID::([^\s]+)/);
+          if (!cloudIdMatch) throw new Error('Missing cloud Space ID.');
+          await deleteCloudSpace(cloudIdMatch[1]);
+        } else {
+          await deleteRelease(config.githubToken, owner, repo, id);
+        }
+        done++;
+        if (mountedRef.current) setDeleteProgress({ done, total: ids.length });
       } catch (e) {
         errors.push((e as Error).message);
       }
     }
+    if (!mountedRef.current) return;
     setDeleting(false);
     if (errors.length) {
       setDeleteError(`${errors.length} deletion(s) failed: ${errors[0]}`);
     }
     await fetchLibrary();
-    if (cloudUser) {
+    if (cloudUser && mountedRef.current) {
       void refreshSession();
     }
   };
@@ -570,6 +599,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           cloudMeta.cloudStatus === 'failed' && cloudSpaceId
             ? await retryCloudSpace(cloudSpaceId, 'url_ingest')
             : await ingestCloudSpaceUrl(spaceUrl);
+        if (!mountedRef.current) return;
         setActiveDownloadJobs(prev => {
           const next = new Set(prev);
           next.add(release.id);
@@ -597,12 +627,14 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           'ingest.yml',
           { space_url: spaceUrl }
         );
+        if (!mountedRef.current) return;
         setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Workflow dispatched — check Run History.' } }));
       }
     } catch (e) {
+      if (!mountedRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
-      setDispatching(null);
+      if (mountedRef.current) setDispatching(null);
     }
   };
 
@@ -620,6 +652,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           throw new Error('Could not identify this cloud Space.');
         }
         const res = await triggerCloudTranscribe(cloudSpaceId);
+        if (!mountedRef.current) return;
         setDispatchMsg(m => ({
           ...m,
           [release.id]: {
@@ -643,6 +676,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           'transcribe_episode.yml',
           { release_tag: release.tag_name, engine: 'kaggle' }
         );
+        if (!mountedRef.current) return;
         setActiveCloudJobs(prev => {
           const next = new Set(prev);
           next.add(release.id);
@@ -651,9 +685,10 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Transcription started!' } }));
       }
     } catch (e) {
+      if (!mountedRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
-      setDispatching(null);
+      if (mountedRef.current) setDispatching(null);
     }
   };
 
@@ -664,12 +699,14 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     setDispatching(release.id);
     try {
       await deleteCloudSpace(cloudSpaceId);
+      if (!mountedRef.current) return;
       setReleases(prev => prev.filter(r => r.id !== release.id));
       void refreshSession();
     } catch (e) {
+      if (!mountedRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
-      setDispatching(null);
+      if (mountedRef.current) setDispatching(null);
     }
   };
 
@@ -777,28 +814,31 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
           {loaded && dupCount > 0 && !dupMode && (
             <button
+              type="button"
               onClick={enterDupMode}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 border border-amber-500/30 rounded-lg transition-colors"
+              className="flex items-center gap-2 min-h-[40px] sm:min-h-0 px-4 py-2 text-sm font-medium bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 border border-amber-500/30 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             >
-              <Copy size={14} />
+              <Copy size={14} aria-hidden="true" />
               {dupCount} Duplicate{dupCount !== 1 ? 's' : ''}
             </button>
           )}
           {dupMode && (
             <button
+              type="button"
               onClick={exitDupMode}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors"
+              className="flex items-center gap-2 min-h-[40px] sm:min-h-0 px-4 py-2 text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
-              <X size={14} />
+              <X size={14} aria-hidden="true" />
               Exit
             </button>
           )}
           <button
+            type="button"
             onClick={fetchLibrary}
             disabled={loading || (!cloudUser && !hasCredentials && !canLoadDemo) || deleting}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
+            className="flex items-center gap-2 min-h-[40px] sm:min-h-0 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={14} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
             {loading ? 'Loading…' : loaded ? 'Refresh' : 'Load Library'}
           </button>
         </div>
@@ -833,8 +873,8 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       )}
 
       {error && (
-        <div className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
-          <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
+        <div role="alert" className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
+          <AlertCircle size={16} aria-hidden="true" className="text-rose-400 flex-shrink-0" />
           <p className="text-sm text-rose-400">{error}</p>
         </div>
       )}
@@ -881,8 +921,8 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           </div>
 
           {deleteError && (
-            <div className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl">
-              <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
+            <div role="alert" className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl">
+              <AlertCircle size={16} aria-hidden="true" className="text-rose-400 flex-shrink-0" />
               <p className="text-sm text-rose-400">{deleteError}</p>
             </div>
           )}
@@ -896,8 +936,9 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] text-amber-400/60">{group.releases.length} copies</span>
                   <button
+                    type="button"
                     onClick={() => selectAllInGroup(group)}
-                    className="text-[11px] text-amber-400/80 hover:text-amber-300 underline"
+                    className="min-h-[36px] sm:min-h-0 text-[11px] text-amber-400/80 hover:text-amber-300 underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
                   >
                     select all older
                   </button>
@@ -918,6 +959,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                         checked={isChecked}
                         onChange={() => toggleSelect(release.id)}
                         disabled={deleting}
+                        aria-label={`Select ${release.name || release.tag_name} for deletion`}
                         className="w-4 h-4 rounded accent-rose-500 cursor-pointer flex-shrink-0"
                       />
                       <div className="flex-1 min-w-0">
@@ -973,11 +1015,12 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                   <span className="text-white font-semibold">{selected.size}</span> release{selected.size !== 1 ? 's' : ''} selected for deletion
                 </p>
                 <button
+                  type="button"
                   onClick={handleBulkDelete}
                   disabled={selected.size === 0}
-                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
+                  className="flex items-center gap-2 min-h-[40px] sm:min-h-0 px-4 py-2 text-sm font-medium bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
                 >
-                  <Trash2 size={14} />
+                  <Trash2 size={14} aria-hidden="true" />
                   Delete {selected.size > 0 ? selected.size : ''} Release{selected.size !== 1 ? 's' : ''}
                 </button>
               </>
@@ -1048,7 +1091,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
               <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden border border-slate-700/50">
                 <div
                   className="bg-indigo-500 h-2 rounded-full transition-all duration-500"
-                  style={{ width: `${releases.length > 0 ? Math.min(100, Math.max(2, (txtCount / releases.length) * 100)) : 0}%` }}
+                  style={{ width: `${releases.length > 0 && txtCount > 0 ? Math.min(100, Math.max(2, (txtCount / releases.length) * 100)) : 0}%` }}
                 />
               </div>
             </div>
@@ -1061,7 +1104,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                     #{i + 1} {item.name}
                   </span>
                 ))}
-                {transcriptionStatus.next_in_queue.length > 3 && (
+                {transcriptionStatus.next_in_queue.length > 3 && untranscribedCount > 3 && (
                   <span className="text-slate-400 text-[11px] flex-shrink-0">+{untranscribedCount - 3} more</span>
                 )}
               </div>
@@ -1093,12 +1136,13 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
+              aria-label="Search episodes"
               placeholder="Search episodes…"
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors"
             />
-            <div className="grid grid-cols-4 sm:flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1 flex-shrink-0">
+            <div role="group" aria-label="Sort episodes" className="grid grid-cols-4 sm:flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1 flex-shrink-0">
               {(
                 [
                   { value: 'date-desc', label: 'Newest' },
@@ -1109,8 +1153,10 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
               ).map(opt => (
                 <button
                   key={opt.value}
+                  type="button"
+                  aria-pressed={sort === opt.value}
                   onClick={() => setSort(opt.value)}
-                  className={`px-2 sm:px-2.5 py-2 sm:py-1 min-h-[38px] sm:min-h-0 text-xs rounded-md font-medium transition-colors cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-2 sm:py-1 min-h-[38px] sm:min-h-0 text-xs rounded-md font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     sort === opt.value
                       ? 'bg-indigo-600 text-white'
                       : 'text-slate-400 hover:text-slate-300'
@@ -1189,9 +1235,17 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                 >
                   <div className="flex items-start gap-3">
                     <button
+                      type="button"
                       onClick={() => mp3 && play({ id: release.id, title: isMultiPart ? `${release.name || release.tag_name} (Part 1)` : (release.name || release.tag_name), audioUrl: mp3.browser_download_url })}
                       disabled={!mp3}
-                      className="flex-shrink-0 w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-full mt-0.5 transition-colors cursor-pointer"
+                      aria-label={
+                        mp3
+                          ? `Play ${release.name || release.tag_name}${isMultiPart ? ' (Part 1)' : ''}`
+                          : workProgress?.phase === 'downloading'
+                            ? `Downloading ${release.name || release.tag_name}`
+                            : `No audio available for ${release.name || release.tag_name}`
+                      }
+                      className="flex-shrink-0 w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-full mt-0.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                       title={
                         mp3
                           ? (isMultiPart ? 'Play Part 1' : 'Play episode')
@@ -1201,11 +1255,11 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                       }
                     >
                       {!mp3 && workProgress?.phase === 'downloading' ? (
-                        <Loader size={14} className="text-sky-400 animate-spin" />
+                        <Loader size={14} aria-hidden="true" className="text-sky-400 animate-spin" />
                       ) : isCurrent && isPlaying ? (
-                        <Music size={14} className="text-indigo-400 animate-pulse" />
+                        <Music size={14} aria-hidden="true" className="text-indigo-400 animate-pulse" />
                       ) : (
-                        <Play size={14} className="text-indigo-400 translate-x-0.5" />
+                        <Play size={14} aria-hidden="true" className="text-indigo-400 translate-x-0.5" />
                       )}
                     </button>
                     <div className="flex-1 min-w-0">
@@ -1225,45 +1279,51 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                           href={release.html_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
+                          aria-label={cloudUser ? `Open original Space link for ${release.name || release.tag_name}` : `View ${release.name || release.tag_name} on GitHub`}
+                          className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                           title={cloudUser ? 'Open original Space link' : 'View release on GitHub'}
                         >
-                          <ExternalLink size={14} />
+                          <ExternalLink size={14} aria-hidden="true" />
                         </a>
                       )}
                       {mp3 && (
                         <a
                           href={mp3.browser_download_url}
-                          className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors"
+                          aria-label={`Download ${release.name || release.tag_name} audio`}
+                          className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                           title={mp3.name.toLowerCase().endsWith('.m4a') ? 'Download M4A' : 'Download MP3'}
                         >
-                          <Download size={14} />
+                          <Download size={14} aria-hidden="true" />
                         </a>
                       )}
                       {cloudUser && (
                         confirmDeleteId === release.id ? (
                           <div className="flex items-center gap-1">
                             <button
+                              type="button"
                               onClick={() => handleDeleteCloudRelease(release)}
-                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] font-medium bg-rose-600 hover:bg-rose-500 text-white rounded-md cursor-pointer"
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] font-medium bg-rose-600 hover:bg-rose-500 text-white rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
                             >
                               Delete
                             </button>
                             <button
+                              type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md cursor-pointer"
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                             >
                               Cancel
                             </button>
                           </div>
                         ) : (
                           <button
+                            type="button"
                             onClick={() => setConfirmDeleteId(release.id)}
                             disabled={dispatching === release.id}
-                            className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 sm:text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                            aria-label={`Delete ${release.name || release.tag_name}`}
+                            className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 sm:text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
                             title="Delete this Space from your cloud storage"
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )
                       )}
@@ -1334,12 +1394,13 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 ref={exportMenuId === release.id ? exportMenuContainerRef : undefined}
                               >
                                 <button
+                                  ref={exportMenuId === release.id ? exportTriggerRef : undefined}
                                   type="button"
                                   disabled={exportingId === release.id}
                                   onClick={() => setExportMenuId(prev => (prev === release.id ? null : release.id))}
                                   aria-haspopup="menu"
                                   aria-expanded={exportMenuId === release.id}
-                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-medium transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                                   title="Download transcript as .txt, .srt, .vtt, .md, or .json"
                                 >
                                   {exportingId === release.id
@@ -1378,15 +1439,15 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 rounded font-medium" title="Approved for YouTube feed (podcast.xml)">
                                   YouTube: Approved
                                 </span>
-                              ) : isUnlisted ? (
+                              ) : isUnlisted && owner && repo ? (
                                 <a
-                                  href={`https://github.com/${owner}/${repo}/actions/workflows/manage_youtube_approval.yml`}
+                                  href={`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/manage_youtube_approval.yml`}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="flex items-center gap-1 text-[11px] px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-amber-400/90 border border-amber-500/30 rounded font-medium transition-colors"
                                   title="Unlisted (held back from YouTube). Click to approve in GitHub Actions."
                                 >
-                                  YouTube: Unlisted <ExternalLink size={9} />
+                                  YouTube: Unlisted <ExternalLink size={9} aria-hidden="true" />
                                 </a>
                               ) : null;
                             })()}
@@ -1559,14 +1620,16 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                           <>
                             <span className="text-xs text-amber-400">{cloudUser ? 'Re-download this episode?' : 'Re-ingest this episode?'}</span>
                             <button
+                              type="button"
                               onClick={() => handleRerun(release)}
-                              className="px-2 py-0.5 text-xs bg-amber-500/20 text-amber-400 rounded hover:bg-amber-500/30 transition-colors"
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[36px] sm:min-h-0 text-xs bg-amber-500/20 text-amber-400 rounded hover:bg-amber-500/30 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                             >
                               Confirm
                             </button>
                             <button
+                              type="button"
                               onClick={() => setConfirmRerun(null)}
-                              className="px-2 py-0.5 text-xs bg-slate-800 text-slate-400 rounded hover:bg-slate-700 transition-colors"
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[36px] sm:min-h-0 text-xs bg-slate-800 text-slate-400 rounded hover:bg-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                             >
                               Cancel
                             </button>

@@ -107,6 +107,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   const [settingsNotice, setSettingsNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const feedCheckSeqRef = useRef<Record<FeedKey, number>>({
     'podcast.xml': 0,
     'clips.xml': 0,
@@ -114,8 +115,13 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
   });
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -163,6 +169,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
       keys.map(key => checkRssFeedHealth(urls[key], key, mode))
     );
 
+    if (!mountedRef.current) return;
     setHealthByFeed(prev => ({
       'podcast.xml': seqs['podcast.xml'] === feedCheckSeqRef.current['podcast.xml'] ? results[0] : prev['podcast.xml'],
       'clips.xml': seqs['clips.xml'] === feedCheckSeqRef.current['clips.xml'] ? results[1] : prev['clips.xml'],
@@ -180,7 +187,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
         [feed]: { ...prev[feed], url: targetUrl, status: 'loading', errorMessage: '', warningMessage: '' },
       }));
       const result = await checkRssFeedHealth(targetUrl, feed, mode);
-      if (seq !== feedCheckSeqRef.current[feed]) return;
+      if (!mountedRef.current || seq !== feedCheckSeqRef.current[feed]) return;
       setHealthByFeed(prev => ({ ...prev, [feed]: result }));
     },
     [mode, urls]
@@ -210,14 +217,19 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
         throw new Error('Clipboard unavailable');
       }
       await navigator.clipboard.writeText(url);
+      if (!mountedRef.current) return;
       setCopiedTarget(targetKey);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => {
-        setCopiedTarget(prev => (prev === targetKey ? null : prev));
+        if (mountedRef.current) {
+          setCopiedTarget(prev => (prev === targetKey ? null : prev));
+        }
         copyTimerRef.current = null;
       }, 2000);
     } catch {
-      setCopyError('Clipboard access was blocked — copy the link directly from the URL box.');
+      if (mountedRef.current) {
+        setCopyError('Clipboard access was blocked — copy the link directly from the URL box.');
+      }
     }
   }, []);
 
@@ -242,18 +254,34 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
         feedSlug: slugClean,
       });
       await refreshSession();
+      if (!mountedRef.current) return;
       setSettingsNotice({
         kind: 'ok',
         text: 'Saved. Existing audio links keep working even when you rename your feed link.',
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setSettingsNotice({
         kind: 'err',
         text: (err as Error)?.message || 'Could not save feed settings right now.',
       });
     } finally {
-      setSavingSettings(false);
+      if (mountedRef.current) setSavingSettings(false);
     }
+  };
+
+  const handleGuideTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    let nextIndex = -1;
+    if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % PLATFORM_GUIDES.length;
+    else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + PLATFORM_GUIDES.length) % PLATFORM_GUIDES.length;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = PLATFORM_GUIDES.length - 1;
+    if (nextIndex === -1) return;
+    e.preventDefault();
+    const nextGuide = PLATFORM_GUIDES[nextIndex];
+    setActiveGuide(nextGuide.id);
+    const btn = document.getElementById(`rss-guide-tab-${nextGuide.id}`);
+    btn?.focus();
   };
 
   const anyChecking = TRI_FEED_SPECS.some(s => healthByFeed[s.file].status === 'loading');
@@ -367,9 +395,10 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                 setSettingsOpen(v => !v);
               }}
               aria-expanded={settingsOpen}
+              aria-controls="rss-feed-details-form"
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
             >
-              <Settings2 size={13} />
+              <Settings2 size={13} aria-hidden="true" />
               <span>Feed Details</span>
             </button>
           )}
@@ -407,6 +436,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
       {/* Optional inline Cloud Feed Details editor */}
       {cloudUser && settingsOpen && (
         <form
+          id="rss-feed-details-form"
           onSubmit={handleSaveSettings}
           className="rounded-xl bg-slate-900/90 border border-slate-800 p-4 sm:p-5 space-y-4"
         >
@@ -459,6 +489,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                 <input
                   type="text"
                   maxLength={40}
+                  autoComplete="off"
                   value={draftSlug}
                   onChange={e => setDraftSlug(e.target.value.toLowerCase())}
                   placeholder="my-spaces-show"
@@ -624,16 +655,20 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
             aria-label="Podcast platform guides"
             className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 overflow-x-auto max-w-full"
           >
-            {PLATFORM_GUIDES.map(guide => {
+            {PLATFORM_GUIDES.map((guide, idx) => {
               const active = activeGuide === guide.id;
               return (
                 <button
                   key={guide.id}
+                  id={`rss-guide-tab-${guide.id}`}
                   type="button"
                   role="tab"
+                  tabIndex={active ? 0 : -1}
                   aria-selected={active}
+                  aria-controls={`rss-guide-panel-${guide.id}`}
                   onClick={() => setActiveGuide(guide.id)}
-                  className={`shrink-0 min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
+                  onKeyDown={e => handleGuideTabKeyDown(e, idx)}
+                  className={`shrink-0 min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
                     active
                       ? 'bg-indigo-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -646,7 +681,12 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-4">
+        <div
+          id={`rss-guide-panel-${activeGuideData.id}`}
+          role="tabpanel"
+          aria-labelledby={`rss-guide-tab-${activeGuideData.id}`}
+          className="p-4 sm:p-5 space-y-4"
+        >
           <ol className="space-y-2.5">
             {activeGuideData.steps.map((step, idx) => (
               <li key={idx} className="flex items-start gap-3">
@@ -773,9 +813,9 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
               <button
                 type="button"
                 onClick={() => void checkSingleFeed(selectedFeed)}
-                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3.5 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-0 px-3.5 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
               >
-                <RefreshCw size={12} />
+                <RefreshCw size={12} aria-hidden="true" />
                 Retry check
               </button>
             </div>
@@ -839,7 +879,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
               <button
                 type="button"
                 onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
-                className="min-h-[38px] sm:min-h-0 px-4 py-1.5 text-xs font-semibold text-indigo-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                className="min-h-[40px] sm:min-h-0 px-4 py-1.5 text-xs font-semibold text-indigo-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
               >
                 Show more ({(activeHealth.episodes.length - visibleCount).toLocaleString()} remaining)
               </button>
