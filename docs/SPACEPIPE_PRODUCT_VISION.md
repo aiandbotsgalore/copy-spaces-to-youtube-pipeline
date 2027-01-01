@@ -52,7 +52,7 @@
   - Add lightweight per-user speaker name suggestions/memory (scoped strictly per signed-in `user_id` in D1 — zero cross-user leakage!) so recurring hosts/co-hosts auto-suggest cleanly on new Spaces.
 - [x] **1-Click Transcript Exports** (`3cc21c314`):
   - Ensure every ready cloud transcript offers clean 1-click downloads in **`.txt`** (speaker-labeled with timestamps), **`.srt`**, **`.vtt`**, and **`.md`** (Markdown), verified with unit tests.
-- [ ] **AI Episode Summaries, Titles & Chapter Markers:**
+- [x] **AI Episode Summaries, Titles & Chapter Markers** (`a7b01e81b`):
   - Generate concise, accurate episode summaries, suggested titles, and timestamped chapter markers from each ready cloud transcript (cached per Space in R2/D1; zero cross-user leakage; gracefully skipped if no free AI provider key is configured).
   - Surface summaries & chapters cleanly inside the Library, Transcript view, and generated RSS episode descriptions.
 - [ ] **One-Click AI "Best Clips" Auto-Finder:**
