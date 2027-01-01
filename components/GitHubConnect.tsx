@@ -53,6 +53,13 @@ const GitHubConnect: React.FC<Props> = ({
   const [showNewToGitHub, setShowNewToGitHub] = useState(false);
   const [showTokenSection, setShowTokenSection] = useState(() => Boolean(token));
   const lastAutoRefreshRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const demoMode = isPublicDemoMode();
   const oauthStatus = useGitHubOAuthStatus(true);
   const status = useOnboardingStatus(config, user);
@@ -118,20 +125,23 @@ const GitHubConnect: React.FC<Props> = ({
   }, [user, reposLoaded, repos, config.repoName, useCustomRepo, onUpdateConfig]);
 
   const handleConnect = async () => {
-    if (!input.trim()) return;
+    const trimmed = input.trim();
+    if (!trimmed || loading) return;
     setLoading(true);
     setError('');
     try {
-      const u = await validateToken(input.trim());
+      const u = await validateToken(trimmed);
+      if (!mountedRef.current) return;
       clearAccessibleReposCache();
-      onTokenChange(input.trim());
+      onTokenChange(trimmed);
       onUserChange(u);
-      saveToken(input.trim(), null);
+      saveToken(trimmed, null);
     } catch (e) {
+      if (!mountedRef.current) return;
       setError((e as Error).message);
       onUserChange(null);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -197,7 +207,7 @@ const GitHubConnect: React.FC<Props> = ({
   };
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-28 max-w-3xl mx-auto w-full">
+    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-40 md:pb-28 max-w-3xl mx-auto w-full">
       <SetupProgressBar
         config={config}
         githubUser={user}
@@ -242,7 +252,7 @@ const GitHubConnect: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleDisconnect}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 bg-slate-900/80 hover:bg-rose-500/15 border border-slate-700 hover:border-rose-500/40 rounded-lg transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 bg-slate-900/80 hover:bg-rose-500/15 border border-slate-700 hover:border-rose-500/40 rounded-lg transition-colors cursor-pointer"
               title="Disconnect and remove saved token from this browser"
             >
               <LogOut size={13} />
@@ -300,7 +310,7 @@ const GitHubConnect: React.FC<Props> = ({
                 type="button"
                 onClick={refreshRepos}
                 disabled={reposLoading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <RefreshCw size={12} className={reposLoading ? 'animate-spin' : ''} />
                 <span>{reposLoading ? 'Checking…' : 'Refresh Repo List'}</span>
@@ -315,7 +325,10 @@ const GitHubConnect: React.FC<Props> = ({
             )}
 
             {reposError && (
-              <div className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs text-rose-300">
+              <div
+                role="alert"
+                className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs text-rose-300"
+              >
                 <AlertCircle size={14} className="shrink-0" />
                 <span>{reposError}</span>
               </div>
@@ -388,7 +401,7 @@ const GitHubConnect: React.FC<Props> = ({
                       href={selectReposUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 transition-colors"
+                      className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 py-1 sm:py-0 text-[11px] text-indigo-400 hover:text-indigo-300 transition-colors"
                     >
                       <span>Approve another repo on GitHub</span>
                       <ExternalLink size={11} />
@@ -464,7 +477,7 @@ const GitHubConnect: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => onNavigate('config')}
-                    className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-indigo-300 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 py-1 sm:py-0 text-[11px] text-slate-400 hover:text-indigo-300 transition-colors cursor-pointer"
                   >
                     <Settings size={11} />
                     <span>More settings in Configuration</span>
@@ -489,7 +502,7 @@ const GitHubConnect: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => onNavigate('dashboard')}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+                      className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
                     >
                       <span>Open Command Center</span>
                       <ArrowRight size={15} />
@@ -543,7 +556,10 @@ const GitHubConnect: React.FC<Props> = ({
               </div>
 
               {error && oauthStatus.configured && (
-                <div className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs">
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs"
+                >
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{error}</span>
                 </div>
@@ -572,7 +588,7 @@ const GitHubConnect: React.FC<Props> = ({
                   type="button"
                   onClick={() => setShowNewToGitHub(v => !v)}
                   aria-expanded={showNewToGitHub}
-                  className="w-full flex items-center justify-between gap-2 text-xs font-medium text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer py-1"
+                  className="w-full min-h-[36px] sm:min-h-0 flex items-center justify-between gap-2 text-xs font-medium text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer py-1.5 sm:py-1"
                 >
                   <span>New to GitHub? Create a free account in 60 seconds</span>
                   <ChevronDown
@@ -701,6 +717,8 @@ const GitHubConnect: React.FC<Props> = ({
                 <div className="space-y-2 pt-3">
                   <input
                     type="password"
+                    aria-label="GitHub Personal Access Token"
+                    autoComplete="off"
                     value={input}
                     onChange={e => setInput(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && handleConnect()}
@@ -708,8 +726,8 @@ const GitHubConnect: React.FC<Props> = ({
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
                   />
                   {error && !oauthStatus.configured && (
-                    <div className="flex items-center gap-2 text-rose-400 text-xs">
-                      <AlertCircle size={13} />
+                    <div role="alert" className="flex items-center gap-2 text-rose-400 text-xs">
+                      <AlertCircle size={13} className="shrink-0" />
                       <span>{error}</span>
                     </div>
                   )}

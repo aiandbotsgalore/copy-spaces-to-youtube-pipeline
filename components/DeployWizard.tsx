@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Rocket, CheckCircle, XCircle, Loader, Github, ExternalLink,
   AlertCircle, RefreshCw, SkipForward, Settings, ArrowRight, ChevronDown, List, Radio,
@@ -95,34 +95,56 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
   const [showOptionalExtras, setShowOptionalExtras] = useState(false);
   const [testState, setTestState] = useState<'idle' | 'running' | 'dispatched' | 'error'>('idle');
   const [testError, setTestError] = useState('');
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const ownerTrimmed = config.ownerName.trim();
+  const repoTrimmed = config.repoName.trim();
   const rssUrl =
-    config.ownerName.trim() && config.repoName.trim()
-      ? `https://${config.ownerName.trim()}.github.io/${config.repoName.trim()}/podcast.xml`
+    ownerTrimmed && repoTrimmed
+      ? `https://${ownerTrimmed}.github.io/${repoTrimmed}/podcast.xml`
       : '';
 
   const handleCopyRss = () => {
-    if (!rssUrl) return;
+    if (!rssUrl || !navigator.clipboard?.writeText) return;
     navigator.clipboard.writeText(rssUrl).then(() => {
+      if (!mountedRef.current) return;
       setRssCopied(true);
-      setTimeout(() => setRssCopied(false), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setRssCopied(false);
+      }, 2000);
     }).catch(() => {});
   };
 
   const handleRunHealthTest = async () => {
-    if (!config.githubToken || !config.ownerName.trim() || !config.repoName.trim()) return;
+    if (!config.githubToken || !ownerTrimmed || !repoTrimmed || testState === 'running') return;
     setTestState('running');
     setTestError('');
     try {
       await dispatchWorkflow(
         config.githubToken,
-        config.ownerName.trim(),
-        config.repoName.trim(),
+        ownerTrimmed,
+        repoTrimmed,
         'test_audio.yml',
         {}
       );
+      if (!mountedRef.current) return;
       setTestState('dispatched');
     } catch (err) {
+      if (!mountedRef.current) return;
       setTestState('error');
       setTestError((err as Error).message || 'Could not start the test workflow.');
     }
@@ -145,9 +167,10 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
     )
   );
 
-  const isReady = config.githubToken && config.ownerName && config.repoName;
+  const isReady = Boolean(config.githubToken && ownerTrimmed && repoTrimmed);
 
   const update = (setter: React.Dispatch<React.SetStateAction<DeployStep[]>>, id: string, updates: Partial<DeployStep>) => {
+    if (!mountedRef.current) return;
     setter(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
   };
 
@@ -156,6 +179,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
    * @param skipIds — set of step IDs already done (used for resume-after-error)
    */
   const deploy = async (skipIds: Set<string> = new Set()) => {
+    if (deployState === 'running') return;
     const isResume = skipIds.size > 0;
     const freshSteps = buildStepList(config);
 
@@ -175,7 +199,9 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
     const upd = (id: string, u: Partial<DeployStep>) => update(setter, id, u);
     const skip = (id: string) => skipIds.has(id);
 
-    const { githubToken: token, ownerName: owner, repoName: repo } = config;
+    const token = config.githubToken;
+    const owner = ownerTrimmed;
+    const repo = repoTrimmed;
     const fullRepoUrl = `https://github.com/${owner}/${repo}`;
     let currentStepId = 'validate';
 
@@ -202,7 +228,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
         } else {
           upd('repo', { status: 'done', message: isResume ? 'Repo verified' : 'Connected to existing repository' });
         }
-        setRepoUrl(fullRepoUrl);
+        if (mountedRef.current) setRepoUrl(fullRepoUrl);
         if (!exists) await new Promise(r => setTimeout(r, 2000));
       }
 
@@ -357,8 +383,9 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
       }
 
       markDeployed(owner, repo);
-      machineRef.current.send('FINISH');
+      if (mountedRef.current) machineRef.current.send('FINISH');
     } catch (e) {
+      if (!mountedRef.current) return;
       const err = e as Error & { stepId?: string; status?: number };
       const failId = err.stepId || currentStepId;
       if (
@@ -399,7 +426,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
     <div
       data-component="deploy-wizard"
       data-state={deployState}
-      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-28 max-w-3xl mx-auto w-full"
+      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-40 md:pb-28 max-w-3xl mx-auto w-full"
     >
       <SetupProgressBar
         config={config}
@@ -565,7 +592,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                     </p>
                   )}
                   <details className="pt-1 text-[11px] text-slate-400">
-                    <summary className="cursor-pointer select-none text-indigo-300 hover:text-indigo-200 font-medium">
+                    <summary className="cursor-pointer select-none min-h-[36px] sm:min-h-0 flex items-center text-indigo-300 hover:text-indigo-200 font-medium">
                       Why use a Public X List &amp; how to make one (30 sec)
                     </summary>
                     <div className="mt-2 space-y-1.5 pl-2 border-l border-slate-800 leading-relaxed">
@@ -659,7 +686,10 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
               )}
 
               {testState === 'dispatched' && (
-                <div className="flex items-center justify-between gap-2 flex-wrap p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-200">
+                <div
+                  role="status"
+                  className="flex items-center justify-between gap-2 flex-wrap p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-200"
+                >
                   <span>
                     Health check started — GitHub Actions is verifying <code className="bg-slate-900/70 px-1 rounded">ffmpeg</code> and <code className="bg-slate-900/70 px-1 rounded">yt-dlp</code> in your repo now.
                   </span>
@@ -678,7 +708,10 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
               )}
 
               {testState === 'error' && testError && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300"
+                >
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{testError}</span>
                 </div>
@@ -698,7 +731,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                     <button
                       type="button"
                       onClick={handleCopyRss}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold transition-colors cursor-pointer"
                     >
                       {rssCopied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
                       <span>{rssCopied ? 'Copied!' : 'Copy RSS Link'}</span>
@@ -711,7 +744,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                     type="button"
                     onClick={() => setShowRssGuide(v => !v)}
                     aria-expanded={showRssGuide}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 py-1 sm:py-0 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer"
                   >
                     <span>How to add this feed to YouTube Podcasts or Apple Podcasts</span>
                     <ChevronDown size={13} className={`transition-transform ${showRssGuide ? 'rotate-180' : ''}`} />
@@ -731,7 +764,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                   <button
                     type="button"
                     onClick={() => onNavigate('features')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 rounded-lg transition-colors cursor-pointer"
                   >
                     <Radio size={13} /> Set up Hands-Free Auto-Watch
                   </button>
@@ -741,7 +774,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                     href={repoUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors"
                   >
                     <Github size={13} /> Open Repository
                   </a>
@@ -751,7 +784,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                     href={`${repoUrl}/actions`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors"
                   >
                     <ExternalLink size={13} /> View Actions
                   </a>
@@ -759,7 +792,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                 <button
                   type="button"
                   onClick={() => { machineRef.current.send('RESET'); setSteps([]); setTestState('idle'); setTestError(''); }}
-                  className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 py-1 sm:py-0 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
                 >
                   <RefreshCw size={12} /> Re-sync files
                 </button>
@@ -843,19 +876,21 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                   </div>
                 )}
               </div>
-              <div className="flex gap-3">
+              <div className="flex flex-col sm:flex-row gap-3">
                 {hasDoneSteps && (
                   <button
+                    type="button"
                     onClick={resume}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg transition-colors"
+                    className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg transition-colors cursor-pointer"
                   >
                     <SkipForward size={16} />
                     Resume from failure
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={() => deploy()}
-                  className={`flex items-center justify-center gap-2 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium rounded-lg transition-colors ${hasDoneSteps ? '' : 'flex-1'}`}
+                  className={`flex items-center justify-center gap-2 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium rounded-lg transition-colors cursor-pointer ${hasDoneSteps ? '' : 'flex-1'}`}
                 >
                   <RefreshCw size={16} />
                   Retry from scratch

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Archive, AlertCircle, CheckCircle2, Bookmark, Github, Mic2, BookOpen, Zap, FolderGit2, Rocket, RotateCcw, RefreshCw, ArrowRight, Rss, Cloud
 } from 'lucide-react';
@@ -42,6 +42,15 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
   const [newProfileName, setNewProfileName] = useState('');
   const [cloudSlug, setCloudSlug] = useState<string | null>(null);
   const [cloudMsg, setCloudMsg] = useState('');
+  const [cloudMsgTone, setCloudMsgTone] = useState<'ok' | 'err'>('ok');
+  const [savingCloud, setSavingCloud] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const demoMode = useMemo(() => isPublicDemoMode(), []);
   const {
     cloudUser,
@@ -78,8 +87,34 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
     updateConfig({ [name]: value });
   };
 
+  const handleSaveCloudSlug = async () => {
+    if (!cloudUser || savingCloud) return;
+    const slugClean = (cloudSlug ?? cloudUser.feedSlug).trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slugClean)) {
+      setCloudMsgTone('err');
+      setCloudMsg('Feed link name must be 3–40 lowercase letters, numbers, or hyphens.');
+      return;
+    }
+    setSavingCloud(true);
+    setCloudMsg('');
+    try {
+      await updateCloudSettings({ feedSlug: slugClean });
+      await refreshSession();
+      if (!mountedRef.current) return;
+      setCloudSlug(null);
+      setCloudMsgTone('ok');
+      setCloudMsg('Saved! Existing episode audio links keep working even if you rename your feed link.');
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setCloudMsgTone('err');
+      setCloudMsg((e as Error).message || 'Could not save feed link right now.');
+    } finally {
+      if (mountedRef.current) setSavingCloud(false);
+    }
+  };
+
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-28 max-w-4xl mx-auto w-full">
+    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-40 md:pb-28 max-w-4xl mx-auto w-full">
       <SetupProgressBar
         config={config}
         githubUser={githubUser}
@@ -108,48 +143,52 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
               />
               <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <h3 className="text-sm font-semibold text-white">Cloud Podcast Feed Settings</h3>
+                  <h3 className="text-sm font-semibold text-white">Cloud Podcast Feed Link</h3>
                   <button
                     type="button"
                     onClick={() => onNavigate('rss-preview')}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 py-1.5 sm:py-0 text-xs font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer"
                   >
                     <Rss size={13} />
                     <span>Open Podcast Feeds</span>
                   </button>
                 </div>
+                <label htmlFor="cloud-feed-slug-input" className="block text-[11px] text-slate-400">
+                  Custom feed link slug (edit show title, author, and description inside Podcast Feeds)
+                </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
+                    id="cloud-feed-slug-input"
                     type="text"
+                    autoComplete="off"
                     value={cloudSlug ?? cloudUser.feedSlug}
                     onChange={e => setCloudSlug(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleSaveCloudSlug();
+                      }
+                    }}
                     placeholder="my-spaces-slug"
-                    className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-400"
+                    className="flex-1 min-h-[40px] sm:min-h-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-400"
                   />
                   <button
                     type="button"
-                    onClick={async () => {
-                      setCloudMsg('');
-                      try {
-                        await updateCloudSettings({
-                          podcastTitle: config.podcastTitle,
-                          podcastDescription: config.podcastDescription,
-                          podcastAuthor: config.authorName,
-                          feedSlug: (cloudSlug ?? cloudUser.feedSlug).trim().toLowerCase(),
-                        });
-                        await refreshSession();
-                        setCloudSlug(null);
-                        setCloudMsg('Saved! Existing episode audio links keep working even if you rename your feed slug.');
-                      } catch (e) {
-                        setCloudMsg((e as Error).message);
-                      }
-                    }}
-                    className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
+                    disabled={savingCloud}
+                    onClick={() => { void handleSaveCloudSlug(); }}
+                    className="min-h-[40px] sm:min-h-0 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
                   >
-                    Save Feed Settings
+                    {savingCloud ? 'Saving…' : 'Save Feed Link'}
                   </button>
                 </div>
-                {cloudMsg && <p className="text-xs text-slate-300">{cloudMsg}</p>}
+                {cloudMsg && (
+                  <p
+                    role={cloudMsgTone === 'err' ? 'alert' : 'status'}
+                    className={`text-xs ${cloudMsgTone === 'err' ? 'text-rose-300' : 'text-emerald-300'}`}
+                  >
+                    {cloudMsg}
+                  </p>
+                )}
               </div>
             </>
           ) : (
@@ -254,15 +293,16 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
 
       {/* Profile Management Bar */}
       <div className="mb-8 p-4 bg-slate-900 border border-slate-800 rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
           <Bookmark size={16} className="text-indigo-400 flex-shrink-0" />
-          <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Saved Profiles:</span>
+          <label htmlFor="config-saved-profiles" className="text-xs font-semibold text-slate-300 whitespace-nowrap">Saved Profiles:</label>
           <select
+            id="config-saved-profiles"
             value={activeProfileId || ''}
             onChange={(e) => {
               if (e.target.value) loadProfile(e.target.value);
             }}
-            className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            className="min-h-[36px] sm:min-h-0 flex-1 min-w-[160px] bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
           >
             <option value="">Default / Current Working Session</option>
             {profiles.map((p) => (
@@ -273,8 +313,9 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
           </select>
           {activeProfileId && (
             <button
+              type="button"
               onClick={() => deleteProfile(activeProfileId)}
-              className="text-xs text-rose-400 hover:text-rose-300 px-2 py-1 bg-rose-500/10 hover:bg-rose-500/20 rounded border border-rose-500/20 cursor-pointer"
+              className="min-h-[36px] sm:min-h-0 text-xs text-rose-400 hover:text-rose-300 px-2.5 py-1 bg-rose-500/10 hover:bg-rose-500/20 rounded border border-rose-500/20 cursor-pointer"
               title="Delete profile"
             >
               Delete
@@ -285,12 +326,14 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
         <div className="flex items-center gap-2">
           <input
             type="text"
+            aria-label="New profile name"
             placeholder="New profile name..."
             value={newProfileName}
             onChange={(e) => setNewProfileName(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            className="min-h-[36px] sm:min-h-0 flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
           />
           <button
+            type="button"
             onClick={() => {
               if (newProfileName.trim()) {
                 saveCurrentAsProfile(newProfileName.trim());
@@ -298,7 +341,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
               }
             }}
             disabled={!newProfileName.trim()}
-            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg transition-colors border border-slate-700 cursor-pointer"
+            className="min-h-[36px] sm:min-h-0 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg transition-colors border border-slate-700 cursor-pointer shrink-0"
           >
             Save Preset
           </button>
@@ -318,7 +361,7 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 type="button"
                 onClick={refreshRepos}
                 disabled={reposLoading}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 hover:text-indigo-300 disabled:opacity-50 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 py-1.5 sm:py-0 text-[11px] font-medium text-slate-400 hover:text-indigo-300 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <RefreshCw size={11} className={reposLoading ? 'animate-spin' : ''} />
                 <span>{reposLoading ? 'Loading repos…' : 'Refresh Repos'}</span>
@@ -360,8 +403,9 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
 
           <div className="grid md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-400">Owner / Username</label>
+              <label htmlFor="config-owner-name" className="text-xs font-semibold text-slate-400">Owner / Username</label>
               <input
+                id="config-owner-name"
                 type="text"
                 name="ownerName"
                 autoComplete="off"
@@ -373,8 +417,9 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
               <p className="text-[11px] text-slate-500">Your GitHub username</p>
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-400">Repository Name</label>
+              <label htmlFor="config-repo-name" className="text-xs font-semibold text-slate-400">Repository Name</label>
               <input
+                id="config-repo-name"
                 type="text"
                 name="repoName"
                 autoComplete="off"
@@ -409,8 +454,9 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
           </div>
           <div className="grid gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-400">Podcast Title</label>
+              <label htmlFor="config-podcast-title" className="text-xs font-semibold text-slate-400">Podcast Title</label>
               <input
+                id="config-podcast-title"
                 type="text"
                 name="podcastTitle"
                 placeholder="e.g. Engineering Spaces"
@@ -420,8 +466,9 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-400">Description</label>
+              <label htmlFor="config-podcast-description" className="text-xs font-semibold text-slate-400">Description</label>
               <input
+                id="config-podcast-description"
                 type="text"
                 name="podcastDescription"
                 placeholder="e.g. A collection of great discussions..."
@@ -432,8 +479,9 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
             </div>
             <div className="grid md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-400">Author Name</label>
+                <label htmlFor="config-author-name" className="text-xs font-semibold text-slate-400">Author Name</label>
                 <input
+                  id="config-author-name"
                   type="text"
                   name="authorName"
                   autoComplete="off"
@@ -444,8 +492,9 @@ export const ConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-400">Email</label>
+                <label htmlFor="config-email" className="text-xs font-semibold text-slate-400">Email</label>
                 <input
+                  id="config-email"
                   type="email"
                   name="email"
                   autoComplete="off"
