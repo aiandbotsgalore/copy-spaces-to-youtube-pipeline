@@ -423,4 +423,225 @@ describe('cloudDedupe public instant-clone deduplication', () => {
     expect(res.cloned).toBe(false);
     expect(executed.some(e => e.sql.includes('INSERT INTO ingest_jobs'))).toBe(false);
   });
+
+  it('rejects malformed segment entries and drops non-object word entries when sanitizing', () => {
+    expect(
+      sanitizeTranscriptForClone(JSON.stringify({ segments: [null, { start: 0, end: 1, text: 'Hi' }] }))
+    ).toBeNull();
+    expect(
+      sanitizeTranscriptForClone(JSON.stringify({ segments: ['bad'] }))
+    ).toBeNull();
+
+    const cleaned = sanitizeTranscriptForClone(
+      JSON.stringify({
+        segments: [
+          {
+            start: 0,
+            end: 2,
+            speaker: 'Private',
+            raw_speaker: 'Speaker 1',
+            text: 'Hello',
+            words: [null, 'junk', { word: 'Hello', start: 0, end: 1, speaker: 'Private' }],
+          },
+        ],
+      })
+    );
+    expect(cleaned).toBeTruthy();
+    const parsed = JSON.parse(cleaned!);
+    expect(parsed.segments[0].words).toEqual([{ word: 'Hello', start: 0, end: 1, speaker: 'Speaker 1' }]);
+  });
+
+  it('still reports cloned transcript success when ingest_jobs telemetry insert throws', async () => {
+    const donorTranscript = JSON.stringify({
+      segments: [{ start: 0, end: 2, speaker: 'Speaker 1', raw_speaker: 'Speaker 1', text: 'Saved' }],
+    });
+    const { r2 } = createFakeR2({
+      'u/user-a/spaces/donor-1/transcript.json': { data: donorTranscript, contentType: 'application/json' },
+    });
+
+    const db: D1DatabaseLike = {
+      prepare(sql: string) {
+        const stmt = {
+          bind() {
+            return stmt;
+          },
+          async first() {
+            return null;
+          },
+          async all<T>() {
+            if (sql.includes('FROM spaces')) {
+              return {
+                results: [
+                  {
+                    id: 'donor-1',
+                    user_id: 'user-a',
+                    transcript_r2_key: 'u/user-a/spaces/donor-1/transcript.json',
+                    duration_sec: Number.NaN,
+                  },
+                ] as T[],
+                success: true,
+              };
+            }
+            return { results: [] as T[], success: true };
+          },
+          async run() {
+            if (sql.includes('INSERT INTO ingest_jobs')) {
+              throw new Error('telemetry write blip');
+            }
+            return { results: [], success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+      async batch() {
+        return [];
+      },
+    };
+
+    const res = await tryCloneTranscriptFromCache({
+      env: { CLOUD_DB: db, CLOUD_R2: r2 },
+      userId: 'user-b',
+      spaceId: 'space-b',
+      sourceId: 'xspace:1MELZdQvPOEOlk',
+    });
+
+    expect(res.cloned).toBe(true);
+    expect(res.transcriptKey).toBe('u/user-b/spaces/space-b/transcript.json');
+  });
+
+  it('skips donor Spaces whose part R2 key escapes the donor prefix without reserving quota', async () => {
+    const { r2 } = createFakeR2({
+      'u/other-user/spaces/secret/part_1.m4a': { data: 'SECRET', contentType: 'audio/mp4' },
+    });
+
+    const { db, executed } = createMockDb({
+      all: sql => {
+        if (sql.includes('FROM spaces')) {
+          return [
+            {
+              id: 'donor-bad',
+              user_id: 'user-a',
+              title: 'Bad Donor',
+              host_handle: '',
+              recorded_at: '2026-12-20T00:00:00Z',
+              duration_sec: 120,
+              transcript_r2_key: null,
+              total_bytes: 6,
+            },
+          ];
+        }
+        if (sql.includes('FROM space_parts')) {
+          return [
+            {
+              part_number: 1,
+              label: 'Part 1',
+              r2_key: 'u/other-user/spaces/secret/part_1.m4a',
+              mime_type: 'audio/mp4',
+              size_bytes: 6,
+              etag: null,
+              duration_sec: 120,
+              start_sec: 0,
+              end_sec: 120,
+              is_archive_only: 0,
+            },
+          ];
+        }
+        return [];
+      },
+    });
+
+    const res = await tryInstantClonePublicSpace({
+      env: { CLOUD_DB: db, CLOUD_R2: r2 },
+      origin: 'https://spacepipe.app',
+      userId: 'user-b',
+      sourceId: 'xspace:1MELZdQvPOEOlk',
+      sourceUrl: 'https://x.com/i/spaces/1MELZdQvPOEOlk',
+    });
+
+    expect(res.cloned).toBe(false);
+    expect(executed.some(e => e.sql.includes('storage_bytes_reserved = storage_bytes_reserved +'))).toBe(false);
+  });
+
+  it('deduplicates colliding donor part_number values and sanitizes non-finite durations', async () => {
+    const { r2, store } = createFakeR2({
+      'u/user-a/spaces/donor-dup/part_1a.m4a': { data: 'PART-A', contentType: 'audio/mp4' },
+      'u/user-a/spaces/donor-dup/part_1b.m4a': { data: 'PART-B', contentType: 'audio/mp4' },
+    });
+
+    const { db, executed } = createMockDb({
+      all: sql => {
+        if (sql.includes('FROM spaces')) {
+          return [
+            {
+              id: 'donor-dup',
+              user_id: 'user-a',
+              title: 'Dup Donor',
+              host_handle: '',
+              recorded_at: '2026-12-20T00:00:00Z',
+              duration_sec: Number.POSITIVE_INFINITY,
+              transcript_r2_key: null,
+              total_bytes: 12,
+            },
+          ];
+        }
+        if (sql.includes('FROM space_parts')) {
+          return [
+            {
+              part_number: 1,
+              label: 'Part 1',
+              r2_key: 'u/user-a/spaces/donor-dup/part_1a.m4a',
+              mime_type: 'audio/mp4',
+              size_bytes: 6,
+              etag: null,
+              duration_sec: Number.NaN,
+              start_sec: -10,
+              end_sec: Number.POSITIVE_INFINITY,
+              is_archive_only: 0,
+            },
+            {
+              part_number: 1,
+              label: 'Part 2',
+              r2_key: 'u/user-a/spaces/donor-dup/part_1b.m4a',
+              mime_type: 'audio/mp4',
+              size_bytes: 6,
+              etag: null,
+              duration_sec: 60,
+              start_sec: 60,
+              end_sec: 120,
+              is_archive_only: 0,
+            },
+          ];
+        }
+        return [];
+      },
+      first: sql => {
+        if (sql.includes('FROM users')) {
+          return { storage_bytes_used: 0, storage_bytes_reserved: 12, storage_quota_bytes: 1_099_511_627_776 };
+        }
+        if (sql.includes('FROM global_stats')) {
+          return { total_bytes_used: 0, total_bytes_reserved: 12, global_quota_bytes: 109_951_162_777_600 };
+        }
+        return null;
+      },
+    });
+
+    const res = await tryInstantClonePublicSpace({
+      env: { CLOUD_DB: db, CLOUD_R2: r2 },
+      origin: 'https://spacepipe.app',
+      userId: 'user-b',
+      sourceId: 'xspace:1MELZdQvPOEOlk',
+      sourceUrl: 'https://x.com/i/spaces/1MELZdQvPOEOlk',
+    });
+
+    expect(res.cloned).toBe(true);
+    expect(store.get(`u/user-b/spaces/${res.spaceId}/part_1.m4a`)?.data).toBe('PART-A');
+    expect(store.get(`u/user-b/spaces/${res.spaceId}/part_2.m4a`)?.data).toBe('PART-B');
+
+    const spaceInsert = executed.find(e => e.sql.includes('INSERT INTO spaces'));
+    expect(spaceInsert?.params[7]).toBe(0);
+    const partInserts = executed.filter(e => e.sql.includes('INSERT INTO space_parts'));
+    expect(partInserts[0].params[9]).toBe(0);
+    expect(partInserts[0].params[10]).toBe(0);
+    expect(partInserts[0].params[11]).toBeNull();
+  });
 });

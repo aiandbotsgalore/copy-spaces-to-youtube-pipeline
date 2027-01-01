@@ -24,7 +24,20 @@ import type {
   CloudSpaceRow,
   StoredAudioMime,
 } from './cloudTypes';
-import { extensionForMime, normalizeStoredAudioMime } from './cloudUrlPolicy';
+import { extensionForMime, isSafeScopedR2Key, normalizeStoredAudioMime } from './cloudUrlPolicy';
+
+function safeNonNegativeInt(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
+}
+
+function isSafeDonorR2Key(key: string | null | undefined, donorUserId?: string): key is string {
+  if (typeof key !== 'string' || !key) return false;
+  if (donorUserId) {
+    return isSafeScopedR2Key(key, `u/${donorUserId}/`) || isSafeScopedR2Key(key, `users/${donorUserId}/`);
+  }
+  return isSafeScopedR2Key(key, 'u/') || isSafeScopedR2Key(key, 'users/');
+}
 
 const PUBLIC_SOURCE_ID_RE = /^(?:xspace:[A-Za-z0-9]{12,18}|yt:[A-Za-z0-9_-]{11})$/i;
 
@@ -74,7 +87,11 @@ export function sanitizeTranscriptForClone(rawJson: string): string | null {
     return null;
   }
 
-  const sanitizedSegments: RawTranscriptSegment[] = doc.segments.map(seg => {
+  const sanitizedSegments: RawTranscriptSegment[] = [];
+  for (const seg of doc.segments) {
+    if (!seg || typeof seg !== 'object' || Array.isArray(seg)) {
+      return null;
+    }
     const neutral = String(seg.raw_speaker || seg.speaker || 'Speaker 1').trim() || 'Speaker 1';
     const nextSeg: RawTranscriptSegment = {
       ...seg,
@@ -82,13 +99,15 @@ export function sanitizeTranscriptForClone(rawJson: string): string | null {
       raw_speaker: neutral,
     };
     if (Array.isArray(seg.words)) {
-      nextSeg.words = seg.words.map(w => ({
-        ...w,
-        speaker: neutral,
-      }));
+      nextSeg.words = seg.words
+        .filter((w): w is RawTranscriptWord => Boolean(w && typeof w === 'object' && !Array.isArray(w)))
+        .map(w => ({
+          ...w,
+          speaker: neutral,
+        }));
     }
-    return nextSeg;
-  });
+    sanitizedSegments.push(nextSeg);
+  }
 
   const cleanDoc: RawTranscriptDoc = {
     ...doc,
@@ -127,7 +146,7 @@ export async function tryCloneTranscriptFromCache(params: {
   const cleanSourceId = String(sourceId).trim();
   const donorsRes = await db
     .prepare(
-      `SELECT id, transcript_r2_key, duration_sec
+      `SELECT id, user_id, transcript_r2_key, duration_sec
          FROM spaces
         WHERE source_id = ?
           AND id != ?
@@ -138,7 +157,7 @@ export async function tryCloneTranscriptFromCache(params: {
         LIMIT 3`
     )
     .bind(cleanSourceId, spaceId)
-    .all<Pick<CloudSpaceRow, 'id' | 'transcript_r2_key' | 'duration_sec'>>();
+    .all<Pick<CloudSpaceRow, 'id' | 'transcript_r2_key' | 'duration_sec'> & { user_id?: string }>();
 
   const donors = donorsRes.results || [];
   if (donors.length === 0) {
@@ -146,7 +165,7 @@ export async function tryCloneTranscriptFromCache(params: {
   }
 
   for (const donor of donors) {
-    if (!donor.transcript_r2_key) continue;
+    if (!isSafeDonorR2Key(donor.transcript_r2_key, donor.user_id)) continue;
     try {
       const obj = await r2.get(donor.transcript_r2_key);
       if (!obj || !obj.body) continue;
@@ -164,13 +183,16 @@ export async function tryCloneTranscriptFromCache(params: {
 
       const jobId = crypto.randomUUID();
       const nowIso = new Date().toISOString();
-      const estDuration = Math.max(60, Math.round(Number(donor.duration_sec || 0)));
+      const estDuration = Math.max(60, safeNonNegativeInt(donor.duration_sec, 60));
 
       const updateRes = await db
         .prepare(
           `UPDATE spaces
               SET transcript_r2_key = ?, updated_at = ?
-            WHERE id = ? AND user_id = ? AND (transcript_r2_key IS NULL OR transcript_r2_key = '')`
+            WHERE id = ?
+              AND user_id = ?
+              AND status != 'deleting'
+              AND (transcript_r2_key IS NULL OR transcript_r2_key = '')`
         )
         .bind(destKey, nowIso, spaceId, userId)
         .run();
@@ -178,6 +200,7 @@ export async function tryCloneTranscriptFromCache(params: {
         return { cloned: false };
       }
 
+      // Transcript is already attached on the Space; never discard success if telemetry insert fails
       await db
         .prepare(
           `INSERT INTO ingest_jobs (
@@ -186,7 +209,8 @@ export async function tryCloneTranscriptFromCache(params: {
            ) VALUES (?, ?, ?, 'transcribe', 'ready', 'Ready instantly (transcript cached)', 100, 0, ?, 1, ?, ?, ?)`
         )
         .bind(jobId, userId, spaceId, estDuration, nowIso, nowIso, nowIso)
-        .run();
+        .run()
+        .catch(() => {});
 
       return { cloned: true, jobId, transcriptKey: destKey };
     } catch {
@@ -298,9 +322,10 @@ export async function tryInstantClonePublicSpace(params: {
 
     const donorParts = partsRes.results || [];
     if (donorParts.length === 0) continue;
+    if (!donorParts.every(dp => isSafeDonorR2Key(dp.r2_key, donor.user_id))) continue;
 
-    const estimatedBytes = donorParts.reduce((acc, p) => acc + Math.max(0, Number(p.size_bytes || 0)), 0);
-    const reserveBytes = Math.max(1, estimatedBytes || Number(donor.total_bytes || 0) || 1);
+    const estimatedBytes = donorParts.reduce((acc, p) => acc + safeNonNegativeInt(p.size_bytes, 0), 0);
+    const reserveBytes = Math.max(1, estimatedBytes || safeNonNegativeInt(donor.total_bytes, 0) || 1);
     const reserve = await reserveQuotaAtomic(db, userId, reserveBytes);
     if (!reserve.ok) {
       return { cloned: false, quotaError: reserve.message };
@@ -330,9 +355,19 @@ export async function tryInstantClonePublicSpace(params: {
 
     try {
       // 1. Stream-copy each audio part inside R2 into the recipient user's private prefix
+      const usedPartNums = new Set<number>();
       for (let i = 0; i < donorParts.length; i++) {
         const dp = donorParts[i];
-        const partNum = dp.part_number || i + 1;
+        const rawPartNum = dp.part_number;
+        const partNum =
+          Number.isInteger(rawPartNum) && rawPartNum > 0 && !usedPartNums.has(rawPartNum)
+            ? rawPartNum
+            : (() => {
+                let candidate = i + 1;
+                while (usedPartNums.has(candidate)) candidate++;
+                return candidate;
+              })();
+        usedPartNums.add(partNum);
         const donorObj = await r2.get(dp.r2_key);
         if (!donorObj || !donorObj.body) {
           copyOk = false;
@@ -349,7 +384,7 @@ export async function tryInstantClonePublicSpace(params: {
         });
         copiedR2Keys.push(destKey);
 
-        const partSize = Math.max(0, Number(donorObj.size || dp.size_bytes || 0));
+        const partSize = safeNonNegativeInt(donorObj.size, safeNonNegativeInt(dp.size_bytes, 0));
         actualTotalBytes += partSize;
         clonedParts.push({
           id: crypto.randomUUID(),
@@ -360,9 +395,12 @@ export async function tryInstantClonePublicSpace(params: {
           mime_type: mime,
           size_bytes: partSize,
           etag: putRes?.etag || dp.etag || null,
-          duration_sec: Math.max(0, Math.round(Number(dp.duration_sec || 0))),
-          start_sec: Math.max(0, Math.round(Number(dp.start_sec || 0))),
-          end_sec: dp.end_sec === null || dp.end_sec === undefined ? null : Math.round(Number(dp.end_sec)),
+          duration_sec: safeNonNegativeInt(dp.duration_sec, 0),
+          start_sec: safeNonNegativeInt(dp.start_sec, 0),
+          end_sec:
+            dp.end_sec === null || dp.end_sec === undefined || !Number.isFinite(Number(dp.end_sec))
+              ? null
+              : Math.max(0, Math.round(Number(dp.end_sec))),
           is_archive_only: dp.is_archive_only ? 1 : 0,
         });
       }
@@ -375,7 +413,7 @@ export async function tryInstantClonePublicSpace(params: {
 
       // 2. Optionally clone & sanitize the donor's transcript (stripping all donor speaker renames)
       let clonedTranscriptKey: string | null = null;
-      if (donor.transcript_r2_key) {
+      if (isSafeDonorR2Key(donor.transcript_r2_key, donor.user_id)) {
         try {
           const trObj = await r2.get(donor.transcript_r2_key);
           if (trObj && trObj.body) {
@@ -404,7 +442,7 @@ export async function tryInstantClonePublicSpace(params: {
       const safeTitle = (preferredTitle?.trim() || donor.title || `X Space ${cleanSourceId.replace(/^xspace:/i, '')}`).slice(0, 160);
       const safeHost = (preferredHostHandle?.trim() || donor.host_handle || '').slice(0, 60);
       const safeRecorded = donor.recorded_at || nowIso;
-      const safeDuration = Math.max(0, Math.round(Number(donor.duration_sec || 0)));
+      const safeDuration = safeNonNegativeInt(donor.duration_sec, 0);
       const stageLabel = clonedTranscriptKey
         ? 'Ready instantly (audio + transcript cached)'
         : 'Ready instantly (audio cached)';
