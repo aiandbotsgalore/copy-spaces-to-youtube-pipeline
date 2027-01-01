@@ -236,6 +236,46 @@ async function runSuiteForBrowser(browserName, browserType, baseUrl) {
       serverErrors = [];
     };
 
+    // 0. Desktop (1440x900) signed-out public landing page on root URL `/`
+    await record('desktop:landing-page', async ({ fail }) => {
+      resetCollectors();
+      await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.waitForSelector('h1', { timeout: 15000 });
+
+      const metrics = await page.evaluate(() => ({
+        h1: document.querySelector('h1')?.innerText || '',
+        body: document.body.innerText || '',
+        hasAudio: Boolean(document.querySelector('audio')),
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
+      }));
+      if (!/Turn X Spaces into Searchable Podcasts/i.test(metrics.h1)) {
+        fail(`Unexpected landing page headline: "${metrics.h1}"`);
+      }
+      if (!metrics.hasAudio) fail('Landing demo preview missing playable <audio> element');
+      if (!/Free & Uncapped Beta/i.test(metrics.body)) fail('Missing Free & Uncapped Beta section');
+      if (!/Start Free with Google/i.test(metrics.body)) fail('Missing Start Free with Google CTA');
+      if (metrics.overflowX) fail('Horizontal overflow detected on desktop landing page');
+
+      // Test interactive transcript search + RSS tab preview
+      const searchBox = page.getByLabel('Search sample transcript');
+      await searchBox.waitFor({ timeout: 10000 });
+      await searchBox.fill('Whisper');
+      await page.waitForTimeout(150);
+      const marked = await page.locator('mark').count();
+      if (marked === 0) fail('Transcript search did not highlight matching keyword "Whisper"');
+
+      await page.getByRole('tab', { name: 'RSS Feeds' }).click();
+      await page.waitForTimeout(400);
+      const rssText = await page.locator('pre').first().innerText();
+      if (!rssText.includes('<rss')) fail('RSS Feeds preview tab did not render valid RSS XML');
+
+      // Click Explore Full Demo and verify workspace opens
+      await page.getByRole('button', { name: /Explore Full Demo/i }).click();
+      await page.waitForSelector('aside', { timeout: 10000 });
+      for (const e of [...pageErrors, ...consoleErrors, ...serverErrors]) fail(e);
+    }, page);
+
     for (const tab of PUBLIC_TABS) {
       await record(`desktop:tab:#${tab}`, async ({ fail }) => {
         resetCollectors();
@@ -366,6 +406,29 @@ async function runSuiteForBrowser(browserName, browserType, baseUrl) {
     // 5. Mobile (390x844) layout & overflow check on key tabs
     const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const mPage = await mobileCtx.newPage();
+    await record('mobile:landing-page', async ({ fail }) => {
+      const mErrors = [];
+      const onErr = (e) => mErrors.push(`Mobile landing JS error: ${e.message}`);
+      mPage.on('pageerror', onErr);
+      try {
+        await mPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        await mPage.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+        await mPage.waitForSelector('h1', { timeout: 15000 });
+        const metrics = await mPage.evaluate(() => ({
+          h1: document.querySelector('h1')?.innerText || '',
+          body: document.body.innerText || '',
+          overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
+        }));
+        if (!/Turn X Spaces into Searchable Podcasts/i.test(metrics.h1)) {
+          fail(`Unexpected mobile landing headline: "${metrics.h1}"`);
+        }
+        if (!/Free & Uncapped Beta/i.test(metrics.body)) fail('Mobile landing missing Free & Uncapped Beta section');
+        if (metrics.overflowX) fail('Horizontal overflow detected on mobile 390x844 landing page');
+        for (const e of mErrors) fail(e);
+      } finally {
+        mPage.off('pageerror', onErr);
+      }
+    }, mPage);
     const mobileTabs = ['dashboard', 'library', 'transcripts', 'clips', 'submit-space', 'montage'];
     for (const tab of mobileTabs) {
       await record(`mobile:tab:#${tab}`, async ({ fail }) => {

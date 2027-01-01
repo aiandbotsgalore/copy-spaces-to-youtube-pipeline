@@ -29,6 +29,7 @@ import {
   isSelfHostSectionPanel,
   shouldShowSelfHostGenerator,
 } from './utils/publicNav';
+import { shouldShowPublicLanding } from './utils/publicLanding';
 import { EnhancedConfig, GitHubUser, PipelineFile } from './types';
 import {
   loadStoredToken,
@@ -78,6 +79,7 @@ const FeaturePanel = React.lazy(() => import('./components/FeaturePanel'));
 const BatchUrlEditor = React.lazy(() => import('./components/BatchUrlEditor'));
 const ConfigurationPanel = React.lazy(() => import('./components/ConfigurationPanel'));
 const FileViewer = React.lazy(() => import('./components/FileViewer'));
+const PublicLandingPage = React.lazy(() => import('./components/PublicLandingPage'));
 const AICopilotPanel = __PUBLIC_BUILD__
   ? NullPanel
   : React.lazy(() => import('./components/AICopilotPanel').then(m => ({ default: m.AICopilotPanel })));
@@ -314,6 +316,10 @@ function AppContent() {
   } = useConfig();
   const dialog = useDialog();
   const demoMode = useMemo(() => isPublicDemoMode(), []);
+  const [currentHash, setCurrentHash] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.hash : ''
+  );
+  const [landingDismissed, setLandingDismissed] = useState(false);
   const [activePanel, setActivePanelState] = useState<Panel>(() => {
     const initial = getActivePanelFromHash() as Panel;
     return isPanelVisibleInCurrentMode(initial, isPublicDemoMode()) ? initial : 'dashboard';
@@ -375,32 +381,50 @@ function AppContent() {
         if (!ok) return;
         setActivePanelState(nextPanel);
         syncHashWithPanel(nextPanel);
+        setCurrentHash(`#${nextPanel}`);
+        setLandingDismissed(true);
         setMobileNavOpen(false);
       });
       return;
     }
     setActivePanelState(nextPanel);
     syncHashWithPanel(nextPanel);
+    setCurrentHash(`#${nextPanel}`);
+    setLandingDismissed(true);
     setMobileNavOpen(false);
   }, [dialog, demoMode]);
 
   useEffect(() => {
     const handleHashChange = () => {
-      const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
+      const latestHash = window.location.hash;
+      setCurrentHash(latestHash);
+      const rawHash = latestHash.replace(/^#\/?/, '').trim();
+      const lower = rawHash.toLowerCase();
+      if (demoMode && (lower === '' || lower === 'landing' || lower === 'welcome')) {
+        setLandingDismissed(false);
+        return;
+      }
+      if (demoMode && (lower === 'top' || lower === 'demo' || lower === 'workflow' || lower === 'beta')) {
+        return;
+      }
       const raw = getActivePanelFromHash() as Panel;
       const p: Panel = isPanelVisibleInCurrentMode(raw, demoMode) ? raw : 'dashboard';
       if (rawHash && p !== rawHash) {
         syncHashWithPanel(p);
+        setCurrentHash(`#${p}`);
       }
+      setLandingDismissed(true);
       if (p === activePanelRef.current) return;
       if (hasUnsavedChanges()) {
         syncHashWithPanel(activePanelRef.current);
+        setCurrentHash(`#${activePanelRef.current}`);
         void confirmLeaveAsync((msg) =>
           dialog.confirm({ title: 'Unsaved Changes', message: msg, confirmLabel: 'Leave & Discard', destructive: true })
         ).then((ok) => {
           if (!ok) return;
           setActivePanelState(p);
           syncHashWithPanel(p);
+          setCurrentHash(`#${p}`);
         });
         return;
       }
@@ -422,7 +446,44 @@ function AppContent() {
     []
   );
   const [preRenderTranscripts, setPreRenderTranscripts] = useState(false);
+  const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
+  const {
+    cloudUser,
+    cloudFeeds,
+    cloudAuthConfigured,
+    cloudSessionChecked,
+    cloudAuthError,
+    clearCloudAuthError,
+    authModalOpen,
+    openAuthModal,
+    closeAuthModal,
+    advancedGitHubEnabled,
+    setAdvancedGitHubEnabled,
+    logoutCloud,
+  } = useCloudAuth();
+  const showLandingCandidate = shouldShowPublicLanding({
+    demoMode,
+    hasCloudUser: Boolean(cloudUser),
+    hasGitHubUser: Boolean(githubUser),
+    hash: currentHash,
+    landingDismissed,
+  });
+  const returnToLanding = useCallback(() => {
+    setLandingDismissed(false);
+    setMobileNavOpen(false);
+    setCurrentHash('');
+    if (typeof window !== 'undefined' && window.location.hash) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+  }, []);
+  const handleEnterWorkspaceFromLanding = useCallback((panel: 'dashboard' | 'transcripts' | 'rss-preview' | 'clips') => {
+    setLandingDismissed(true);
+    setActivePanelState(panel);
+    syncHashWithPanel(panel);
+    setCurrentHash(`#${panel}`);
+  }, []);
   useEffect(() => {
+    if (showLandingCandidate) return;
     const win = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
@@ -433,21 +494,7 @@ function AppContent() {
     }
     const timerId = window.setTimeout(() => setPreRenderTranscripts(true), 250);
     return () => window.clearTimeout(timerId);
-  }, []);
-  const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
-  const {
-    cloudUser,
-    cloudFeeds,
-    cloudAuthConfigured,
-    cloudAuthError,
-    clearCloudAuthError,
-    authModalOpen,
-    openAuthModal,
-    closeAuthModal,
-    advancedGitHubEnabled,
-    setAdvancedGitHubEnabled,
-    logoutCloud,
-  } = useCloudAuth();
+  }, [showLandingCandidate]);
   const showAdvancedGitHub = shouldShowSelfHostGenerator(demoMode, advancedGitHubEnabled, Boolean(githubUser));
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [legalModalState, setLegalModalState] = useState<{ open: boolean; tab: LegalTab }>({ open: false, tab: 'terms' });
@@ -662,6 +709,67 @@ function AppContent() {
     config.enableScheduledMonitoring,
   ].filter(Boolean).length;
 
+  if (showLandingCandidate) {
+    if (!cloudSessionChecked) {
+      return (
+        <div className="min-h-screen bg-[#020617] text-slate-200 flex items-center justify-center">
+          <div className="flex items-center gap-3 text-slate-400">
+            <span className="p-2 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
+              <Mic2 size={18} className="motion-safe:animate-pulse" />
+            </span>
+            <span className="text-sm font-semibold tracking-tight text-slate-200">SpacePipe</span>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#020617] flex items-center justify-center">
+              <Loader2 className="w-7 h-7 text-indigo-400 animate-spin" />
+            </div>
+          }
+        >
+          <PublicLandingPage
+            cloudAuthConfigured={cloudAuthConfigured}
+            onOpenAuthModal={openAuthModal}
+            onEnterWorkspace={handleEnterWorkspaceFromLanding}
+            onOpenSelfHost={() => {
+              setAdvancedGitHubEnabled(true);
+              setSettingsExpanded(true);
+              setLandingDismissed(true);
+              setActivePanelState('github');
+              syncHashWithPanel('github');
+              setCurrentHash('#github');
+            }}
+            onOpenLegal={(tab) => setLegalModalState({ open: true, tab })}
+          />
+        </Suspense>
+        <CloudAuthModal
+          isOpen={authModalOpen}
+          configured={cloudAuthConfigured}
+          error={cloudAuthError}
+          onClearError={clearCloudAuthError}
+          onClose={closeAuthModal}
+          onEnableAdvancedGitHub={() => {
+            setAdvancedGitHubEnabled(true);
+            setSettingsExpanded(true);
+            setLandingDismissed(true);
+            setActivePanelState('github');
+            syncHashWithPanel('github');
+            setCurrentHash('#github');
+          }}
+        />
+        <LegalModal
+          isOpen={legalModalState.open}
+          initialTab={legalModalState.tab}
+          onClose={() => setLegalModalState(prev => ({ ...prev, open: false }))}
+        />
+      </>
+    );
+  }
+
   return (
     <PlayerProvider>
       <MontageProvider storageScope={demoMode ? (cloudUser?.id ? `user:${cloudUser.id}` : 'guest') : undefined}>
@@ -691,17 +799,37 @@ function AppContent() {
         {/* Logo & Collapse button */}
         <div className={`border-b border-slate-800/80 ${isSidebarRail ? 'p-2.5 flex flex-col items-center gap-2' : 'px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))] md:p-5'}`}>
           <div className="flex items-center justify-between w-full">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="p-2 bg-indigo-500/15 rounded-xl border border-indigo-500/20 shrink-0">
-                <Mic2 className="text-indigo-400" size={isSidebarRail ? 16 : 20} />
-              </div>
-              {!isSidebarRail && (
-                <div className="min-w-0">
-                  <h1 className="font-bold text-base tracking-tight text-white leading-none truncate">SpacePipe Studio</h1>
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">{getSidebarBrandSubtitle(demoMode)}</p>
+            {demoMode && !cloudUser && !githubUser ? (
+              <button
+                type="button"
+                onClick={returnToLanding}
+                aria-label="Back to SpacePipe overview"
+                title="Back to SpacePipe overview"
+                className="flex items-center gap-3 min-w-0 text-left rounded-xl hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              >
+                <div className="p-2 bg-indigo-500/15 rounded-xl border border-indigo-500/20 shrink-0">
+                  <Mic2 className="text-indigo-400" size={isSidebarRail ? 16 : 20} />
                 </div>
-              )}
-            </div>
+                {!isSidebarRail && (
+                  <div className="min-w-0">
+                    <h1 className="font-bold text-base tracking-tight text-white leading-none truncate">SpacePipe Studio</h1>
+                    <p className="text-[11px] text-slate-500 mt-0.5 truncate">{getSidebarBrandSubtitle(demoMode)}</p>
+                  </div>
+                )}
+              </button>
+            ) : (
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 bg-indigo-500/15 rounded-xl border border-indigo-500/20 shrink-0">
+                  <Mic2 className="text-indigo-400" size={isSidebarRail ? 16 : 20} />
+                </div>
+                {!isSidebarRail && (
+                  <div className="min-w-0">
+                    <h1 className="font-bold text-base tracking-tight text-white leading-none truncate">SpacePipe Studio</h1>
+                    <p className="text-[11px] text-slate-500 mt-0.5 truncate">{getSidebarBrandSubtitle(demoMode)}</p>
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="button"
               onClick={closeMobileNav}
@@ -1159,7 +1287,9 @@ function AppContent() {
               <AccountStorageBar
                 user={cloudUser}
                 feeds={cloudFeeds}
-                onLogout={() => { void logoutCloud(); }}
+                onLogout={() => {
+                  void logoutCloud().then(() => returnToLanding());
+                }}
                 onOpenSettings={() => setActivePanel('config')}
                 compact
               />
