@@ -1,26 +1,18 @@
 {
-  "last_updated": "2027-01-02T00:32:53.786542+00:00",
+  "last_updated": "2027-01-02T00:37:15.949148+00:00",
   "total_episodes_with_audio": 1130,
-  "transcribed_count": 1124,
-  "untranscribed_count": 6,
+  "transcribed_count": 1125,
+  "untranscribed_count": 5,
   "excluded_music_loops_count": 1,
-  "recent_untranscribed_count": 6,
+  "recent_untranscribed_count": 5,
   "focus_mode": "recent_only",
   "recent_cutoff": "2026-10-27",
-  "percent_complete": 99.5,
+  "percent_complete": 99.6,
   "auto_chain_active": true,
   "is_queue_complete": false,
   "fatal_error": null,
   "failed_episodes": {},
   "next_in_queue": [
-    {
-      "tag": "20261226_1NgdXpRaLMgelL",
-      "name": "try, try again\u2026 2026-12-26 16:11 (Part 1)",
-      "date": "Dec 26, 2026",
-      "is_recent": true,
-      "mp3_count": 2,
-      "total_audio_bytes": 619923493
-    },
     {
       "tag": "20261225_1ZBmlNgjrJNMon",
       "name": "\ud83d\ude0e",
