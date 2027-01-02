@@ -4508,7 +4508,7 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                               <span className="truncate min-w-0 flex items-center gap-1.5">
                                 <span className="truncate">@{h.handle}</span>
                                 {knownName && knownName.toLowerCase() !== h.handle.toLowerCase() && (
-                                  <span className={`text-[10px] px-1.5 py-0.2 rounded flex-shrink-0 ${isPicked ? 'bg-indigo-500/50 text-white' : 'bg-slate-800 text-slate-400'}`}>
+                                  <span className={`text-[10px] px-1.5 py-0.5 rounded flex-shrink-0 ${isPicked ? 'bg-indigo-500/50 text-white' : 'bg-slate-800 text-slate-400'}`}>
                                     {knownName}
                                   </span>
                                 )}

@@ -37,6 +37,7 @@ const FORBIDDEN_PATTERNS = [
   { label: 'Private ops ledger / cost report', re: /spacepipe_full_ledger|generate_ops_ledger/i },
   { label: 'Private documentary example quotes', re: /fantasizing\s+about\s+different\s+ways\s+to\s+murder\s+me|bash\s+my\s+skull\s+in/i },
   { label: 'Private investigative category IDs or keywords', re: /HAREM_CULT|SEXUAL_AI|MILITARY_CIA|AI\s+Harem|AI\s+Deepfakes|\bharem\b|triangulat|severity\s+ratings|angelaEpisodeCount|\bdeepfake\b|\bic3\b/i },
+  { label: 'Private editorial/archive UI copy', re: /Editorial\s+Charter|MANDATORY\s+EXCLUSION|Archival\s+Quote/i },
 ];
 
 const FORBIDDEN_CHUNK_NAMES = [
