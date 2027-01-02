@@ -66,6 +66,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
   const [quickRenameAddToSaved, setQuickRenameAddToSaved] = useState(false);
   const [renameScope, setRenameScope] = useState<RenameScope>('all');
   const backdropPressRef = useRef(false);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const sortedSavedSpeakers = useMemo(() => sortSavedSpeakersAlphabetically(savedSpeakers), [savedSpeakers]);
   const suggestedNames = useMemo(
     () => new Set(suggestedHostSpeakers.map((s) => s.name.toLowerCase())),
@@ -80,6 +81,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
 
   useEffect(() => {
     if (!target) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -87,7 +89,12 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+    };
   }, [target, onClose]);
 
   useEffect(() => {
@@ -156,18 +163,18 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Rename Speaker"
-        className="bg-slate-900 border border-slate-700/80 rounded-xl max-w-md w-full p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150"
+        aria-labelledby="speaker-rename-title"
+        className="bg-slate-900 border border-slate-700/80 rounded-xl max-w-md w-full p-5 sm:p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150"
       >
         {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-400 border border-indigo-500/30">
-              <Pencil size={18} />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 shrink-0">
+              <Pencil size={18} aria-hidden="true" />
             </div>
-            <div>
-              <h3 className="text-base font-bold text-white">Rename Speaker</h3>
-              <p className="text-xs text-slate-400">
+            <div className="min-w-0">
+              <h3 id="speaker-rename-title" className="text-base font-bold text-white">Rename Speaker</h3>
+              <p className="text-xs text-slate-400 break-words">
                 Voice tag: <span className="font-mono text-slate-200 font-bold">{target.rawSpeaker}</span>
                 {target.turnCount !== undefined ? ` • ${target.turnCount} turns in this episode` : ''}
               </p>
@@ -175,10 +182,11 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
           </div>
           <button
             type="button"
+            aria-label="Close rename modal"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -187,11 +195,16 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
           {target.turnKey && (
             <div className="space-y-1.5">
               <span className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">Apply Rename To:</span>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+              <div
+                role="group"
+                aria-label="Apply rename scope"
+                className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-xl"
+              >
                 <button
                   type="button"
+                  aria-pressed={activeScope === 'all'}
                   onClick={() => setRenameScope('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-bold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     activeScope === 'all'
                       ? 'bg-indigo-600 text-white shadow'
                       : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
@@ -201,8 +214,9 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={activeScope === 'turn'}
                   onClick={() => setRenameScope('turn')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-bold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                     activeScope === 'turn'
                       ? 'bg-emerald-600 text-white shadow'
                       : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
@@ -214,12 +228,14 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
             </div>
           )}
 
-          <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
+          <label htmlFor="speaker-rename-input" className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
             Speaker Display Name:
           </label>
           <div className="relative">
             <input
+              id="speaker-rename-input"
               type="text"
+              autoComplete="off"
               autoFocus
               value={quickRenameVal}
               onChange={(e) => {
@@ -241,19 +257,22 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                 }
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') handleApply();
-                if (e.key === 'Escape') onClose();
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  handleApply();
+                }
               }}
               placeholder={__PUBLIC_BUILD__ ? 'e.g. Maya Lin, Marcus Vance, Guest…' : 'e.g. Angela, Logan, Rick Doty…'}
-              className="w-full px-4 py-2.5 text-sm font-bold bg-slate-950 border-2 border-indigo-500 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-400/50 shadow-inner"
+              className="w-full pl-4 pr-10 py-2.5 text-sm font-bold bg-slate-950 border-2 border-indigo-500 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-400/50 shadow-inner"
             />
             {quickRenameVal && (
               <button
                 type="button"
+                aria-label="Clear speaker name"
                 onClick={() => { setQuickRenameVal(''); setProfileId(undefined); }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+                className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 text-slate-400 hover:text-white p-1.5 rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
-                <X size={14} />
+                <X size={14} aria-hidden="true" />
               </button>
             )}
           </div>
@@ -300,10 +319,12 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                   <button
                     key={c}
                     type="button"
+                    aria-label={`Set theme color to ${c}`}
+                    aria-pressed={isPicked}
                     title={`Set theme to ${c}`}
                     onClick={() => setQuickRenameColor(c)}
-                    className={`w-5 h-5 rounded-full transition-transform cursor-pointer ${cTheme.dot} ${
-                      isPicked ? 'scale-125 ring-2 ring-white shadow-md' : 'opacity-60 hover:opacity-100 hover:scale-110'
+                    className={`w-7 h-7 sm:w-5 sm:h-5 rounded-full transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${cTheme.dot} ${
+                      isPicked ? 'scale-110 sm:scale-125 ring-2 ring-white shadow-md' : 'opacity-60 hover:opacity-100 hover:scale-110'
                     }`}
                   />
                 );
@@ -317,9 +338,11 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                 <button
                   key={em}
                   type="button"
+                  aria-label={`Select emoji ${em}`}
+                  aria-pressed={activeEmoji === em}
                   onClick={() => setQuickRenameEmoji(em)}
-                  className={`w-6 h-6 rounded-md flex items-center justify-center text-xs transition-all cursor-pointer ${
-                    activeEmoji === em ? 'bg-indigo-600 ring-2 ring-white scale-110' : 'bg-slate-900 hover:bg-slate-800 text-slate-300'
+                  className={`w-8 h-8 sm:w-6 sm:h-6 rounded-md flex items-center justify-center text-sm sm:text-xs transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                    activeEmoji === em ? 'bg-indigo-600 ring-2 ring-white scale-105 sm:scale-110' : 'bg-slate-900 hover:bg-slate-800 text-slate-300'
                   }`}
                 >
                   {em}
@@ -336,7 +359,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <Sparkles size={12} className="text-indigo-400" />
+                    <Sparkles size={12} className="text-indigo-400" aria-hidden="true" />
                     {spaceHostHandle ? `Suggested for @${spaceHostHandle.replace(/^@+/, '')}` : 'Suggested Speakers'}
                   </span>
                   <span className="text-[11px] text-slate-400">1 click applies</span>
@@ -349,15 +372,16 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                       <button
                         key={`sug-${s.id || s.name}`}
                         type="button"
+                        aria-pressed={isSelected}
                         title={`Rename to ${s.name} in one click`}
                         onClick={() => handleQuickPickApply(s)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-xl text-xs font-bold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                           isSelected
                             ? `${sTheme.badge} ring-2 ring-white scale-105 shadow-lg brightness-110`
                             : `${sTheme.badge} hover:ring-2 hover:ring-indigo-400/70 hover:brightness-110`
                         }`}
                       >
-                        <span className="text-sm">{s.avatarEmoji || sTheme.emoji || '🎙️'}</span>
+                        <span className="text-sm" aria-hidden="true">{s.avatarEmoji || sTheme.emoji || '🎙️'}</span>
                         <span>{s.name}</span>
                       </button>
                     );
@@ -367,15 +391,18 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
             )}
 
             <div className={suggestedHostSpeakers.length > 0 ? 'pt-2.5 border-t border-slate-800/80 space-y-2' : 'space-y-2.5'}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <Star size={12} className="text-amber-400 fill-amber-400" />
+                  <Star size={12} className="text-amber-400 fill-amber-400" aria-hidden="true" />
                   {suggestedHostSpeakers.length > 0 ? 'Other Saved Speakers' : 'Quick-Pick Saved Speaker'}
                 </span>
                 <button
                   type="button"
-                  onClick={onOpenSavedModal}
-                  className="text-[11px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                  onClick={() => {
+                    previousFocusRef.current = null;
+                    onOpenSavedModal();
+                  }}
+                  className="text-[11px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 rounded"
                 >
                   Manage List
                 </button>
@@ -389,15 +416,16 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                       <button
                         key={s.id || s.name}
                         type="button"
+                        aria-pressed={isSelected}
                         title={`Rename to ${s.name} in one click`}
                         onClick={() => handleQuickPickApply(s)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-xl text-xs font-bold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                           isSelected
                             ? `${sTheme.badge} ring-2 ring-white scale-105 shadow-lg brightness-110`
                             : `${sTheme.badge} opacity-85 hover:opacity-100 hover:ring-2 hover:ring-indigo-400/60`
                         }`}
                       >
-                        <span className="text-sm">{s.avatarEmoji || sTheme.emoji || '🎙️'}</span>
+                        <span className="text-sm" aria-hidden="true">{s.avatarEmoji || sTheme.emoji || '🎙️'}</span>
                         <span>{s.name}</span>
                         {s.role && s.role !== 'Speaker' && <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300 font-normal">{s.role}</span>}
                       </button>
@@ -431,7 +459,7 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
         )}
 
         {/* Actions */}
-        <div className="flex items-center justify-between pt-3 border-t border-slate-800">
+        <div className="flex items-center justify-between flex-wrap gap-2 pt-3 border-t border-slate-800">
           {(activeScope === 'turn' ? target.hasTurnOverride : target.currentName !== target.rawSpeaker) ? (
             <button
               type="button"
@@ -439,19 +467,19 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
                 onReset(target.rawSpeaker, activeScope, activeScope === 'turn' ? target.turnKey : undefined);
                 onClose();
               }}
-              className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-2 py-1 text-xs font-semibold text-slate-400 hover:text-rose-400 transition-colors cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
             >
-              <RotateCcw size={12} /> {activeScope === 'turn' ? 'Reset This Turn' : 'Reset to Original'}
+              <RotateCcw size={12} aria-hidden="true" /> {activeScope === 'turn' ? 'Reset This Turn' : 'Reset to Original'}
             </button>
           ) : (
             <div />
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              className="px-4 py-2 min-h-[40px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Cancel
             </button>
@@ -459,9 +487,9 @@ export const SpeakerRenameModal: React.FC<SpeakerRenameModalProps> = ({
               type="button"
               onClick={handleApply}
               disabled={!quickRenameVal.trim()}
-              className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold rounded-lg transition-all shadow-lg cursor-pointer hover:scale-105"
+              className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] sm:min-h-0 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg transition-all shadow-lg cursor-pointer hover:scale-105 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
             >
-              <Check size={14} /> {activeScope === 'turn' ? 'Update This Turn' : 'Update All Turns'}
+              <Check size={14} aria-hidden="true" /> {activeScope === 'turn' ? 'Update This Turn' : 'Update All Turns'}
             </button>
           </div>
         </div>

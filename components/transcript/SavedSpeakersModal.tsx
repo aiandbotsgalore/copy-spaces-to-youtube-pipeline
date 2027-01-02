@@ -43,10 +43,12 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
   const [newSpeakerColor, setNewSpeakerColor] = useState('indigo');
   const [newSpeakerEmoji, setNewSpeakerEmoji] = useState('🎙️');
   const backdropPressRef = useRef(false);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const sortedSavedSpeakers = useMemo(() => sortSavedSpeakersAlphabetically(savedSpeakers), [savedSpeakers]);
 
   useEffect(() => {
     if (!isOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -54,22 +56,27 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const handleAdd = () => {
-    if (newSpeakerName.trim()) {
-      onAddSpeaker({
-        id: newSpeakerName.trim().toLowerCase().replace(/\s+/g, '-'),
-        name: newSpeakerName.trim(),
-        avatarEmoji: newSpeakerEmoji,
-        color: newSpeakerColor,
-        role: newSpeakerRole,
-      });
-      setNewSpeakerName('');
-    }
+    const cleanName = newSpeakerName.trim();
+    if (!cleanName) return;
+    onAddSpeaker({
+      id: cleanName.toLowerCase().replace(/\s+/g, '-'),
+      name: cleanName,
+      avatarEmoji: newSpeakerEmoji,
+      color: newSpeakerColor,
+      role: newSpeakerRole,
+    });
+    setNewSpeakerName('');
   };
 
   return (
@@ -84,24 +91,26 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Saved Speakers"
-        className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl space-y-5"
+        aria-labelledby="saved-speakers-title"
+        className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-5 sm:p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl space-y-5"
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
-              <Star size={18} className="fill-amber-400/40" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
+              <Star size={18} className="fill-amber-400/40" aria-hidden="true" />
             </div>
-            <div>
-              <h3 className="text-base font-bold text-white">Permanent Saved Speakers</h3>
+            <div className="min-w-0">
+              <h3 id="saved-speakers-title" className="text-base font-bold text-white">Permanent Saved Speakers</h3>
               <p className="text-xs text-slate-400">These profiles appear as quick-pick options on every space</p>
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close saved speakers modal"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -114,9 +123,9 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
             sortedSavedSpeakers.map((s) => {
               const theme = getSpeakerTheme(s.name, savedSpeakers);
               return (
-                <div key={s.id || s.name} className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl">
+                <div key={s.id || s.name} className="flex items-center justify-between gap-2 p-3 bg-slate-950 border border-slate-800 rounded-xl">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg shadow-sm shrink-0 ${theme.avatar}`}>
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg shadow-sm shrink-0 ${theme.avatar}`} aria-hidden="true">
                       {s.avatarEmoji || '🎙️'}
                     </div>
                     <div className="min-w-0">
@@ -138,9 +147,9 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
                     type="button"
                     aria-label={`Remove ${s.name}`}
                     onClick={() => onDeleteSpeaker(s.id || s.name)}
-                    className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer shrink-0"
+                    className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={14} aria-hidden="true" />
                   </button>
                 </div>
               );
@@ -149,27 +158,30 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
         </div>
 
         <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl space-y-3">
-          <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-            <UserPlus size={13} className="text-indigo-400" /> Add New Permanent Speaker
-          </span>
+          <label htmlFor="saved-speaker-name" className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+            <UserPlus size={13} className="text-indigo-400" aria-hidden="true" /> Add New Permanent Speaker
+          </label>
           <div className="grid grid-cols-2 gap-2">
             <input
+              id="saved-speaker-name"
               type="text"
+              autoComplete="off"
               placeholder={__PUBLIC_BUILD__ ? 'Speaker Name (e.g. Jordan Reyes)' : 'Speaker Name (e.g. Rick)'}
               value={newSpeakerName}
               onChange={(e) => setNewSpeakerName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && newSpeakerName.trim()) {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && newSpeakerName.trim()) {
                   e.preventDefault();
                   handleAdd();
                 }
               }}
-              className="col-span-2 px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              className="col-span-2 px-3 py-2 sm:py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-400/50"
             />
             <select
+              aria-label="Speaker role"
               value={newSpeakerRole}
               onChange={(e) => setNewSpeakerRole(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-slate-300 focus:outline-none focus:border-indigo-500 cursor-pointer"
+              className="px-2.5 py-2 sm:py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-slate-300 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-400/50 cursor-pointer"
             >
               <option value="Host">Host</option>
               <option value="Co-Host">Co-Host</option>
@@ -177,9 +189,10 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
               <option value="Speaker">Speaker</option>
             </select>
             <select
+              aria-label="Speaker theme color"
               value={newSpeakerColor}
               onChange={(e) => setNewSpeakerColor(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-slate-300 focus:outline-none focus:border-indigo-500 cursor-pointer"
+              className="px-2.5 py-2 sm:py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-slate-300 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-400/50 cursor-pointer"
             >
               <option value="indigo">Indigo</option>
               <option value="purple">Purple</option>
@@ -205,9 +218,11 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
               <button
                 key={emoji}
                 type="button"
+                aria-label={`Select emoji ${emoji}`}
+                aria-pressed={newSpeakerEmoji === emoji}
                 onClick={() => setNewSpeakerEmoji(emoji)}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center text-sm transition-all cursor-pointer ${
-                  newSpeakerEmoji === emoji ? 'bg-indigo-600 text-white scale-110 shadow' : 'bg-slate-900 hover:bg-slate-800'
+                className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-sm transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                  newSpeakerEmoji === emoji ? 'bg-indigo-600 text-white scale-105 sm:scale-110 shadow' : 'bg-slate-900 hover:bg-slate-800'
                 }`}
               >
                 {emoji}
@@ -215,18 +230,20 @@ export const SavedSpeakersModal: React.FC<SavedSpeakersModalProps> = ({
             ))}
           </div>
           <button
+            type="button"
             onClick={handleAdd}
             disabled={!newSpeakerName.trim()}
-            className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-lg"
+            className="w-full py-2 min-h-[40px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
-            <Plus size={13} /> Add to Permanent Directory
+            <Plus size={13} aria-hidden="true" /> Add to Permanent Directory
           </button>
         </div>
 
         <div className="flex justify-end pt-2 border-t border-slate-800">
           <button
+            type="button"
             onClick={onClose}
-            className="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            className="px-5 py-2 min-h-[40px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             Done
           </button>
