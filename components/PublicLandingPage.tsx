@@ -73,6 +73,8 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   const [demoSpaces, setDemoSpaces] = useState<DemoSpaceSummary[]>([]);
   const [demoClips, setDemoClips] = useState<DemoClipItem[]>([]);
   const [rssXmlMap, setRssXmlMap] = useState<Partial<Record<LandingRssKey, string>>>({});
+  const [rssErrorMap, setRssErrorMap] = useState<Partial<Record<LandingRssKey, boolean>>>({});
+  const [rssRetryNonce, setRssRetryNonce] = useState(0);
   const [selectedTag, setSelectedTag] = useState<string>('');
   const [previewTab, setPreviewTab] = useState<PreviewTab>('transcript');
   const [searchQuery, setSearchQuery] = useState('');
@@ -84,6 +86,8 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const tabButtonRefs = useRef<Partial<Record<PreviewTab, HTMLButtonElement | null>>>({});
   const [activeAudioSrc, setActiveAudioSrc] = useState<string>('');
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -135,34 +139,47 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     };
   }, []);
 
-  // Load RSS XML lazily when the RSS tab is opened (or on mount in background after demo loads)
+  // Load RSS XML lazily when the RSS tab is opened (surfaces errors + Retry instead of hanging)
   useEffect(() => {
     if (previewTab !== 'rss') return;
     if (rssXmlMap[selectedRssKey]) return;
     const meta = LANDING_RSS_FEEDS.find(f => f.key === selectedRssKey);
     if (!meta) return;
     let cancelled = false;
+    setRssErrorMap(prev => (prev[selectedRssKey] ? { ...prev, [selectedRssKey]: false } : prev));
     fetch(meta.path)
-      .then(res => (res.ok ? res.text() : ''))
+      .then(res => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then(text => {
-        if (!cancelled && text) {
+        if (cancelled) return;
+        if (text) {
           setRssXmlMap(prev => ({ ...prev, [selectedRssKey]: text }));
+        } else {
+          setRssErrorMap(prev => ({ ...prev, [selectedRssKey]: true }));
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          setRssErrorMap(prev => ({ ...prev, [selectedRssKey]: true }));
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [previewTab, selectedRssKey, rssXmlMap]);
+  }, [previewTab, selectedRssKey, rssXmlMap, rssRetryNonce]);
 
   // Stop audio and clear copy timer cleanly on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (audioRef.current) {
         audioRef.current.pause();
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
       }
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -249,21 +266,31 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
 
   const handleSeekTo = useCallback(
     (seconds: number) => {
-      if (!activeSpace) return;
+      if (!activeSpace || !Number.isFinite(seconds)) return;
+      const safeTarget = Math.max(0, seconds);
       setAudioError(false);
       const needsSwitch = activeClipId !== null || activeAudioSrc !== activeSpace.audio_url;
       if (needsSwitch) {
         setActiveClipId(null);
         setActiveAudioSrc(activeSpace.audio_url);
         setDuration(activeSpace.duration_sec || 0);
-        pendingSeekRef.current = seconds;
-        setCurrentTime(seconds);
+        pendingSeekRef.current = safeTarget;
+        setCurrentTime(safeTarget);
         return;
       }
       const audio = audioRef.current;
       if (!audio) return;
-      audio.currentTime = Math.max(0, Math.min(seconds, audio.duration || activeSpace.duration_sec || seconds));
-      setCurrentTime(audio.currentTime);
+      const maxDur =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : Number.isFinite(activeSpace.duration_sec) && activeSpace.duration_sec > 0
+          ? activeSpace.duration_sec
+          : safeTarget;
+      const clamped = Math.max(0, Math.min(safeTarget, maxDur));
+      try {
+        audio.currentTime = clamped;
+      } catch {}
+      setCurrentTime(clamped);
       if (audio.paused) {
         void audio.play().catch(() => {
           setAudioError(true);
@@ -336,21 +363,44 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
         return;
       }
       await navigator.clipboard.writeText(url);
+      if (!mountedRef.current) return;
       setCopiedRssKey(meta.key);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => {
-        setCopiedRssKey(prev => (prev === meta.key ? null : prev));
+        if (mountedRef.current) {
+          setCopiedRssKey(prev => (prev === meta.key ? null : prev));
+        }
         copyTimerRef.current = null;
       }, 2000);
     } catch {
-      setCopyFailed(true);
+      if (mountedRef.current) setCopyFailed(true);
     }
   }, []);
 
-  const displayDuration = duration > 0 ? duration : activeSpace?.duration_sec || 0;
-  const progressPct = displayDuration > 0 ? Math.min(100, (currentTime / displayDuration) * 100) : 0;
+  const handlePreviewTabKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    const tabOrder: PreviewTab[] = ['transcript', 'clips', 'rss'];
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabOrder.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabOrder.length) % tabOrder.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = tabOrder.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = tabOrder[nextIndex];
+    setPreviewTab(nextTab);
+    tabButtonRefs.current[nextTab]?.focus();
+  }, []);
+
+  const safeCurrentTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+  const displayDuration =
+    Number.isFinite(duration) && duration > 0
+      ? duration
+      : Number.isFinite(activeSpace?.duration_sec) && (activeSpace?.duration_sec || 0) > 0
+      ? activeSpace!.duration_sec
+      : 0;
+  const progressPct = displayDuration > 0 ? Math.min(100, (safeCurrentTime / displayDuration) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-[#020617] text-slate-100 overflow-x-hidden selection:bg-indigo-500 selection:text-white">
@@ -376,7 +426,10 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
           setIsPlaying(false);
           setCurrentTime(0);
         }}
-        onTimeUpdate={e => setCurrentTime(e.currentTarget.currentTime)}
+        onTimeUpdate={e => {
+          const t = e.currentTarget.currentTime;
+          if (Number.isFinite(t) && t >= 0) setCurrentTime(t);
+        }}
         onLoadedMetadata={e => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) setDuration(d);
@@ -396,7 +449,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 rounded-lg"
           >
             <span className="p-2 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 shrink-0">
-              <Mic2 size={18} />
+              <Mic2 size={18} aria-hidden="true" />
             </span>
             <span className="min-w-0 flex flex-col leading-tight">
               <span className="font-bold text-base tracking-tight text-white">SpacePipe</span>
@@ -408,21 +461,21 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <button
               type="button"
               onClick={() => document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth' })}
-              className="hover:text-white transition-colors cursor-pointer"
+              className="rounded-md px-1.5 py-1 hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Live Demo
             </button>
             <button
               type="button"
               onClick={() => document.getElementById('workflow')?.scrollIntoView({ behavior: 'smooth' })}
-              className="hover:text-white transition-colors cursor-pointer"
+              className="rounded-md px-1.5 py-1 hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               How It Works
             </button>
             <button
               type="button"
               onClick={() => document.getElementById('beta')?.scrollIntoView({ behavior: 'smooth' })}
-              className="hover:text-white transition-colors cursor-pointer"
+              className="rounded-md px-1.5 py-1 hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Free Beta
             </button>
@@ -432,7 +485,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <button
               type="button"
               onClick={() => onEnterWorkspace('dashboard')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Explore Demo
             </button>
@@ -440,7 +493,8 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               type="button"
               onClick={handleStartGoogleSignIn}
               disabled={redirecting}
-              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 min-h-[40px] rounded-lg bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-300 text-slate-950 text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+              aria-busy={redirecting}
+              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 min-h-[40px] rounded-lg bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-300 text-slate-950 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#020617]"
             >
               <GoogleMark />
               <span>{redirecting ? 'Opening…' : 'Sign in'}</span>
@@ -473,7 +527,8 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   type="button"
                   onClick={handleStartGoogleSignIn}
                   disabled={redirecting}
-                  className="inline-flex items-center justify-center gap-2.5 px-5 py-3 min-h-[48px] rounded-xl bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-300 text-slate-950 text-sm font-semibold shadow-lg shadow-indigo-950/40 transition-colors cursor-pointer"
+                  aria-busy={redirecting}
+                  className="inline-flex items-center justify-center gap-2.5 px-5 py-3 min-h-[48px] rounded-xl bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-300 text-slate-950 text-sm font-semibold shadow-lg shadow-indigo-950/40 transition-colors cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#020617]"
                 >
                   <GoogleMark />
                   <span>{redirecting ? 'Redirecting to Google…' : 'Start Free with Google'}</span>
@@ -481,10 +536,10 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => onEnterWorkspace('dashboard')}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/90 text-slate-100 text-sm font-semibold transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/90 text-slate-100 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   <span>Explore Full Demo</span>
-                  <ArrowRight size={16} className="text-indigo-400" />
+                  <ArrowRight size={16} className="text-indigo-400" aria-hidden="true" />
                 </button>
               </div>
 
@@ -500,7 +555,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 <div className="px-4 py-3 border-b border-slate-800 bg-[#070d1b] flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Radio size={14} className="text-emerald-400 shrink-0" />
+                      <Radio size={14} className="text-emerald-400 shrink-0" aria-hidden="true" />
                       <span className="text-xs font-semibold uppercase tracking-wider text-slate-300 truncate">
                         <span className="sm:hidden">Sample Space</span>
                         <span className="hidden sm:inline">Interactive Sample Space</span>
@@ -526,7 +581,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                             type="button"
                             aria-pressed={selected}
                             onClick={() => handleSelectSpace(space)}
-                            className={`px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-[34px] rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 snap-start border ${
+                            className={`px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-[34px] rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 snap-start border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                               selected
                                 ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
                                 : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
@@ -541,8 +596,8 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 </div>
 
                 {loadingDemo ? (
-                  <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400">
-                    <Loader2 size={22} className="animate-spin text-indigo-400" />
+                  <div role="status" className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400">
+                    <Loader2 size={22} className="animate-spin text-indigo-400" aria-hidden="true" />
                     <span className="text-xs font-medium">Loading interactive sample Space…</span>
                   </div>
                 ) : !activeSpace ? (
@@ -551,9 +606,9 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     <button
                       type="button"
                       onClick={() => onEnterWorkspace('dashboard')}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
-                      Open Demo Workspace <ArrowRight size={14} />
+                      Open Demo Workspace <ArrowRight size={14} aria-hidden="true" />
                     </button>
                   </div>
                 ) : (
@@ -581,7 +636,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                           <button
                             type="button"
                             onClick={() => handleSelectSpace(activeSpace)}
-                            className="text-[11px] font-medium text-amber-300 hover:text-amber-200 px-2.5 py-1 rounded-md bg-amber-500/10 border border-amber-500/25 whitespace-nowrap cursor-pointer shrink-0"
+                            className="text-[11px] font-medium text-amber-300 hover:text-amber-200 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 rounded-md bg-amber-500/10 border border-amber-500/25 whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                           >
                             Back to full Space
                           </button>
@@ -595,7 +650,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                           aria-label={isPlaying ? 'Pause sample audio' : 'Play sample audio'}
                           className="w-11 h-11 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                         >
-                          {isPlaying ? <Pause size={18} /> : <Play size={18} className="translate-x-0.5" />}
+                          {isPlaying ? <Pause size={18} aria-hidden="true" /> : <Play size={18} className="translate-x-0.5" aria-hidden="true" />}
                         </button>
 
                         <div className="flex-1 min-w-0 space-y-1.5">
@@ -618,7 +673,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                               })}
                             </div>
                             <span className="font-mono text-[11px] text-slate-300 shrink-0 tabular-nums">
-                              {formatLandingTimestamp(currentTime)} / {formatLandingTimestamp(displayDuration)}
+                              {formatLandingTimestamp(safeCurrentTime)} / {formatLandingTimestamp(displayDuration)}
                             </span>
                           </div>
                           <input
@@ -626,16 +681,21 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                             min={0}
                             max={displayDuration > 0 ? displayDuration : 1}
                             step={0.1}
-                            value={Math.min(currentTime, displayDuration || 1)}
+                            value={Math.min(safeCurrentTime, displayDuration || 1)}
+                            disabled={displayDuration <= 0}
                             onChange={e => {
                               const next = Number(e.target.value);
-                              setCurrentTime(next);
+                              if (!Number.isFinite(next)) return;
+                              const clamped = Math.max(0, Math.min(next, displayDuration || next));
+                              setCurrentTime(clamped);
                               if (audioRef.current) {
-                                audioRef.current.currentTime = next;
+                                try {
+                                  audioRef.current.currentTime = clamped;
+                                } catch {}
                               }
                             }}
                             aria-label="Seek sample audio"
-                            className="w-full h-1.5 accent-indigo-500 bg-slate-800 rounded-lg cursor-pointer"
+                            className="w-full h-1.5 accent-indigo-500 bg-slate-800 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                           />
                         </div>
 
@@ -643,14 +703,15 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                           type="button"
                           onClick={() => setMuted(m => !m)}
                           aria-label={muted ? 'Unmute sample audio' : 'Mute sample audio'}
-                          className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                          aria-pressed={muted}
+                          className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                         >
-                          {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                          {muted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
                         </button>
                       </div>
 
                       {audioError && (
-                        <p className="text-xs text-amber-300">
+                        <p role="alert" className="text-xs text-amber-300">
                           Browser blocked playback or sample audio failed to load. Press play again to retry.
                         </p>
                       )}
@@ -666,23 +727,28 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                         { id: 'transcript', label: 'Transcript', icon: FileSearch },
                         { id: 'clips', label: `Clips (${spaceClips.length})`, icon: Scissors },
                         { id: 'rss', label: 'RSS Feeds', icon: Rss },
-                      ] as const).map(tab => {
+                      ] as const).map((tab, tabIdx) => {
                         const Icon = tab.icon;
                         const active = previewTab === tab.id;
                         return (
                           <button
                             key={tab.id}
+                            ref={el => { tabButtonRefs.current[tab.id] = el; }}
+                            id={`landing-tab-${tab.id}`}
                             role="tab"
                             type="button"
+                            tabIndex={active ? 0 : -1}
                             aria-selected={active}
+                            aria-controls="landing-preview-tabpanel"
                             onClick={() => setPreviewTab(tab.id)}
-                            className={`flex items-center justify-center gap-1.5 py-3 min-h-[44px] text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                            onKeyDown={e => handlePreviewTabKeyDown(e, tabIdx)}
+                            className={`flex items-center justify-center gap-1.5 py-3 min-h-[44px] text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 ${
                               active
                                 ? 'text-indigo-300 border-indigo-400 bg-indigo-500/5'
                                 : 'text-slate-400 border-transparent hover:text-slate-200'
                             }`}
                           >
-                            <Icon size={14} className="shrink-0" />
+                            <Icon size={14} className="shrink-0" aria-hidden="true" />
                             <span className="truncate">{tab.label}</span>
                           </button>
                         );
@@ -690,12 +756,18 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     </div>
 
                     {/* Tab Panel Body */}
-                    <div className="p-4 h-[332px] overflow-y-auto bg-[#0a1020]">
+                    <div
+                      id="landing-preview-tabpanel"
+                      role="tabpanel"
+                      aria-labelledby={`landing-tab-${previewTab}`}
+                      className="p-4 h-[332px] overflow-y-auto bg-[#0a1020]"
+                    >
                       {previewTab === 'transcript' && (
                         <div className="space-y-3">
                           <div className="relative">
                             <Search
                               size={14}
+                              aria-hidden="true"
                               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
                             />
                             <input
@@ -711,25 +783,33 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                                 type="button"
                                 onClick={() => setSearchQuery('')}
                                 aria-label="Clear transcript search"
-                                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded text-slate-400 hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                               >
-                                <X size={14} />
+                                <X size={14} aria-hidden="true" />
                               </button>
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Quick search examples">
                             <span className="text-[11px] text-slate-500 mr-1">Try:</span>
-                            {QUICK_SEARCH_TERMS.map(term => (
-                              <button
-                                key={term}
-                                type="button"
-                                onClick={() => setSearchQuery(term)}
-                                className="px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[34px] sm:min-h-0 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300 hover:text-indigo-300 transition-colors cursor-pointer"
-                              >
-                                {term}
-                              </button>
-                            ))}
+                            {QUICK_SEARCH_TERMS.map(term => {
+                              const isTermActive = searchQuery.trim().toLowerCase() === term.toLowerCase();
+                              return (
+                                <button
+                                  key={term}
+                                  type="button"
+                                  aria-pressed={isTermActive}
+                                  onClick={() => setSearchQuery(term)}
+                                  className={`px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[34px] sm:min-h-0 rounded-md border text-[11px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                                    isTermActive
+                                      ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-200'
+                                      : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300 hover:text-indigo-300'
+                                  }`}
+                                >
+                                  {term}
+                                </button>
+                              );
+                            })}
                           </div>
 
                           {filteredTurns.length === 0 ? (
@@ -748,7 +828,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                                     key={`${turn.start}-${idx}`}
                                     type="button"
                                     onClick={() => handleSeekTo(turn.start)}
-                                    className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                                    className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                                       isCurrent
                                         ? 'bg-indigo-500/10 border-indigo-500/40'
                                         : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/70'
@@ -817,9 +897,10 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                                     type="button"
                                     onClick={() => handleToggleClip(clip)}
                                     aria-label={clipActive ? `Pause clip ${clip.title}` : `Play clip ${clip.title}`}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                                    aria-pressed={clipActive}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                                   >
-                                    {clipActive ? <Pause size={13} /> : <Play size={13} />}
+                                    {clipActive ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
                                     <span>{clipActive ? 'Pause' : 'Play'}</span>
                                   </button>
                                 </div>
@@ -834,15 +915,16 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
 
                       {previewTab === 'rss' && (
                         <div className="space-y-3">
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Sample RSS feeds">
                             {LANDING_RSS_FEEDS.map(feed => {
                               const selected = feed.key === selectedRssKey;
                               return (
                                 <button
                                   key={feed.key}
                                   type="button"
+                                  aria-pressed={selected}
                                   onClick={() => setSelectedRssKey(feed.key)}
-                                  className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
+                                  className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-mono border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                                     selected
                                       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                                       : 'bg-slate-950/70 text-slate-400 border-slate-800 hover:text-slate-200'
@@ -869,26 +951,42 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleCopyRss(selectedRssMeta)}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer shrink-0 ${
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                                 copiedRssKey === selectedRssMeta.key
                                   ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
                                   : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
                               }`}
                             >
-                              {copiedRssKey === selectedRssMeta.key ? <Check size={13} /> : <Copy size={13} />}
+                              {copiedRssKey === selectedRssMeta.key ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                               <span>{copiedRssKey === selectedRssMeta.key ? 'Copied' : 'Copy'}</span>
                             </button>
                           </div>
 
                           {copyFailed && (
-                            <p className="text-xs text-amber-300">
+                            <p role="alert" className="text-xs text-amber-300">
                               Could not copy automatically. Select the XML URL from the Podcast Feeds view in the workspace.
                             </p>
                           )}
 
-                          <pre className="p-3 rounded-xl bg-[#050914] border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed whitespace-pre">
-                            {rssXmlMap[selectedRssKey] || 'Loading sample RSS XML…'}
-                          </pre>
+                          {rssErrorMap[selectedRssKey] && !rssXmlMap[selectedRssKey] ? (
+                            <div
+                              role="alert"
+                              className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-3 flex-wrap text-xs text-amber-200"
+                            >
+                              <span>Could not load sample RSS XML right now.</span>
+                              <button
+                                type="button"
+                                onClick={() => setRssRetryNonce(n => n + 1)}
+                                className="px-3 py-1.5 min-h-[34px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-amber-100 font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          ) : (
+                            <pre className="p-3 rounded-xl bg-[#050914] border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed whitespace-pre">
+                              {rssXmlMap[selectedRssKey] || 'Loading sample RSS XML…'}
+                            </pre>
+                          )}
                         </div>
                       )}
                     </div>
@@ -902,10 +1000,10 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                       <button
                         type="button"
                         onClick={() => onEnterWorkspace(previewTab === 'rss' ? 'rss-preview' : previewTab === 'clips' ? 'clips' : 'transcripts')}
-                        className="inline-flex items-center gap-1 font-semibold text-indigo-300 hover:text-indigo-200 whitespace-nowrap cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1 font-semibold text-indigo-300 hover:text-indigo-200 whitespace-nowrap cursor-pointer shrink-0 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                       >
                         <span>Open in workspace</span>
-                        <ArrowRight size={13} />
+                        <ArrowRight size={13} aria-hidden="true" />
                       </button>
                     </div>
                   </>
@@ -931,7 +1029,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800/90">
                 <div className="flex items-center gap-3 mb-4">
                   <span className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 flex items-center justify-center shrink-0">
-                    <Headphones size={18} />
+                    <Headphones size={18} aria-hidden="true" />
                   </span>
                   <span className="font-mono text-xs text-slate-400 uppercase tracking-wider">Step 01</span>
                 </div>
@@ -944,7 +1042,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800/90">
                 <div className="flex items-center gap-3 mb-4">
                   <span className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 flex items-center justify-center shrink-0">
-                    <Sparkles size={18} />
+                    <Sparkles size={18} aria-hidden="true" />
                   </span>
                   <span className="font-mono text-xs text-slate-400 uppercase tracking-wider">Step 02</span>
                 </div>
@@ -957,7 +1055,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800/90">
                 <div className="flex items-center gap-3 mb-4">
                   <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
-                    <Rss size={18} />
+                    <Rss size={18} aria-hidden="true" />
                   </span>
                   <span className="font-mono text-xs text-slate-400 uppercase tracking-wider">Step 03</span>
                 </div>
@@ -1002,7 +1100,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   'Tri-feed RSS with 10-hour YouTube-safe splitting',
                 ].map(item => (
                   <li key={item} className="flex items-start gap-2.5">
-                    <CheckCircle2 size={17} className="text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 size={17} className="text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                     <span className="leading-snug">{item}</span>
                   </li>
                 ))}
@@ -1013,7 +1111,8 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   type="button"
                   onClick={handleStartGoogleSignIn}
                   disabled={redirecting}
-                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[48px] rounded-xl bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-300 text-slate-950 text-sm font-semibold shadow-lg transition-colors cursor-pointer"
+                  aria-busy={redirecting}
+                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[48px] rounded-xl bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-300 text-slate-950 text-sm font-semibold shadow-lg transition-colors cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1224]"
                 >
                   <GoogleMark />
                   <span>{redirecting ? 'Redirecting to Google…' : 'Start Free with Google'}</span>
@@ -1021,10 +1120,10 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => onEnterWorkspace('dashboard')}
-                  className="inline-flex items-center justify-center gap-1.5 px-5 py-3.5 min-h-[48px] rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-semibold transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-5 py-3.5 min-h-[48px] rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   <span>Explore demo workspace</span>
-                  <ArrowRight size={15} className="text-indigo-400" />
+                  <ArrowRight size={15} className="text-indigo-400" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -1036,7 +1135,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       <footer className="border-t border-slate-800/80 bg-[#020617]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
           <div className="flex items-center gap-2">
-            <Mic2 size={15} className="text-indigo-400" />
+            <Mic2 size={15} className="text-indigo-400" aria-hidden="true" />
             <span className="font-semibold text-slate-200">SpacePipe</span>
             <span aria-hidden="true">·</span>
             <span>X Spaces to Podcasts</span>
@@ -1046,21 +1145,21 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <button
               type="button"
               onClick={() => onOpenLegal('terms')}
-              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 rounded hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Terms
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('privacy')}
-              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 rounded hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Privacy
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('takedown')}
-              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 rounded hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Takedown
             </button>
@@ -1068,7 +1167,7 @@ const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <button
               type="button"
               onClick={onOpenSelfHost}
-              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 hover:text-indigo-300 transition-colors cursor-pointer"
+              className="inline-flex items-center min-h-[36px] sm:min-h-0 px-1.5 rounded hover:text-indigo-300 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Self-Host (Advanced)
             </button>
