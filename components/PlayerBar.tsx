@@ -70,8 +70,9 @@ const PlayerBarScrubber: React.FC<{ onSeek: (t: number) => void }> = ({ onSeek }
         max={safeDuration}
         step="any"
         value={safeCurrentTime}
+        disabled={safeDuration <= 0}
         onChange={e => onSeek(Number(e.target.value))}
-        className="flex-1 h-2 md:h-1.5 accent-indigo-500 hover:accent-indigo-400 bg-slate-800 rounded-lg cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+        className="flex-1 h-2 md:h-1.5 accent-indigo-500 hover:accent-indigo-400 bg-slate-800 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         aria-label="Seek time"
       />
       <span className="text-[11px] text-slate-400 w-12 tabular-nums flex-shrink-0">
@@ -103,9 +104,30 @@ const PlayerBar: React.FC = () => {
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
   const speedContainerRef = useRef<HTMLDivElement | null>(null);
   const speedButtonRef = useRef<HTMLButtonElement | null>(null);
+  const speedItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const speedFocusTargetRef = useRef<'selected' | 'first' | 'last' | null>(null);
+
+  useEffect(() => {
+    if (!current) {
+      setShowSpeedMenu(false);
+      setShowVolumeSlider(false);
+    }
+  }, [current]);
 
   useEffect(() => {
     if (!showSpeedMenu) return;
+
+    const target = speedFocusTargetRef.current;
+    speedFocusTargetRef.current = null;
+    if (target) {
+      const idx =
+        target === 'first'
+          ? 0
+          : target === 'last'
+          ? SPEED_OPTIONS.length - 1
+          : Math.max(0, SPEED_OPTIONS.indexOf(playbackRate));
+      speedItemRefs.current[idx]?.focus();
+    }
 
     const handlePointerDown = (event: PointerEvent) => {
       if (speedContainerRef.current && !speedContainerRef.current.contains(event.target as Node)) {
@@ -126,7 +148,49 @@ const PlayerBar: React.FC = () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showSpeedMenu]);
+  }, [showSpeedMenu, playbackRate]);
+
+  const handleSpeedTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (showSpeedMenu) {
+        speedItemRefs.current[0]?.focus();
+      } else {
+        speedFocusTargetRef.current = 'first';
+        setShowSpeedMenu(true);
+      }
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (showSpeedMenu) {
+        speedItemRefs.current[SPEED_OPTIONS.length - 1]?.focus();
+      } else {
+        speedFocusTargetRef.current = 'last';
+        setShowSpeedMenu(true);
+      }
+    }
+  };
+
+  const handleSpeedMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const count = SPEED_OPTIONS.length;
+    const focusedIdx = speedItemRefs.current.findIndex(el => el === document.activeElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      const next = focusedIdx >= 0 ? (focusedIdx + 1) % count : 0;
+      speedItemRefs.current[next]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      const prev = focusedIdx >= 0 ? (focusedIdx - 1 + count) % count : count - 1;
+      speedItemRefs.current[prev]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      speedItemRefs.current[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      speedItemRefs.current[count - 1]?.focus();
+    } else if (event.key === 'Tab') {
+      setShowSpeedMenu(false);
+    }
+  };
 
   if (!current) return null;
 
@@ -264,7 +328,14 @@ const PlayerBar: React.FC = () => {
               <button
                 ref={speedButtonRef}
                 type="button"
-                onClick={() => setShowSpeedMenu(prev => !prev)}
+                onClick={() => {
+                  setShowSpeedMenu(prev => {
+                    const next = !prev;
+                    if (next) speedFocusTargetRef.current = 'selected';
+                    return next;
+                  });
+                }}
+                onKeyDown={handleSpeedTriggerKeyDown}
                 aria-label={`Playback speed: ${playbackRate}x`}
                 aria-haspopup="menu"
                 aria-expanded={showSpeedMenu}
@@ -281,14 +352,19 @@ const PlayerBar: React.FC = () => {
                   id="player-speed-menu"
                   role="menu"
                   aria-label="Playback speed options"
+                  onKeyDown={handleSpeedMenuKeyDown}
                   className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-slate-900 border border-slate-800 rounded-xl p-1 shadow-2xl flex flex-col gap-0.5 z-50 min-w-[84px]"
                 >
-                  {SPEED_OPTIONS.map(rate => (
+                  {SPEED_OPTIONS.map((rate, idx) => (
                     <button
                       key={rate}
+                      ref={el => {
+                        speedItemRefs.current[idx] = el;
+                      }}
                       type="button"
                       role="menuitemradio"
                       aria-checked={playbackRate === rate}
+                      tabIndex={-1}
                       onClick={() => {
                         setPlaybackRate(rate);
                         setShowSpeedMenu(false);
