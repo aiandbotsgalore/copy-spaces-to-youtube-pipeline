@@ -52,12 +52,20 @@ const GitHubConnect: React.FC<Props> = ({
   const [showChecklist, setShowChecklist] = useState(false);
   const [showNewToGitHub, setShowNewToGitHub] = useState(false);
   const [showTokenSection, setShowTokenSection] = useState(() => Boolean(token));
+  const [redirecting, setRedirecting] = useState(false);
   const lastAutoRefreshRef = useRef(0);
   const mountedRef = useRef(true);
+  const connectingRef = useRef(false);
+  const authEpochRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
+    const handlePageShow = () => {
+      setRedirecting(false);
+    };
+    window.addEventListener('pageshow', handlePageShow);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
   const demoMode = isPublicDemoMode();
@@ -126,31 +134,41 @@ const GitHubConnect: React.FC<Props> = ({
 
   const handleConnect = async () => {
     const trimmed = input.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || connectingRef.current) return;
+    const epoch = ++authEpochRef.current;
+    connectingRef.current = true;
     setLoading(true);
     setError('');
     try {
       const u = await validateToken(trimmed);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== authEpochRef.current) return;
       clearAccessibleReposCache();
       onTokenChange(trimmed);
       onUserChange(u);
       saveToken(trimmed, null);
     } catch (e) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== authEpochRef.current) return;
       setError((e as Error).message);
       onUserChange(null);
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (epoch === authEpochRef.current) {
+        connectingRef.current = false;
+        if (mountedRef.current) setLoading(false);
+      }
     }
   };
 
   const handleOAuthSignIn = (signup = false) => {
+    if (redirecting) return;
     setError('');
+    setRedirecting(true);
     window.location.href = signup ? '/api/auth/github/login?signup=1' : '/api/auth/github/login';
   };
 
   const handleDisconnect = () => {
+    authEpochRef.current += 1;
+    connectingRef.current = false;
+    setLoading(false);
     void logoutGitHubSession();
     clearAccessibleReposCache();
     onTokenChange('');
@@ -233,6 +251,7 @@ const GitHubConnect: React.FC<Props> = ({
             <img
               src={user.avatar_url}
               alt={user.login}
+              referrerPolicy="no-referrer"
               className="w-11 h-11 rounded-full ring-2 ring-emerald-500/50 shrink-0"
             />
             <div className="flex-1 min-w-[180px]">
@@ -267,8 +286,8 @@ const GitHubConnect: React.FC<Props> = ({
               className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:p-5 bg-indigo-950/35 border border-indigo-500/40 rounded-xl"
             >
               <div className="min-w-0 space-y-0.5">
-                <p className="text-sm font-bold text-white">
-                  Ready to install into <span className="font-mono text-indigo-300">{config.ownerName.trim()}/{config.repoName.trim()}</span>
+                <p className="text-sm font-bold text-white break-words">
+                  Ready to install into <span className="font-mono text-indigo-300 break-all">{config.ownerName.trim()}/{config.repoName.trim()}</span>
                 </p>
                 <p className="text-xs text-slate-300">
                   We detected your archive repository. Jump straight into 1-click install, or change repos below.
@@ -310,16 +329,17 @@ const GitHubConnect: React.FC<Props> = ({
                 type="button"
                 onClick={refreshRepos}
                 disabled={reposLoading}
-                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 transition-colors cursor-pointer"
+                aria-busy={reposLoading}
+                className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
               >
-                <RefreshCw size={12} className={reposLoading ? 'animate-spin' : ''} />
+                <RefreshCw size={12} className={reposLoading ? 'animate-spin' : ''} aria-hidden="true" />
                 <span>{reposLoading ? 'Checking…' : 'Refresh Repo List'}</span>
               </button>
             </div>
 
             {reposLoading && !reposLoaded && (
-              <div className="flex items-center gap-2.5 p-3.5 bg-slate-950/70 border border-slate-800 rounded-lg text-xs text-slate-300">
-                <Loader size={14} className="animate-spin text-indigo-400 shrink-0" />
+              <div role="status" className="flex items-center gap-2.5 p-3.5 bg-slate-950/70 border border-slate-800 rounded-lg text-xs text-slate-300">
+                <Loader size={14} className="animate-spin text-indigo-400 shrink-0" aria-hidden="true" />
                 <span>Looking up repositories your GitHub account has shared with SpacePipe…</span>
               </div>
             )}
@@ -327,10 +347,10 @@ const GitHubConnect: React.FC<Props> = ({
             {reposError && (
               <div
                 role="alert"
-                className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs text-rose-300"
+                className="flex items-start gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs text-rose-300"
               >
-                <AlertCircle size={14} className="shrink-0" />
-                <span>{reposError}</span>
+                <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="min-w-0 break-words">{reposError}</span>
               </div>
             )}
 
@@ -376,10 +396,11 @@ const GitHubConnect: React.FC<Props> = ({
                     type="button"
                     onClick={refreshRepos}
                     disabled={reposLoading}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                    aria-busy={reposLoading}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                     title="SpacePipe checks automatically when you return to this tab — click here anytime to check manually"
                   >
-                    <RefreshCw size={13} className={reposLoading ? 'animate-spin text-emerald-400' : 'text-emerald-400'} />
+                    <RefreshCw size={13} className={reposLoading ? 'animate-spin text-emerald-400' : 'text-emerald-400'} aria-hidden="true" />
                     <span>{reposLoading ? 'Checking…' : 'Check Now'}</span>
                   </button>
                 </div>
@@ -449,6 +470,7 @@ const GitHubConnect: React.FC<Props> = ({
                   <input
                     id="github-connect-custom-repo"
                     type="text"
+                    spellCheck={false}
                     value={config.repoName}
                     onChange={e =>
                       onUpdateConfig({
@@ -458,7 +480,7 @@ const GitHubConnect: React.FC<Props> = ({
                     }
                     placeholder="my-spaces-archive"
                     autoComplete="off"
-                    className="flex-1 bg-transparent px-3 py-2.5 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none min-w-0"
+                    className="flex-1 min-h-[44px] sm:min-h-0 bg-transparent px-3 py-2.5 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none min-w-0"
                   />
                 </div>
                 <p className="text-[11px] text-slate-500">
@@ -558,28 +580,31 @@ const GitHubConnect: React.FC<Props> = ({
               {error && oauthStatus.configured && (
                 <div
                   role="alert"
-                  className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs"
+                  className="flex items-start gap-2 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs"
                 >
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{error}</span>
+                  <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="min-w-0 break-words">{error}</span>
                 </div>
               )}
 
               <button
                 type="button"
                 onClick={() => handleOAuthSignIn(false)}
-                disabled={!oauthStatus.configured}
-                className="w-full min-h-[52px] flex items-center justify-center gap-2.5 px-5 py-3.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-slate-700 disabled:cursor-not-allowed text-white text-base font-bold rounded-xl shadow-lg shadow-indigo-600/25 transition-all cursor-pointer"
+                disabled={!oauthStatus.configured || redirecting}
+                aria-busy={redirecting}
+                className="w-full min-h-[52px] flex items-center justify-center gap-2.5 px-5 py-3.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-slate-700 disabled:cursor-not-allowed text-white text-base font-bold rounded-xl shadow-lg shadow-indigo-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 transition-all cursor-pointer"
               >
-                <Github size={19} />
+                <Github size={19} aria-hidden="true" />
                 <span>
-                  {oauthStatus.configured
-                    ? 'Sign in with GitHub'
-                    : oauthStatus.checked
-                      ? '1-Click Sign-In Unavailable Here (Use Token Below)'
-                      : 'Checking GitHub Sign-In…'}
+                  {redirecting
+                    ? 'Redirecting to GitHub…'
+                    : oauthStatus.configured
+                      ? 'Sign in with GitHub'
+                      : oauthStatus.checked
+                        ? '1-Click Sign-In Unavailable Here (Use Token Below)'
+                        : 'Checking GitHub Sign-In…'}
                 </span>
-                {oauthStatus.configured && <ArrowRight size={17} />}
+                {oauthStatus.configured && !redirecting && <ArrowRight size={17} aria-hidden="true" />}
               </button>
 
               {/* Dedicated Guided Signup Path for Brand-New GitHub Users */}
@@ -588,17 +613,19 @@ const GitHubConnect: React.FC<Props> = ({
                   type="button"
                   onClick={() => setShowNewToGitHub(v => !v)}
                   aria-expanded={showNewToGitHub}
-                  className="w-full min-h-[36px] sm:min-h-0 flex items-center justify-between gap-2 text-xs font-medium text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer py-1.5 sm:py-1"
+                  aria-controls="new-to-github-panel"
+                  className="w-full min-h-[40px] sm:min-h-0 flex items-center justify-between gap-2 rounded text-xs font-medium text-emerald-300 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 transition-colors cursor-pointer py-1.5 sm:py-1"
                 >
                   <span>New to GitHub? Create a free account in 60 seconds</span>
                   <ChevronDown
                     size={15}
                     className={`shrink-0 transition-transform ${showNewToGitHub ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
                   />
                 </button>
 
                 {showNewToGitHub && (
-                  <div className="p-3.5 rounded-lg bg-slate-950/75 border border-emerald-500/25 space-y-3">
+                  <div id="new-to-github-panel" className="p-3.5 rounded-lg bg-slate-950/75 border border-emerald-500/25 space-y-3">
                     <p className="text-xs font-semibold text-white">
                       Here&apos;s what GitHub will ask for (100% free, no credit card):
                     </p>
@@ -616,12 +643,14 @@ const GitHubConnect: React.FC<Props> = ({
                     {oauthStatus.configured ? (
                       <button
                         type="button"
+                        disabled={redirecting}
+                        aria-busy={redirecting}
                         onClick={() => handleOAuthSignIn(true)}
-                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 transition-colors cursor-pointer"
                       >
-                        <Github size={16} />
-                        <span>Create Free GitHub Account</span>
-                        <ArrowRight size={15} />
+                        <Github size={16} aria-hidden="true" />
+                        <span>{redirecting ? 'Redirecting to GitHub…' : 'Create Free GitHub Account'}</span>
+                        {!redirecting && <ArrowRight size={15} aria-hidden="true" />}
                       </button>
                     ) : (
                       <a
@@ -650,7 +679,8 @@ const GitHubConnect: React.FC<Props> = ({
               type="button"
               onClick={() => setShowChecklist(v => !v)}
               aria-expanded={showChecklist}
-              className="w-full flex items-center justify-between gap-3 p-4 text-left hover:bg-slate-800/40 transition-colors cursor-pointer"
+              aria-controls="pre-setup-checklist-panel"
+              className="w-full flex items-center justify-between gap-3 p-4 text-left hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 transition-colors cursor-pointer"
             >
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-white">What you&apos;ll need (2 min, no coding)</h3>
@@ -661,10 +691,11 @@ const GitHubConnect: React.FC<Props> = ({
               <ChevronDown
                 size={16}
                 className={`text-slate-400 shrink-0 transition-transform ${showChecklist ? 'rotate-180' : ''}`}
+                aria-hidden="true"
               />
             </button>
             {showChecklist && (
-              <ol className="px-4 pb-4 pt-1 space-y-2.5 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80">
+              <ol id="pre-setup-checklist-panel" className="px-4 pb-4 pt-1 space-y-2.5 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80">
                 <li className="flex items-start gap-2.5 pt-2">
                   <span className="w-5 h-5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">1</span>
                   <span>
@@ -696,10 +727,11 @@ const GitHubConnect: React.FC<Props> = ({
               type="button"
               onClick={() => setShowTokenSection(v => !v)}
               aria-expanded={showTokenSection}
-              className="w-full flex items-center justify-between gap-3 p-4 sm:p-5 text-left hover:bg-slate-800/40 transition-colors cursor-pointer"
+              aria-controls="github-token-section-panel"
+              className="w-full flex items-center justify-between gap-3 p-4 sm:p-5 text-left hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <KeyRound size={15} className="text-slate-400 shrink-0" />
+                <KeyRound size={15} className="text-slate-400 shrink-0" aria-hidden="true" />
                 <span className="text-sm font-semibold text-slate-200">
                   {demoMode || __PUBLIC_BUILD__
                     ? 'Or Connect With a Personal Access Token (Advanced)'
@@ -709,26 +741,35 @@ const GitHubConnect: React.FC<Props> = ({
               <ChevronDown
                 size={16}
                 className={`text-slate-400 shrink-0 transition-transform ${showTokenSection ? 'rotate-180' : ''}`}
+                aria-hidden="true"
               />
             </button>
 
             {showTokenSection && (
-              <div className="px-4 sm:px-5 pb-5 pt-1 space-y-4 border-t border-slate-800/80">
+              <div id="github-token-section-panel" className="px-4 sm:px-5 pb-5 pt-1 space-y-4 border-t border-slate-800/80">
                 <div className="space-y-2 pt-3">
                   <input
                     type="password"
                     aria-label="GitHub Personal Access Token"
                     autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={Boolean(error && !oauthStatus.configured)}
+                    aria-describedby={error && !oauthStatus.configured ? 'github-token-error' : undefined}
                     value={input}
                     onChange={e => setInput(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && handleConnect()}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void handleConnect();
+                      }
+                    }}
                     placeholder="github_pat_xxxxxxxxxxxxxxxxxxxx"
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors"
                   />
                   {error && !oauthStatus.configured && (
-                    <div role="alert" className="flex items-center gap-2 text-rose-400 text-xs">
-                      <AlertCircle size={13} className="shrink-0" />
-                      <span>{error}</span>
+                    <div id="github-token-error" role="alert" className="flex items-start gap-2 text-rose-400 text-xs">
+                      <AlertCircle size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
+                      <span className="min-w-0 break-words">{error}</span>
                     </div>
                   )}
                 </div>
@@ -741,9 +782,10 @@ const GitHubConnect: React.FC<Props> = ({
                   type="button"
                   onClick={handleConnect}
                   disabled={!input.trim() || loading}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
+                  aria-busy={loading}
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                 >
-                  {loading ? <Loader size={16} className="animate-spin" /> : <Github size={16} />}
+                  {loading ? <Loader size={16} className="animate-spin" aria-hidden="true" /> : <Github size={16} aria-hidden="true" />}
                   {loading ? 'Connecting…' : 'Connect With Token'}
                 </button>
 

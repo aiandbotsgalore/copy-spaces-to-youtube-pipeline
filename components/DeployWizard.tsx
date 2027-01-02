@@ -64,19 +64,19 @@ const StepRow: React.FC<{ step: DeployStep }> = ({ step }) => (
     step.status === 'error' ? 'bg-rose-500/10' : 'bg-slate-900/50'
   }`}>
     <div className="flex-shrink-0 w-5 h-5 flex items-center justify-center">
-      {step.status === 'pending' && <span className="w-2 h-2 rounded-full bg-slate-700" />}
-      {step.status === 'running' && <Loader size={16} className="text-indigo-400 animate-spin" />}
-      {step.status === 'done' && <CheckCircle size={16} className="text-emerald-400" />}
-      {step.status === 'error' && <XCircle size={16} className="text-rose-400" />}
+      {step.status === 'pending' && <span className="w-2 h-2 rounded-full bg-slate-700" aria-hidden="true" />}
+      {step.status === 'running' && <Loader size={16} className="text-indigo-400 animate-spin" aria-hidden="true" />}
+      {step.status === 'done' && <CheckCircle size={16} className="text-emerald-400" aria-hidden="true" />}
+      {step.status === 'error' && <XCircle size={16} className="text-rose-400" aria-hidden="true" />}
     </div>
     <div className="flex-1 min-w-0">
-      <span className={`text-sm ${
+      <span className={`text-sm break-words ${
         step.status === 'running' ? 'text-white font-medium' :
         step.status === 'done' ? 'text-emerald-300' :
         step.status === 'error' ? 'text-rose-400' : 'text-slate-400'
       }`}>{step.label}</span>
       {step.message && (
-        <p className={`text-xs mt-0.5 ${step.status === 'error' ? 'text-rose-400' : 'text-slate-400'}`}>
+        <p className={`text-xs mt-0.5 break-words ${step.status === 'error' ? 'text-rose-400' : 'text-slate-400'}`}>
           {step.message}
         </p>
       )}
@@ -91,12 +91,16 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
   const [permissionFixUrl, setPermissionFixUrl] = useState('');
   const [permissionFixReason, setPermissionFixReason] = useState('');
   const [rssCopied, setRssCopied] = useState(false);
+  const [rssCopyError, setRssCopyError] = useState('');
   const [showRssGuide, setShowRssGuide] = useState(false);
   const [showOptionalExtras, setShowOptionalExtras] = useState(false);
   const [testState, setTestState] = useState<'idle' | 'running' | 'dispatched' | 'error'>('idle');
   const [testError, setTestError] = useState('');
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<number | null>(null);
+  const deployingRef = useRef(false);
+  const testingRef = useRef(false);
+  const prevTargetRef = useRef('');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -111,13 +115,31 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
 
   const ownerTrimmed = config.ownerName.trim();
   const repoTrimmed = config.repoName.trim();
+  const targetKey = `${config.githubToken}|${ownerTrimmed}|${repoTrimmed}`;
+  useEffect(() => {
+    if (prevTargetRef.current && prevTargetRef.current !== targetKey && !deployingRef.current) {
+      setRssCopied(false);
+      setRssCopyError('');
+      setTestState('idle');
+      setTestError('');
+      setPermissionFixUrl('');
+      setPermissionFixReason('');
+      setRepoUrl('');
+    }
+    prevTargetRef.current = targetKey;
+  }, [targetKey]);
   const rssUrl =
     ownerTrimmed && repoTrimmed
-      ? `https://${ownerTrimmed}.github.io/${repoTrimmed}/podcast.xml`
+      ? `https://${encodeURIComponent(ownerTrimmed)}.github.io/${encodeURIComponent(repoTrimmed)}/podcast.xml`
       : '';
 
   const handleCopyRss = () => {
-    if (!rssUrl || !navigator.clipboard?.writeText) return;
+    if (!rssUrl) return;
+    if (!navigator.clipboard?.writeText) {
+      setRssCopyError('Clipboard unavailable in this browser. Copy the link manually.');
+      return;
+    }
+    setRssCopyError('');
     navigator.clipboard.writeText(rssUrl).then(() => {
       if (!mountedRef.current) return;
       setRssCopied(true);
@@ -126,11 +148,16 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
         copyTimerRef.current = null;
         if (mountedRef.current) setRssCopied(false);
       }, 2000);
-    }).catch(() => {});
+    }).catch(() => {
+      if (!mountedRef.current) return;
+      setRssCopied(false);
+      setRssCopyError('Could not copy automatically. Select and copy the link above.');
+    });
   };
 
   const handleRunHealthTest = async () => {
-    if (!config.githubToken || !ownerTrimmed || !repoTrimmed || testState === 'running') return;
+    if (!config.githubToken || !ownerTrimmed || !repoTrimmed || testingRef.current) return;
+    testingRef.current = true;
     setTestState('running');
     setTestError('');
     try {
@@ -147,6 +174,8 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
       if (!mountedRef.current) return;
       setTestState('error');
       setTestError((err as Error).message || 'Could not start the test workflow.');
+    } finally {
+      testingRef.current = false;
     }
   };
 
@@ -179,7 +208,8 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
    * @param skipIds — set of step IDs already done (used for resume-after-error)
    */
   const deploy = async (skipIds: Set<string> = new Set()) => {
-    if (deployState === 'running') return;
+    if (deployingRef.current || deployState === 'running') return;
+    deployingRef.current = true;
     const isResume = skipIds.size > 0;
     const freshSteps = buildStepList(config);
 
@@ -195,15 +225,15 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
     setPermissionFixUrl('');
     setPermissionFixReason('');
 
-    const setter: React.Dispatch<React.SetStateAction<DeployStep[]>> = setSteps;
-    const upd = (id: string, u: Partial<DeployStep>) => update(setter, id, u);
+    const upd = (id: string, u: Partial<DeployStep>) => update(setSteps, id, u);
     const skip = (id: string) => skipIds.has(id);
 
     const token = config.githubToken;
     const owner = ownerTrimmed;
     const repo = repoTrimmed;
-    const fullRepoUrl = `https://github.com/${owner}/${repo}`;
+    const fullRepoUrl = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
     let currentStepId = 'validate';
+    let resolvedPermissionFixUrl = '';
 
     try {
       // ── Step 1: Validate ─────────────────────────────────────────────
@@ -239,20 +269,26 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
         if (isGitHubAppToken(token)) {
           const access = await inspectGitHubAppRepoAccess(token, owner, repo);
           if (!access.installedOnRepo) {
-            setPermissionFixUrl(access.installationHtmlUrl);
-            setPermissionFixReason(
-              `SpacePipe doesn't have permission to write to ${owner}/${repo} yet. Approve this repository in the SpacePipe GitHub App settings, then tap Resume.`
-            );
+            resolvedPermissionFixUrl = access.installationHtmlUrl;
+            if (mountedRef.current) {
+              setPermissionFixUrl(access.installationHtmlUrl);
+              setPermissionFixReason(
+                `SpacePipe doesn't have permission to write to ${owner}/${repo} yet. Approve this repository in the SpacePipe GitHub App settings, then tap Resume.`
+              );
+            }
             throw Object.assign(
               new Error(`SpacePipe GitHub App is not approved for ${owner}/${repo} yet.`),
               { stepId: 'workflow' }
             );
           }
           if (!access.hasWorkflowsWrite || !access.hasContentsWrite) {
-            setPermissionFixUrl(access.installationHtmlUrl);
-            setPermissionFixReason(
-              `Your SpacePipe GitHub App installation needs Workflows & Contents write permission on ${owner}/${repo}. Open GitHub App settings, approve the permissions, then tap Resume.`
-            );
+            resolvedPermissionFixUrl = access.installationHtmlUrl;
+            if (mountedRef.current) {
+              setPermissionFixUrl(access.installationHtmlUrl);
+              setPermissionFixReason(
+                `Your SpacePipe GitHub App installation needs Workflows & Contents write permission on ${owner}/${repo}. Open GitHub App settings, approve the permissions, then tap Resume.`
+              );
+            }
             throw Object.assign(
               new Error(`Missing Workflows write permission for ${owner}/${repo}.`),
               { stepId: 'workflow' }
@@ -370,7 +406,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
         upd('monitor', { status: 'done' });
       }
 
-      // ── Step 9: GitHub Pages ──────────────────────────────────────────
+      // ── Step 10: GitHub Pages ─────────────────────────────────────────
       if (!skip('pages')) {
         currentStepId = 'pages';
         upd('pages', { status: 'running' });
@@ -389,7 +425,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
       const err = e as Error & { stepId?: string; status?: number };
       const failId = err.stepId || currentStepId;
       if (
-        !permissionFixUrl &&
+        !resolvedPermissionFixUrl &&
         (err.status === 403 || /resource not accessible by integration|workflows write|not approved/i.test(err.message || ''))
       ) {
         setPermissionFixUrl('https://github.com/apps/spacepipe/installations/new');
@@ -404,6 +440,8 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
         s.status === 'running' ? { ...s, status: 'error' } : s
       ));
       machineRef.current.send('FAIL');
+    } finally {
+      deployingRef.current = false;
     }
   };
 
@@ -563,6 +601,10 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                   <input
                     id="deploy-public-x-list"
                     type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={hasInvalidPublicList}
+                    aria-describedby={hasInvalidPublicList ? 'deploy-public-x-list-error' : undefined}
                     value={config.publicListId || ''}
                     onChange={e => {
                       const val = e.target.value;
@@ -573,11 +615,11 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                       });
                     }}
                     placeholder="https://x.com/i/lists/1234567890123456789 (optional)"
-                    className={`w-full bg-slate-900 border rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none transition-colors ${
+                    className={`w-full min-h-[44px] sm:min-h-0 bg-slate-900 border rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors ${
                       hasInvalidPublicList
-                        ? 'border-rose-500/60 focus:border-rose-400'
+                        ? 'border-rose-500/60 focus:border-rose-400 focus-visible:ring-rose-500/40'
                         : parsedPublicListId
-                          ? 'border-emerald-500/50 focus:border-emerald-400'
+                          ? 'border-emerald-500/50 focus:border-emerald-400 focus-visible:ring-emerald-500/40'
                           : 'border-slate-700 focus:border-indigo-500'
                     }`}
                   />
@@ -587,8 +629,8 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                     </p>
                   )}
                   {hasInvalidPublicList && (
-                    <p className="text-[11px] text-rose-400">
-                      Paste a full <code className="text-rose-300">https://x.com/i/lists/...</code> link or numeric List ID.
+                    <p id="deploy-public-x-list-error" role="alert" className="text-[11px] text-rose-400 break-words">
+                      Paste a full <code className="text-rose-300 break-all">https://x.com/i/lists/...</code> link or numeric List ID.
                     </p>
                   )}
                   <details className="pt-1 text-[11px] text-slate-400">
@@ -613,9 +655,9 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
               <button
                 type="button"
                 onClick={() => deploy()}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg shadow-lg transition-all active:scale-95 cursor-pointer"
+                className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 transition-all active:scale-95 cursor-pointer"
               >
-                <Rocket size={18} />
+                <Rocket size={18} aria-hidden="true" />
                 Install SpacePipe in 1 Click
               </button>
             </div>
@@ -623,7 +665,7 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
 
           {/* Steps progress */}
           {steps.length > 0 && (
-            <div className="space-y-2">
+            <div className="space-y-2" aria-busy={deployState === 'running'} aria-live="polite">
               {steps.map(step => <StepRow key={step.id} step={step} />)}
             </div>
           )}
@@ -665,7 +707,8 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                     type="button"
                     onClick={handleRunHealthTest}
                     disabled={testState === 'running'}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-3 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-200 text-sm font-semibold rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                    aria-busy={testState === 'running'}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-3 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-200 text-sm font-semibold rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {testState === 'running' ? (
                       <Loader size={15} className="animate-spin text-emerald-400" />
@@ -710,10 +753,10 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
               {testState === 'error' && testError && (
                 <div
                   role="alert"
-                  className="flex items-center gap-2 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300"
+                  className="flex items-start gap-2 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300"
                 >
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{testError}</span>
+                  <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="min-w-0 break-words">{testError}</span>
                 </div>
               )}
 
@@ -725,32 +768,38 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <Rss size={14} className="text-amber-400 shrink-0" />
+                      <Rss size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
                       <span className="text-xs font-semibold text-white">Your Podcast RSS Feed URL</span>
                     </div>
                     <button
                       type="button"
                       onClick={handleCopyRss}
-                      className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                     >
-                      {rssCopied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                      {rssCopied ? <Check size={13} className="text-emerald-400" aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                       <span>{rssCopied ? 'Copied!' : 'Copy RSS Link'}</span>
                     </button>
                   </div>
                   <p className="text-xs font-mono text-slate-300 break-all bg-slate-900/90 border border-slate-800 rounded-lg px-3 py-2">
                     {rssUrl}
                   </p>
+                  {rssCopyError && (
+                    <p role="alert" className="text-[11px] text-rose-300 break-words">
+                      {rssCopyError}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowRssGuide(v => !v)}
                     aria-expanded={showRssGuide}
-                    className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 py-1 sm:py-0 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer"
+                    aria-controls="deploy-rss-guide"
+                    className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-0 py-1 sm:py-0 rounded text-[11px] font-medium text-indigo-300 hover:text-indigo-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                   >
                     <span>How to add this feed to YouTube Podcasts or Apple Podcasts</span>
-                    <ChevronDown size={13} className={`transition-transform ${showRssGuide ? 'rotate-180' : ''}`} />
+                    <ChevronDown size={13} className={`transition-transform ${showRssGuide ? 'rotate-180' : ''}`} aria-hidden="true" />
                   </button>
                   {showRssGuide && (
-                    <ol className="text-[11px] text-slate-300 space-y-1 list-decimal pl-4 pt-1 border-t border-slate-800/80 leading-relaxed">
+                    <ol id="deploy-rss-guide" className="text-[11px] text-slate-300 space-y-1 list-decimal pl-4 pt-1 border-t border-slate-800/80 leading-relaxed">
                       <li>Archive your first Space in Command Center so the feed has at least 1 episode.</li>
                       <li>Open <strong className="text-white">YouTube Studio → Content → Podcasts → New Podcast → Submit RSS feed</strong> (or Apple Podcasts Connect).</li>
                       <li>Paste your copied RSS link — new archived Spaces sync automatically from then on.</li>
@@ -804,13 +853,14 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                   type="button"
                   onClick={() => setShowOptionalExtras(v => !v)}
                   aria-expanded={showOptionalExtras}
-                  className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left cursor-pointer select-none font-medium text-slate-200 hover:text-white hover:bg-slate-900/50 transition-colors"
+                  aria-controls="deploy-optional-extras"
+                  className="w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 px-3.5 py-2.5 text-left cursor-pointer select-none font-medium text-slate-200 hover:text-white hover:bg-slate-900/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 transition-colors"
                 >
                   <span>Optional extras: self-hosted Auto-Watch &amp; free AI transcription</span>
-                  <ChevronDown size={14} className={`text-slate-400 transition-transform shrink-0 ${showOptionalExtras ? 'rotate-180' : ''}`} />
+                  <ChevronDown size={14} className={`text-slate-400 transition-transform shrink-0 ${showOptionalExtras ? 'rotate-180' : ''}`} aria-hidden="true" />
                 </button>
                 {showOptionalExtras && (
-                  <div className="px-3.5 pb-3.5 pt-2 space-y-2 text-slate-400 leading-relaxed border-t border-slate-800/80">
+                  <div id="deploy-optional-extras" className="px-3.5 pb-3.5 pt-2 space-y-2 text-slate-400 leading-relaxed border-t border-slate-800/80">
                     <p>
                       You can paste public recorded X Space links or upload audio files right away with no extra setup. Add these optional keys under your repo&apos;s{' '}
                       <strong className="text-slate-200">Settings → Secrets and variables → Actions</strong> only if you want:
@@ -845,11 +895,11 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
           {/* Error recovery */}
           {deployState === 'error' && (
             <div className="space-y-3">
-              <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl space-y-2.5">
+              <div role="alert" className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl space-y-2.5">
                 <p className="text-sm text-rose-400 font-semibold">
                   {permissionFixReason ? 'GitHub Repository Permission Needed' : 'Deployment failed'}
                 </p>
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <p className="text-xs text-slate-300 leading-relaxed break-words">
                   {permissionFixReason || 'Fix the issue above, then use Resume to continue from where it stopped — completed steps will not be repeated.'}
                 </p>
                 {permissionFixUrl && (
@@ -881,18 +931,18 @@ const DeployWizard: React.FC<Props> = ({ config, githubUser, onUpdateConfig, onN
                   <button
                     type="button"
                     onClick={resume}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg transition-colors cursor-pointer"
+                    className="flex-1 min-h-[44px] flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                   >
-                    <SkipForward size={16} />
+                    <SkipForward size={16} aria-hidden="true" />
                     Resume from failure
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => deploy()}
-                  className={`flex items-center justify-center gap-2 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium rounded-lg transition-colors cursor-pointer ${hasDoneSteps ? '' : 'flex-1'}`}
+                  className={`min-h-[44px] flex items-center justify-center gap-2 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer ${hasDoneSteps ? '' : 'flex-1'}`}
                 >
-                  <RefreshCw size={16} />
+                  <RefreshCw size={16} aria-hidden="true" />
                   Retry from scratch
                 </button>
               </div>

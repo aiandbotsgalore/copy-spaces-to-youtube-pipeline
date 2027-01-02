@@ -118,7 +118,7 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                 <button
                   type="button"
                   onClick={() => onNavigate('submit-space')}
-                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                 >
                   Open Ingest &amp; Auto-Watch
                 </button>
@@ -127,7 +127,7 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                 <button
                   type="button"
                   onClick={() => cloudAuth.setAdvancedGitHubEnabled(true)}
-                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                 >
                   Enable Self-Host
                 </button>
@@ -206,16 +206,18 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                 <input
                   id="public-x-list-input"
                   type="text"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={config.publicListId || ''}
                   onChange={e => onChange({ publicListId: e.target.value })}
                   placeholder="https://x.com/i/lists/1234567890123456789"
                   aria-invalid={hasInvalidPublicList}
                   aria-describedby={hasInvalidPublicList ? 'public-x-list-error' : undefined}
-                  className={`flex-1 min-w-0 bg-slate-900 border rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none transition-colors ${
+                  className={`flex-1 min-w-0 min-h-[44px] sm:min-h-0 bg-slate-900 border rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors ${
                     hasInvalidPublicList
-                      ? 'border-rose-500/60 focus:border-rose-400'
+                      ? 'border-rose-500/60 focus:border-rose-400 focus-visible:ring-rose-500/40'
                       : parsedPublicListId
-                        ? 'border-emerald-500/50 focus:border-emerald-400'
+                        ? 'border-emerald-500/50 focus:border-emerald-400 focus-visible:ring-emerald-500/40'
                         : 'border-slate-700 focus:border-indigo-500'
                   }`}
                 />
@@ -224,7 +226,7 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                     type="button"
                     onClick={() => onChange({ publicListId: '' })}
                     aria-label="Clear Public X List"
-                    className="min-h-[40px] sm:min-h-0 px-2.5 py-2 text-xs text-slate-400 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors cursor-pointer shrink-0"
+                    className="min-h-[44px] sm:min-h-0 px-2.5 py-2 text-xs text-slate-400 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer shrink-0"
                   >
                     Clear
                   </button>
@@ -233,23 +235,23 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
               {parsedPublicListId && (
                 <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-emerald-400 pt-0.5">
                   <span className="inline-flex items-center gap-1.5 font-medium">
-                    <CheckCircle2 size={12} className="shrink-0" />
+                    <CheckCircle2 size={12} className="shrink-0" aria-hidden="true" />
                     <span>Watching List #{parsedPublicListId} with zero X cookies</span>
                   </span>
                   <a
                     href={`https://x.com/i/lists/${parsedPublicListId}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 hover:underline"
+                    className="inline-flex items-center gap-1 rounded text-indigo-400 hover:text-indigo-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                   >
                     <span>Open List on X</span>
-                    <ExternalLink size={11} />
+                    <ExternalLink size={11} aria-hidden="true" />
                   </a>
                 </div>
               )}
               {hasInvalidPublicList && (
-                <p id="public-x-list-error" role="alert" className="text-[11px] text-rose-400">
-                  Paste a full <code className="text-rose-300">https://x.com/i/lists/...</code> link or numeric List ID.
+                <p id="public-x-list-error" role="alert" className="text-[11px] text-rose-400 break-words">
+                  Paste a full <code className="text-rose-300 break-all">https://x.com/i/lists/...</code> link or numeric List ID.
                 </p>
               )}
             </div>
@@ -269,7 +271,7 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                     type="button"
                     aria-pressed={(config.autoWatchCron || '13 * * * *') === p.value}
                     onClick={() => onChange({ autoWatchCron: p.value })}
-                    className={`min-h-[36px] sm:min-h-0 px-2.5 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                    className={`min-h-[40px] sm:min-h-0 px-2.5 py-1 text-[11px] rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer ${
                       (config.autoWatchCron || '13 * * * *') === p.value
                         ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-300 font-semibold'
                         : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
@@ -291,24 +293,30 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                   id="watched-handle-input"
                   type="text"
                   autoComplete="off"
+                  spellCheck={false}
                   value={handleInput}
                   onChange={e => { setHandleInput(e.target.value); if (handleError) setHandleError(''); }}
-                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addWatchedHandle(); } }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      addWatchedHandle();
+                    }
+                  }}
                   placeholder="Enter @handle (e.g. elonmusk)"
                   aria-invalid={Boolean(handleError)}
                   aria-describedby={handleError ? 'watched-handle-error' : undefined}
-                  className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+                  className="flex-1 min-w-0 min-h-[44px] sm:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors"
                 />
                 <button
                   type="button"
                   onClick={addWatchedHandle}
-                  className="min-h-[40px] sm:min-h-0 shrink-0 inline-flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  className="min-h-[44px] sm:min-h-0 shrink-0 inline-flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                 >
-                  <Plus size={13} />
+                  <Plus size={13} aria-hidden="true" />
                   Add
                 </button>
               </div>
-              {handleError && <p id="watched-handle-error" role="alert" className="text-[11px] text-rose-400">{handleError}</p>}
+              {handleError && <p id="watched-handle-error" role="alert" className="text-[11px] text-rose-400 break-words">{handleError}</p>}
 
               {watchedList.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -324,9 +332,9 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                         type="button"
                         onClick={() => removeWatchedHandle(handle)}
                         aria-label={`Remove @${cleanHandle}`}
-                        className="inline-flex items-center justify-center w-6 h-6 sm:w-4 sm:h-4 -mr-1 sm:mr-0 rounded text-slate-400 hover:text-rose-300 hover:bg-slate-800 cursor-pointer"
+                        className="inline-flex items-center justify-center w-6 h-6 sm:w-4 sm:h-4 -mr-1 sm:mr-0 rounded text-slate-400 hover:text-rose-300 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 cursor-pointer"
                       >
-                        <X size={11} />
+                        <X size={11} aria-hidden="true" />
                       </button>
                     </span>
                     );
@@ -344,13 +352,13 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                 aria-expanded={showCookieGuide}
                 aria-controls="x-cookies-guide-panel"
                 onClick={() => setShowCookieGuide(v => !v)}
-                className="w-full min-h-[40px] sm:min-h-0 flex items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-indigo-300 hover:bg-slate-900/60 transition-colors cursor-pointer"
+                className="w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-indigo-300 hover:bg-slate-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 transition-colors cursor-pointer"
               >
-                <span className="flex items-center gap-2">
-                  <KeyRound size={13} className="text-indigo-400" />
-                  <span>Optional: Add X_AUTH_TOKEN &amp; X_CT0 Secrets (for locked accounts only)</span>
+                <span className="flex items-center gap-2 min-w-0">
+                  <KeyRound size={13} className="text-indigo-400 shrink-0" aria-hidden="true" />
+                  <span className="break-words">Optional: Add X_AUTH_TOKEN &amp; X_CT0 Secrets (for locked accounts only)</span>
                 </span>
-                <ChevronDown size={13} className={`transition-transform ${showCookieGuide ? 'rotate-180' : ''}`} />
+                <ChevronDown size={13} className={`shrink-0 transition-transform ${showCookieGuide ? 'rotate-180' : ''}`} aria-hidden="true" />
               </button>
               {showCookieGuide && (
                 <div id="x-cookies-guide-panel" className="px-3 pb-3 pt-1 text-[11px] text-slate-400 space-y-1.5 border-t border-slate-800/80">
@@ -365,10 +373,10 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                       href={`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/settings/secrets/actions`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 font-semibold hover:underline pt-1"
+                      className="inline-flex items-center gap-1 rounded text-indigo-400 hover:text-indigo-300 font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 pt-1"
                     >
                       Open {owner}/{repo} Actions Secrets
-                      <ExternalLink size={11} />
+                      <ExternalLink size={11} aria-hidden="true" />
                     </a>
                   )}
                 </div>
@@ -390,10 +398,11 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
               id="slack-webhook-input"
               type="text"
               autoComplete="off"
+              spellCheck={false}
               placeholder="https://hooks.slack.com/services/..."
               value={config.slackWebhookUrl}
               onChange={e => onChange({ slackWebhookUrl: e.target.value })}
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+              className="w-full min-h-[44px] sm:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors"
             />
             <p className="text-[11px] text-slate-500">
               This is for your reference only. The actual value must be set as <code className="bg-slate-800 px-1 rounded text-slate-400">SLACK_WEBHOOK_URL</code> in your repo's Secrets.
@@ -414,10 +423,11 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
               id="discord-webhook-input"
               type="text"
               autoComplete="off"
+              spellCheck={false}
               placeholder="https://discord.com/api/webhooks/..."
               value={config.discordWebhookUrl}
               onChange={e => onChange({ discordWebhookUrl: e.target.value })}
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+              className="w-full min-h-[44px] sm:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors"
             />
             <p className="text-[11px] text-slate-500">
               Set as <code className="bg-slate-800 px-1 rounded text-slate-400">DISCORD_WEBHOOK_URL</code> in your repo's Secrets.
@@ -437,10 +447,12 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
             <input
               id="scheduled-cron-input"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               placeholder="0 */2 * * *"
               value={config.scheduledCron}
               onChange={e => onChange({ scheduledCron: e.target.value })}
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+              className="w-full min-h-[44px] sm:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors"
             />
             <div className="flex gap-2 flex-wrap" role="group" aria-label="Scheduled batch cron presets">
               {[
@@ -454,7 +466,7 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
                   type="button"
                   aria-pressed={config.scheduledCron === p.value}
                   onClick={() => onChange({ scheduledCron: p.value })}
-                  className={`min-h-[36px] sm:min-h-0 px-2.5 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                  className={`min-h-[40px] sm:min-h-0 px-2.5 py-1 text-[11px] rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer ${
                     config.scheduledCron === p.value
                       ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-400'
                       : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-300'
@@ -469,7 +481,7 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
 
         <div className="p-4 bg-slate-900/50 border border-slate-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <Zap size={16} className="text-indigo-400 mt-0.5 flex-shrink-0" />
+            <Zap size={16} className="text-indigo-400 mt-0.5 flex-shrink-0" aria-hidden="true" />
             <p className="text-xs text-slate-400 leading-relaxed">
               Changes apply automatically when you push to GitHub or export a pipeline ZIP.
             </p>
@@ -479,18 +491,18 @@ const FeaturePanel: React.FC<Props> = ({ config, onChange, onNavigate }) => {
               <button
                 type="button"
                 onClick={() => onNavigate('deploy')}
-                className="min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                className="min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
               >
-                <Rocket size={13} />
+                <Rocket size={13} aria-hidden="true" />
                 Deploy to GitHub
               </button>
               {!demoMode && (
                 <button
                   type="button"
                   onClick={() => onNavigate('file:.github/workflows/ingest.yml')}
-                  className="min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                  className="min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors cursor-pointer"
                 >
-                  <FolderGit2 size={13} />
+                  <FolderGit2 size={13} aria-hidden="true" />
                   Preview YAML
                 </button>
               )}
