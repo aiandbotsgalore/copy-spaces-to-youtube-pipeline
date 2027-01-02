@@ -38,6 +38,8 @@ const FORBIDDEN_PATTERNS = [
   { label: 'Private documentary example quotes', re: /fantasizing\s+about\s+different\s+ways\s+to\s+murder\s+me|bash\s+my\s+skull\s+in/i },
   { label: 'Private investigative category IDs or keywords', re: /HAREM_CULT|SEXUAL_AI|MILITARY_CIA|AI\s+Harem|AI\s+Deepfakes|\bharem\b|triangulat|severity\s+ratings|angelaEpisodeCount|\bdeepfake\b|\bic3\b/i },
   { label: 'Private editorial/archive UI copy', re: /Editorial\s+Charter|MANDATORY\s+EXCLUSION|Archival\s+Quote/i },
+  { label: 'Private investigative UI copy', re: /investigative\s+dossier|Investigative\s+Audio\s+Montage|Open\s+Investigative\s+Radar|Investigative\s+Green|investigative-radar/i },
+  { label: 'Local-only avatar workflow marker', re: /echomimic|generate_avatar_short/i },
 ];
 
 const FORBIDDEN_CHUNK_NAMES = [

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ShieldCheck, AlertCircle, CheckCircle2, Clock, RefreshCw,
   ExternalLink, Loader, Activity, Key, Server, Check, X, AlertTriangle, FileText, RotateCcw
@@ -77,6 +77,7 @@ export function extractFourAreaItems(snapshot: PipelineHealthSnapshot | null): F
 }
 
 export function isDeprecatedWorkflowRun(run: Pick<WorkflowRun, 'name' | 'path'>): boolean {
+  if (__PUBLIC_BUILD__) return false;
   const label = `${run.name} ${run.path || ''}`.toLowerCase();
   return label.includes('echomimic') || label.includes('generate_avatar_short');
 }
@@ -127,6 +128,29 @@ export const PipelineHealthWidget: React.FC<Props> = ({
       return null;
     }
   });
+  const isMountedRef = useRef(true);
+  const rerunTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const compactTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (rerunTimerRef.current) clearTimeout(rerunTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setExpanded(false);
+        compactTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expanded]);
 
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
@@ -282,21 +306,27 @@ export const PipelineHealthWidget: React.FC<Props> = ({
       appDialog.toast('GitHub Token or repository configuration missing.', 'warning');
       return;
     }
+    if (rerunTimerRef.current) clearTimeout(rerunTimerRef.current);
     setRetryingRunId(run.id);
     setRetryStatus('Triggering rerun on GitHub Actions...');
     try {
       await rerunWorkflowRun(config.githubToken, owner, repo, run.id, true);
+      if (!isMountedRef.current) return;
       setRetryStatus('Rerun requested successfully! Auto-healing run...');
       markRunHealed(run.id);
-      setTimeout(() => {
+      rerunTimerRef.current = setTimeout(() => {
+        if (!isMountedRef.current) return;
         refreshRuns(false);
         setRetryingRunId(null);
         setRetryStatus(null);
       }, 1500);
     } catch (err: any) {
       console.error('Failed to rerun workflow run:', err);
+      if (!isMountedRef.current) return;
       setRetryStatus(err?.message || 'Failed to trigger rerun.');
-      setTimeout(() => setRetryingRunId(null), 3000);
+      rerunTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) setRetryingRunId(null);
+      }, 3000);
     }
   };
 
@@ -315,8 +345,12 @@ export const PipelineHealthWidget: React.FC<Props> = ({
     return (
       <div className="relative">
         <button
+          ref={compactTriggerRef}
+          type="button"
           onClick={() => setExpanded(!expanded)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+          aria-expanded={expanded}
+          aria-controls="pipeline-diagnostics-popover"
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
             isCritical
               ? 'bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25'
               : isWarning
@@ -325,22 +359,38 @@ export const PipelineHealthWidget: React.FC<Props> = ({
           }`}
           title="Click to inspect pipeline health and telemetry"
         >
-          <span className={`w-2 h-2 rounded-full ${
-            isCritical ? 'bg-rose-500 animate-pulse' : isWarning ? 'bg-amber-400' : 'bg-emerald-400'
-          }`} />
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full ${
+              isCritical ? 'bg-rose-500 animate-pulse' : isWarning ? 'bg-amber-400' : 'bg-emerald-400'
+            }`}
+          />
           <span>{getStatusText()}</span>
         </button>
 
         {expanded && (
           <>
-            <div className="fixed inset-0 z-40" onClick={() => setExpanded(false)} />
-            <div className="absolute left-0 bottom-full mb-3 w-80 max-w-[calc(100vw-2rem)] bg-slate-900 border border-slate-700/90 rounded-xl shadow-2xl p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
+            <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setExpanded(false)} />
+            <div
+              id="pipeline-diagnostics-popover"
+              role="dialog"
+              aria-label="Pipeline Diagnostics"
+              className="absolute left-0 bottom-full mb-3 w-80 max-w-[calc(100vw-2rem)] bg-slate-900 border border-slate-700/90 rounded-xl shadow-2xl p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150"
+            >
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Activity size={13} className="text-indigo-400" /> Pipeline Diagnostics
+                  <Activity size={13} aria-hidden="true" className="text-indigo-400" /> Pipeline Diagnostics
                 </span>
-                <button onClick={() => setExpanded(false)} className="text-slate-400 hover:text-white text-xs cursor-pointer">
-                  <X size={14} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpanded(false);
+                    compactTriggerRef.current?.focus();
+                  }}
+                  aria-label="Close pipeline diagnostics"
+                  className="text-slate-400 hover:text-white p-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 cursor-pointer"
+                >
+                  <X size={14} aria-hidden="true" />
                 </button>
               </div>
 
@@ -413,8 +463,9 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                             </a>
                           )}
                           <button
+                            type="button"
                             onClick={() => removeFromDeadLetterQueue(job.id)}
-                            className="text-[10px] text-slate-400 hover:text-white"
+                            className="text-[10px] text-slate-400 hover:text-white rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 cursor-pointer"
                           >
                             Dismiss
                           </button>
@@ -431,6 +482,7 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                         Failed Runs ({unacknowledgedFailedRuns.length}):
                       </p>
                       <button
+                        type="button"
                         onClick={() => {
                           unacknowledgedFailedRuns.forEach(f => markRunHealed(f.id));
                           const firstId = unacknowledgedFailedRuns[0]?.id;
@@ -441,7 +493,7 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                             } catch {}
                           }
                         }}
-                        className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                        className="text-[10px] text-slate-400 hover:text-white cursor-pointer rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                         title="Dismiss all failure alerts"
                       >
                         Dismiss All
@@ -479,22 +531,24 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                             </a>
                             <div className="flex items-center gap-1.5">
                               <button
+                                type="button"
                                 onClick={() => handleRerun(failedRun)}
                                 disabled={retryingRunId === failedRun.id}
-                                className="inline-flex items-center gap-1 text-[10px] bg-rose-600/80 hover:bg-rose-600 text-white px-2 py-0.5 rounded font-semibold cursor-pointer disabled:opacity-50"
+                                className="inline-flex items-center gap-1 text-[10px] bg-rose-600/80 hover:bg-rose-600 text-white px-2 py-0.5 rounded font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
                                 title="One-click automatic re-run on GitHub Actions"
                               >
                                 {retryingRunId === failedRun.id ? (
                                   <>
-                                    <Loader size={9} className="animate-spin" /> Retrying…
+                                    <Loader size={9} aria-hidden="true" className="animate-spin" /> Retrying…
                                   </>
                                 ) : (
                                   <>
-                                    <RotateCcw size={9} /> One-Click Rerun
+                                    <RotateCcw size={9} aria-hidden="true" /> One-Click Rerun
                                   </>
                                 )}
                               </button>
                               <button
+                                type="button"
                                 onClick={() => {
                                   markRunHealed(failedRun.id);
                                   setDismissedRunId(failedRun.id);
@@ -502,7 +556,7 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                                     localStorage.setItem('spacepipe_dismissed_failed_run', String(failedRun.id));
                                   } catch {}
                                 }}
-                                className="text-[10px] text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
+                                className="text-[10px] text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                                 title="Mark this run as healed"
                               >
                                 ✓ Clear
@@ -550,11 +604,12 @@ export const PipelineHealthWidget: React.FC<Props> = ({
         </div>
 
         <button
+          type="button"
           onClick={handleManualRefresh}
           disabled={runsLoading || tokenChecking}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
-          <RefreshCw size={12} className={runsLoading || tokenChecking ? 'animate-spin' : ''} />
+          <RefreshCw size={12} aria-hidden="true" className={runsLoading || tokenChecking ? 'animate-spin' : ''} />
           <span>Refresh</span>
         </button>
       </div>
@@ -694,7 +749,11 @@ export const PipelineHealthWidget: React.FC<Props> = ({
           </div>
           <p className="text-[11px] text-slate-400">
             {tokenValid ? 'Full workflow dispatch scopes' : (
-              <button onClick={onNavigateToGitHub} className="text-indigo-400 hover:underline cursor-pointer">
+              <button
+                type="button"
+                onClick={onNavigateToGitHub}
+                className="text-indigo-400 hover:underline cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              >
                 Connect GitHub Token →
               </button>
             )}
@@ -730,12 +789,12 @@ export const PipelineHealthWidget: React.FC<Props> = ({
               {activeRuns.length > 0 ? `${activeRuns.length} In-Flight` : `${successfulRuns.length} Succeeded`}
             </span>
             {unacknowledgedFailedRuns.length > 0 && (
-              <span className="text-[11px] bg-rose-500/20 text-rose-300 px-1.5 py-0.2 rounded font-bold">
+              <span className="text-[11px] bg-rose-500/20 text-rose-300 px-1.5 py-0.5 rounded font-bold">
                 {unacknowledgedFailedRuns.length} Failed
               </span>
             )}
             {unacknowledgedFailedRuns.length === 0 && recentEnrollments.length > 0 && (
-              <span className="text-[11px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.2 rounded font-bold">
+              <span className="text-[11px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
                 Healthy / Enrolled
               </span>
             )}
@@ -791,12 +850,12 @@ export const PipelineHealthWidget: React.FC<Props> = ({
               <span>Dead-Letter Queue ({dlqJobs.length} Quarantined)</span>
               {hasRepo && (
                 <a
-                  href={`https://github.com/${owner}/${repo}/issues?q=is%3Aissue+label%3Adlq-quarantine`}
+                  href={`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?q=is%3Aissue+label%3Adlq-quarantine`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-rose-300 hover:text-white underline font-semibold ml-2"
+                  className="inline-flex items-center gap-1 text-[11px] text-rose-300 hover:text-white underline font-semibold ml-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
                 >
-                  GitHub DLQ Tracker <ExternalLink size={10} />
+                  GitHub DLQ Tracker <ExternalLink size={10} aria-hidden="true" />
                 </a>
               )}
             </div>
@@ -829,8 +888,9 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                     </a>
                   )}
                   <button
+                    type="button"
                     onClick={() => removeFromDeadLetterQueue(job.id)}
-                    className="text-[11px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 transition-colors cursor-pointer"
+                    className="text-[11px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                   >
                     Dismiss from DLQ
                   </button>
@@ -851,6 +911,7 @@ export const PipelineHealthWidget: React.FC<Props> = ({
             </span>
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={() => {
                   unacknowledgedFailedRuns.forEach(f => markRunHealed(f.id));
                   const firstId = unacknowledgedFailedRuns[0]?.id;
@@ -861,7 +922,7 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                     } catch {}
                   }
                 }}
-                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 transition-colors cursor-pointer"
+                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 title="Dismiss all failure alerts"
               >
                 Clear All
@@ -900,22 +961,24 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                     [View Failure Log] <ExternalLink size={12} />
                   </a>
                   <button
+                    type="button"
                     onClick={() => handleRerun(failedRun)}
                     disabled={retryingRunId === failedRun.id}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
                     title="One-click automatic re-run on GitHub Actions"
                   >
                     {retryingRunId === failedRun.id ? (
                       <>
-                        <Loader size={12} className="animate-spin" /> Retrying…
+                        <Loader size={12} aria-hidden="true" className="animate-spin" /> Retrying…
                       </>
                     ) : (
                       <>
-                        <RotateCcw size={12} /> One-Click Rerun
+                        <RotateCcw size={12} aria-hidden="true" /> One-Click Rerun
                       </>
                     )}
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       markRunHealed(failedRun.id);
                       setDismissedRunId(failedRun.id);
@@ -923,9 +986,9 @@ export const PipelineHealthWidget: React.FC<Props> = ({
                         localStorage.setItem('spacepipe_dismissed_failed_run', String(failedRun.id));
                       } catch {}
                     }}
-                    className="inline-flex items-center gap-1 px-3 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                   >
-                    <Check size={12} /> Mark as Healed
+                    <Check size={12} aria-hidden="true" /> Mark as Healed
                   </button>
                 </div>
               </div>
@@ -935,12 +998,12 @@ export const PipelineHealthWidget: React.FC<Props> = ({
           {hasRepo && (
             <div className="pt-1">
               <a
-                href={`https://github.com/${owner}/${repo}/settings/secrets/actions`}
+                href={`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/settings/secrets/actions`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-800/80 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-800/80 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
-                Manage Repository Secrets <ExternalLink size={12} />
+                Manage Repository Secrets <ExternalLink size={12} aria-hidden="true" />
               </a>
             </div>
           )}

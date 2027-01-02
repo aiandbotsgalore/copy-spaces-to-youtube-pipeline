@@ -108,10 +108,16 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
   const ctrlRef = useRef<AbortController | null>(null);
   const draftsRef = useRef<Partial<Record<CutId, MontageClipItem[]>>>({});
   const generatedPromptRef = useRef('');
+  const isMountedRef = useRef(true);
+  const auditionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busy = phase !== 'idle';
 
   const refreshStatus = () => {
-    void fetchDirectorStatus(true).then(st => setDirectorStatus(st)).catch(() => {});
+    void fetchDirectorStatus(true)
+      .then(st => {
+        if (isMountedRef.current) setDirectorStatus(st);
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -122,6 +128,10 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
   useEffect(() => {
     ctrlRef.current?.abort();
     ctrlRef.current = null;
+    if (auditionTimerRef.current) {
+      clearTimeout(auditionTimerRef.current);
+      auditionTimerRef.current = null;
+    }
     draftsRef.current = {};
     setResult(null);
     setActive(null);
@@ -134,7 +144,14 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
     setProgress('');
   }, [cloudUser?.id]);
 
-  useEffect(() => () => ctrlRef.current?.abort(), []);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      ctrlRef.current?.abort();
+      if (auditionTimerRef.current) clearTimeout(auditionTimerRef.current);
+    };
+  }, []);
 
   const extractedQuotes: ExtractedQuote[] = useMemo(() => extractQuotesFromPrompt(prompt), [prompt]);
   const detectedExact = useMemo(() => isExactQuotesPrompt(prompt) && extractedQuotes.length > 0, [prompt, extractedQuotes]);
@@ -187,7 +204,11 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
       setWarnings([]);
     }
 
-    const totalRuntime = timeline.clips.reduce((sum, c) => sum + (c.endSec - c.startSec) + (c.gapAfterSec ?? 0), 0);
+    const totalRuntime = timeline.clips.reduce((sum, c) => {
+      const span = c.endSec - c.startSec;
+      const gap = c.gapAfterSec ?? 0;
+      return sum + (Number.isFinite(span) ? Math.max(0, span) : 0) + (Number.isFinite(gap) ? Math.max(0, gap) : 0);
+    }, 0);
     setExactMontageNotice({
       totalCount: quoteMatches.length,
       matchedCount: timeline.matchedCount,
@@ -202,10 +223,11 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
     pool.forEach(c => {
       if (c.category) counts.set(c.category, (counts.get(c.category) || 0) + 1);
     });
+    const safeTarget = Number.isFinite(targetDurationSec) ? Math.round(targetDurationSec) : 60;
     const top = Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 2)
-      .map(([cat]) => `${Math.round(targetDurationSec)}s montage focused on "${cat}" clips`);
+      .map(([cat]) => `${safeTarget}s montage focused on "${cat}" clips`);
     return [...STATIC_PILLS, ...top];
   }, [pool, targetDurationSec]);
 
@@ -342,8 +364,10 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
       setActive(id);
       replaceClips(draftsRef.current[id] ?? o.clips);
     }
-    setTimeout(() => {
-      startAudition();
+    if (auditionTimerRef.current) clearTimeout(auditionTimerRef.current);
+    auditionTimerRef.current = setTimeout(() => {
+      auditionTimerRef.current = null;
+      if (isMountedRef.current) startAudition();
     }, 60);
   };
 
@@ -413,12 +437,14 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
     <div className="border-b border-slate-800/80 bg-transparent">
       <div className="px-5 py-2.5 flex items-center justify-between gap-2">
         <button
+          type="button"
           onClick={() => setOpen(o => !o)}
-          className="flex items-center gap-2 text-sm font-bold text-white cursor-pointer"
+          className="flex items-center gap-2 text-sm font-bold text-white cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           aria-expanded={open}
+          aria-controls="prompt-director-body"
         >
-          {open ? <ChevronDown size={14} className="text-slate-400" /> : <ChevronRight size={14} className="text-slate-400" />}
-          <Wand2 size={15} className="text-indigo-400" />
+          {open ? <ChevronDown size={14} aria-hidden="true" className="text-slate-400" /> : <ChevronRight size={14} aria-hidden="true" className="text-slate-400" />}
+          <Wand2 size={15} aria-hidden="true" className="text-indigo-400" />
           AI Prompt Director
         </button>
         <div className="flex items-center gap-1.5">
@@ -444,49 +470,56 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
             </button>
           )}
           <button
+            type="button"
             onClick={undo}
             disabled={!canUndo || busy}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-25 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             title="Undo last timeline change"
+            aria-label="Undo last timeline change"
           >
-            <Undo2 size={13} />
+            <Undo2 size={13} aria-hidden="true" />
           </button>
           <button
+            type="button"
             onClick={redo}
             disabled={!canRedo || busy}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-25 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             title="Redo"
+            aria-label="Redo last timeline change"
           >
-            <Redo2 size={13} />
+            <Redo2 size={13} aria-hidden="true" />
           </button>
           <button
+            type="button"
             onClick={() => setShowSettings(true)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             title="Director settings (API key, model)"
+            aria-label="Open Director settings"
           >
-            <Settings size={13} />
+            <Settings size={13} aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {open && (
-        <div className="px-5 pb-3 space-y-2.5 text-xs">
+        <div id="prompt-director-body" className="px-5 pb-3 space-y-2.5 text-xs">
           {/* Mode Switcher */}
-          <div className="flex items-center justify-between border-b border-slate-800/60 pb-2">
-            <div className="flex items-center gap-1.5 p-0.5 bg-slate-900 rounded-lg border border-slate-800">
+          <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800/60 pb-2">
+            <div role="group" aria-label="Prompt Director mode" className="flex items-center gap-1.5 p-0.5 bg-slate-900 rounded-lg border border-slate-800">
               <button
                 type="button"
+                aria-pressed={activeMode === 'exact'}
                 onClick={() => setUserModeOverride('exact')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                   activeMode === 'exact'
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <ListOrdered size={12} />
+                <ListOrdered size={12} aria-hidden="true" />
                 <span>Exact Quotes Mode</span>
                 {extractedQuotes.length > 0 && (
-                  <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-bold ${
+                  <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold ${
                     activeMode === 'exact' ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-800 text-slate-300'
                   }`}>
                     {matchedCount}/{extractedQuotes.length}
@@ -495,14 +528,15 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
               </button>
               <button
                 type="button"
+                aria-pressed={activeMode === 'creative'}
                 onClick={() => setUserModeOverride('creative')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   activeMode === 'creative'
                     ? 'bg-indigo-600 text-white shadow-sm'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Sparkles size={12} />
+                <Sparkles size={12} aria-hidden="true" />
                 <span>3 Creative Cuts</span>
               </button>
             </div>
@@ -595,7 +629,7 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                               <span className="text-slate-400">({m.matchedClip.speaker})</span>
                             )}
                             <span className="text-slate-400 font-mono">
-                              dur: {(m.matchedClip.endSec - m.matchedClip.startSec).toFixed(1)}s
+                              dur: {(() => { const d = m.matchedClip.endSec - m.matchedClip.startSec; return Number.isFinite(d) ? Math.max(0, d).toFixed(1) : '0.0'; })()}s
                             </span>
                             {idx < quoteMatches.length - 1 && (
                               <span className="text-indigo-400 font-mono">
@@ -632,18 +666,20 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
           <div className={`flex flex-wrap gap-1.5 ${result || (activeMode === 'exact' && prompt.trim()) ? 'hidden' : ''}`}>
             {activeMode === 'exact' && !prompt.trim() ? (
               <button
+                type="button"
                 onClick={() => setPrompt(MONTAGE_EXACT_EXAMPLE_PROMPT)}
-                className="px-2.5 py-1 rounded-full bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-700/50 text-[11px] text-emerald-300 cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-700/50 text-[11px] text-emerald-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
               >
                 Load example quotes prompt
               </button>
             ) : (
               pills.map(p => (
                 <button
+                  type="button"
                   key={p}
                   onClick={() => setPrompt(p)}
                   disabled={busy}
-                  className="px-2 py-0.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 cursor-pointer disabled:opacity-40"
+                  className="px-2 py-0.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   {p}
                 </button>
@@ -656,16 +692,17 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
             {activeMode === 'exact' ? (
               <>
                 <button
+                  type="button"
                   onClick={assembleExact}
                   disabled={busy || quoteMatches.length === 0 || matchedCount === 0}
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold shadow-md disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold shadow-md disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                   title={
                     matchedCount === 0
                       ? 'No quotes matched in pre-cut library. Add or clip them from transcripts first.'
                       : 'Assemble timeline with these exact quotes in order (Ctrl+Enter)'
                   }
                 >
-                  <Send size={13} />
+                  <Send size={13} aria-hidden="true" />
                   <span>
                     {matchedCount === 0 && extractedQuotes.length > 0
                       ? `Assemble Montage (0 / ${extractedQuotes.length} in library)`
@@ -675,38 +712,41 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                   </span>
                 </button>
                 <button
+                  type="button"
                   onClick={generate}
                   disabled={!prompt.trim() || busy}
-                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg font-medium border border-slate-700 text-xs cursor-pointer flex items-center gap-1.5"
+                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg font-medium border border-slate-700 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                   title="Or explore these quotes with 3 creative AI variations"
                 >
-                  <Wand2 size={12} /> Generate 3 cuts instead
+                  <Wand2 size={12} aria-hidden="true" /> Generate 3 cuts instead
                 </button>
               </>
             ) : (
               <>
                 {phase === 'generating' ? (
-                  <button onClick={cancel} className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-bold cursor-pointer">
+                  <button type="button" onClick={cancel} className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
                     Cancel
                   </button>
                 ) : (
                   <button
+                    type="button"
                     onClick={generate}
                     disabled={!prompt.trim() || busy}
-                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold shadow-md disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold shadow-md disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
                     title="Build three competing cuts (Ctrl+Enter)"
                   >
-                    <Wand2 size={12} /> {result ? 'Regenerate three cuts' : 'Generate three cuts'}
+                    <Wand2 size={12} aria-hidden="true" /> {result ? 'Regenerate three cuts' : 'Generate three cuts'}
                   </button>
                 )}
                 {quoteMatches.length > 0 && (
                   <button
+                    type="button"
                     onClick={assembleExact}
                     disabled={busy}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-400 rounded-lg font-medium border border-emerald-500/30 text-xs cursor-pointer flex items-center gap-1.5"
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-400 rounded-lg font-medium border border-emerald-500/30 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                     title="Assemble exact quotes in order"
                   >
-                    <Send size={12} /> Assemble exact quotes ({matchedCount}/{quoteMatches.length})
+                    <Send size={12} aria-hidden="true" /> Assemble exact quotes ({matchedCount}/{quoteMatches.length})
                   </button>
                 )}
               </>
@@ -720,19 +760,21 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
 
           {/* Success notice */}
           {exactMontageNotice && (
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200">
+            <div role="status" className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200">
               <div className="flex items-center gap-2">
-                <CheckCircle2 size={15} className="text-emerald-400 flex-shrink-0" />
+                <CheckCircle2 size={15} aria-hidden="true" className="text-emerald-400 flex-shrink-0" />
                 <div>
                   <span className="font-bold">Montage Assembled!</span> Placed {exactMontageNotice.matchedCount} of {exactMontageNotice.totalCount} quotes on timeline ({formatClock(exactMontageNotice.runtimeSec)}).
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setExactMontageNotice(null)}
-                className="text-emerald-400 hover:text-white p-1 rounded-md cursor-pointer"
+                className="text-emerald-400 hover:text-white p-1 rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                 title="Dismiss"
+                aria-label="Dismiss montage notice"
               >
-                <X size={13} />
+                <X size={13} aria-hidden="true" />
               </button>
             </div>
           )}
@@ -746,8 +788,9 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
               </div>
               {error.code === 'AUTH_REQUIRED' && (
                 <button
+                  type="button"
                   onClick={openAuthModal}
-                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold cursor-pointer flex-shrink-0"
+                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold cursor-pointer flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
                 >
                   Sign in with Google
                 </button>
@@ -755,8 +798,9 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
               {!MONTAGE_IS_PUBLIC_EDITION &&
                 (error.code === 'NO_KEY' || error.code === 'UNAUTHORIZED' || error.code === 'MODEL_NOT_FOUND') && (
                   <button
+                    type="button"
                     onClick={() => setShowSettings(true)}
-                    className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-semibold cursor-pointer"
+                    className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
                   >
                     {error.code === 'MODEL_NOT_FOUND' ? 'Pick model' : 'Add key'}
                   </button>
@@ -815,7 +859,7 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-xs text-white tracking-tight">{ARCHETYPES[id].title}</span>
                               {isActive && (
-                                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
                                   Active
                                 </span>
                               )}
@@ -875,22 +919,25 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                       {/* Action buttons: 1-Click Audition & Apply to Timeline */}
                       <div className="flex items-center gap-1.5 pt-2.5 mt-2 border-t border-slate-800/60">
                         <button
+                          type="button"
+                          aria-pressed={isAuditioningThis}
                           onClick={() => handleAuditionCut(id)}
-                          className={`flex-1 flex items-center justify-center gap-1 py-1 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                          className={`flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
                             isAuditioningThis
                               ? 'bg-amber-500 text-slate-950 font-black'
                               : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                           }`}
                           title="Audition this cut with sample-accurate playback"
                         >
-                          {isAuditioningThis ? <Pause size={11} /> : <Play size={11} />}
+                          {isAuditioningThis ? <Pause size={11} aria-hidden="true" /> : <Play size={11} aria-hidden="true" />}
                           <span>{isAuditioningThis ? 'Auditioning' : 'Audition'}</span>
                         </button>
 
                         <button
+                          type="button"
                           onClick={() => handleApplyCut(id)}
                           disabled={busy || isActive}
-                          className={`flex-1 flex items-center justify-center gap-1 py-1 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                          className={`flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
                             isActive
                               ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 cursor-default'
                               : 'bg-indigo-600 hover:bg-indigo-500 text-white'
@@ -898,7 +945,7 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                         >
                           {isActive ? (
                             <>
-                              <Check size={11} />
+                              <Check size={11} aria-hidden="true" />
                               <span>Applied</span>
                             </>
                           ) : (
@@ -937,10 +984,11 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                   <div className="flex flex-wrap gap-1.5">
                     {REFINE_PILLS.map(p => (
                       <button
+                        type="button"
                         key={p}
                         onClick={() => void refine(p)}
                         disabled={busy}
-                        className="px-2 py-0.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 cursor-pointer disabled:opacity-40"
+                        className="px-2 py-0.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                       >
                         {p}
                       </button>
@@ -958,17 +1006,19 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                       className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 disabled:opacity-60"
                     />
                     {phase === 'refining' ? (
-                      <button onClick={cancel} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-semibold cursor-pointer">
+                      <button type="button" onClick={cancel} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
                         Cancel
                       </button>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => void refine(instruction)}
                         disabled={!instruction.trim() || busy}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg disabled:opacity-40 cursor-pointer"
+                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
                         title="Send"
+                        aria-label="Send refinement instruction"
                       >
-                        <Send size={13} />
+                        <Send size={13} aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -997,6 +1047,7 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
             <div>
               {snapshot && (
                 <button
+                  type="button"
                   onClick={() => {
                     replaceClips(snapshot);
                     setSnapshot(null);
@@ -1004,9 +1055,9 @@ export const PromptDirector: React.FC<{ pool: MontageClipItem[]; filteredPool: M
                     setResult(null);
                   }}
                   disabled={busy}
-                  className="flex items-center gap-1 text-slate-400 hover:text-white cursor-pointer disabled:opacity-40"
+                  className="flex items-center gap-1 text-slate-400 hover:text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
-                  <RotateCcw size={10} /> Restore previous timeline
+                  <RotateCcw size={10} aria-hidden="true" /> Restore previous timeline
                 </button>
               )}
             </div>

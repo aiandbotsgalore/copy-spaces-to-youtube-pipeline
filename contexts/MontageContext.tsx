@@ -1018,7 +1018,7 @@ export const MontageProvider: React.FC<{ children: React.ReactNode; storageScope
     const prov = clips.find(c => c.director)?.director;
     const r2 = (n: number) => Math.round(n * 100) / 100;
     const data = {
-      project: 'SpacePipe Investigative Audio Montage Studio',
+      project: __PUBLIC_BUILD__ ? 'SpacePipe Audio Montage Studio' : 'SpacePipe Investigative Audio Montage Studio',
       created_at: new Date().toISOString(),
       total_clips: clips.length,
       gap_seconds: gapSeconds,

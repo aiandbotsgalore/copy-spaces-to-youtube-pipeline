@@ -499,7 +499,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
         )}
 
         {/* Mentions Filter (Local Studio Only) */}
-        {!demoMode && (
+        {!__PUBLIC_BUILD__ && !demoMode && (
           <div
             className={`flex items-center gap-1.5 min-w-0 rounded-lg px-2.5 py-1.5 border transition-colors ${
               selectedMentionTarget !== 'ALL'
@@ -528,7 +528,7 @@ export const TranscriptSearchBar: React.FC<TranscriptSearchBarProps> = ({
         )}
 
         {/* Collapsible Dossier Themes Toggle (Local Studio Only) */}
-        {!demoMode && (
+        {!__PUBLIC_BUILD__ && !demoMode && (
           <button
             type="button"
             onClick={() => setThemesExpanded(prev => !prev)}

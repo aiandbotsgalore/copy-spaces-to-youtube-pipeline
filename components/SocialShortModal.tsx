@@ -25,7 +25,7 @@ interface Props {
 const THEMES = [
   { id: 'cyber', name: 'Cyberpunk Neon', bg: ['#0f172a', '#1e1b4b', '#311042'], accent: '#38bdf8', secondary: '#f43f5e' },
   { id: 'sunset', name: 'Crimson Dusk', bg: ['#18080c', '#3f101c', '#601625'], accent: '#fb923c', secondary: '#f43f5e' },
-  { id: 'emerald', name: 'Investigative Green', bg: ['#022c22', '#064e3b', '#0f172a'], accent: '#34d399', secondary: '#10b981' },
+  { id: 'emerald', name: __PUBLIC_BUILD__ ? 'Studio Emerald' : 'Investigative Green', bg: ['#022c22', '#064e3b', '#0f172a'], accent: '#34d399', secondary: '#10b981' },
   { id: 'slate', name: 'Sleek Darkroom', bg: ['#020617', '#0f172a', '#1e293b'], accent: '#818cf8', secondary: '#c084fc' },
   { id: 'amber', name: 'Golden Hour', bg: ['#1c1004', '#451a03', '#78350f'], accent: '#fbbf24', secondary: '#f59e0b' },
 ];

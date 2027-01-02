@@ -268,7 +268,7 @@ export const WelcomeSetupModal: React.FC<WelcomeSetupModalProps> = ({
                         <Flame size={14} aria-hidden="true" className="text-amber-400 shrink-0" />
                         <span className="truncate">Best Clips</span>
                       </button>
-                      {demoMode ? (
+                      {demoMode || __PUBLIC_BUILD__ ? (
                         <button
                           type="button"
                           onClick={() => jumpAndClose('submit-space')}
