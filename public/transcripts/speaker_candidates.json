@@ -1,9 +1,9 @@
 {
-  "updated_at": "2027-01-02T03:19:58Z",
-  "total_candidates": 12013,
+  "updated_at": "2027-01-02T09:07:14Z",
+  "total_candidates": 12028,
   "candidates": [
     {
-      "id": "cand_757881",
+      "id": "cand_946245",
       "suggested_name": "Brad",
       "raw_speaker": "Speaker 23",
       "episode_count": 1,
@@ -37,7 +37,7 @@
       ]
     },
     {
-      "id": "cand_347567",
+      "id": "cand_231502",
       "suggested_name": "Matt",
       "raw_speaker": "Speaker 0",
       "episode_count": 1,
@@ -71,7 +71,7 @@
       ]
     },
     {
-      "id": "cand_395707",
+      "id": "cand_533571",
       "suggested_name": "Anthony",
       "raw_speaker": "Speaker 12",
       "episode_count": 1,
@@ -105,7 +105,7 @@
       ]
     },
     {
-      "id": "cand_549242",
+      "id": "cand_738573",
       "suggested_name": "Tiff",
       "raw_speaker": "Speaker 44",
       "episode_count": 1,
@@ -139,7 +139,7 @@
       ]
     },
     {
-      "id": "cand_916643",
+      "id": "cand_345685",
       "suggested_name": "John",
       "raw_speaker": "Speaker 6",
       "episode_count": 1,
@@ -173,7 +173,7 @@
       ]
     },
     {
-      "id": "cand_619265",
+      "id": "cand_489053",
       "suggested_name": "Jeremy",
       "raw_speaker": "Speaker 3",
       "episode_count": 1,
@@ -207,7 +207,7 @@
       ]
     },
     {
-      "id": "cand_224755",
+      "id": "cand_463465",
       "suggested_name": "Roy",
       "raw_speaker": "Speaker 9",
       "episode_count": 1,
@@ -241,7 +241,7 @@
       ]
     },
     {
-      "id": "cand_832196",
+      "id": "cand_847039",
       "suggested_name": "Adam",
       "raw_speaker": "Speaker 4",
       "episode_count": 1,
@@ -275,7 +275,7 @@
       ]
     },
     {
-      "id": "cand_134215",
+      "id": "cand_221311",
       "suggested_name": "Andre",
       "raw_speaker": "Speaker 9",
       "episode_count": 1,
@@ -309,7 +309,7 @@
       ]
     },
     {
-      "id": "cand_377243",
+      "id": "cand_379226",
       "suggested_name": "Corbel",
       "raw_speaker": "Speaker 11",
       "episode_count": 1,
@@ -343,7 +343,7 @@
       ]
     },
     {
-      "id": "cand_588874",
+      "id": "cand_184357",
       "suggested_name": "Magnus",
       "raw_speaker": "Speaker 11",
       "episode_count": 1,
@@ -377,7 +377,7 @@
       ]
     },
     {
-      "id": "cand_518231",
+      "id": "cand_167355",
       "suggested_name": "Davey",
       "raw_speaker": "Speaker 4",
       "episode_count": 1,
@@ -411,7 +411,7 @@
       ]
     },
     {
-      "id": "cand_877668",
+      "id": "cand_923669",
       "suggested_name": "Tupacaba",
       "raw_speaker": "Speaker 13",
       "episode_count": 1,
@@ -445,7 +445,7 @@
       ]
     },
     {
-      "id": "cand_552492",
+      "id": "cand_395244",
       "suggested_name": "Larry",
       "raw_speaker": "Speaker 17",
       "episode_count": 1,
@@ -479,7 +479,7 @@
       ]
     },
     {
-      "id": "cand_392462",
+      "id": "cand_795323",
       "suggested_name": "Sowan",
       "raw_speaker": "Speaker 5",
       "episode_count": 1,
@@ -513,7 +513,7 @@
       ]
     },
     {
-      "id": "cand_168151",
+      "id": "cand_995992",
       "suggested_name": "Sorry",
       "raw_speaker": "Speaker 26",
       "episode_count": 1,
@@ -547,7 +547,7 @@
       ]
     },
     {
-      "id": "cand_363386",
+      "id": "cand_297670",
       "suggested_name": "Tupacaba",
       "raw_speaker": "Speaker 14",
       "episode_count": 1,
@@ -581,7 +581,7 @@
       ]
     },
     {
-      "id": "cand_503649",
+      "id": "cand_417694",
       "suggested_name": "Augustus",
       "raw_speaker": "Speaker 38",
       "episode_count": 1,
@@ -601,7 +601,7 @@
       ]
     },
     {
-      "id": "cand_445375",
+      "id": "cand_374851",
       "suggested_name": "Natalie",
       "raw_speaker": "Speaker 6",
       "episode_count": 1,
@@ -613,7 +613,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_652383",
+      "id": "cand_126138",
       "suggested_name": "Lynn",
       "raw_speaker": "Speaker 9",
       "episode_count": 1,
@@ -647,7 +647,7 @@
       ]
     },
     {
-      "id": "cand_134903",
+      "id": "cand_262056",
       "suggested_name": "Morris",
       "raw_speaker": "Speaker 20",
       "episode_count": 1,
@@ -681,7 +681,7 @@
       ]
     },
     {
-      "id": "cand_555408",
+      "id": "cand_135042",
       "suggested_name": "Anyway",
       "raw_speaker": "Speaker 19",
       "episode_count": 1,
@@ -715,7 +715,7 @@
       ]
     },
     {
-      "id": "cand_706552",
+      "id": "cand_788326",
       "suggested_name": "Roy",
       "raw_speaker": "Speaker 11",
       "episode_count": 1,
@@ -749,7 +749,7 @@
       ]
     },
     {
-      "id": "cand_928740",
+      "id": "cand_682479",
       "suggested_name": "Lacey",
       "raw_speaker": "Speaker 11",
       "episode_count": 1,
@@ -783,7 +783,7 @@
       ]
     },
     {
-      "id": "cand_225234",
+      "id": "cand_149243",
       "suggested_name": "Andrew",
       "raw_speaker": "Speaker 9",
       "episode_count": 1,
@@ -817,7 +817,7 @@
       ]
     },
     {
-      "id": "cand_29890",
+      "id": "cand_67513",
       "suggested_name": "Jenny",
       "raw_speaker": "Speaker 4",
       "episode_count": 1,
@@ -851,7 +851,7 @@
       ]
     },
     {
-      "id": "cand_205352",
+      "id": "cand_923346",
       "suggested_name": "Liz",
       "raw_speaker": "Speaker 8",
       "episode_count": 1,
@@ -885,7 +885,7 @@
       ]
     },
     {
-      "id": "cand_363088",
+      "id": "cand_540101",
       "suggested_name": "Seattle",
       "raw_speaker": "Speaker 10",
       "episode_count": 1,
@@ -919,7 +919,7 @@
       ]
     },
     {
-      "id": "cand_28095",
+      "id": "cand_89648",
       "suggested_name": "Tim",
       "raw_speaker": "Speaker 7",
       "episode_count": 1,
@@ -953,7 +953,7 @@
       ]
     },
     {
-      "id": "cand_518464",
+      "id": "cand_558967",
       "suggested_name": "Rambo",
       "raw_speaker": "Speaker 10",
       "episode_count": 1,
@@ -987,7 +987,7 @@
       ]
     },
     {
-      "id": "cand_253020",
+      "id": "cand_258212",
       "suggested_name": "Daniel",
       "raw_speaker": "Speaker 15",
       "episode_count": 1,
@@ -1021,7 +1021,7 @@
       ]
     },
     {
-      "id": "cand_371046",
+      "id": "cand_208994",
       "suggested_name": "Lynn",
       "raw_speaker": "Speaker 5",
       "episode_count": 1,
@@ -1055,7 +1055,7 @@
       ]
     },
     {
-      "id": "cand_856832",
+      "id": "cand_15110",
       "suggested_name": "Glamophilish",
       "raw_speaker": "Speaker 58",
       "episode_count": 1,
@@ -1075,7 +1075,7 @@
       ]
     },
     {
-      "id": "cand_687999",
+      "id": "cand_676214",
       "suggested_name": "Disturb",
       "raw_speaker": "Speaker 14",
       "episode_count": 1,
@@ -1102,7 +1102,7 @@
       ]
     },
     {
-      "id": "cand_214297",
+      "id": "cand_962796",
       "suggested_name": "Taylor",
       "raw_speaker": "Speaker 38",
       "episode_count": 1,
@@ -1114,7 +1114,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_362294",
+      "id": "cand_648969",
       "suggested_name": "Natalie",
       "raw_speaker": "Speaker 21",
       "episode_count": 1,
@@ -1134,7 +1134,7 @@
       ]
     },
     {
-      "id": "cand_865955",
+      "id": "cand_166535",
       "suggested_name": "Gabe",
       "raw_speaker": "Speaker 50",
       "episode_count": 1,
@@ -1146,7 +1146,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_106663",
+      "id": "cand_734656",
       "suggested_name": "Lana",
       "raw_speaker": "Speaker 7",
       "episode_count": 1,
@@ -1180,7 +1180,7 @@
       ]
     },
     {
-      "id": "cand_237218",
+      "id": "cand_44364",
       "suggested_name": "Base",
       "raw_speaker": "Speaker 339",
       "episode_count": 1,
@@ -1192,7 +1192,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_78246",
+      "id": "cand_352157",
       "suggested_name": "Nightlife",
       "raw_speaker": "Speaker 526",
       "episode_count": 1,
@@ -1204,7 +1204,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_627376",
+      "id": "cand_153643",
       "suggested_name": "Mortal",
       "raw_speaker": "Speaker 1180",
       "episode_count": 1,
@@ -1216,7 +1216,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_339144",
+      "id": "cand_98807",
       "suggested_name": "Panda",
       "raw_speaker": "Speaker 6",
       "episode_count": 1,
@@ -1236,7 +1236,7 @@
       ]
     },
     {
-      "id": "cand_364001",
+      "id": "cand_853587",
       "suggested_name": "Glamophilish",
       "raw_speaker": "Speaker 57",
       "episode_count": 1,
@@ -1248,7 +1248,7 @@
       "sample_clips": []
     },
     {
-      "id": "cand_458875",
+      "id": "cand_452580",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1282,7 +1282,7 @@
       ]
     },
     {
-      "id": "cand_388298",
+      "id": "cand_938719",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1316,7 +1316,7 @@
       ]
     },
     {
-      "id": "cand_410152",
+      "id": "cand_942937",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1350,7 +1350,7 @@
       ]
     },
     {
-      "id": "cand_12283",
+      "id": "cand_421923",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1384,7 +1384,7 @@
       ]
     },
     {
-      "id": "cand_683597",
+      "id": "cand_187918",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1418,7 +1418,7 @@
       ]
     },
     {
-      "id": "cand_594211",
+      "id": "cand_190321",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 1",
       "episode_count": 1,
@@ -1452,7 +1452,7 @@
       ]
     },
     {
-      "id": "cand_885845",
+      "id": "cand_679219",
       "suggested_name": "Unidentified Speaker",
       "raw_speaker": "Speaker 6",
       "episode_count": 1,
