@@ -65,6 +65,20 @@ export function canAttemptChunkReload(
   }
 }
 
+let chunkReloadInProgress = false;
+
+/**
+ * Returns true if this page execution has already triggered an automatic reload
+ * for a stale chunk error (so error boundaries stay quiet while the browser unloads).
+ */
+export function isChunkReloadInProgress(): boolean {
+  return chunkReloadInProgress;
+}
+
+export function resetChunkReloadInProgressForTest(): void {
+  chunkReloadInProgress = false;
+}
+
 /**
  * Triggers at most one automatic page reload per cooldown window for stale chunk errors.
  * Fails closed when sessionStorage is unavailable so it can never cause a reload loop.
@@ -91,6 +105,12 @@ export function tryReloadForStaleChunk(options?: {
     return false;
   }
 
-  reload();
+  chunkReloadInProgress = true;
+  try {
+    reload();
+  } catch {
+    chunkReloadInProgress = false;
+    return false;
+  }
   return true;
 }

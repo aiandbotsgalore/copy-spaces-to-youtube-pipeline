@@ -1,7 +1,7 @@
 import React, { Component } from 'react';
 import * as Sentry from '@sentry/react';
 import { AlertCircle } from 'lucide-react';
-import { isStaleChunkError } from '../utils/chunkRecovery';
+import { isChunkReloadInProgress, isStaleChunkError } from '../utils/chunkRecovery';
 
 interface OverlayErrorBoundaryProps {
   children: React.ReactNode;
@@ -30,6 +30,9 @@ export class OverlayErrorBoundary extends Component<
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     const overlayName = this.props.name || 'overlay';
     const staleChunk = isStaleChunkError(error);
+    if (staleChunk && isChunkReloadInProgress()) {
+      return;
+    }
     console.error(`[OverlayErrorBoundary:${overlayName}]`, error, info);
     Sentry.captureException(error, {
       tags: {

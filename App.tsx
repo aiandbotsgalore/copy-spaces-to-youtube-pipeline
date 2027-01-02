@@ -16,7 +16,11 @@ import { ConfigProvider, useConfig, DEFAULT_CONFIG } from './contexts/ConfigCont
 import { AuthProvider, useCloudAuth } from './contexts/AuthContext';
 import { DialogProvider, useDialog } from './contexts/DialogContext';
 import { OverlayErrorBoundary } from './components/OverlayErrorBoundary';
-import { isStaleChunkError, tryReloadForStaleChunk } from './utils/chunkRecovery';
+import {
+  isChunkReloadInProgress,
+  isStaleChunkError,
+  tryReloadForStaleChunk,
+} from './utils/chunkRecovery';
 import { CopilotCommandPalette } from './components/copilot/CopilotCommandPalette';
 import { GlobalTooltipProvider, useTooltipSettings } from './components/GlobalTooltipLayer';
 import { WelcomeSetupModal, WELCOME_DISMISSED_KEY } from './components/WelcomeSetupModal';
@@ -107,6 +111,7 @@ import {
 interface ErrorBoundaryProps {
   children: React.ReactNode;
   activePanel?: string;
+  fullScreen?: boolean;
   onReset?: () => void;
 }
 
@@ -123,12 +128,16 @@ class PanelErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryStat
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error, autoReloading: false };
+    return {
+      hasError: true,
+      error,
+      autoReloading: isStaleChunkError(error) && isChunkReloadInProgress(),
+    };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     const staleChunk = isStaleChunkError(error);
-    if (staleChunk && tryReloadForStaleChunk()) {
+    if (staleChunk && (isChunkReloadInProgress() || tryReloadForStaleChunk())) {
       this.setState({ autoReloading: true });
       return;
     }
@@ -159,12 +168,15 @@ class PanelErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryStat
   render() {
     if (this.state.hasError) {
       const staleChunk = isStaleChunkError(this.state.error);
+      const containerClass = this.props.fullScreen
+        ? 'min-h-screen flex flex-col items-center justify-center p-8 text-center bg-[#020617] text-slate-200'
+        : 'flex-1 flex flex-col items-center justify-center p-8 text-center bg-slate-950 text-slate-200';
       if (this.state.autoReloading) {
         return (
           <div
             role="status"
             aria-live="polite"
-            className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-slate-950 text-slate-200"
+            className={containerClass}
           >
             <Loader2 className="w-8 h-8 text-indigo-400 animate-spin mb-3" aria-hidden="true" />
             <h2 className="text-lg font-bold text-white mb-1">Updating SpacePipe...</h2>
@@ -177,7 +189,7 @@ class PanelErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryStat
       return (
         <div
           role="alert"
-          className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-slate-950 text-slate-200"
+          className={containerClass}
         >
           <div className="w-16 h-16 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4">
             <Flame size={28} aria-hidden="true" />
@@ -773,28 +785,30 @@ function AppContent() {
     }
     return (
       <>
-        <Suspense
-          fallback={
-            <div className="min-h-screen bg-[#020617] flex items-center justify-center">
-              <Loader2 className="w-7 h-7 text-indigo-400 animate-spin" />
-            </div>
-          }
-        >
-          <PublicLandingPage
-            cloudAuthConfigured={cloudAuthConfigured}
-            onOpenAuthModal={openAuthModal}
-            onEnterWorkspace={handleEnterWorkspaceFromLanding}
-            onOpenSelfHost={() => {
-              setAdvancedGitHubEnabled(true);
-              setSettingsExpanded(true);
-              setLandingDismissed(true);
-              setActivePanelState('github');
-              syncHashWithPanel('github');
-              setCurrentHash('#github');
-            }}
-            onOpenLegal={(tab) => setLegalModalState({ open: true, tab })}
-          />
-        </Suspense>
+        <PanelErrorBoundary activePanel="landing" fullScreen>
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-[#020617] flex items-center justify-center">
+                <Loader2 className="w-7 h-7 text-indigo-400 animate-spin" />
+              </div>
+            }
+          >
+            <PublicLandingPage
+              cloudAuthConfigured={cloudAuthConfigured}
+              onOpenAuthModal={openAuthModal}
+              onEnterWorkspace={handleEnterWorkspaceFromLanding}
+              onOpenSelfHost={() => {
+                setAdvancedGitHubEnabled(true);
+                setSettingsExpanded(true);
+                setLandingDismissed(true);
+                setActivePanelState('github');
+                syncHashWithPanel('github');
+                setCurrentHash('#github');
+              }}
+              onOpenLegal={(tab) => setLegalModalState({ open: true, tab })}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
         <CloudAuthModal
           isOpen={authModalOpen}
           configured={cloudAuthConfigured}

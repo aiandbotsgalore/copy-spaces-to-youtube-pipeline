@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   STALE_CHUNK_RELOAD_COOLDOWN_MS,
   STALE_CHUNK_RELOAD_KEY,
+  isChunkReloadInProgress,
   isStaleChunkError,
+  resetChunkReloadInProgressForTest,
   tryReloadForStaleChunk,
 } from '../chunkRecovery';
 
@@ -18,6 +20,10 @@ function createMemoryStorage() {
 }
 
 describe('chunkRecovery', () => {
+  beforeEach(() => {
+    resetChunkReloadInProgressForTest();
+  });
+
   it('recognizes stale dynamic import and MIME mismatch errors across browsers', () => {
     expect(isStaleChunkError(new TypeError('Failed to fetch dynamically imported module: https://spacepipe.app/assets/RSSPreview-123.js'))).toBe(true);
     expect(isStaleChunkError(new Error('error loading dynamically imported module: /assets/app.js'))).toBe(true);
@@ -106,5 +112,27 @@ describe('chunkRecovery', () => {
 
     expect(tryReloadForStaleChunk({ storage, reload, now: 1_700_000_000_000 })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(isChunkReloadInProgress()).toBe(true);
+  });
+
+  it('tracks in-page reload state and resets if reload throws', () => {
+    const storage = createMemoryStorage();
+    expect(isChunkReloadInProgress()).toBe(false);
+
+    const failingReload = vi.fn(() => {
+      throw new Error('Reload blocked');
+    });
+    expect(tryReloadForStaleChunk({ storage, reload: failingReload, now: 1_700_000_000_000 })).toBe(false);
+    expect(isChunkReloadInProgress()).toBe(false);
+
+    const okReload = vi.fn();
+    expect(
+      tryReloadForStaleChunk({
+        storage,
+        reload: okReload,
+        now: 1_700_000_000_000 + STALE_CHUNK_RELOAD_COOLDOWN_MS,
+      })
+    ).toBe(true);
+    expect(isChunkReloadInProgress()).toBe(true);
   });
 });
