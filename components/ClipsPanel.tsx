@@ -977,7 +977,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                 className="bg-slate-900/50 border border-slate-800/90 rounded-xl overflow-hidden transition-all shadow-sm"
               >
                 {/* Episode Accordion Header */}
-                <div className="flex items-center justify-between p-4 bg-slate-900/80 hover:bg-slate-850/90 transition-colors border-b border-slate-800/60 flex-wrap sm:flex-nowrap gap-3">
+                <div className="flex items-center justify-between p-4 bg-slate-900/80 hover:bg-slate-800/70 transition-colors border-b border-slate-800/60 flex-wrap sm:flex-nowrap gap-3">
                   <button
                     type="button"
                     aria-expanded={isExpanded}
@@ -1152,7 +1152,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                   return (
                     <tr
                       key={cKey || idx}
-                      className={`hover:bg-slate-850/70 transition-colors group ${
+                      className={`hover:bg-slate-800/60 transition-colors group ${
                         isThisPlaying ? 'bg-indigo-950/40 text-white font-medium' : ''
                       }`}
                     >
@@ -1391,7 +1391,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                   type="button"
                   onClick={handleCycleClipSpeed}
                   aria-label={`Playback speed ${clipSpeed}x. Click to cycle speed`}
-                  className="min-h-[36px] sm:min-h-0 px-2 py-0.5 bg-slate-900 hover:bg-slate-850 text-indigo-300 border border-slate-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
+                  className="min-h-[36px] sm:min-h-0 px-2 py-0.5 bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                   title="Cycle Playback Speed"
                 >
                   <Gauge size={10} aria-hidden="true" />
@@ -1457,7 +1457,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
               <button
                 type="button"
                 onClick={() => setShortModalClip(activeClip)}
-                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-pink-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400/70"
+                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-pink-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400/70"
                 title="Create 9:16 Social Short Video"
                 aria-label="Create 9:16 Social Short Video"
               >
@@ -1468,7 +1468,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                 href={getAudioUrl(activeClip)}
                 download
                 aria-label={`Download ${activeClip.title} MP3`}
-                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-emerald-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-emerald-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
                 title="Download MP3"
               >
                 <Download size={15} aria-hidden="true" />
@@ -1478,7 +1478,7 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
                 type="button"
                 onClick={() => handleCopyQuote(activeClipKey, activeClip.transcript_snippet)}
                 aria-label={`Copy quote snippet from ${activeClip.title}`}
-                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-indigo-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
+                className="p-2.5 sm:p-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-indigo-400 border border-slate-800 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 title="Copy Quote Snippet"
               >
                 {copiedId === activeClipKey ? <Check size={15} className="text-emerald-400" aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
@@ -1487,36 +1487,40 @@ const CatalogClipsPanel: React.FC<ClipsPanelProps> = ({ config }) => {
           </div>
         </div>
       )}
-      <AvatarCropModal
-        file={avatarCrop?.file || null}
-        speakerName={avatarCrop?.speaker || ''}
-        onCancel={() => setAvatarCrop(null)}
-        onConfirm={blob => {
-          const speaker = avatarCrop?.speaker;
-          setAvatarCrop(null);
-          if (speaker) void savePhotoForSpeaker(speaker, blob);
-        }}
-      />
-            {/* EchoMimicV3 Cloud Talking Avatar Modal */}
-      <AvatarModal
-        clip={avatarModalClip}
-        onClose={() => {
-          setAvatarModalClip(null);
-          setAvatarDispatchStatus(null);
-        }}
-        speakerAvatarMap={speakerAvatarMap}
-        onUploadPhotoForSpeaker={handleUploadPhotoForSpeaker}
-        uploadingSpeakerAvatar={uploadingSpeakerAvatar}
-        avatarLayoutMode={avatarLayoutMode}
-        setAvatarLayoutMode={setAvatarLayoutMode}
-        avatarRatio={avatarRatio}
-        setAvatarRatio={setAvatarRatio}
-        avatarDispatchStatus={avatarDispatchStatus}
-        isDispatchingAvatar={isDispatchingAvatar}
-        onDispatchAvatar={handleDispatchAvatar}
-        owner={owner}
-        repo={repo}
-      />
+      {!__PUBLIC_BUILD__ && (
+        <>
+          <AvatarCropModal
+            file={avatarCrop?.file || null}
+            speakerName={avatarCrop?.speaker || ''}
+            onCancel={() => setAvatarCrop(null)}
+            onConfirm={blob => {
+              const speaker = avatarCrop?.speaker;
+              setAvatarCrop(null);
+              if (speaker) void savePhotoForSpeaker(speaker, blob);
+            }}
+          />
+          {/* EchoMimicV3 Cloud Talking Avatar Modal */}
+          <AvatarModal
+            clip={avatarModalClip}
+            onClose={() => {
+              setAvatarModalClip(null);
+              setAvatarDispatchStatus(null);
+            }}
+            speakerAvatarMap={speakerAvatarMap}
+            onUploadPhotoForSpeaker={handleUploadPhotoForSpeaker}
+            uploadingSpeakerAvatar={uploadingSpeakerAvatar}
+            avatarLayoutMode={avatarLayoutMode}
+            setAvatarLayoutMode={setAvatarLayoutMode}
+            avatarRatio={avatarRatio}
+            setAvatarRatio={setAvatarRatio}
+            avatarDispatchStatus={avatarDispatchStatus}
+            isDispatchingAvatar={isDispatchingAvatar}
+            onDispatchAvatar={handleDispatchAvatar}
+            owner={owner}
+            repo={repo}
+          />
+        </>
+      )}
       {shortModalClip && (
         <SocialShortModal
           clip={shortModalClip}
