@@ -137,10 +137,10 @@ export const SetupProgressBar: React.FC<SetupProgressBarProps> = ({
           <button
             type="button"
             onClick={() => onNavigate(nextAction.target)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             <span>{nextAction.label}</span>
-            <ArrowRight size={13} />
+            <ArrowRight size={13} aria-hidden="true" />
           </button>
         )}
       </div>
@@ -157,7 +157,7 @@ export const SetupProgressBar: React.FC<SetupProgressBarProps> = ({
                 disabled={!clickable}
                 onClick={() => onNavigate?.(step.target)}
                 aria-current={isCurrent ? 'step' : undefined}
-                className={`w-full h-full text-left p-2.5 rounded-lg border transition-colors ${
+                className={`w-full h-full text-left p-2.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   clickable ? 'cursor-pointer' : 'cursor-default'
                 } ${
                   isCurrent
@@ -177,7 +177,14 @@ export const SetupProgressBar: React.FC<SetupProgressBarProps> = ({
                           : 'bg-slate-800 text-slate-400'
                     }`}
                   >
-                    {step.done ? <CheckCircle2 size={13} /> : step.number}
+                    {step.done ? (
+                      <>
+                        <CheckCircle2 size={13} aria-hidden="true" />
+                        <span className="sr-only">Completed: </span>
+                      </>
+                    ) : (
+                      step.number
+                    )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p
@@ -252,7 +259,7 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
       >
         <div className="flex items-start gap-3 min-w-0">
           <div className="mt-0.5">
-            <Cloud size={18} className="text-indigo-300 shrink-0" />
+            <Cloud size={18} aria-hidden="true" className="text-indigo-300 shrink-0" />
           </div>
           <div className="min-w-0 space-y-1">
             <p className="text-sm font-semibold text-white leading-snug">
@@ -273,10 +280,10 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
               openAuthModal();
             }
           }}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 shadow-sm"
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <span>Sign in Free with Google</span>
-          <ArrowRight size={14} />
+          <ArrowRight size={14} aria-hidden="true" />
         </button>
       </div>
     );
@@ -290,14 +297,14 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
   let toneClasses: string;
 
   if (!status.step1Done) {
-    icon = <Github size={18} className="text-indigo-300 shrink-0" />;
+    icon = <Github size={18} aria-hidden="true" className="text-indigo-300 shrink-0" />;
     headline = `Step 1 of 3: Connect your GitHub account to unlock ${featureLabel}.`;
     detail = 'Sign in with a free GitHub account so SpacePipe has a safe place to store your archived Spaces and podcast feed.';
     ctaLabel = 'Connect GitHub';
     target = 'github';
     toneClasses = 'bg-indigo-500/10 border-indigo-500/30';
   } else if (!status.step2Done) {
-    icon = <FolderGit2 size={18} className="text-amber-300 shrink-0" />;
+    icon = <FolderGit2 size={18} aria-hidden="true" className="text-amber-300 shrink-0" />;
     headline = status.username
       ? `GitHub is connected as @${status.username}! Next (Step 2 of 3): Choose which repository will store your archived Spaces.`
       : 'GitHub is connected! Next (Step 2 of 3): Choose which repository will store your archived Spaces.';
@@ -306,7 +313,7 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
     target = 'config';
     toneClasses = 'bg-amber-500/10 border-amber-500/30';
   } else {
-    icon = <Rocket size={18} className="text-emerald-300 shrink-0" />;
+    icon = <Rocket size={18} aria-hidden="true" className="text-emerald-300 shrink-0" />;
     headline = `Almost ready! Final setup step (Step 3 of 3): Install SpacePipe's workflow files into ${status.repoSlug} so ${featureLabel} can run.`;
     detail = 'One click automatically adds the Space downloader, transcriber, and podcast RSS setup to your repository.';
     ctaLabel = 'Run 1-Click Install';
@@ -332,10 +339,10 @@ export const SetupNeededBanner: React.FC<SetupNeededBannerProps> = ({
         <button
           type="button"
           onClick={() => onNavigate(target)}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 shadow-sm"
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <span>{ctaLabel}</span>
-          <ArrowRight size={14} />
+          <ArrowRight size={14} aria-hidden="true" />
         </button>
       )}
     </div>
@@ -364,7 +371,7 @@ export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
     className="flex flex-col items-center justify-center py-10 px-6 text-center bg-slate-900 border border-slate-800 rounded-xl space-y-3"
   >
     <div className="w-10 h-10 rounded-full bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center">
-      <Zap size={18} className="text-indigo-400" />
+      <Zap size={18} aria-hidden="true" className="text-indigo-400" />
     </div>
     <div className="space-y-1 max-w-md">
       <p className="text-sm font-semibold text-white">You&apos;re all set!</p>
@@ -377,10 +384,10 @@ export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
         <button
           type="button"
           onClick={onFocusQuickIngest}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <span>Paste a Space Link</span>
-          <ArrowRight size={13} />
+          <ArrowRight size={13} aria-hidden="true" />
         </button>
       )}
       {onRunHealthTest && (
@@ -388,7 +395,7 @@ export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
           type="button"
           onClick={onRunHealthTest}
           disabled={healthTestState === 'running'}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
         >
           <span>
             {healthTestState === 'running'
@@ -403,7 +410,7 @@ export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
         <button
           type="button"
           onClick={onSetupAutoWatch}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <span>Set up Auto-Watch (Zero cookies)</span>
         </button>
@@ -414,7 +421,7 @@ export const FirstSpaceNudge: React.FC<FirstSpaceNudgeProps> = ({
         href={repoActionsUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-xs text-emerald-300 hover:text-emerald-200 underline underline-offset-2 font-medium"
+        className="inline-flex items-center min-h-[36px] sm:min-h-0 text-xs text-emerald-300 hover:text-emerald-200 underline underline-offset-2 font-medium rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
       >
         Watch your 30-second pipeline test in GitHub Actions →
       </a>

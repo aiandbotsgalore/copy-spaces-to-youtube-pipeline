@@ -21,6 +21,11 @@ export interface TranscriptExportBarProps {
   setAudioZipError: (msg: string | null) => void;
 }
 
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
 export const TranscriptExportBar: React.FC<TranscriptExportBarProps> = ({
   speakerZipProgress,
   speakerZipSuccess,
@@ -37,22 +42,36 @@ export const TranscriptExportBar: React.FC<TranscriptExportBarProps> = ({
     return null;
   }
 
+  const speakerPct = speakerZipProgress ? clampPercent(speakerZipProgress.percent) : 0;
+  const audioPct = audioZipProgress ? clampPercent(audioZipProgress.percent) : 0;
+
   return (
     <div className="space-y-2 flex-shrink-0 px-4 md:px-8 py-2">
       {/* Speaker Zip Progress Status Bar */}
       {speakerZipProgress && (
-        <div className="p-3 bg-emerald-950/70 border border-emerald-500/40 rounded-xl text-xs text-emerald-200 shadow-lg space-y-2">
-          <div className="flex items-center justify-between font-semibold">
-            <span className="flex items-center gap-2">
-              <Loader size={13} className="animate-spin text-emerald-400" />
-              <span>{speakerZipProgress.currentTitle}</span>
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3 bg-emerald-950/70 border border-emerald-500/40 rounded-xl text-xs text-emerald-200 shadow-lg space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold">
+            <span className="flex items-center gap-2 min-w-0">
+              <Loader size={13} aria-hidden="true" className="animate-spin text-emerald-400 flex-shrink-0" />
+              <span className="truncate">{speakerZipProgress.currentTitle}</span>
             </span>
-            <span className="text-emerald-400 font-mono">{speakerZipProgress.percent}%</span>
+            <span className="text-emerald-400 font-mono flex-shrink-0">{speakerPct}%</span>
           </div>
-          <div className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden">
+          <div
+            role="progressbar"
+            aria-label={speakerZipProgress.currentTitle || 'Transcript ZIP export progress'}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={speakerPct}
+            className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden"
+          >
             <div
               className="bg-emerald-500 h-full transition-all duration-200"
-              style={{ width: `${speakerZipProgress.percent}%` }}
+              style={{ width: `${speakerPct}%` }}
             />
           </div>
         </div>
@@ -60,44 +79,72 @@ export const TranscriptExportBar: React.FC<TranscriptExportBarProps> = ({
 
       {/* Speaker Zip Success Banner */}
       {speakerZipSuccess && (
-        <div className="flex items-center justify-between p-3 bg-emerald-950/60 border border-emerald-500/30 rounded-xl text-xs text-emerald-200 shadow-md">
-          <span className="flex items-center gap-2 font-medium">
-            <CheckCircle2 size={14} className="text-emerald-400" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 p-3 bg-emerald-950/60 border border-emerald-500/30 rounded-xl text-xs text-emerald-200 shadow-md"
+        >
+          <span className="flex items-center gap-2 font-medium min-w-0">
+            <CheckCircle2 size={14} aria-hidden="true" className="text-emerald-400 flex-shrink-0" />
             <span>{speakerZipSuccess}</span>
           </span>
-          <button onClick={() => setSpeakerZipSuccess(null)} className="text-emerald-400 hover:text-white p-1 cursor-pointer">
-            <X size={13} />
+          <button
+            type="button"
+            aria-label="Dismiss transcript export notice"
+            onClick={() => setSpeakerZipSuccess(null)}
+            className="inline-flex items-center justify-center min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 text-emerald-400 hover:text-white p-1.5 sm:p-1 rounded cursor-pointer flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          >
+            <X size={13} aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Speaker Zip Error Banner */}
       {speakerZipError && (
-        <div className="flex items-center justify-between p-3 bg-rose-950/60 border border-rose-500/30 rounded-xl text-xs text-rose-200 shadow-md">
-          <span className="flex items-center gap-2 font-medium">
-            <AlertCircle size={14} className="text-rose-400" />
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 p-3 bg-rose-950/60 border border-rose-500/30 rounded-xl text-xs text-rose-200 shadow-md"
+        >
+          <span className="flex items-center gap-2 font-medium min-w-0">
+            <AlertCircle size={14} aria-hidden="true" className="text-rose-400 flex-shrink-0" />
             <span>{speakerZipError}</span>
           </span>
-          <button onClick={() => setSpeakerZipError(null)} className="text-rose-400 hover:text-white p-1 cursor-pointer">
-            <X size={13} />
+          <button
+            type="button"
+            aria-label="Dismiss transcript export error"
+            onClick={() => setSpeakerZipError(null)}
+            className="inline-flex items-center justify-center min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 text-rose-400 hover:text-white p-1.5 sm:p-1 rounded cursor-pointer flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          >
+            <X size={13} aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Audio Zip Progress Status Bar */}
       {audioZipProgress && (
-        <div className="p-3 bg-emerald-950/70 border border-emerald-500/40 rounded-xl text-xs text-emerald-200 shadow-lg space-y-2">
-          <div className="flex items-center justify-between font-semibold">
-            <span className="flex items-center gap-2">
-              <Loader size={13} className="animate-spin text-emerald-400" />
-              <span>{audioZipProgress.currentTitle}</span>
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3 bg-emerald-950/70 border border-emerald-500/40 rounded-xl text-xs text-emerald-200 shadow-lg space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold">
+            <span className="flex items-center gap-2 min-w-0">
+              <Loader size={13} aria-hidden="true" className="animate-spin text-emerald-400 flex-shrink-0" />
+              <span className="truncate">{audioZipProgress.currentTitle}</span>
             </span>
-            <span className="text-emerald-400 font-mono">{audioZipProgress.percent}%</span>
+            <span className="text-emerald-400 font-mono flex-shrink-0">{audioPct}%</span>
           </div>
-          <div className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden">
+          <div
+            role="progressbar"
+            aria-label={audioZipProgress.currentTitle || 'Audio ZIP export progress'}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={audioPct}
+            className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden"
+          >
             <div
               className="bg-emerald-500 h-full transition-all duration-300"
-              style={{ width: `${audioZipProgress.percent}%` }}
+              style={{ width: `${audioPct}%` }}
             />
           </div>
         </div>
@@ -105,26 +152,43 @@ export const TranscriptExportBar: React.FC<TranscriptExportBarProps> = ({
 
       {/* Audio Zip Success Banner */}
       {audioZipSuccess && (
-        <div className="flex items-center justify-between p-3 bg-emerald-950/60 border border-emerald-500/30 rounded-xl text-xs text-emerald-200 shadow-md">
-          <span className="flex items-center gap-2 font-medium">
-            <CheckCircle2 size={14} className="text-emerald-400" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 p-3 bg-emerald-950/60 border border-emerald-500/30 rounded-xl text-xs text-emerald-200 shadow-md"
+        >
+          <span className="flex items-center gap-2 font-medium min-w-0">
+            <CheckCircle2 size={14} aria-hidden="true" className="text-emerald-400 flex-shrink-0" />
             <span>{audioZipSuccess}</span>
           </span>
-          <button onClick={() => setAudioZipSuccess(null)} className="text-emerald-400 hover:text-white p-1 cursor-pointer">
-            <X size={13} />
+          <button
+            type="button"
+            aria-label="Dismiss audio export notice"
+            onClick={() => setAudioZipSuccess(null)}
+            className="inline-flex items-center justify-center min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 text-emerald-400 hover:text-white p-1.5 sm:p-1 rounded cursor-pointer flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          >
+            <X size={13} aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Audio Zip Error Banner */}
       {audioZipError && (
-        <div className="flex items-center justify-between p-3 bg-rose-950/60 border border-rose-500/30 rounded-xl text-xs text-rose-200 shadow-md">
-          <span className="flex items-center gap-2 font-medium">
-            <AlertCircle size={14} className="text-rose-400" />
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 p-3 bg-rose-950/60 border border-rose-500/30 rounded-xl text-xs text-rose-200 shadow-md"
+        >
+          <span className="flex items-center gap-2 font-medium min-w-0">
+            <AlertCircle size={14} aria-hidden="true" className="text-rose-400 flex-shrink-0" />
             <span>{audioZipError}</span>
           </span>
-          <button onClick={() => setAudioZipError(null)} className="text-rose-400 hover:text-white p-1 cursor-pointer">
-            <X size={13} />
+          <button
+            type="button"
+            aria-label="Dismiss audio export error"
+            onClick={() => setAudioZipError(null)}
+            className="inline-flex items-center justify-center min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 text-rose-400 hover:text-white p-1.5 sm:p-1 rounded cursor-pointer flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          >
+            <X size={13} aria-hidden="true" />
           </button>
         </div>
       )}
