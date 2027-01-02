@@ -2658,6 +2658,33 @@
     ]
   },
   {
+    "release_id": 499047973,
+    "release_tag": "20261226_1jPyBAkvbjAQrO",
+    "title": "aRevoot 2026-12-27 00:47",
+    "published_at": "2026-12-27T01:17:15Z",
+    "episode_date": "2026-12-26",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261226_1jPyBAkvbjAQrO/20261226_1jPyBAkvbjAQrO_aRevoot_2026-12-27_00_47.m4a",
+    "segment_count": 421,
+    "body": "- **Space Title:** aRevoot 2026-12-27 00:47\n- **Duration:** 00:26:49\n- **Processed:** 20261226_1jPyBAkvbjAQrO\n- **Source ID:** 1jPyBAkvbjAQrO\n\n---\nMETADATA::DURATION::00:26:49\nMETADATA::SOURCE_ID::1jPyBAkvbjAQrO\nMETADATA::EPISODE_DATE::20261226\nMETADATA::HOST::nofairuse\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 1609,
+    "host_handle": "nofairuse",
+    "speakers": [
+      "Speaker 1",
+      "Speaker 10",
+      "Speaker 11",
+      "Speaker 12",
+      "Speaker 13",
+      "Speaker 2",
+      "Speaker 3",
+      "Speaker 4",
+      "Speaker 5",
+      "Speaker 6",
+      "Speaker 7",
+      "Speaker 8",
+      "Speaker 9"
+    ]
+  },
+  {
     "release_id": 498851513,
     "release_tag": "20261226_1dKWdYMOXaoOak",
     "title": "Gltichen 2026-12-26 20:56",
