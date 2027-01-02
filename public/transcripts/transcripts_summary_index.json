@@ -2658,6 +2658,21 @@
     ]
   },
   {
+    "release_id": 498851513,
+    "release_tag": "20261226_1dKWdYMOXaoOak",
+    "title": "Gltichen 2026-12-26 20:56",
+    "published_at": "2026-12-26T20:56:27Z",
+    "episode_date": "2026-12-26",
+    "audio_url": "https://github.com/aiandbotsgalore/copy-spaces-to-youtube-pipeline/releases/download/20261226_1dKWdYMOXaoOak/20261226_1dKWdYMOXaoOak_Gltichen_2026-12-26_20_56.m4a",
+    "segment_count": 1,
+    "body": "- **Space Title:** Gltichen 2026-12-26 20:56\n- **Duration:** 00:00:12\n- **Processed:** 20261226_1dKWdYMOXaoOak\n- **Source ID:** 1dKWdYMOXaoOak\n\n---\nMETADATA::DURATION::00:00:12\nMETADATA::SOURCE_ID::1dKWdYMOXaoOak\nMETADATA::EPISODE_DATE::20261226\nMETADATA::HOST::nofairuse\nMETADATA::YOUTUBE_STATUS::UNLISTED\n",
+    "duration_sec": 12,
+    "host_handle": "nofairuse",
+    "speakers": [
+      "Speaker 1"
+    ]
+  },
+  {
     "release_id": 498163586,
     "release_tag": "20261226_1AMNgjzWyOrmmy",
     "title": "Post Christmas  2026-12-26 02:20",
