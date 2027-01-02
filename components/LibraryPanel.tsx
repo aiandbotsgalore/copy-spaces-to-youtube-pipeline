@@ -42,7 +42,7 @@ import EpisodeProgressBar from './EpisodeProgressBar';
 import { CloudBestClipsCard } from './CloudBestClipsCard';
 
 export type LibraryStatus = 'idle' | 'loading' | 'success' | 'error';
-type LibraryEvent = 'FETCH_START' | 'FETCH_SUCCESS' | 'FETCH_ERROR';
+type LibraryEvent = 'FETCH_START' | 'FETCH_SUCCESS' | 'FETCH_ERROR' | 'RESET';
 
 interface Props {
   config: EnhancedConfig;
@@ -103,11 +103,8 @@ function parseCloudTranscribeState(body: string | null): {
   };
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
 function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 KB';
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
@@ -151,17 +148,26 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
+  const userEpochRef = useRef(0);
+  const dispatchingRef = useRef(false);
+  const deletingRef = useRef(false);
+  const summaryBusyRef = useRef(false);
+  const applyingTitleRef = useRef(false);
+  const exportingRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       fetchSeqRef.current += 1;
+      userEpochRef.current += 1;
     };
   }, []);
 
   useEffect(() => {
     if (exportMenuId === null) return;
+    const firstItem = exportMenuContainerRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    firstItem?.focus();
     const onMouseDown = (e: MouseEvent) => {
       if (exportMenuContainerRef.current && !exportMenuContainerRef.current.contains(e.target as Node)) {
         setExportMenuId(null);
@@ -172,6 +178,8 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         setExportMenuId(null);
         const trigger = exportTriggerRef.current;
         if (trigger && document.contains(trigger)) trigger.focus();
+      } else if (e.key === 'Tab') {
+        setExportMenuId(null);
       }
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -182,9 +190,27 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     };
   }, [exportMenuId]);
 
+  const handleExportMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    );
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex = -1;
+    if (e.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+    else if (e.key === 'ArrowUp') nextIndex = currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = items.length - 1;
+    if (nextIndex === -1) return;
+    e.preventDefault();
+    items[nextIndex]?.focus();
+  };
+
   const handleGenerateSummary = async (release: Release, force = false) => {
     const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
-    if (!cloudSpaceId) return;
+    if (!cloudSpaceId || summaryBusyRef.current) return;
+    const epoch = userEpochRef.current;
+    summaryBusyRef.current = true;
     setExpandedSummaryId(release.id);
     setSummaryBusySpaceId(cloudSpaceId);
     setDispatchMsg(m => {
@@ -194,48 +220,60 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     });
     try {
       const res = await generateCloudSpaceSummary(cloudSpaceId, { force });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setSummariesBySpaceId(prev => ({ ...prev, [cloudSpaceId]: res.summary }));
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: force ? 'Summary & chapters updated.' : 'Summary & chapters ready.' },
       }));
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: (err as Error).message || 'Could not generate summary right now.', isError: true },
       }));
     } finally {
-      if (mountedRef.current) setSummaryBusySpaceId(null);
+      if (epoch === userEpochRef.current) {
+        summaryBusyRef.current = false;
+        if (mountedRef.current) setSummaryBusySpaceId(null);
+      }
     }
   };
 
   const handleApplySuggestedTitle = async (release: Release, suggestedTitle: string) => {
     const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
     const trimmed = suggestedTitle.trim();
-    if (!cloudSpaceId || !trimmed) return;
+    if (!cloudSpaceId || !trimmed || applyingTitleRef.current) return;
+    const epoch = userEpochRef.current;
+    applyingTitleRef.current = true;
     setApplyingTitleSpaceId(cloudSpaceId);
     try {
       await updateCloudSpace(cloudSpaceId, { title: trimmed });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setReleases(prev => prev.map(r => (r.id === release.id ? { ...r, name: trimmed } : r)));
       setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Episode title updated.' } }));
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: (err as Error).message || 'Could not update title.', isError: true },
       }));
     } finally {
-      if (mountedRef.current) setApplyingTitleSpaceId(null);
+      if (epoch === userEpochRef.current) {
+        applyingTitleRef.current = false;
+        if (mountedRef.current) setApplyingTitleSpaceId(null);
+      }
     }
   };
 
   const handleExportCloudTranscript = async (release: Release, format: TranscriptExportFormat) => {
     const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
-    if (!cloudSpaceId) return;
+    if (!cloudSpaceId || exportingRef.current) return;
+    const epoch = userEpochRef.current;
+    exportingRef.current = true;
+    const trigger = exportTriggerRef.current;
     setExportMenuId(null);
+    if (trigger && document.contains(trigger)) trigger.focus();
     setExportingId(release.id);
     setDispatchMsg(m => {
       const next = { ...m };
@@ -244,6 +282,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     });
     try {
       const rawText = await fetchCloudTranscriptText(cloudSpaceId);
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       if (!rawText) throw new Error('Transcript is not available yet.');
       const parsed = parseTranscriptPayload(rawText);
       if (!parsed.utterances.length) throw new Error('This transcript has no speech turns to export.');
@@ -268,16 +307,19 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         },
       });
       triggerBlobDownload(new Blob([file.content], { type: file.mimeType }), file.filename);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: `Downloaded .${format} transcript.` } }));
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setDispatchMsg(m => ({
         ...m,
         [release.id]: { text: (err as Error).message || 'Could not export transcript.', isError: true },
       }));
     } finally {
-      if (mountedRef.current) setExportingId(null);
+      if (epoch === userEpochRef.current) {
+        exportingRef.current = false;
+        if (mountedRef.current) setExportingId(null);
+      }
     }
   };
 
@@ -288,9 +330,9 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         initial: 'idle',
         states: {
           idle: { FETCH_START: 'loading' },
-          loading: { FETCH_SUCCESS: 'success', FETCH_ERROR: 'error' },
-          success: { FETCH_START: 'loading' },
-          error: { FETCH_START: 'loading' },
+          loading: { FETCH_SUCCESS: 'success', FETCH_ERROR: 'error', RESET: 'idle' },
+          success: { FETCH_START: 'loading', RESET: 'idle' },
+          error: { FETCH_START: 'loading', RESET: 'idle' },
         },
         onTransition: (_from, to) => {
           if (mountedRef.current) setStatus(to);
@@ -372,7 +414,38 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     const nextId = cloudUser?.id ?? null;
     if (prevCloudUserIdRef.current !== nextId) {
       prevCloudUserIdRef.current = nextId;
-      fetchLibrary();
+      userEpochRef.current += 1;
+      fetchSeqRef.current += 1;
+      dispatchingRef.current = false;
+      deletingRef.current = false;
+      summaryBusyRef.current = false;
+      applyingTitleRef.current = false;
+      exportingRef.current = false;
+      setReleases([]);
+      setSummariesBySpaceId({});
+      setLoaded(false);
+      setError('');
+      setDispatching(null);
+      setDispatchMsg({});
+      setActiveCloudJobs(new Set());
+      setActiveDownloadJobs(new Set());
+      setSearch('');
+      setConfirmRerun(null);
+      setConfirmDeleteId(null);
+      setExportMenuId(null);
+      setExportingId(null);
+      setExpandedSummaryId(null);
+      setExpandedBestClipsId(null);
+      setSummaryBusySpaceId(null);
+      setApplyingTitleSpaceId(null);
+      setDupMode(false);
+      setDupGroups([]);
+      setSelected(new Set());
+      setDeleting(false);
+      setDeleteProgress({ done: 0, total: 0 });
+      setDeleteError('');
+      machineRef.current.send('RESET');
+      void fetchLibrary();
     }
   }, [cloudUser?.id, fetchLibrary]);
 
@@ -434,18 +507,17 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   useEffect(() => {
     if (!cloudUser || !hasInFlightCloudWork) return;
     let cancelled = false;
+    const epoch = userEpochRef.current;
     const timer = window.setInterval(async () => {
       try {
         const cloudSpaces = await listCloudSpaces();
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current || epoch !== userEpochRef.current) return;
         const visibleSpaces = cloudSpaces.filter(s => !(s.status === 'failed' && (!s.parts || s.parts.length === 0)));
-        setSummariesBySpaceId(prev => {
-          const next = { ...prev };
-          for (const s of visibleSpaces) {
-            if (s.summary) next[s.id] = s.summary;
-          }
-          return next;
-        });
+        const nextSummaries: Record<string, CloudEpisodeSummary> = {};
+        for (const s of visibleSpaces) {
+          if (s.summary) nextSummaries[s.id] = s.summary;
+        }
+        setSummariesBySpaceId(nextSummaries);
         const mapped = sortReleasesByRecordedDate(visibleSpaces.map(cloudSpaceToRelease), 'desc');
         setReleases(mapped);
         const completedTrIds = new Set<number>();
@@ -525,7 +597,9 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
   };
 
   const handleBulkDelete = async () => {
-    if (deleting || selected.size === 0) return;
+    if (deletingRef.current || deleting || selected.size === 0) return;
+    const epoch = userEpochRef.current;
+    deletingRef.current = true;
     setDeleting(true);
     setDeleteError('');
     setDeleteProgress({ done: 0, total: selected.size });
@@ -533,6 +607,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     let done = 0;
     const errors: string[] = [];
     for (const id of ids) {
+      if (!mountedRef.current || epoch !== userEpochRef.current) break;
       try {
         if (cloudUser) {
           const rel = releases.find(r => r.id === id);
@@ -543,23 +618,28 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           await deleteRelease(config.githubToken, owner, repo, id);
         }
         done++;
-        if (mountedRef.current) setDeleteProgress({ done, total: ids.length });
+        if (mountedRef.current && epoch === userEpochRef.current) {
+          setDeleteProgress({ done, total: ids.length });
+        }
       } catch (e) {
         errors.push((e as Error).message);
       }
     }
+    if (epoch !== userEpochRef.current) return;
+    deletingRef.current = false;
     if (!mountedRef.current) return;
     setDeleting(false);
     if (errors.length) {
       setDeleteError(`${errors.length} deletion(s) failed: ${errors[0]}`);
     }
     await fetchLibrary();
-    if (cloudUser && mountedRef.current) {
+    if (cloudUser && mountedRef.current && epoch === userEpochRef.current) {
       void refreshSession();
     }
   };
 
   const handleRerun = async (release: Release) => {
+    if (dispatchingRef.current) return;
     const body = release.body || '';
     const explicitSpaceUrl =
       (release.html_url && /https?:\/\/(?:x\.com|twitter\.com)\/i\/spaces\/[A-Za-z0-9]+/i.test(release.html_url)
@@ -584,6 +664,8 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       return;
     }
 
+    const epoch = userEpochRef.current;
+    dispatchingRef.current = true;
     setConfirmRerun(null);
     setDispatching(release.id);
     setDispatchMsg(m => {
@@ -599,7 +681,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           cloudMeta.cloudStatus === 'failed' && cloudSpaceId
             ? await retryCloudSpace(cloudSpaceId, 'url_ingest')
             : await ingestCloudSpaceUrl(spaceUrl);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || epoch !== userEpochRef.current) return;
         setActiveDownloadJobs(prev => {
           const next = new Set(prev);
           next.add(release.id);
@@ -627,18 +709,24 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           'ingest.yml',
           { space_url: spaceUrl }
         );
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || epoch !== userEpochRef.current) return;
         setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Workflow dispatched — check Run History.' } }));
       }
     } catch (e) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
-      if (mountedRef.current) setDispatching(null);
+      if (epoch === userEpochRef.current) {
+        dispatchingRef.current = false;
+        if (mountedRef.current) setDispatching(null);
+      }
     }
   };
 
   const handleTranscribe = async (release: Release) => {
+    if (dispatchingRef.current) return;
+    const epoch = userEpochRef.current;
+    dispatchingRef.current = true;
     setDispatching(release.id);
     setDispatchMsg(m => {
       const next = { ...m };
@@ -652,7 +740,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           throw new Error('Could not identify this cloud Space.');
         }
         const res = await triggerCloudTranscribe(cloudSpaceId);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || epoch !== userEpochRef.current) return;
         setDispatchMsg(m => ({
           ...m,
           [release.id]: {
@@ -676,7 +764,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           'transcribe_episode.yml',
           { release_tag: release.tag_name, engine: 'kaggle' }
         );
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || epoch !== userEpochRef.current) return;
         setActiveCloudJobs(prev => {
           const next = new Set(prev);
           next.add(release.id);
@@ -685,28 +773,36 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
         setDispatchMsg(m => ({ ...m, [release.id]: { text: 'Transcription started!' } }));
       }
     } catch (e) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
-      if (mountedRef.current) setDispatching(null);
+      if (epoch === userEpochRef.current) {
+        dispatchingRef.current = false;
+        if (mountedRef.current) setDispatching(null);
+      }
     }
   };
 
   const handleDeleteCloudRelease = async (release: Release) => {
     const cloudSpaceId = extractCloudSpaceIdFromRelease(release);
-    if (!cloudSpaceId) return;
+    if (!cloudSpaceId || dispatchingRef.current) return;
+    const epoch = userEpochRef.current;
+    dispatchingRef.current = true;
     setConfirmDeleteId(null);
     setDispatching(release.id);
     try {
       await deleteCloudSpace(cloudSpaceId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setReleases(prev => prev.filter(r => r.id !== release.id));
       void refreshSession();
     } catch (e) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setDispatchMsg(m => ({ ...m, [release.id]: { text: (e as Error).message, isError: true } }));
     } finally {
-      if (mountedRef.current) setDispatching(null);
+      if (epoch === userEpochRef.current) {
+        dispatchingRef.current = false;
+        if (mountedRef.current) setDispatching(null);
+      }
     }
   };
 
@@ -742,7 +838,8 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
     const dur = parseDuration(body);
     if (!dur) return -1;
     const [h, m, s] = dur.split(':').map(Number);
-    return h * 3600 + m * 60 + s;
+    const total = h * 3600 + m * 60 + s;
+    return Number.isFinite(total) ? total : -1;
   }
 
   const filtered = useMemo(() => {
@@ -771,11 +868,16 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       const lower = name.toLowerCase();
       return lower.endsWith('.m4a') || lower.endsWith('.mp3');
     };
+    const isTranscriptAsset = (name: string) =>
+      (name.endsWith('.txt') || name.endsWith('.json')) &&
+      !name.endsWith('_clips.json') &&
+      name !== 'clips_catalog.json' &&
+      !name.endsWith('_catalog.json');
     const mp3s = releases.reduce((n, r) => n + r.assets.filter(a => isEpisodeAudio(a.name)).length, 0);
-    const txts = releases.reduce((n, r) => n + (r.assets.some(a => a.name.endsWith('.txt') || (a.name.endsWith('.json') && !a.name.endsWith('_clips.json') && a.name !== 'clips_catalog.json')) ? 1 : 0), 0);
+    const txts = releases.reduce((n, r) => n + (r.assets.some(a => isTranscriptAsset(a.name)) ? 1 : 0), 0);
     const untranscribed = releases.filter(r =>
       r.assets.some(a => isEpisodeAudio(a.name)) &&
-      !r.assets.some(a => (a.name.endsWith('.txt') || a.name.endsWith('.json')) && !a.name.endsWith('_clips.json') && a.name !== 'clips_catalog.json')
+      !r.assets.some(a => isTranscriptAsset(a.name))
     ).length;
     const dups = findDuplicates(releases).length;
     return { mp3Count: mp3s, txtCount: txts, untranscribedCount: untranscribed, dupCount: dups };
@@ -859,8 +961,8 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
       )}
 
       {(cloudUser || hasCredentials) && !loaded && loading && (
-        <div className="flex flex-col items-center justify-center py-20 text-center">
-          <Loader size={28} className="text-slate-400 animate-spin mb-4" />
+        <div role="status" className="flex flex-col items-center justify-center py-20 text-center">
+          <Loader size={28} aria-hidden="true" className="text-slate-400 animate-spin mb-4" />
           <p className="text-slate-400 text-sm">{cloudUser ? 'Loading your cloud library…' : 'Fetching releases…'}</p>
         </div>
       )}
@@ -983,9 +1085,11 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                         href={release.html_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="p-1.5 text-slate-500 hover:text-slate-400 hover:bg-slate-800 rounded-lg transition-colors flex-shrink-0"
+                        title={cloudUser ? 'Open original Space link' : 'View release on GitHub'}
+                        aria-label={cloudUser ? `Open original Space link for ${release.name || release.tag_name}` : `View ${release.name || release.tag_name} on GitHub`}
+                        className="p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                       >
-                        <ExternalLink size={13} />
+                        <ExternalLink size={13} aria-hidden="true" />
                       </a>
                     </div>
                   );
@@ -995,7 +1099,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           ))}
 
           {/* Delete bar */}
-          <div className="sticky bottom-20 z-20 bg-slate-950/95 backdrop-blur border border-slate-800 rounded-xl p-4 flex items-center justify-between gap-4 shadow-2xl">
+          <div className="sticky bottom-20 z-20 bg-slate-950/95 backdrop-blur border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 shadow-2xl">
             {deleting ? (
               <div className="flex items-center gap-3 flex-1">
                 <Loader size={16} className="text-rose-400 animate-spin flex-shrink-0" />
@@ -1194,6 +1298,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
           >
             {rowVirtualizer.getVirtualItems().map(virtualRow => {
               const release = filtered[virtualRow.index];
+              if (!release) return null;
               const parts = getReleaseParts(release);
               const isMultiPart = parts.length > 1;
               const mp3 = isMultiPart ? parts[0]?.mp3Asset : pickFullEpisodeMp3Asset(release.assets);
@@ -1334,11 +1439,12 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                       <div className="flex items-center gap-2 flex-wrap">
                             {txt && (
                               <button
+                                type="button"
                                 onClick={() => onOpenTranscript?.(release.id)}
-                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 rounded font-medium transition-colors cursor-pointer"
+                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 rounded font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                                 title="Open interactive transcript and sync audio"
                               >
-                                <FileText size={10} /> View Transcript{isMultiPart ? ` (${parts.length} Parts)` : ''}
+                                <FileText size={10} aria-hidden="true" /> View Transcript{isMultiPart ? ` (${parts.length} Parts)` : ''}
                               </button>
                             )}
                             {cloudUser && txt && (
@@ -1353,7 +1459,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                   }
                                 }}
                                 aria-expanded={isSummaryOpen}
-                                className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 border rounded font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                                className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 border rounded font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                                   epSummary
                                     ? 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border-indigo-500/30'
                                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
@@ -1361,8 +1467,8 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 title={epSummary ? 'View AI summary, suggested title, and chapters' : 'Generate AI summary, suggested title, and chapters'}
                               >
                                 {isSummaryBusy
-                                  ? <Loader size={10} className="animate-spin text-indigo-300" />
-                                  : <Sparkles size={10} className={epSummary ? 'text-indigo-300' : 'text-amber-400'} />}
+                                  ? <Loader size={10} aria-hidden="true" className="animate-spin text-indigo-300" />
+                                  : <Sparkles size={10} aria-hidden="true" className={epSummary ? 'text-indigo-300' : 'text-amber-400'} />}
                                 <span>
                                   {isSummaryBusy
                                     ? 'Summarizing…'
@@ -1377,14 +1483,14 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 type="button"
                                 onClick={() => setExpandedBestClipsId(prev => (prev === release.id ? null : release.id))}
                                 aria-expanded={isBestClipsOpen}
-                                className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 border rounded font-medium transition-colors cursor-pointer ${
+                                className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 border rounded font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                                   isBestClipsOpen
                                     ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
                                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
                                 }`}
                                 title="Find standout highlight moments and cut straight to clips.xml"
                               >
-                                <Scissors size={10} className="text-amber-400" />
+                                <Scissors size={10} aria-hidden="true" className="text-amber-400" />
                                 <span>Best Clips</span>
                               </button>
                             )}
@@ -1400,18 +1506,20 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                   onClick={() => setExportMenuId(prev => (prev === release.id ? null : release.id))}
                                   aria-haspopup="menu"
                                   aria-expanded={exportMenuId === release.id}
-                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-medium transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                                   title="Download transcript as .txt, .srt, .vtt, .md, or .json"
                                 >
                                   {exportingId === release.id
-                                    ? <Loader size={10} className="animate-spin text-indigo-300" />
-                                    : <Download size={10} className="text-slate-400" />}
+                                    ? <Loader size={10} aria-hidden="true" className="animate-spin text-indigo-300" />
+                                    : <Download size={10} aria-hidden="true" className="text-slate-400" />}
                                   <span>{exportingId === release.id ? 'Exporting…' : 'Export'}</span>
-                                  <ChevronDown size={10} className={`text-slate-400 transition-transform ${exportMenuId === release.id ? 'rotate-180' : ''}`} />
+                                  <ChevronDown size={10} aria-hidden="true" className={`text-slate-400 transition-transform ${exportMenuId === release.id ? 'rotate-180' : ''}`} />
                                 </button>
                                 {exportMenuId === release.id && (
                                   <div
                                     role="menu"
+                                    aria-label={`Export transcript for ${release.name || release.tag_name}`}
+                                    onKeyDown={handleExportMenuKeyDown}
                                     className="absolute left-0 top-full mt-1 w-56 max-w-[calc(100vw-3rem)] bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1 z-50"
                                   >
                                     {TRANSCRIPT_EXPORT_OPTIONS.map(opt => (
@@ -1420,9 +1528,9 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                         type="button"
                                         role="menuitem"
                                         onClick={() => void handleExportCloudTranscript(release, opt.format)}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-200 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-200 hover:text-white hover:bg-slate-800 focus-visible:bg-slate-800 focus-visible:outline-none transition-colors cursor-pointer"
                                       >
-                                        <Download size={12} className="flex-shrink-0 text-slate-400" />
+                                        <Download size={12} aria-hidden="true" className="flex-shrink-0 text-slate-400" />
                                         <span className="flex-1 font-medium">{opt.label}</span>
                                         <span className="text-[10px] text-slate-500 whitespace-nowrap">{opt.hint}</span>
                                       </button>
@@ -1472,10 +1580,10 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                       type="button"
                                       onClick={() => void handleGenerateSummary(release, true)}
                                       disabled={isSummaryBusy}
-                                      className="self-start flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-1 text-[11px] rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                                      className="self-start flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-1 text-[11px] rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                                       title="Regenerate summary and chapters"
                                     >
-                                      <RefreshCw size={10} className={isSummaryBusy ? 'animate-spin' : ''} />
+                                      <RefreshCw size={10} aria-hidden="true" className={isSummaryBusy ? 'animate-spin' : ''} />
                                       <span>Refresh</span>
                                     </button>
                                   </div>
@@ -1489,7 +1597,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                         type="button"
                                         disabled={Boolean(cloudSpaceId && applyingTitleSpaceId === cloudSpaceId)}
                                         onClick={() => void handleApplySuggestedTitle(release, epSummary.suggestedTitle)}
-                                        className="flex-shrink-0 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-1 text-[11px] font-medium bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 rounded transition-colors cursor-pointer disabled:opacity-50"
+                                        className="flex-shrink-0 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 sm:px-2 sm:py-1 text-[11px] font-medium bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 rounded transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                                       >
                                         {cloudSpaceId && applyingTitleSpaceId === cloudSpaceId ? 'Saving…' : 'Use Title'}
                                       </button>
@@ -1526,7 +1634,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                                 audioUrl: mp3.browser_download_url,
                                                 parts: stitched && stitched.length > 1 ? stitched : undefined,
                                               }, ch.startSec)}
-                                              className="flex items-start gap-2 text-left px-2 py-1.5 rounded-md bg-slate-900/90 hover:bg-slate-800 border border-slate-800/90 transition-colors cursor-pointer disabled:opacity-60"
+                                              className="flex items-start gap-2 text-left px-2.5 py-2 sm:px-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-md bg-slate-900/90 hover:bg-slate-800 border border-slate-800/90 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                                             >
                                               <span className="font-mono text-[11px] text-indigo-300 flex-shrink-0 mt-0.5">
                                                 {formatChapterTimestamp(ch.startSec)}
@@ -1582,6 +1690,7 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 return (
                                   <button
                                     key={p.partNumber}
+                                    type="button"
                                     disabled={!p.mp3Asset}
                                     onClick={() => p.mp3Asset && play({
                                       id: release.id,
@@ -1590,14 +1699,14 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                       audioUrl: p.mp3Asset.browser_download_url,
                                       parts: stitchedParts.length > 1 ? stitchedParts : undefined,
                                     }, p.partStartSec ?? 0)}
-                                    className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-xs rounded-lg transition-all border cursor-pointer ${
+                                    className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-xs rounded-lg transition-all border cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                                       isThisPartPlaying
                                         ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
                                         : 'bg-slate-800/90 hover:bg-indigo-600/20 text-indigo-300 border-slate-700 hover:border-indigo-500/40'
                                     }`}
                                     title={p.mp3Asset ? `Play ${p.label}` : `No audio file for ${p.label}`}
                                   >
-                                    {isThisPartPlaying ? <Music size={11} className="animate-pulse text-white" /> : <Play size={11} />}
+                                    {isThisPartPlaying ? <Music size={11} aria-hidden="true" className="animate-pulse text-white" /> : <Play size={11} aria-hidden="true" />}
                                     <span className="font-semibold">{p.label}</span>
                                     {p.mp3Asset && <span className="text-[11px] opacity-75 font-mono">({formatSize(p.mp3Asset.size)})</span>}
                                   </button>
@@ -1641,21 +1750,22 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                             return (
                               <>
                                 <button
+                                  type="button"
                                   onClick={() => (isCloudFailed ? void handleRerun(release) : setConfirmRerun(release.id))}
                                   disabled={dispatching === release.id}
-                                  className={`flex items-center gap-1 px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[36px] sm:min-h-0 text-[11px] rounded transition-colors disabled:opacity-50 cursor-pointer ${
+                                  className={`flex items-center gap-1 px-2.5 py-1.5 sm:px-2 sm:py-0.5 min-h-[36px] sm:min-h-0 text-[11px] rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                                     isCloudFailed
                                       ? 'bg-indigo-600/35 hover:bg-indigo-600 text-indigo-100 border border-indigo-500/40 font-medium px-2.5 py-1'
                                       : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'
                                   }`}
                                 >
                                   {dispatching === release.id
-                                    ? <Loader size={9} className="animate-spin" />
-                                    : <RotateCcw size={9} />}
+                                    ? <Loader size={9} aria-hidden="true" className="animate-spin" />
+                                    : <RotateCcw size={9} aria-hidden="true" />}
                                   {cloudUser ? (isCloudFailed ? 'Retry Download' : 'Re-download') : 'Re-ingest'}
                                 </button>
                                 {isCloudFailed && cloudMeta?.cloudError && !dispatchMsg[release.id] && (
-                                  <span className="text-[11px] text-rose-400">{cloudMeta.cloudError}</span>
+                                  <span role="alert" className="text-[11px] text-rose-400 break-words">{cloudMeta.cloudError}</span>
                                 )}
                               </>
                             );
@@ -1671,20 +1781,21 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                                 </span>
                               )}
                               <button
+                                type="button"
                                 onClick={() => handleTranscribe(release)}
                                 disabled={dispatching === release.id}
-                                className="flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] text-indigo-200 hover:text-white bg-indigo-600/40 hover:bg-indigo-600 border border-indigo-500/40 rounded transition-colors disabled:opacity-60 cursor-pointer"
+                                className="flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11px] text-indigo-200 hover:text-white bg-indigo-600/40 hover:bg-indigo-600 border border-indigo-500/40 rounded transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                                 title={cloudUser ? 'Generate a searchable transcript with speaker labels' : 'Prioritize this episode immediately out of order'}
                               >
                                 {dispatching === release.id
-                                  ? <Loader size={10} className="animate-spin" />
-                                  : <Sparkles size={10} className="text-amber-400" />}
+                                  ? <Loader size={10} aria-hidden="true" className="animate-spin" />
+                                  : <Sparkles size={10} aria-hidden="true" className="text-amber-400" />}
                                 {cloudUser
                                   ? (cloudTr.status === 'failed' ? 'Retry Transcribe' : 'Transcribe Now')
                                   : 'Prioritize Now'}
                               </button>
                               {cloudUser && cloudTr.status === 'failed' && cloudTr.error && !dispatchMsg[release.id] && (
-                                <span className="text-[11px] text-rose-400">
+                                <span role="alert" className="text-[11px] text-rose-400 break-words">
                                   {cloudTr.error}
                                 </span>
                               )}
@@ -1692,9 +1803,12 @@ const LibraryPanel: React.FC<Props> = ({ config, onOpenTranscript }) => {
                           );
                         })()}
                         {dispatchMsg[release.id] && !workProgress && (
-                          <span className={`text-[11px] ${dispatchMsg[release.id].isError ? 'text-rose-400' : 'text-emerald-400'}`}>
+                          <span
+                            role={dispatchMsg[release.id].isError ? 'alert' : 'status'}
+                            className={`text-[11px] break-words ${dispatchMsg[release.id].isError ? 'text-rose-400' : 'text-emerald-400'}`}
+                          >
                             {!dispatchMsg[release.id].isError
-                              ? <CheckCircle size={9} className="inline mr-1" />
+                              ? <CheckCircle size={9} aria-hidden="true" className="inline mr-1" />
                               : null}
                             {dispatchMsg[release.id].text}
                           </span>

@@ -126,6 +126,7 @@ const BatchUrlEditor: React.FC<Props> = ({
   } | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
   const delayTimerRef = useRef<number | null>(null);
   const sleepResolveRef = useRef<(() => void) | null>(null);
 
@@ -246,12 +247,14 @@ const BatchUrlEditor: React.FC<Props> = ({
 
   // 1. Submit Batch to repository queue (batch_queue.txt)
   const submitToQueue = async () => {
+    if (submittingRef.current) return;
     const validationError = validateBatchSubmission(urls, config);
     if (validationError) {
       setNotice({ kind: 'error', message: validationError, action: 'queue' });
       return;
     }
 
+    submittingRef.current = true;
     setActiveAction('queue');
     setNotice(null);
 
@@ -266,7 +269,9 @@ const BatchUrlEditor: React.FC<Props> = ({
       if (skipDuplicates) {
         try {
           const branch = await getRepositoryDefaultBranch(token, owner, repo);
+          if (!mountedRef.current) return;
           const queueFile = await readRepositoryTextFile(token, owner, repo, 'batch_queue.txt', branch);
+          if (!mountedRef.current) return;
           if (queueFile?.content) {
             const existingUrls = new Set(
               queueFile.content
@@ -320,12 +325,14 @@ const BatchUrlEditor: React.FC<Props> = ({
         action: 'queue',
       });
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) setActiveAction(null);
     }
   };
 
   // 2. Dispatch ingest.yml for each URL sequentially
   const submitDispatchAll = async () => {
+    if (submittingRef.current) return;
     const validationError = validateBatchSubmission(urls, config);
     if (validationError) {
       setNotice({ kind: 'error', message: validationError, action: 'dispatch' });
@@ -341,6 +348,7 @@ const BatchUrlEditor: React.FC<Props> = ({
       return;
     }
 
+    submittingRef.current = true;
     setActiveAction('dispatch');
     setNotice(null);
 
@@ -410,6 +418,7 @@ const BatchUrlEditor: React.FC<Props> = ({
         action: 'dispatch',
       });
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) {
         setActiveAction(null);
         setDispatchProgress(null);
@@ -455,7 +464,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                 type="button"
                 onClick={handlePasteClipboard}
                 disabled={isLoading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 title="Paste from clipboard"
               >
                 <Copy size={12} aria-hidden="true" />
@@ -478,6 +487,8 @@ const BatchUrlEditor: React.FC<Props> = ({
               }}
               placeholder={`Paste multiple URLs (one per line, comma, or semicolon separated)...&#10;https://x.com/i/spaces/1DXxyvjZpZQKM&#10;https://x.com/i/spaces/1eaKbgElQanGX&#10;https://www.youtube.com/watch?v=...`}
               rows={4}
+              autoComplete="off"
+              spellCheck={false}
               disabled={isLoading}
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 transition-colors resize-y leading-relaxed"
             />
@@ -517,7 +528,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                     type="button"
                     onClick={deduplicateStaged}
                     disabled={isLoading}
-                    className="px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 disabled:opacity-50 rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    className="px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                   >
                     Deduplicate
                   </button>
@@ -526,7 +537,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                   type="button"
                   onClick={clearAll}
                   disabled={isLoading}
-                  className="px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-slate-300 hover:text-rose-400 bg-slate-800/80 hover:bg-slate-800 disabled:opacity-50 rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                  className="px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-slate-300 hover:text-rose-400 bg-slate-800/80 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   Clear all
                 </button>
@@ -601,10 +612,13 @@ const BatchUrlEditor: React.FC<Props> = ({
                     <input
                       type="text"
                       value={u}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={u.trim().length > 0 && !isValid}
                       onChange={e => updateUrl(i, e.target.value)}
                       disabled={isLoading}
                       aria-label={`Batch URL ${i + 1}`}
-                      className={`flex-1 min-w-0 bg-transparent text-xs font-mono focus:outline-none focus:underline ${
+                      className={`flex-1 min-w-0 bg-transparent text-xs font-mono rounded px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                         isValid ? 'text-slate-200' : 'text-rose-400'
                       }`}
                       placeholder="https://..."
@@ -711,7 +725,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                   </span>
                 </div>
                 {dispatchProgress.currentUrl && (
-                  <p className="text-[11px] text-slate-400 font-mono truncate">
+                  <p title={dispatchProgress.currentUrl} className="text-[11px] text-slate-400 font-mono truncate">
                     {dispatchProgress.currentUrl}
                   </p>
                 )}

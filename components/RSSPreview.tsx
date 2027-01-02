@@ -108,6 +108,9 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
 
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const savingSettingsRef = useRef(false);
+  const userEpochRef = useRef(0);
+  const prevCloudUserIdRef = useRef<string | null>(cloudUser?.id ?? null);
   const feedCheckSeqRef = useRef<Record<FeedKey, number>>({
     'podcast.xml': 0,
     'clips.xml': 0,
@@ -118,12 +121,32 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      userEpochRef.current += 1;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
       }
     };
   }, []);
+
+  useEffect(() => {
+    const nextId = cloudUser?.id ?? null;
+    if (prevCloudUserIdRef.current !== nextId) {
+      prevCloudUserIdRef.current = nextId;
+      userEpochRef.current += 1;
+      savingSettingsRef.current = false;
+      setSettingsOpen(false);
+      setSavingSettings(false);
+      setSettingsNotice(null);
+      setDraftTitle('');
+      setDraftAuthor('');
+      setDraftDesc('');
+      setDraftSlug('');
+      setCopiedTarget(null);
+      setCopyError('');
+      setVisibleCount(PAGE_SIZE);
+    }
+  }, [cloudUser?.id]);
 
   const owner = (config.ownerName || '').trim();
   const repo = (config.repoName || '').trim();
@@ -235,7 +258,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cloudUser || savingSettings) return;
+    if (!cloudUser || savingSettings || savingSettingsRef.current) return;
     const slugClean = draftSlug.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slugClean)) {
       setSettingsNotice({
@@ -244,6 +267,8 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
       });
       return;
     }
+    const epoch = userEpochRef.current;
+    savingSettingsRef.current = true;
     setSavingSettings(true);
     setSettingsNotice(null);
     try {
@@ -254,19 +279,22 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
         feedSlug: slugClean,
       });
       await refreshSession();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setSettingsNotice({
         kind: 'ok',
         text: 'Saved. Existing audio links keep working even when you rename your feed link.',
       });
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== userEpochRef.current) return;
       setSettingsNotice({
         kind: 'err',
         text: (err as Error)?.message || 'Could not save feed settings right now.',
       });
     } finally {
-      if (mountedRef.current) setSavingSettings(false);
+      if (epoch === userEpochRef.current) {
+        savingSettingsRef.current = false;
+        if (mountedRef.current) setSavingSettings(false);
+      }
     }
   };
 
@@ -408,7 +436,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
             disabled={anyChecking || mode === 'unconfigured'}
             className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
           >
-            {anyChecking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+            {anyChecking ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />}
             <span>{anyChecking ? 'Checking…' : 'Check All Feeds'}</span>
           </button>
         </div>
@@ -458,7 +486,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                 value={draftTitle}
                 onChange={e => setDraftTitle(e.target.value)}
                 placeholder="My SpacePipe Archive"
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30"
               />
             </label>
             <label className="block space-y-1">
@@ -469,7 +497,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                 value={draftAuthor}
                 onChange={e => setDraftAuthor(e.target.value)}
                 placeholder="Your name or show"
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30"
               />
             </label>
             <label className="block space-y-1 sm:col-span-2">
@@ -480,7 +508,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                 value={draftDesc}
                 onChange={e => setDraftDesc(e.target.value)}
                 placeholder="Archived Spaces and audio episodes."
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30"
               />
             </label>
             <label className="block space-y-1 sm:col-span-2">
@@ -490,17 +518,18 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                   type="text"
                   maxLength={40}
                   autoComplete="off"
+                  spellCheck={false}
                   value={draftSlug}
                   onChange={e => setDraftSlug(e.target.value.toLowerCase())}
                   placeholder="my-spaces-show"
-                  className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30"
                 />
                 <button
                   type="submit"
                   disabled={savingSettings}
-                  className="shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[36px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[36px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
-                  {savingSettings && <Loader2 size={12} className="animate-spin" />}
+                  {savingSettings && <Loader2 size={12} aria-hidden="true" className="animate-spin" />}
                   {savingSettings ? 'Saving…' : 'Save Details'}
                 </button>
               </div>
@@ -557,7 +586,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                   }}
                   className="flex items-center gap-2 min-w-0 text-left rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
                 >
-                  <Rss size={14} className={`${accent.icon} shrink-0`} />
+                  <Rss size={14} aria-hidden="true" className={`${accent.icon} shrink-0`} />
                   <h2 className="text-sm font-semibold text-white truncate">{spec.label}</h2>
                 </button>
                 <span className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${accent.badge}`}>
@@ -582,9 +611,9 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                     disabled={health.status === 'loading'}
                     title={`Recheck ${spec.file}`}
                     aria-label={`Recheck ${spec.file}`}
-                    className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 text-slate-500 hover:text-slate-200 disabled:opacity-40 transition-colors cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+                    className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 text-slate-500 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
                   >
-                    <RefreshCw size={12} className={health.status === 'loading' ? 'animate-spin' : ''} />
+                    <RefreshCw size={12} aria-hidden="true" className={health.status === 'loading' ? 'animate-spin' : ''} />
                   </button>
                 )}
               </div>
@@ -613,7 +642,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                       : accent.copyBtn
                   }`}
                 >
-                  {isCopied ? <Check size={13} className="text-white" /> : <Copy size={13} />}
+                  {isCopied ? <Check size={13} aria-hidden="true" className="text-white" /> : <Copy size={13} aria-hidden="true" />}
                   <span>{isCopied ? 'Copied' : `Copy ${spec.file}`}</span>
                 </button>
                 {url && (
@@ -632,7 +661,10 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
               </div>
 
               {(health.status === 'error' || health.status === 'warning') && (
-                <p className={`text-[11px] mt-2 leading-snug ${health.status === 'error' ? 'text-rose-300' : 'text-amber-300'}`}>
+                <p
+                  role={health.status === 'error' ? 'alert' : 'status'}
+                  className={`text-[11px] mt-2 leading-snug break-words ${health.status === 'error' ? 'text-rose-300' : 'text-amber-300'}`}
+                >
                   {health.status === 'error' ? health.errorMessage : health.warningMessage}
                 </p>
               )}
@@ -781,7 +813,7 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                 </span>
               )}
             </div>
-            <h3 className="text-base sm:text-lg font-bold text-white leading-tight truncate">
+            <h3 title={displayTitle} className="text-base sm:text-lg font-bold text-white leading-tight truncate">
               {displayTitle}
             </h3>
             <p className="text-xs sm:text-sm text-slate-400 mt-0.5 truncate">
@@ -808,8 +840,8 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
           </div>
 
           {activeHealth.status === 'error' && !showSampleFallback ? (
-            <div className="px-5 py-8 text-center space-y-3">
-              <p className="text-xs text-rose-300 max-w-md mx-auto">{activeHealth.errorMessage}</p>
+            <div role="alert" className="px-5 py-8 text-center space-y-3">
+              <p className="text-xs text-rose-300 max-w-md mx-auto break-words">{activeHealth.errorMessage}</p>
               <button
                 type="button"
                 onClick={() => void checkSingleFeed(selectedFeed)}
@@ -845,9 +877,9 @@ const RSSPreview: React.FC<Props> = ({ config }) => {
                     }}
                     title={ep.url ? `Play ${ep.title}` : 'Sample item'}
                     aria-label={ep.url ? `Play ${ep.title}` : 'Sample item'}
-                    className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/25 disabled:opacity-40 rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+                    className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/25 disabled:opacity-40 disabled:cursor-not-allowed rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
                   >
-                    <Play size={12} className="text-indigo-400 translate-x-0.5" />
+                    <Play size={12} aria-hidden="true" className="text-indigo-400 translate-x-0.5" />
                   </button>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-white truncate">{ep.title}</p>

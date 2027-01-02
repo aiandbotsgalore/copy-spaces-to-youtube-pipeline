@@ -31,6 +31,7 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
   const [loaded, setLoaded] = useState(false);
   const requestSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -60,7 +61,8 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
   const hasCredentials = !!(config.githubToken && config.ownerName && config.repoName);
 
   const fetchQueue = useCallback(async () => {
-    if (!hasCredentials) return;
+    if (!hasCredentials || inFlightRef.current) return;
+    inFlightRef.current = true;
     const reqId = ++requestSeqRef.current;
     machineRef.current.send('FETCH_START');
     setError('');
@@ -87,6 +89,10 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
       const msg = (e as Error).message;
       setError(msg);
       machineRef.current.send('FETCH_ERROR');
+    } finally {
+      if (reqId === requestSeqRef.current) {
+        inFlightRef.current = false;
+      }
     }
   }, [config.githubToken, config.ownerName, config.repoName, hasCredentials]);
 
@@ -94,6 +100,7 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
 
   useEffect(() => {
     requestSeqRef.current += 1;
+    inFlightRef.current = false;
     setLoaded(false);
     setUrls([]);
     if (hasCredentials) {
@@ -146,7 +153,7 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
       {error && (
         <div role="alert" className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
           <AlertCircle size={16} className="text-rose-400 flex-shrink-0" aria-hidden="true" />
-          <p className="text-sm text-rose-400">{error}</p>
+          <p className="text-sm text-rose-400 min-w-0 break-words">{error}</p>
         </div>
       )}
 
@@ -166,11 +173,11 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
       )}
 
       {urls.length > 0 && (
-        <div className="space-y-2">
+        <ol aria-label="Batch queue URLs" className="space-y-2">
           {urls.map((url, i) => {
             const platform = detectPlatform(url);
             return (
-              <div key={`${url}-${i}`} className="flex items-center gap-3 p-3.5 bg-slate-900 border border-slate-800 rounded-xl">
+              <li key={`${url}-${i}`} className="flex items-center gap-3 p-3.5 bg-slate-900 border border-slate-800 rounded-xl">
                 <span className="flex-shrink-0 w-6 h-6 flex items-center justify-center bg-slate-800 rounded-full text-[11px] font-bold text-slate-400">
                   {i + 1}
                 </span>
@@ -178,10 +185,10 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
                   <span aria-hidden="true" className="inline-flex items-center">{platform.icon}</span> {platform.label}
                 </span>
                 <span title={url} className="flex-1 min-w-0 text-sm text-slate-300 font-mono truncate">{url}</span>
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ol>
       )}
 
       <p className="mt-6 text-[11px] text-slate-500">
