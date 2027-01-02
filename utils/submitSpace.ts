@@ -34,8 +34,19 @@ export function validateSubmission(url: string, config: EnhancedConfig): string 
   return null;
 }
 
+export function isValidHttpUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function validateBatchSubmission(urls: string[], config: EnhancedConfig): string | null {
-  const validUrls = urls.map(u => u.trim()).filter(u => u.startsWith('http'));
+  const validUrls = urls.map(u => u.trim()).filter(isValidHttpUrl);
   if (validUrls.length === 0) return 'Add at least one valid Space or audio URL to submit.';
   if (!config.githubToken) return 'Connect GitHub before submitting episodes.';
   if (!config.ownerName || !config.repoName) {
@@ -46,7 +57,7 @@ export function validateBatchSubmission(urls: string[], config: EnhancedConfig):
 
 export function parseBatchUrlsInput(rawText: string): string[] {
   return rawText
-    .split(/[\r\n,]+/)
+    .split(/[\r\n,;]+/)
     .map(line => line.trim())
     .filter(line => line.length > 0 && !line.startsWith('#'));
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EnhancedConfig } from '../../types';
 import {
+  isValidHttpUrl,
   parseBatchUrlsInput,
   validateBatchSubmission,
   friendlyGitHubError,
@@ -51,6 +52,15 @@ describe('Batch Episode Submission', () => {
       ]);
     });
 
+    it('parses semicolon-separated URLs', () => {
+      const raw = 'https://x.com/i/spaces/1DXxyvjZpZQKM; https://x.com/i/spaces/1eaKbgElQanGX';
+      const result = parseBatchUrlsInput(raw);
+      expect(result).toEqual([
+        'https://x.com/i/spaces/1DXxyvjZpZQKM',
+        'https://x.com/i/spaces/1eaKbgElQanGX',
+      ]);
+    });
+
     it('ignores comments and empty lines', () => {
       const raw = `
         # My favorite spaces
@@ -73,9 +83,17 @@ describe('Batch Episode Submission', () => {
       expect(err).toMatch(/at least one valid Space/i);
     });
 
-    it('returns error when URLs are not http/https', () => {
-      const err = validateBatchSubmission(['invalid-text', 'not-a-url'], baseConfig);
+    it('returns error when URLs are not valid http/https URLs', () => {
+      const err = validateBatchSubmission(['invalid-text', 'not-a-url', 'httpfoo', 'https://', 'ftp://example.com/a.mp3'], baseConfig);
       expect(err).toMatch(/at least one valid Space/i);
+    });
+
+    it('isValidHttpUrl accepts valid http/https URLs and rejects malformed ones', () => {
+      expect(isValidHttpUrl('https://x.com/i/spaces/1DXxyvjZpZQKM')).toBe(true);
+      expect(isValidHttpUrl('http://example.com/audio.mp3')).toBe(true);
+      expect(isValidHttpUrl('httpfoo')).toBe(false);
+      expect(isValidHttpUrl('https://')).toBe(false);
+      expect(isValidHttpUrl('ftp://example.com/a.mp3')).toBe(false);
     });
 
     it('returns error when githubToken is missing', () => {

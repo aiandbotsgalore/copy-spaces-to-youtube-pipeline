@@ -46,10 +46,6 @@ function parseDuration(body: string | null): string {
   return m ? m[1] : '';
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
 const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, onOpenTranscript }) => {
   const [url, setUrl] = useState('');
   const [recordLive, setRecordLive] = useState(false);
@@ -58,11 +54,15 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const quickIngestInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -75,6 +75,18 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   const { play } = usePlayerControls();
   const { cloudUser, cloudFeeds, cloudAuthConfigured, openAuthModal, advancedGitHubEnabled } = useCloudAuth();
   const isCloudFirstPublic = demoMode && !advancedGitHubEnabled && !githubUser;
+  const activeAccountId = cloudUser?.id || '';
+  const prevAccountIdRef = useRef(activeAccountId);
+
+  useEffect(() => {
+    if (prevAccountIdRef.current !== activeAccountId) {
+      prevAccountIdRef.current = activeAccountId;
+      setConfirming(false);
+      setRecordLive(false);
+      setNotice(null);
+      setCopied(false);
+    }
+  }, [activeAccountId]);
   const { operations, trackDispatch, dismissOperation } = useActiveOperations(config);
   const { runs: cloudJobs, refresh: refreshCloudJobs } = useWorkflowRuns(
     config,
@@ -114,13 +126,15 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   const handleCopyRss = () => {
-    if (!navigator.clipboard?.writeText) return;
+    if (!rssUrl || !navigator.clipboard?.writeText) return;
     navigator.clipboard.writeText(rssUrl).then(() => {
+      if (!mountedRef.current) return;
       setCopied(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => {
+        if (!mountedRef.current) return;
         setCopied(false);
         copyTimerRef.current = null;
       }, 2000);
@@ -128,6 +142,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   const handlePresubmit = () => {
+    if (submitting !== null) return;
     const trimmed = url.trim();
     if (cloudUser) {
       if (!trimmed) {
@@ -148,12 +163,14 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   const handleConfirm = async (action: 'run' | 'queue') => {
+    if (submitting !== null) return;
     const trimmed = url.trim();
     setSubmitting(action);
     setNotice(null);
     try {
       if (cloudUser) {
         const res = await ingestCloudSpaceUrl(trimmed);
+        if (!mountedRef.current) return;
         setNotice({
           kind: 'success',
           message: res.duplicate
@@ -178,6 +195,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             ...(recordLive ? { record_live: 'true' } : {}),
           }
         );
+        if (!mountedRef.current) return;
         trackDispatch(trimmed);
         setNotice({
           kind: 'success',
@@ -190,25 +208,28 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
           config.githubToken, config.ownerName, config.repoName,
           'batch_queue.txt', trimmed, 'chore(queue): enqueue space'
         );
+        if (!mountedRef.current) return;
         setNotice({ kind: 'success', message: 'Added to the queue.' });
       }
       setUrl('');
       setConfirming(false);
       setRecordLive(false);
     } catch (error) {
+      if (!mountedRef.current) return;
       setNotice({ kind: 'error', message: friendlyGitHubError(error, action) });
     } finally {
-      setSubmitting(null);
+      if (mountedRef.current) setSubmitting(null);
     }
   };
 
   const handleScanXSpaces = async () => {
-    if (!hasCredentials) return;
+    if (!hasCredentials || scanning) return;
     setScanning(true);
     setNotice(null);
     if (cloudUser) {
       try {
         const res = await scanCloudWatchersNow();
+        if (!mountedRef.current) return;
         setNotice({
           kind: 'success',
           message:
@@ -218,9 +239,10 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         });
         if (res.spacesQueued > 0) void loadReleases();
       } catch (err) {
+        if (!mountedRef.current) return;
         setNotice({ kind: 'error', message: (err as Error).message });
       } finally {
-        setScanning(false);
+        if (mountedRef.current) setScanning(false);
       }
       return;
     }
@@ -243,6 +265,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         'auto_detect_spaces.yml',
         { x_handles: allHandlesToScan.join(',') }
       );
+      if (!mountedRef.current) return;
       setNotice({
         kind: 'success',
         message: __PUBLIC_BUILD__
@@ -250,27 +273,30 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
           : `🛰️ Auto-detection scan triggered for ${allHandlesToScan.length} monitored accounts (including @TurtleOfTime12, @UFOkimball, @${targetHandle})! Checking recent tweets for new Spaces in GitHub Actions...`,
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotice({
         kind: 'error',
         message: friendlyGitHubError(err, 'dispatching auto-detect scan'),
       });
     } finally {
-      setScanning(false);
+      if (mountedRef.current) setScanning(false);
     }
   };
 
   const handleRunHealthTest = async () => {
-    if (!hasCredentials) return;
+    if (!hasCredentials || healthTestState === 'running') return;
     setHealthTestState('running');
     setNotice(null);
     try {
       await dispatchWorkflow(config.githubToken, owner, repo, 'test_audio.yml', {});
+      if (!mountedRef.current) return;
       setHealthTestState('dispatched');
       setNotice({
         kind: 'success',
         message: '30-second pipeline test started in GitHub Actions! Checking ffmpeg & yt-dlp in your repo.',
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setHealthTestState('error');
       setNotice({
         kind: 'error',
@@ -367,7 +393,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
       {/* Hero Quick Ingest */}
       <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl mb-6">
         <div className="flex items-center gap-2 mb-4">
-          <Zap size={16} className="text-indigo-400" />
+          <Zap size={16} className="text-indigo-400" aria-hidden="true" />
           <h3 className="text-sm font-semibold text-slate-100">{isCloudFirstPublic ? 'Save a Space' : 'Quick ingest'}</h3>
         </div>
 
@@ -376,6 +402,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             <input
               ref={quickIngestInputRef}
               type="url"
+              aria-label="X Space or audio link"
               value={url}
               onChange={e => { setUrl(e.target.value); if (notice) setNotice(null); }}
               onKeyDown={e => { if (e.key === 'Enter') handlePresubmit(); }}
@@ -384,11 +411,12 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50 transition-colors mb-3"
             />
             <button
+              type="button"
               onClick={handlePresubmit}
               disabled={!hasCredentials || !url.trim()}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
-              <Play size={15} /> {isCloudFirstPublic ? 'Save Space' : 'Continue'}
+              <Play size={15} aria-hidden="true" /> {isCloudFirstPublic ? 'Save Space' : 'Continue'}
             </button>
           </>
         ) : (
@@ -414,7 +442,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <Radio size={13} className={recordLive ? "text-rose-400 animate-pulse" : "text-slate-400"} />
+                      <Radio size={13} aria-hidden="true" className={recordLive ? "text-rose-400 animate-pulse" : "text-slate-400"} />
                       <span className={`text-xs font-semibold ${recordLive ? 'text-rose-300' : 'text-slate-300'}`}>
                         Record live broadcast (Space is currently in progress)
                       </span>
@@ -427,20 +455,21 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               </div>
             )}
 
-            <div className={cloudUser ? 'flex items-center gap-3' : 'grid sm:grid-cols-2 gap-3'}>
+            <div className={cloudUser ? 'flex flex-wrap items-center gap-3' : 'grid sm:grid-cols-2 gap-3'}>
               <button
+                type="button"
                 onClick={() => handleConfirm('run')}
                 disabled={submitting !== null}
-                className={`flex items-center justify-center gap-2 px-5 py-2.5 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 cursor-pointer ${
+                className={`flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   recordLive ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
                 }`}
               >
                 {submitting === 'run' ? (
-                  <Loader size={15} className="animate-spin" />
+                  <Loader size={15} className="animate-spin" aria-hidden="true" />
                 ) : recordLive ? (
-                  <Radio size={15} className="animate-pulse" />
+                  <Radio size={15} className="animate-pulse" aria-hidden="true" />
                 ) : (
-                  <Play size={15} />
+                  <Play size={15} aria-hidden="true" />
                 )}
                 {submitting === 'run'
                   ? (recordLive ? 'Connecting to Stream…' : 'Starting…')
@@ -448,11 +477,12 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               </button>
               {!cloudUser && (
                 <button
+                  type="button"
                   onClick={() => handleConfirm('queue')}
                   disabled={submitting !== null || recordLive}
-                  className="flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 text-sm font-medium rounded-lg transition-colors"
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 text-sm font-medium rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
-                  {submitting === 'queue' ? <Loader size={15} className="animate-spin" /> : <ListPlus size={15} />}
+                  {submitting === 'queue' ? <Loader size={15} className="animate-spin" aria-hidden="true" /> : <ListPlus size={15} aria-hidden="true" />}
                   {submitting === 'queue' ? 'Adding…' : 'Add to Queue'}
                 </button>
               )}
@@ -463,9 +493,10 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               </p>
             )}
             <button
+              type="button"
               onClick={() => { setConfirming(false); setRecordLive(false); setNotice(null); }}
               disabled={submitting !== null}
-              className="text-xs text-slate-400 hover:text-slate-300 transition-colors"
+              className="inline-flex items-center min-h-[40px] sm:min-h-0 px-2 py-1 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               Cancel
             </button>
@@ -473,12 +504,15 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         )}
 
         {notice && (
-          <div className={`mt-4 flex items-start gap-2 p-3 border rounded-lg ${
-            notice.kind === 'success' ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-rose-500/10 border-rose-500/30'
-          }`}>
+          <div
+            role={notice.kind === 'error' ? 'alert' : 'status'}
+            className={`mt-4 flex items-start gap-2 p-3 border rounded-lg ${
+              notice.kind === 'success' ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-rose-500/10 border-rose-500/30'
+            }`}
+          >
             {notice.kind === 'success'
-              ? <CheckCircle size={14} className="text-emerald-400 flex-shrink-0 mt-0.5" />
-              : <AlertCircle size={14} className="text-rose-400 flex-shrink-0 mt-0.5" />}
+              ? <CheckCircle size={14} className="text-emerald-400 flex-shrink-0 mt-0.5" aria-hidden="true" />
+              : <AlertCircle size={14} className="text-rose-400 flex-shrink-0 mt-0.5" aria-hidden="true" />}
             <p className={`text-xs ${notice.kind === 'success' ? 'text-emerald-300' : 'text-rose-300'}`}>{notice.message}</p>
           </div>
         )}
@@ -486,7 +520,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         {(!demoMode || hasCredentials) && (
           <div className="mt-4 pt-4 border-t border-slate-800 flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
               <span className="text-xs text-slate-400">
                 {cloudUser
                   ? 'Auto-Watch checks your Public X Lists every 10 minutes'
@@ -498,18 +532,20 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
 
             <div className="flex items-center gap-3">
               <button
+                type="button"
                 onClick={() => onNavigate(cloudUser ? 'submit-space' : 'live-queue')}
-                className="text-xs text-slate-400 hover:text-slate-300 transition-colors inline-flex items-center gap-0.5 min-h-[38px] sm:min-h-0 px-1 cursor-pointer"
+                className="text-xs text-slate-400 hover:text-slate-200 transition-colors inline-flex items-center gap-0.5 min-h-[40px] sm:min-h-0 px-1 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
-                {cloudUser ? 'Manage watchers' : 'View queue'} <ChevronRight size={11} />
+                {cloudUser ? 'Manage watchers' : 'View queue'} <ChevronRight size={11} aria-hidden="true" />
               </button>
               <button
+                type="button"
                 onClick={handleScanXSpaces}
                 disabled={!hasCredentials || scanning}
-                className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 title="Scan your Public X Lists for new Space broadcasts right now"
               >
-                {scanning ? <Loader size={12} className="animate-spin text-indigo-400" /> : <Radio size={12} className="text-indigo-400" />}
+                {scanning ? <Loader size={12} className="animate-spin text-indigo-400" aria-hidden="true" /> : <Radio size={12} className="text-indigo-400" aria-hidden="true" />}
                 {scanning ? 'Scanning…' : 'Scan X Now'}
               </button>
             </div>
@@ -603,16 +639,18 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                   href={op.matchedRun.html_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-shrink-0 p-1.5 text-slate-400 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
+                  aria-label="View run on GitHub"
+                  className="flex-shrink-0 p-2 sm:p-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                   title="View on GitHub"
                 >
-                  <ExternalLink size={13} />
+                  <ExternalLink size={13} aria-hidden="true" />
                 </a>
               )}
               {(op.status === 'success' || op.status === 'failure' || op.status === 'not_found') && (
                 <button
+                  type="button"
                   onClick={() => dismissOperation(op.id)}
-                  className="flex-shrink-0 text-xs text-slate-500 hover:text-slate-400 transition-colors px-1"
+                  className="flex-shrink-0 inline-flex items-center min-h-[36px] sm:min-h-0 text-xs text-slate-400 hover:text-slate-200 transition-colors px-2 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   Dismiss
                 </button>
@@ -670,12 +708,14 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
           </p>
         </div>
         <button
+          type="button"
           onClick={handleCopyRss}
-          disabled={!hasCredentials}
-          className="p-4 bg-slate-900 border border-slate-800 rounded-xl text-left hover:border-slate-700 disabled:opacity-50 transition-colors"
+          disabled={!hasCredentials || !rssUrl}
+          aria-label={copied ? 'RSS feed link copied' : 'Copy RSS feed URL'}
+          className="p-4 bg-slate-900 border border-slate-800 rounded-xl text-left hover:border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <div className="flex items-center gap-2 mb-2">
-            {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} className="text-slate-400" />}
+            {copied ? <Check size={13} className="text-emerald-400" aria-hidden="true" /> : <Copy size={13} className="text-slate-400" aria-hidden="true" />}
             <p className="text-[11px] text-slate-400 uppercase tracking-wide">RSS Feed URL</p>
           </div>
           <p className="text-sm font-semibold text-white">{copied ? 'Copied!' : 'Copy link'}</p>
@@ -686,14 +726,18 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
       <section>
         <div className="flex items-center justify-between mb-3 px-1">
           <h3 className="text-sm font-semibold text-slate-200">Recent episodes</h3>
-          <button onClick={() => onNavigate('library')} className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-300 transition-colors">
-            View all <ChevronRight size={12} />
+          <button
+            type="button"
+            onClick={() => onNavigate('library')}
+            className="flex items-center gap-1 min-h-[36px] sm:min-h-0 px-1 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          >
+            View all <ChevronRight size={12} aria-hidden="true" />
           </button>
         </div>
 
         {releasesError && (
-          <div className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl">
-            <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
+          <div role="alert" className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl">
+            <AlertCircle size={16} className="text-rose-400 flex-shrink-0" aria-hidden="true" />
             <p className="text-sm text-rose-400">{releasesError}</p>
           </div>
         )}
@@ -705,7 +749,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               onSetupAutoWatch={() => onNavigate(cloudUser ? 'submit-space' : 'features')}
               onRunHealthTest={cloudUser ? undefined : handleRunHealthTest}
               healthTestState={healthTestState}
-              repoActionsUrl={cloudUser ? undefined : `https://github.com/${owner}/${repo}/actions`}
+              repoActionsUrl={cloudUser ? undefined : `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions`}
               onFocusQuickIngest={() => {
                 quickIngestInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 quickIngestInputRef.current?.focus();
@@ -739,14 +783,16 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                 >
                   <div className="flex items-start gap-3">
                     <button
+                      type="button"
                       onClick={() => handlePlay(release)}
                       disabled={!mp3}
-                      className="flex-shrink-0 w-9 h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 rounded-full mt-0.5 transition-colors cursor-pointer"
+                      aria-label={`Play ${release.name || release.tag_name}`}
+                      className="flex-shrink-0 w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-full mt-0.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
                       {!mp3 && workProgress?.phase === 'downloading' ? (
-                        <Loader size={14} className="text-sky-400 animate-spin" />
+                        <Loader size={14} className="text-sky-400 animate-spin" aria-hidden="true" />
                       ) : (
-                        <Play size={14} className="text-indigo-400 translate-x-0.5" />
+                        <Play size={14} className="text-indigo-400 translate-x-0.5" aria-hidden="true" />
                       )}
                     </button>
                     <div className="flex-1 min-w-0">
@@ -756,10 +802,11 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                         {duration && <span className="text-xs text-slate-400">· {duration}</span>}
                         {txt && (
                           <button
+                            type="button"
                             onClick={() => (onOpenTranscript ? onOpenTranscript(release.id) : onNavigate('transcripts'))}
-                            className="flex items-center gap-1 text-[11px] px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded-md font-medium hover:bg-slate-700 transition-colors cursor-pointer"
+                            className="flex items-center gap-1 min-h-[32px] sm:min-h-0 text-[11px] px-2 sm:px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded-md font-medium hover:bg-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                           >
-                            <FileText size={9} /> Transcript
+                            <FileText size={9} aria-hidden="true" /> Transcript
                           </button>
                         )}
                       </div>

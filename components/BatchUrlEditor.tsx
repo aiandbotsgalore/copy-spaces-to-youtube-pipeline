@@ -3,7 +3,6 @@ import {
   AlertCircle,
   CheckCircle,
   Copy,
-  ExternalLink,
   Globe,
   History,
   Layers,
@@ -29,6 +28,7 @@ import {
 } from '../utils/github';
 import {
   friendlyGitHubError,
+  isValidHttpUrl,
   parseBatchUrlsInput,
   validateBatchSubmission,
 } from '../utils/submitSpace';
@@ -45,10 +45,11 @@ interface Props {
 
 type BatchAction = 'queue' | 'dispatch';
 type Notice = {
-  kind: 'success' | 'error';
+  kind: 'success' | 'warning' | 'error';
   message: string;
   action?: BatchAction;
   count?: number;
+  failedUrls?: string[];
 } | null;
 
 interface PlatformInfo {
@@ -125,19 +126,27 @@ const BatchUrlEditor: React.FC<Props> = ({
   } | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const mountedRef = useRef(true);
+  const delayTimerRef = useRef<number | null>(null);
+  const sleepResolveRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (delayTimerRef.current !== null) {
+        window.clearTimeout(delayTimerRef.current);
+        delayTimerRef.current = null;
+      }
+      sleepResolveRef.current?.();
+      sleepResolveRef.current = null;
     };
   }, []);
 
   const urls = config.batchUrls || [];
   const hasCredentials = !!(config.githubToken && config.ownerName && config.repoName);
 
-  const validUrls = urls.map(u => u.trim()).filter(u => u.startsWith('http'));
-  const invalidCount = urls.filter(u => u.trim() && !u.trim().startsWith('http')).length;
+  const validUrls = urls.map(u => u.trim()).filter(isValidHttpUrl);
+  const invalidCount = urls.filter(u => u.trim() && !isValidHttpUrl(u)).length;
 
   const platformCounts = urls.reduce(
     (acc, u) => {
@@ -178,15 +187,30 @@ const BatchUrlEditor: React.FC<Props> = ({
 
   const handlePasteClipboard = async () => {
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
-        const text = await navigator.clipboard.readText();
-        const parsed = parseBatchUrlsInput(text);
-        if (parsed.length > 0) {
-          addParsedUrls(parsed);
-        }
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+        setNotice({
+          kind: 'error',
+          message: 'Clipboard reading is unavailable in this browser. Paste URLs directly into the box instead.',
+        });
+        return;
+      }
+      const text = await navigator.clipboard.readText();
+      if (!mountedRef.current) return;
+      const parsed = parseBatchUrlsInput(text);
+      if (parsed.length > 0) {
+        addParsedUrls(parsed);
+      } else {
+        setNotice({
+          kind: 'warning',
+          message: 'No URLs found in your clipboard.',
+        });
       }
     } catch {
-      // Clipboard permission denied or unavailable
+      if (!mountedRef.current) return;
+      setNotice({
+        kind: 'error',
+        message: 'Could not read clipboard. Allow clipboard access or paste directly into the box.',
+      });
     }
   };
 
@@ -212,6 +236,7 @@ const BatchUrlEditor: React.FC<Props> = ({
       }
     }
     onChange({ batchUrls: deduplicated });
+    if (notice) setNotice(null);
   };
 
   const clearAll = () => {
@@ -328,14 +353,13 @@ const BatchUrlEditor: React.FC<Props> = ({
 
     try {
       for (let i = 0; i < validUrls.length; i++) {
+        if (!mountedRef.current) break;
         const targetUrl = validUrls[i];
-        if (mountedRef.current) {
-          setDispatchProgress({
-            current: i + 1,
-            total: validUrls.length,
-            currentUrl: targetUrl,
-          });
-        }
+        setDispatchProgress({
+          current: i + 1,
+          total: validUrls.length,
+          currentUrl: targetUrl,
+        });
 
         try {
           await dispatchWorkflow(token, owner, repo, 'ingest.yml', {
@@ -349,8 +373,15 @@ const BatchUrlEditor: React.FC<Props> = ({
         }
 
         // Wait 600ms between workflow dispatches to respect GitHub API secondary rate limits
-        if (i < validUrls.length - 1) {
-          await new Promise(res => setTimeout(res, 600));
+        if (i < validUrls.length - 1 && mountedRef.current) {
+          await new Promise<void>(res => {
+            sleepResolveRef.current = res;
+            delayTimerRef.current = window.setTimeout(() => {
+              delayTimerRef.current = null;
+              sleepResolveRef.current = null;
+              res();
+            }, 600);
+          });
         }
       }
 
@@ -364,10 +395,11 @@ const BatchUrlEditor: React.FC<Props> = ({
         });
       } else {
         setNotice({
-          kind: dispatchedCount > 0 ? 'success' : 'error',
+          kind: dispatchedCount > 0 ? 'warning' : 'error',
           message: `Dispatched ${dispatchedCount} of ${validUrls.length} workflows. ${failedUrls.length} failed to start.`,
           action: 'dispatch',
           count: dispatchedCount,
+          failedUrls,
         });
       }
     } catch (error) {
@@ -388,11 +420,11 @@ const BatchUrlEditor: React.FC<Props> = ({
   const isLoading = activeAction !== null;
 
   return (
-    <div className="h-full overflow-y-auto p-6 md:p-12 max-w-4xl mx-auto w-full pb-24">
+    <div className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 max-w-4xl mx-auto w-full pb-40 md:pb-24">
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center gap-3 mb-2">
-          <div className="p-2 bg-indigo-500/15 border border-indigo-500/20 rounded-xl">
+          <div className="p-2 bg-indigo-500/15 border border-indigo-500/20 rounded-xl" aria-hidden="true">
             <ListPlus size={18} className="text-indigo-400" />
           </div>
           <h2 className="text-2xl font-bold text-white">Batch Submit Episodes</h2>
@@ -423,10 +455,10 @@ const BatchUrlEditor: React.FC<Props> = ({
                 type="button"
                 onClick={handlePasteClipboard}
                 disabled={isLoading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-xs text-slate-400 hover:text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 title="Paste from clipboard"
               >
-                <Copy size={12} />
+                <Copy size={12} aria-hidden="true" />
                 Paste Clipboard
               </button>
             </div>
@@ -449,15 +481,15 @@ const BatchUrlEditor: React.FC<Props> = ({
               disabled={isLoading}
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 transition-colors resize-y leading-relaxed"
             />
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
               <span>Supports X Spaces, YouTube, and direct audio streams</span>
               <button
                 type="button"
                 onClick={handleAddFromInput}
                 disabled={!inputText.trim() || isLoading}
-                className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
-                <Plus size={14} />
+                <Plus size={14} aria-hidden="true" />
                 Add to Batch List
               </button>
             </div>
@@ -485,7 +517,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                     type="button"
                     onClick={deduplicateStaged}
                     disabled={isLoading}
-                    className="px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-slate-400 hover:text-slate-200 bg-slate-800/80 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 disabled:opacity-50 rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                   >
                     Deduplicate
                   </button>
@@ -494,7 +526,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                   type="button"
                   onClick={clearAll}
                   disabled={isLoading}
-                  className="px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-slate-400 hover:text-rose-400 bg-slate-800/80 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 sm:py-1 min-h-[40px] sm:min-h-0 text-slate-300 hover:text-rose-400 bg-slate-800/80 hover:bg-slate-800 disabled:opacity-50 rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   Clear all
                 </button>
@@ -552,7 +584,7 @@ const BatchUrlEditor: React.FC<Props> = ({
             <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
               {urls.map((u, i) => {
                 const platform = detectPlatform(u);
-                const isValid = u.trim().startsWith('http');
+                const isValid = isValidHttpUrl(u);
                 return (
                   <div
                     key={i}
@@ -562,7 +594,7 @@ const BatchUrlEditor: React.FC<Props> = ({
                       {i + 1}.
                     </span>
 
-                    <div className={`p-1.5 rounded-md flex-shrink-0 ${platform.bgColor} ${platform.color}`}>
+                    <div className={`p-1.5 rounded-md flex-shrink-0 ${platform.bgColor} ${platform.color}`} aria-hidden="true">
                       {platform.icon}
                     </div>
 
@@ -595,10 +627,10 @@ const BatchUrlEditor: React.FC<Props> = ({
                       onClick={() => removeUrl(i)}
                       disabled={isLoading}
                       aria-label={`Remove URL ${i + 1}`}
-                      className="p-2 sm:p-1 text-slate-500 hover:text-rose-400 opacity-70 sm:opacity-60 group-hover:opacity-100 transition-all rounded hover:bg-rose-500/10 cursor-pointer flex-shrink-0"
+                      className="p-2.5 sm:p-1 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-rose-400 sm:opacity-70 group-hover:opacity-100 disabled:opacity-40 transition-all rounded hover:bg-rose-500/10 cursor-pointer flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                       title="Remove URL"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={13} aria-hidden="true" />
                     </button>
                   </div>
                 );
@@ -623,13 +655,13 @@ const BatchUrlEditor: React.FC<Props> = ({
             </p>
 
             <div className="mb-4">
-              <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-300">
+              <label className="flex items-center gap-2 min-h-[40px] sm:min-h-0 py-1 cursor-pointer select-none text-xs text-slate-300">
                 <input
                   type="checkbox"
                   checked={skipDuplicates}
                   onChange={e => setSkipDuplicates(e.target.checked)}
                   disabled={isLoading}
-                  className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500/20 cursor-pointer"
+                  className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500/20 cursor-pointer"
                 />
                 <span>Skip URLs already present in repository queue</span>
               </label>
@@ -639,7 +671,7 @@ const BatchUrlEditor: React.FC<Props> = ({
               type="button"
               onClick={() => void submitToQueue()}
               disabled={isLoading || validUrls.length === 0 || !hasCredentials}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               {activeAction === 'queue' ? (
                 <>
@@ -690,7 +722,7 @@ const BatchUrlEditor: React.FC<Props> = ({
               type="button"
               onClick={() => void submitDispatchAll()}
               disabled={isLoading || validUrls.length === 0 || !hasCredentials}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               {activeAction === 'dispatch' ? (
                 <>
@@ -710,50 +742,76 @@ const BatchUrlEditor: React.FC<Props> = ({
         {/* Notices and Results */}
         {notice && (
           <div
-            aria-live="polite"
+            role={notice.kind === 'success' ? 'status' : 'alert'}
             className={`flex items-start gap-3 p-4 border rounded-xl ${
               notice.kind === 'success'
                 ? 'bg-emerald-500/10 border-emerald-500/30'
-                : 'bg-rose-500/10 border-rose-500/30'
+                : notice.kind === 'warning'
+                  ? 'bg-amber-500/10 border-amber-500/30'
+                  : 'bg-rose-500/10 border-rose-500/30'
             }`}
           >
             {notice.kind === 'success' ? (
-              <CheckCircle size={18} className="text-emerald-400 flex-shrink-0 mt-0.5" />
+              <CheckCircle size={18} className="text-emerald-400 flex-shrink-0 mt-0.5" aria-hidden="true" />
             ) : (
-              <AlertCircle size={18} className="text-rose-400 flex-shrink-0 mt-0.5" />
+              <AlertCircle
+                size={18}
+                className={`${notice.kind === 'warning' ? 'text-amber-400' : 'text-rose-400'} flex-shrink-0 mt-0.5`}
+                aria-hidden="true"
+              />
             )}
             <div className="flex-1 min-w-0">
-              <p className={`text-sm ${notice.kind === 'success' ? 'text-emerald-300' : 'text-rose-300'}`}>
+              <p
+                className={`text-sm ${
+                  notice.kind === 'success'
+                    ? 'text-emerald-300'
+                    : notice.kind === 'warning'
+                      ? 'text-amber-200'
+                      : 'text-rose-300'
+                }`}
+              >
                 {notice.message}
               </p>
 
-              {notice.kind === 'success' && (
+              {(notice.kind === 'success' || notice.kind === 'warning' || (notice.failedUrls && notice.failedUrls.length > 0)) && (
                 <div className="flex flex-wrap items-center gap-3 mt-3">
                   {notice.action === 'queue' && onViewQueue && (
                     <button
                       type="button"
                       onClick={onViewQueue}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
-                      <List size={13} />
+                      <List size={13} aria-hidden="true" />
                       View Live Queue
                     </button>
                   )}
-                  {notice.action === 'dispatch' && onViewRunHistory && (
+                  {notice.action === 'dispatch' && onViewRunHistory && (notice.count ?? 0) > 0 && (
                     <button
                       type="button"
                       onClick={onViewRunHistory}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
-                      <History size={13} />
+                      <History size={13} aria-hidden="true" />
                       View Run History
                     </button>
                   )}
-                  {urls.length > 0 && (
+                  {notice.failedUrls && notice.failedUrls.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChange({ batchUrls: notice.failedUrls });
+                        setNotice(null);
+                      }}
+                      className="inline-flex items-center min-h-[36px] sm:min-h-0 text-xs font-semibold text-amber-300 hover:text-amber-200 transition-colors cursor-pointer underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    >
+                      Keep only {notice.failedUrls.length} failed URL{notice.failedUrls.length === 1 ? '' : 's'}
+                    </button>
+                  )}
+                  {notice.kind === 'success' && urls.length > 0 && (
                     <button
                       type="button"
                       onClick={clearAll}
-                      className="text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer underline"
+                      className="inline-flex items-center min-h-[36px] sm:min-h-0 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
                       Clear submitted list
                     </button>

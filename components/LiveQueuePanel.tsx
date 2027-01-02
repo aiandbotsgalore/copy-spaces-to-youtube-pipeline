@@ -9,7 +9,7 @@ interface Props {
 }
 
 export type LiveQueueStatus = 'idle' | 'loading' | 'success' | 'error';
-type LiveQueueEvent = 'FETCH_START' | 'FETCH_SUCCESS' | 'FETCH_ERROR';
+type LiveQueueEvent = 'FETCH_START' | 'FETCH_SUCCESS' | 'FETCH_ERROR' | 'RESET';
 
 function detectPlatform(url: string): { label: string; icon: React.ReactNode; color: string } {
   const u = url.toLowerCase();
@@ -47,9 +47,9 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
         initial: 'idle',
         states: {
           idle: { FETCH_START: 'loading' },
-          loading: { FETCH_SUCCESS: 'success', FETCH_ERROR: 'error' },
-          success: { FETCH_START: 'loading' },
-          error: { FETCH_START: 'loading' },
+          loading: { FETCH_SUCCESS: 'success', FETCH_ERROR: 'error', RESET: 'idle' },
+          success: { FETCH_START: 'loading', RESET: 'idle' },
+          error: { FETCH_START: 'loading', RESET: 'idle' },
         },
         onTransition: (_from, to) => setStatus(to),
       },
@@ -97,9 +97,11 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
     setLoaded(false);
     setUrls([]);
     if (hasCredentials) {
+      machineRef.current.send('RESET');
       void fetchQueue();
     } else {
       setError('');
+      machineRef.current.send('RESET');
     }
   }, [hasCredentials, config.ownerName, config.repoName, config.githubToken, fetchQueue]);
 
@@ -107,12 +109,12 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
     <div
       data-component="live-queue-panel"
       data-state={status}
-      className="h-full overflow-y-auto p-6 md:p-12 pb-24 max-w-3xl mx-auto w-full"
+      className="h-full overflow-y-auto p-4 sm:p-6 md:p-12 pb-40 md:pb-24 max-w-3xl mx-auto w-full"
     >
-      <div className="mb-6 flex items-start justify-between gap-4">
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-3 mb-2">
-            <div className="p-2 bg-slate-500/15 border border-slate-500/20 rounded-xl">
+            <div className="p-2 bg-slate-500/15 border border-slate-500/20 rounded-xl" aria-hidden="true">
               <List size={18} className="text-slate-300" />
             </div>
             <h2 className="text-2xl font-bold text-white">Batch Queue</h2>
@@ -126,16 +128,16 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
           type="button"
           onClick={fetchQueue}
           disabled={loading || !hasCredentials}
-          className="flex items-center gap-2 px-4 py-2 min-h-[40px] sm:min-h-0 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex-shrink-0 cursor-pointer"
+          className="flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] sm:min-h-0 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex-shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
           {loading ? 'Loading…' : 'Refresh'}
         </button>
       </div>
 
       {!hasCredentials && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
-          <div className="p-4 bg-slate-800 rounded-xl mb-4"><AlertCircle size={28} className="text-slate-400" /></div>
+          <div className="p-4 bg-slate-800 rounded-xl mb-4" aria-hidden="true"><AlertCircle size={28} className="text-slate-400" /></div>
           <p className="text-slate-400 text-sm font-medium">GitHub connection required</p>
           <p className="text-slate-500 text-xs mt-1">Connect your account and configure your repo to view the live queue.</p>
         </div>
@@ -143,21 +145,21 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
 
       {error && (
         <div role="alert" className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl mb-4">
-          <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
+          <AlertCircle size={16} className="text-rose-400 flex-shrink-0" aria-hidden="true" />
           <p className="text-sm text-rose-400">{error}</p>
         </div>
       )}
 
       {loading && urls.length === 0 && !error && (
         <div role="status" className="flex items-center justify-center gap-2.5 py-16 text-sm text-slate-400">
-          <RefreshCw size={16} className="animate-spin text-indigo-400" />
+          <RefreshCw size={16} className="animate-spin text-indigo-400" aria-hidden="true" />
           <span>Loading queue…</span>
         </div>
       )}
 
       {loaded && urls.length === 0 && !error && (
         <div className="flex flex-col items-center justify-center py-20 text-center">
-          <div className="p-4 bg-slate-800 rounded-xl mb-4"><List size={28} className="text-slate-400" /></div>
+          <div className="p-4 bg-slate-800 rounded-xl mb-4" aria-hidden="true"><List size={28} className="text-slate-400" /></div>
           <p className="text-slate-400 text-sm font-medium">Queue is empty</p>
           <p className="text-slate-500 text-xs mt-1">Use "Add to Queue" from Command Center or Submit New Space.</p>
         </div>
@@ -173,9 +175,9 @@ const LiveQueuePanel: React.FC<Props> = ({ config }) => {
                   {i + 1}
                 </span>
                 <span className={`flex-shrink-0 flex items-center gap-1 text-[11px] font-medium ${platform.color}`}>
-                  {platform.icon} {platform.label}
+                  <span aria-hidden="true" className="inline-flex items-center">{platform.icon}</span> {platform.label}
                 </span>
-                <span className="flex-1 min-w-0 text-sm text-slate-300 font-mono truncate">{url}</span>
+                <span title={url} className="flex-1 min-w-0 text-sm text-slate-300 font-mono truncate">{url}</span>
               </div>
             );
           })}
