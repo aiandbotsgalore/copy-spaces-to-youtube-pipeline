@@ -51,10 +51,14 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   const [recordLive, setRecordLive] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState<'run' | 'queue' | null>(null);
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'success' | 'warning' | 'error'; message: string } | null>(null);
   const quickIngestInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const accountEpochRef = useRef(0);
+  const submittingRef = useRef(false);
+  const scanningRef = useRef(false);
+  const healthTestRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -81,10 +85,22 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   useEffect(() => {
     if (prevAccountIdRef.current !== activeAccountId) {
       prevAccountIdRef.current = activeAccountId;
+      accountEpochRef.current += 1;
+      submittingRef.current = false;
+      scanningRef.current = false;
+      healthTestRef.current = false;
+      setUrl('');
       setConfirming(false);
+      setSubmitting(null);
+      setScanning(false);
+      setHealthTestState('idle');
       setRecordLive(false);
       setNotice(null);
       setCopied(false);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     }
   }, [activeAccountId]);
   const { operations, trackDispatch, dismissOperation } = useActiveOperations(config);
@@ -126,23 +142,31 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   const handleCopyRss = () => {
-    if (!rssUrl || !navigator.clipboard?.writeText) return;
+    if (!rssUrl) return;
+    if (!navigator.clipboard?.writeText) {
+      setNotice({ kind: 'error', message: 'Could not copy RSS link automatically. Open Podcast Feeds to copy it.' });
+      return;
+    }
+    const epoch = accountEpochRef.current;
     navigator.clipboard.writeText(rssUrl).then(() => {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setCopied(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         setCopied(false);
         copyTimerRef.current = null;
       }, 2000);
-    }).catch(() => {});
+    }).catch(() => {
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+      setNotice({ kind: 'error', message: 'Clipboard access was blocked. Open Podcast Feeds to copy your RSS link.' });
+    });
   };
 
   const handlePresubmit = () => {
-    if (submitting !== null) return;
+    if (submittingRef.current || submitting !== null) return;
     const trimmed = url.trim();
     if (cloudUser) {
       if (!trimmed) {
@@ -163,19 +187,25 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
   };
 
   const handleConfirm = async (action: 'run' | 'queue') => {
-    if (submitting !== null) return;
+    if (submittingRef.current || submitting !== null) return;
     const trimmed = url.trim();
+    const epoch = accountEpochRef.current;
+    submittingRef.current = true;
     setSubmitting(action);
     setNotice(null);
     try {
       if (cloudUser) {
         const res = await ingestCloudSpaceUrl(trimmed);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         setNotice({
-          kind: 'success',
+          kind: res.liveWait ? 'warning' : 'success',
           message: res.duplicate
             ? 'This Space is already in your archive.'
-            : 'Download started in the cloud. It will appear in your Library automatically.',
+            : res.cloned
+              ? res.message || 'Ready instantly in your library!'
+              : res.liveWait
+                ? res.message || 'Space is still live — auto-retrying when it ends.'
+                : res.message || 'Download started in the cloud. It will appear in your Library automatically.',
         });
         setUrl('');
         setConfirming(false);
@@ -195,7 +225,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             ...(recordLive ? { record_live: 'true' } : {}),
           }
         );
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         trackDispatch(trimmed);
         setNotice({
           kind: 'success',
@@ -208,41 +238,49 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
           config.githubToken, config.ownerName, config.repoName,
           'batch_queue.txt', trimmed, 'chore(queue): enqueue space'
         );
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         setNotice({ kind: 'success', message: 'Added to the queue.' });
       }
       setUrl('');
       setConfirming(false);
       setRecordLive(false);
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setNotice({ kind: 'error', message: friendlyGitHubError(error, action) });
     } finally {
-      if (mountedRef.current) setSubmitting(null);
+      if (accountEpochRef.current === epoch) {
+        submittingRef.current = false;
+        if (mountedRef.current) setSubmitting(null);
+      }
     }
   };
 
   const handleScanXSpaces = async () => {
-    if (!hasCredentials || scanning) return;
+    if (!hasCredentials || scanningRef.current || scanning) return;
+    const epoch = accountEpochRef.current;
+    scanningRef.current = true;
     setScanning(true);
     setNotice(null);
     if (cloudUser) {
       try {
         const res = await scanCloudWatchersNow();
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         setNotice({
           kind: 'success',
           message:
             res.spacesQueued > 0
-              ? `Queued ${res.spacesQueued} new Space${res.spacesQueued === 1 ? '' : 's'} from your Public X Lists!`
-              : `Scanned ${res.listsFetched} Public X List${res.listsFetched === 1 ? '' : 's'} with zero cookies — no new finished replays found yet.`,
+              ? `Queued ${res.spacesQueued} new Space${res.spacesQueued === 1 ? '' : 's'} from your watchers!`
+              : `Checked your watchers (${res.spacesDiscovered} Space${res.spacesDiscovered === 1 ? '' : 's'} seen) — no new finished replays found yet.`,
         });
         if (res.spacesQueued > 0) void loadReleases();
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         setNotice({ kind: 'error', message: (err as Error).message });
       } finally {
-        if (mountedRef.current) setScanning(false);
+        if (accountEpochRef.current === epoch) {
+          scanningRef.current = false;
+          if (mountedRef.current) setScanning(false);
+        }
       }
       return;
     }
@@ -265,7 +303,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         'auto_detect_spaces.yml',
         { x_handles: allHandlesToScan.join(',') }
       );
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setNotice({
         kind: 'success',
         message: __PUBLIC_BUILD__
@@ -273,35 +311,44 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
           : `🛰️ Auto-detection scan triggered for ${allHandlesToScan.length} monitored accounts (including @TurtleOfTime12, @UFOkimball, @${targetHandle})! Checking recent tweets for new Spaces in GitHub Actions...`,
       });
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setNotice({
         kind: 'error',
         message: friendlyGitHubError(err, 'dispatching auto-detect scan'),
       });
     } finally {
-      if (mountedRef.current) setScanning(false);
+      if (accountEpochRef.current === epoch) {
+        scanningRef.current = false;
+        if (mountedRef.current) setScanning(false);
+      }
     }
   };
 
   const handleRunHealthTest = async () => {
-    if (!hasCredentials || healthTestState === 'running') return;
+    if (!hasCredentials || healthTestRef.current || healthTestState === 'running') return;
+    const epoch = accountEpochRef.current;
+    healthTestRef.current = true;
     setHealthTestState('running');
     setNotice(null);
     try {
       await dispatchWorkflow(config.githubToken, owner, repo, 'test_audio.yml', {});
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setHealthTestState('dispatched');
       setNotice({
         kind: 'success',
         message: '30-second pipeline test started in GitHub Actions! Checking ffmpeg & yt-dlp in your repo.',
       });
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setHealthTestState('error');
       setNotice({
         kind: 'error',
         message: friendlyGitHubError(err, 'running the pipeline health test'),
       });
+    } finally {
+      if (accountEpochRef.current === epoch) {
+        healthTestRef.current = false;
+      }
     }
   };
 
@@ -332,29 +379,29 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                   if (cloudAuthConfigured) window.location.href = '/api/auth/google/login';
                   else openAuthModal();
                 }}
-                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-indigo-500/20 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-indigo-500/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
-                <Cloud size={16} /> Sign in free with Google
+                <Cloud size={16} aria-hidden="true" /> Sign in free with Google
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('transcripts')}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-medium rounded-xl transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-medium rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
-                Explore Demo Transcripts <ChevronRight size={14} />
+                Explore Demo Transcripts <ChevronRight size={14} aria-hidden="true" />
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4 border-t border-slate-800/80 text-xs text-slate-300">
               <div className="flex items-center gap-2">
-                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
+                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" aria-hidden="true" />
                 <span>Unlimited free cloud storage</span>
               </div>
               <div className="flex items-center gap-2">
-                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
+                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" aria-hidden="true" />
                 <span>Automatic speaker transcripts</span>
               </div>
               <div className="flex items-center gap-2">
-                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" />
+                <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" aria-hidden="true" />
                 <span>No X login or coding required</span>
               </div>
             </div>
@@ -405,8 +452,10 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               aria-label="X Space or audio link"
               value={url}
               onChange={e => { setUrl(e.target.value); if (notice) setNotice(null); }}
-              onKeyDown={e => { if (e.key === 'Enter') handlePresubmit(); }}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handlePresubmit(); }}
               placeholder="Paste an X Space or audio link…"
+              autoComplete="url"
+              spellCheck={false}
               disabled={!hasCredentials}
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50 transition-colors mb-3"
             />
@@ -460,7 +509,8 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                 type="button"
                 onClick={() => handleConfirm('run')}
                 disabled={submitting !== null}
-                className={`flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                aria-busy={submitting === 'run'}
+                className={`flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   recordLive ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
                 }`}
               >
@@ -506,14 +556,25 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         {notice && (
           <div
             role={notice.kind === 'error' ? 'alert' : 'status'}
+            aria-live={notice.kind === 'error' ? 'assertive' : 'polite'}
             className={`mt-4 flex items-start gap-2 p-3 border rounded-lg ${
-              notice.kind === 'success' ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-rose-500/10 border-rose-500/30'
+              notice.kind === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30'
+                : notice.kind === 'warning'
+                  ? 'bg-amber-500/10 border-amber-500/30'
+                  : 'bg-rose-500/10 border-rose-500/30'
             }`}
           >
             {notice.kind === 'success'
               ? <CheckCircle size={14} className="text-emerald-400 flex-shrink-0 mt-0.5" aria-hidden="true" />
-              : <AlertCircle size={14} className="text-rose-400 flex-shrink-0 mt-0.5" aria-hidden="true" />}
-            <p className={`text-xs ${notice.kind === 'success' ? 'text-emerald-300' : 'text-rose-300'}`}>{notice.message}</p>
+              : <AlertCircle size={14} className={`${notice.kind === 'warning' ? 'text-amber-400' : 'text-rose-400'} flex-shrink-0 mt-0.5`} aria-hidden="true" />}
+            <p className={`text-xs min-w-0 break-words ${
+              notice.kind === 'success'
+                ? 'text-emerald-300'
+                : notice.kind === 'warning'
+                  ? 'text-amber-200'
+                  : 'text-rose-300'
+            }`}>{notice.message}</p>
           </div>
         )}
 
@@ -523,7 +584,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
               <span className="text-xs text-slate-400">
                 {cloudUser
-                  ? 'Auto-Watch checks your Public X Lists every 10 minutes'
+                  ? 'Auto-Watch checks your tracked accounts & Lists every 10 minutes'
                   : demoMode || __PUBLIC_BUILD__
                     ? 'Auto-Watch saves new Spaces from your watched X Lists automatically'
                     : `Auto-Detect active (scans @AngelaMaggard3, @txrrxstrxxl, @${config.authorName?.replace(/^@/, '').trim() || 'LoganBlack'})`}
@@ -542,8 +603,9 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                 type="button"
                 onClick={handleScanXSpaces}
                 disabled={!hasCredentials || scanning}
-                className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-                title="Scan your Public X Lists for new Space broadcasts right now"
+                aria-busy={scanning}
+                className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                title="Scan your watched X accounts and Lists for new Space broadcasts right now"
               >
                 {scanning ? <Loader size={12} className="animate-spin text-indigo-400" aria-hidden="true" /> : <Radio size={12} className="text-indigo-400" aria-hidden="true" />}
                 {scanning ? 'Scanning…' : 'Scan X Now'}
@@ -559,13 +621,13 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
           <section className="mb-6 space-y-2">
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-2">
-                <Radio size={13} className="text-indigo-400" />
+                <Radio size={13} className="text-indigo-400" aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-slate-200">Recent cloud downloads</h3>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('run-history')}
-                className="text-xs text-slate-400 hover:text-slate-300 transition-colors inline-flex items-center min-h-[36px] sm:min-h-0 px-1 cursor-pointer"
+                className="text-xs text-slate-400 hover:text-slate-300 transition-colors inline-flex items-center min-h-[36px] sm:min-h-0 px-1 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
                 View all
               </button>
@@ -573,20 +635,21 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
             {recentCloudJobs.map(job => {
               const active = isActiveRun(job);
               const runProgress = active ? getRunWorkProgress(job) : null;
+              const jobTitle = job.display_title || job.name;
               return (
                 <div key={job.id} className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl">
                   <div className="flex items-center gap-3">
                     <div className="flex-shrink-0 w-7 h-7 flex items-center justify-center">
                       {active ? (
-                        <Loader size={18} className="text-amber-400 animate-spin" />
+                        <Loader size={18} className="text-amber-400 animate-spin" aria-hidden="true" />
                       ) : job.conclusion === 'success' ? (
-                        <CheckCircle size={18} className="text-emerald-400" />
+                        <CheckCircle size={18} className="text-emerald-400" aria-hidden="true" />
                       ) : (
-                        <XCircle size={18} className="text-rose-400" />
+                        <XCircle size={18} className="text-rose-400" aria-hidden="true" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm text-white truncate">{job.display_title || job.name}</p>
+                      <p title={jobTitle} className="text-sm text-white truncate">{jobTitle}</p>
                       {!runProgress && (
                         <p className="text-xs text-slate-400 truncate">
                           {active
@@ -601,7 +664,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                   {runProgress && (
                     <EpisodeProgressBar
                       progress={runProgress}
-                      episodeTitle={job.display_title || job.name}
+                      episodeTitle={jobTitle}
                       showSteps={false}
                     />
                   )}
@@ -613,19 +676,19 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
       ) : operations.length > 0 && (
         <section className="mb-6 space-y-2">
           <div className="flex items-center gap-2 px-1">
-            <Radio size={13} className="text-amber-400" />
+            <Radio size={13} className="text-amber-400" aria-hidden="true" />
             <h3 className="text-sm font-semibold text-slate-200">Active operations</h3>
           </div>
           {operations.map(op => (
             <div key={op.id} className="flex items-center gap-3 p-3.5 bg-slate-900 border border-slate-800 rounded-xl">
               <div className="flex-shrink-0 w-7 h-7 flex items-center justify-center">
-                {op.status === 'success' && <CheckCircle size={18} className="text-emerald-400" />}
-                {op.status === 'failure' && <XCircle size={18} className="text-rose-400" />}
-                {op.status === 'not_found' && <AlertCircle size={18} className="text-slate-400" />}
-                {(op.status === 'dispatching' || op.status === 'in_progress') && <Loader size={18} className="text-amber-400 animate-spin" />}
+                {op.status === 'success' && <CheckCircle size={18} className="text-emerald-400" aria-hidden="true" />}
+                {op.status === 'failure' && <XCircle size={18} className="text-rose-400" aria-hidden="true" />}
+                {op.status === 'not_found' && <AlertCircle size={18} className="text-slate-400" aria-hidden="true" />}
+                {(op.status === 'dispatching' || op.status === 'in_progress') && <Loader size={18} className="text-amber-400 animate-spin" aria-hidden="true" />}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm text-white truncate font-mono">{op.url}</p>
+                <p title={op.url} className="text-sm text-white truncate font-mono">{op.url}</p>
                 <p className="text-xs text-slate-400">
                   {op.status === 'dispatching' && 'Waiting for GitHub to register the run…'}
                   {op.status === 'in_progress' && 'Running…'}
@@ -666,7 +729,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
           cloudUser ? (
             <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
               <div className="flex items-center gap-2 mb-2">
-                <Cloud size={13} className="text-indigo-400" />
+                <Cloud size={13} className="text-indigo-400" aria-hidden="true" />
                 <p className="text-[11px] text-slate-400 uppercase tracking-wide">Cloud Storage</p>
               </div>
               <p className="text-sm font-semibold text-white truncate">
@@ -680,10 +743,10 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                 if (cloudAuthConfigured) window.location.href = '/api/auth/google/login';
                 else openAuthModal();
               }}
-              className="p-4 bg-slate-900 border border-indigo-500/30 hover:border-indigo-400/60 rounded-xl text-left transition-colors cursor-pointer"
+              className="p-4 bg-slate-900 border border-indigo-500/30 hover:border-indigo-400/60 rounded-xl text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               <div className="flex items-center gap-2 mb-2">
-                <Cloud size={13} className="text-indigo-400" />
+                <Cloud size={13} className="text-indigo-400" aria-hidden="true" />
                 <p className="text-[11px] text-indigo-300 uppercase tracking-wide">SpacePipe Cloud</p>
               </div>
               <p className="text-sm font-semibold text-white truncate">Sign in with Google</p>
@@ -692,7 +755,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         ) : (
           <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
             <div className="flex items-center gap-2 mb-2">
-              <Github size={13} className="text-slate-400" />
+              <Github size={13} className="text-slate-400" aria-hidden="true" />
               <p className="text-[11px] text-slate-400 uppercase tracking-wide">Repository</p>
             </div>
             <p className="text-sm font-semibold text-white truncate">{config.ownerName || '—'}/{config.repoName || '—'}</p>
@@ -700,11 +763,16 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         )}
         <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
           <div className="flex items-center gap-2 mb-2">
-            <Library size={13} className="text-slate-400" />
+            <Library size={13} className="text-slate-400" aria-hidden="true" />
             <p className="text-[11px] text-slate-400 uppercase tracking-wide">Published Episodes</p>
           </div>
           <p className="text-sm font-semibold text-white">
-            {releasesLoading ? <Loader size={14} className="animate-spin text-slate-400" /> : releases.length}
+            {releasesLoading ? (
+              <>
+                <Loader size={14} className="animate-spin text-slate-400" aria-hidden="true" />
+                <span className="sr-only">Loading episodes</span>
+              </>
+            ) : releases.length}
           </p>
         </div>
         <button
@@ -738,7 +806,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
         {releasesError && (
           <div role="alert" className="flex items-center gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl">
             <AlertCircle size={16} className="text-rose-400 flex-shrink-0" aria-hidden="true" />
-            <p className="text-sm text-rose-400">{releasesError}</p>
+            <p className="text-sm text-rose-400 min-w-0 break-words">{releasesError}</p>
           </div>
         )}
 
@@ -796,7 +864,7 @@ const DashboardOverview: React.FC<Props> = ({ config, githubUser, onNavigate, on
                       )}
                     </button>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">{release.name || release.tag_name}</p>
+                      <p title={release.name || release.tag_name} className="text-sm font-semibold text-white truncate">{release.name || release.tag_name}</p>
                       <div className="flex items-center gap-2 flex-wrap mt-0.5">
                         <span className="text-xs text-slate-400">{getEpisodeRecordedDate(release).displayDate}</span>
                         {duration && <span className="text-xs text-slate-400">· {duration}</span>}

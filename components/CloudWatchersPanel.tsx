@@ -355,6 +355,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             type="button"
             onClick={() => void handleScanNow()}
             disabled={scanning || watchers.filter(w => w.enabled).length === 0}
+            aria-busy={scanning}
             className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] sm:min-h-0 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-slate-200 border border-slate-700 cursor-pointer disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             <RefreshCw size={13} className={scanning ? 'animate-spin' : ''} aria-hidden="true" />
@@ -444,6 +445,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 id="cloud-watcher-username"
                 type="text"
                 autoComplete="off"
+                spellCheck={false}
                 aria-describedby="cloud-watcher-username-help"
                 value={usernameInput}
                 onChange={e => {
@@ -462,6 +464,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
             <button
               type="submit"
               disabled={saving || !usernameInput.trim()}
+              aria-busy={saving}
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               {saving ? <Loader size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
@@ -500,6 +503,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   id="cloud-watcher-url"
                   type="text"
                   autoComplete="off"
+                  spellCheck={false}
                   value={listUrl}
                   onChange={e => {
                     setListUrl(e.target.value);
@@ -507,7 +511,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   }}
                   placeholder="https://x.com/i/lists/1234567890"
                   disabled={saving}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-400/50"
                 />
               </div>
               <div className="space-y-1">
@@ -517,6 +521,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 <input
                   id="cloud-watcher-label"
                   type="text"
+                  autoComplete="off"
                   value={label}
                   onChange={e => {
                     setLabel(e.target.value);
@@ -524,7 +529,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                   }}
                   placeholder="Favorite Hosts"
                   disabled={saving}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-400/50"
                 />
               </div>
             </div>
@@ -536,6 +541,8 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
               <input
                 id="cloud-watcher-handles"
                 type="text"
+                autoComplete="off"
+                spellCheck={false}
                 value={filterHandles}
                 onChange={e => {
                   setFilterHandles(e.target.value);
@@ -543,13 +550,14 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 }}
                 placeholder="@host1, @host2"
                 disabled={saving}
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-400/50"
               />
             </div>
 
             <button
               type="submit"
               disabled={saving || !listUrl.trim()}
+              aria-busy={saving}
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               {saving ? <Loader size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
@@ -634,7 +642,7 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
         })()}
       </section>
 
-      <section className="p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-3">
+      <section aria-busy={loading} className="p-5 bg-slate-900 border border-slate-800 rounded-xl space-y-3">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1.5">
             <ListChecks size={13} className="text-indigo-400" aria-hidden="true" />
@@ -733,8 +741,8 @@ export const CloudWatchersPanel: React.FC<CloudWatchersPanelProps> = ({ onSpaces
                 className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex-wrap"
               >
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-white truncate">{w.label}</span>
+                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <span title={w.label} className="text-sm font-semibold text-white truncate max-w-full">{w.label}</span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                         w.enabled

@@ -87,8 +87,9 @@ function formatTodayIso(): string {
 }
 
 function formatFileSize(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safe < 1024 * 1024) return `${(safe / 1024).toFixed(1)} KB`;
+  return `${(safe / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function cleanTitleFromFilename(filename: string): string {
@@ -152,6 +153,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
   const focusTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const probeSeqRef = useRef(0);
+  const submittingRef = useRef(false);
   const accountEpochRef = useRef(0);
   const prevCloudUserIdRef = useRef<string | null>(cloudUser?.id ?? null);
 
@@ -180,9 +182,28 @@ const SubmitSpacePanel: React.FC<Props> = ({
     if (prevCloudUserIdRef.current !== nextId) {
       prevCloudUserIdRef.current = nextId;
       accountEpochRef.current += 1;
+      probeSeqRef.current += 1;
+      submittingRef.current = false;
       setNotice(null);
       setActiveAction(null);
       setUploadStepText('');
+      setUrl('');
+      setRecordLive(false);
+      setTrackInput('');
+      setTrackDisplayName('');
+      setTrackRole('');
+      setTrackPriority(false);
+      setProbingDuration(false);
+      setSelectedFile(null);
+      setPreviewAudioUrl(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setMeta({
+        title: '',
+        speakers: config.authorName || (__PUBLIC_BUILD__ ? '' : 'Logan Black'),
+        recordedDate: formatTodayIso(),
+        description: '',
+        durationFormatted: '00:00:00',
+      });
     }
   }, [cloudUser?.id]);
 
@@ -255,6 +276,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
   };
 
   const submitUrl = async (action: Action) => {
+    if (submittingRef.current) return;
     const trimmedUrl = url.trim();
     const epoch = accountEpochRef.current;
     if (cloudUser) {
@@ -262,6 +284,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
         setNotice({ kind: 'error', message: 'Please paste a Space or audio link.', action });
         return;
       }
+      submittingRef.current = true;
       setActiveAction(action);
       setNotice(null);
       try {
@@ -285,8 +308,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
         if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         setNotice({ kind: 'error', message: (error as Error).message, action });
       } finally {
-        if (mountedRef.current && accountEpochRef.current === epoch) {
-          setActiveAction(null);
+        if (accountEpochRef.current === epoch) {
+          submittingRef.current = false;
+          if (mountedRef.current) setActiveAction(null);
         }
       }
       return;
@@ -297,6 +321,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
       return;
     }
 
+    submittingRef.current = true;
     setActiveAction(action);
     setNotice(null);
     try {
@@ -338,13 +363,15 @@ const SubmitSpacePanel: React.FC<Props> = ({
       if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setNotice({ kind: 'error', message: friendlyGitHubError(error, action), action });
     } finally {
-      if (mountedRef.current && accountEpochRef.current === epoch) {
-        setActiveAction(null);
+      if (accountEpochRef.current === epoch) {
+        submittingRef.current = false;
+        if (mountedRef.current) setActiveAction(null);
       }
     }
   };
 
   const submitLocalUpload = async () => {
+    if (submittingRef.current) return;
     const epoch = accountEpochRef.current;
     if (cloudUser) {
       if (!selectedFile) {
@@ -366,6 +393,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
         });
         return;
       }
+      submittingRef.current = true;
       setActiveAction('upload');
       setNotice(null);
       try {
@@ -405,9 +433,12 @@ const SubmitSpacePanel: React.FC<Props> = ({
         if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         setNotice({ kind: 'error', message: (error as Error).message, action: 'upload' });
       } finally {
-        if (mountedRef.current && accountEpochRef.current === epoch) {
-          setActiveAction(null);
-          setUploadStepText('');
+        if (accountEpochRef.current === epoch) {
+          submittingRef.current = false;
+          if (mountedRef.current) {
+            setActiveAction(null);
+            setUploadStepText('');
+          }
         }
       }
       return;
@@ -418,6 +449,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
       return;
     }
 
+    submittingRef.current = true;
     setActiveAction('upload');
     setNotice(null);
     const owner = config.ownerName.trim();
@@ -480,9 +512,12 @@ const SubmitSpacePanel: React.FC<Props> = ({
       if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setNotice({ kind: 'error', message: friendlyGitHubError(error, 'upload'), action: 'upload' });
     } finally {
-      if (mountedRef.current && accountEpochRef.current === epoch) {
-        setActiveAction(null);
-        setUploadStepText('');
+      if (accountEpochRef.current === epoch) {
+        submittingRef.current = false;
+        if (mountedRef.current) {
+          setActiveAction(null);
+          setUploadStepText('');
+        }
       }
     }
   };
@@ -491,6 +526,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
   const detectedProfileUrlHandle = extractProfileHandleFromUrl(url);
 
   const submitTrackProfiles = async (overrideHandles?: string[]) => {
+    if (submittingRef.current) return;
     const handles = overrideHandles ?? parsedTrackHandles.valid;
     if (handles.length === 0) {
       setNotice({
@@ -505,6 +541,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
 
     const epoch = accountEpochRef.current;
     if (cloudUser) {
+      submittingRef.current = true;
       setActiveAction('track');
       setNotice(null);
       try {
@@ -555,13 +592,15 @@ const SubmitSpacePanel: React.FC<Props> = ({
           failedHandles: Array.isArray(typedErr.failedHandles) ? typedErr.failedHandles : undefined,
         });
       } finally {
-        if (mountedRef.current && accountEpochRef.current === epoch) {
-          setActiveAction(null);
+        if (accountEpochRef.current === epoch) {
+          submittingRef.current = false;
+          if (mountedRef.current) setActiveAction(null);
         }
       }
       return;
     }
 
+    submittingRef.current = true;
     setActiveAction('track');
     setNotice(null);
     try {
@@ -591,15 +630,17 @@ const SubmitSpacePanel: React.FC<Props> = ({
         }
       }
     } finally {
-      if (mountedRef.current && accountEpochRef.current === epoch) {
-        setActiveAction(null);
+      if (accountEpochRef.current === epoch) {
+        submittingRef.current = false;
+        if (mountedRef.current) setActiveAction(null);
       }
     }
   };
 
   const triggerQuickScan = async () => {
-    if (!tracked.hasCredentials) return;
+    if (!tracked.hasCredentials || submittingRef.current) return;
     const epoch = accountEpochRef.current;
+    submittingRef.current = true;
     setActiveAction('scan');
     setNotice(null);
     try {
@@ -625,8 +666,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
         message: friendlyGitHubError(error, 'dispatch'),
       });
     } finally {
-      if (mountedRef.current && accountEpochRef.current === epoch) {
-        setActiveAction(null);
+      if (accountEpochRef.current === epoch) {
+        submittingRef.current = false;
+        if (mountedRef.current) setActiveAction(null);
       }
     }
   };
@@ -643,7 +685,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
         <div>
           <div className="flex items-center gap-3 mb-1.5">
             <div className="p-2 bg-indigo-500/15 border border-indigo-500/20 rounded-xl">
-              <Radio size={18} className="text-indigo-400" />
+              <Radio size={18} className="text-indigo-400" aria-hidden="true" />
             </div>
             <h2 className="text-2xl font-bold text-white">Submit New Episode</h2>
           </div>
@@ -823,6 +865,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   placeholder="https://x.com/i/spaces/..."
                   disabled={isLoading}
                   autoComplete="url"
+                  spellCheck={false}
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 transition-colors"
                 />
                 <p className="mt-2 text-[11px] text-slate-400">
@@ -841,7 +884,9 @@ const SubmitSpacePanel: React.FC<Props> = ({
                       onClick={() => void submitTrackProfiles([detectedProfileUrlHandle])}
                       className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     >
-                      <UserPlus size={13} aria-hidden="true" />
+                      {activeAction === 'track'
+                        ? <Loader size={13} className="animate-spin" aria-hidden="true" />
+                        : <UserPlus size={13} aria-hidden="true" />}
                       {activeAction === 'track' ? 'Tracking…' : `Track @${detectedProfileUrlHandle}`}
                     </button>
                   </div>
@@ -881,7 +926,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
             {cloudUser ? (
               <section className="flex flex-col p-5 border rounded-xl bg-indigo-500/[0.07] border-indigo-500/25">
                 <div className="flex items-center gap-2 mb-2">
-                  <Play size={16} className="text-indigo-400" />
+                  <Play size={16} className="text-indigo-400" aria-hidden="true" />
                   <h3 className="text-sm font-semibold text-white">Download to SpacePipe Cloud</h3>
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed mb-5">
@@ -891,9 +936,10 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   type="button"
                   onClick={() => void submitUrl('run')}
                   disabled={isLoading}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  aria-busy={activeAction === 'run'}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {activeAction === 'run' ? <Loader size={16} className="animate-spin" /> : <Play size={16} />}
+                  {activeAction === 'run' ? <Loader size={16} className="animate-spin" aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
                   {activeAction === 'run' ? 'Starting…' : 'Start Cloud Ingest'}
                 </button>
               </section>
@@ -905,7 +951,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   : 'bg-indigo-500/[0.07] border-indigo-500/25'
               }`}>
                 <div className="flex items-center gap-2 mb-2">
-                  {recordLive ? <Radio size={16} className="text-rose-400 animate-pulse" /> : <Play size={16} className="text-indigo-400" />}
+                  {recordLive ? <Radio size={16} className="text-rose-400 animate-pulse" aria-hidden="true" /> : <Play size={16} className="text-indigo-400" aria-hidden="true" />}
                   <h3 className="text-sm font-semibold text-white">
                     {recordLive ? 'Record Live Stream Now' : 'Run Now'}
                   </h3>
@@ -919,18 +965,19 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   type="button"
                   onClick={() => void submitUrl('run')}
                   disabled={isLoading}
-                  className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 text-white text-sm font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed ${
+                  aria-busy={activeAction === 'run'}
+                  className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 text-white text-sm font-medium rounded-lg transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed ${
                     recordLive
-                      ? 'bg-rose-600 hover:bg-rose-500 focus:ring-rose-400'
-                      : 'bg-indigo-600 hover:bg-indigo-500 focus:ring-indigo-400'
+                      ? 'bg-rose-600 hover:bg-rose-500 focus-visible:ring-rose-400'
+                      : 'bg-indigo-600 hover:bg-indigo-500 focus-visible:ring-indigo-400'
                   }`}
                 >
                   {activeAction === 'run' ? (
-                    <Loader size={16} className="animate-spin" />
+                    <Loader size={16} className="animate-spin" aria-hidden="true" />
                   ) : recordLive ? (
-                    <Radio size={16} className="animate-pulse" />
+                    <Radio size={16} className="animate-pulse" aria-hidden="true" />
                   ) : (
-                    <Play size={16} />
+                    <Play size={16} aria-hidden="true" />
                   )}
                   {activeAction === 'run'
                     ? (recordLive ? 'Connecting to Stream…' : 'Starting…')
@@ -944,7 +991,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   : 'bg-slate-500/[0.05] border-slate-500/20'
               }`}>
                 <div className="flex items-center gap-2 mb-2">
-                  <ListPlus size={16} className="text-slate-300" />
+                  <ListPlus size={16} className="text-slate-300" aria-hidden="true" />
                   <h3 className="text-sm font-semibold text-white">Add to Queue</h3>
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed mb-4 flex-1">
@@ -959,9 +1006,10 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   type="button"
                   onClick={() => void submitUrl('queue')}
                   disabled={isLoading || recordLive}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 text-sm font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 focus:ring-offset-slate-900"
+                  aria-busy={activeAction === 'queue'}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 text-sm font-medium rounded-lg transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
                 >
-                  {activeAction === 'queue' ? <Loader size={16} className="animate-spin" /> : <ListPlus size={16} />}
+                  {activeAction === 'queue' ? <Loader size={16} className="animate-spin" aria-hidden="true" /> : <ListPlus size={16} aria-hidden="true" />}
                   {activeAction === 'queue' ? 'Adding…' : 'Add to Queue'}
                 </button>
               </section>
@@ -970,7 +1018,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
           </>
         ) : mode === 'track' ? (
           cloudUser ? (
-            <CloudWatchersPanel onSpacesQueued={() => { void refreshSession(); }} />
+            <CloudWatchersPanel key={cloudUser.id} onSpacesQueued={() => { void refreshSession(); }} />
           ) : (
           <>
             <section className="p-5 md:p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-5">
@@ -998,6 +1046,8 @@ const SubmitSpacePanel: React.FC<Props> = ({
                   }}
                   placeholder={'@host_handle\nhttps://x.com/another_host'}
                   disabled={isLoading}
+                  autoComplete="off"
+                  spellCheck={false}
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 transition-colors resize-y"
                 />
                 <p className="text-[11px] text-slate-400">
@@ -1040,7 +1090,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                         onChange={e => setTrackDisplayName(e.target.value)}
                         placeholder="Defaults to @handle"
                         disabled={isLoading}
-                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/30 transition-colors"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -1054,7 +1104,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                         onChange={e => setTrackRole(e.target.value)}
                         placeholder="Watched Space Host"
                         disabled={isLoading}
-                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/30 transition-colors"
                       />
                     </div>
                   </div>
@@ -1078,7 +1128,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
             <section className="p-5 border bg-indigo-500/[0.07] border-indigo-500/25 rounded-xl space-y-4">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2">
-                  <UserPlus size={16} className="text-indigo-400" />
+                  <UserPlus size={16} className="text-indigo-400" aria-hidden="true" />
                   <h3 className="text-sm font-semibold text-white">Add to Tracked Profiles</h3>
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed">
@@ -1097,12 +1147,13 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 type="button"
                 onClick={() => void submitTrackProfiles()}
                 disabled={isLoading || parsedTrackHandles.valid.length === 0}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                aria-busy={activeAction === 'track' || tracked.syncingGithub}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 min-h-[44px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {activeAction === 'track' || tracked.syncingGithub ? (
-                  <Loader size={16} className="animate-spin" />
+                  <Loader size={16} className="animate-spin" aria-hidden="true" />
                 ) : (
-                  <UserPlus size={16} />
+                  <UserPlus size={16} aria-hidden="true" />
                 )}
                 {activeAction === 'track' || tracked.syncingGithub
                   ? 'Saving to Watchlist…'
@@ -1170,7 +1221,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                     }`}
                   >
                     <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl mb-3 text-indigo-400">
-                      <UploadCloud size={26} />
+                      <UploadCloud size={26} aria-hidden="true" />
                     </div>
                     <p className="text-sm font-semibold text-slate-200 mb-1">
                       Click to browse or drag and drop an audio file
@@ -1186,15 +1237,15 @@ const SubmitSpacePanel: React.FC<Props> = ({
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="p-2.5 bg-indigo-500/15 border border-indigo-500/25 rounded-xl text-indigo-400 flex-shrink-0">
-                          <FileAudio size={20} />
+                          <FileAudio size={20} aria-hidden="true" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-white truncate">{selectedFile.name}</p>
+                          <p title={selectedFile.name} className="text-sm font-semibold text-white truncate">{selectedFile.name}</p>
                           <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-400">
                             <span>{formatFileSize(selectedFile.size)}</span>
                             <span>•</span>
                             <span className="inline-flex items-center gap-1 text-indigo-300 font-mono">
-                              <Clock size={11} />
+                              <Clock size={11} aria-hidden="true" />
                               {probingDuration ? 'Reading duration…' : meta.durationFormatted || '00:00:00'}
                             </span>
                           </div>
@@ -1240,7 +1291,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 <div className="grid md:grid-cols-3 gap-4">
                   <div className="md:col-span-2 space-y-1.5">
                     <label htmlFor="local-title" className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-                      <FileText size={13} className="text-indigo-400" />
+                      <FileText size={13} className="text-indigo-400" aria-hidden="true" />
                       Episode Title <span className="text-rose-400">*</span>
                     </label>
                     <input
@@ -1253,13 +1304,13 @@ const SubmitSpacePanel: React.FC<Props> = ({
                       }}
                       placeholder="e.g. Late Night Debrief on Space Operations"
                       disabled={isLoading}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/30 transition-colors"
                     />
                   </div>
 
                   <div className="space-y-1.5">
                     <label htmlFor="local-date" className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-                      <Calendar size={13} className="text-indigo-400" />
+                      <Calendar size={13} className="text-indigo-400" aria-hidden="true" />
                       Recording Date <span className="text-rose-400">*</span>
                     </label>
                     <input
@@ -1271,7 +1322,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                         if (notice) setNotice(null);
                       }}
                       disabled={isLoading}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/30 transition-colors"
                     />
                   </div>
                 </div>
@@ -1279,7 +1330,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 {!cloudUser && (
                 <div className="space-y-2">
                   <label htmlFor="local-speakers" className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-                    <Users size={13} className="text-indigo-400" />
+                    <Users size={13} className="text-indigo-400" aria-hidden="true" />
                     Host / Speakers <span className="text-rose-400">*</span>
                   </label>
                   <input
@@ -1292,7 +1343,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                     }}
                     placeholder={__PUBLIC_BUILD__ ? 'e.g. Maya Lin, Marcus Vance, Elena Rostova' : 'e.g. Logan Black, Angela, Rick Doty'}
                     disabled={isLoading}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/30 transition-colors"
                   />
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <span className="text-[11px] text-slate-400 mr-1">Quick toggle:</span>
@@ -1333,14 +1384,14 @@ const SubmitSpacePanel: React.FC<Props> = ({
                     onChange={e => setMeta(prev => ({ ...prev, description: e.target.value }))}
                     placeholder="Add context, topics discussed, or show notes for the podcast RSS feed..."
                     disabled={isLoading}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors resize-y"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/30 transition-colors resize-y"
                   />
                 </div>
 
                 {!cloudUser && stagedPreview && (
                   <div className="p-3.5 bg-slate-950/90 border border-slate-800 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 text-slate-400">
-                      <Tag size={13} className="text-indigo-400 flex-shrink-0" />
+                      <Tag size={13} className="text-indigo-400 flex-shrink-0" aria-hidden="true" />
                       <span>Release Tag:</span>
                       <code className="text-indigo-300 font-mono bg-indigo-500/10 px-2 py-0.5 rounded">
                         {stagedPreview.releaseTag}
@@ -1359,7 +1410,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2 mb-1.5">
-                    <Sparkles size={16} className="text-indigo-400" />
+                    <Sparkles size={16} className="text-indigo-400" aria-hidden="true" />
                     <h3 className="text-sm font-semibold text-white">
                       {cloudUser ? 'Upload to SpacePipe Cloud' : 'Stage Release & Run Full Processing Pipeline'}
                     </h3>
@@ -1378,9 +1429,13 @@ const SubmitSpacePanel: React.FC<Props> = ({
               </div>
 
               {isLoading && uploadStepText && (
-                <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-950/80 border border-indigo-500/30 rounded-lg text-xs text-indigo-300">
-                  <Loader size={14} className="animate-spin flex-shrink-0 text-indigo-400" />
-                  <span>{uploadStepText}</span>
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-950/80 border border-indigo-500/30 rounded-lg text-xs text-indigo-300"
+                >
+                  <Loader size={14} className="animate-spin flex-shrink-0 text-indigo-400" aria-hidden="true" />
+                  <span className="min-w-0 break-words">{uploadStepText}</span>
                 </div>
               )}
 
@@ -1388,12 +1443,13 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 type="button"
                 onClick={() => void submitLocalUpload()}
                 disabled={isLoading || !selectedFile}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                aria-busy={activeAction === 'upload'}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 min-h-[44px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {activeAction === 'upload' ? (
-                  <Loader size={16} className="animate-spin" />
+                  <Loader size={16} className="animate-spin" aria-hidden="true" />
                 ) : (
-                  <UploadCloud size={16} />
+                  <UploadCloud size={16} aria-hidden="true" />
                 )}
                 {activeAction === 'upload'
                   ? (cloudUser ? 'Uploading to Cloud…' : 'Uploading & Dispatching Pipeline…')
@@ -1430,7 +1486,7 @@ const SubmitSpacePanel: React.FC<Props> = ({
                 ? <CheckCircle size={17} aria-hidden="true" className="text-emerald-400 flex-shrink-0 mt-0.5" />
                 : <AlertCircle size={17} aria-hidden="true" className={`${notice.kind === 'warning' ? 'text-amber-400' : 'text-rose-400'} flex-shrink-0 mt-0.5`} />}
               <div className="flex-1 min-w-0 space-y-2">
-                <p className={`text-sm ${textClass}`}>
+                <p className={`text-sm break-words ${textClass}`}>
                   {notice.message}
                 </p>
                 {showFailedList && (
