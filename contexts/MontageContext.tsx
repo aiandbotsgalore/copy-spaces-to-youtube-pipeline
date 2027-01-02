@@ -145,6 +145,21 @@ export const HARD_EXCLUDE_PHRASE = MONTAGE_EDITORIAL_CONFIG.hardExcludePhrase;
  */
 export const getCategoryEscalationWeight = (cat?: string): number => {
   const c = (cat || '').toLowerCase();
+  if (__PUBLIC_BUILD__) {
+    if (c.includes('climax') || c.includes('peak') || c.includes('debate') || c.includes('rant') || c.includes('takeaway') || c.includes('highlight')) {
+      return 60;
+    }
+    if (c.includes('quote') || c.includes('story') || c.includes('insight') || c.includes('exchange') || c.includes('key')) {
+      return 40;
+    }
+    if (c.includes('banter') || c.includes('humor') || c.includes('funny') || c.includes('clip')) {
+      return 30;
+    }
+    if (c.includes('context') || c.includes('setup') || c.includes('intro') || c.includes('history')) {
+      return 15;
+    }
+    return 25;
+  }
   if (c.includes('retaliation') || c.includes('scorched') || c.includes('threat') || c.includes('doxx') || c.includes('lawsuit')) {
     return 60;
   }

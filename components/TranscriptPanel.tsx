@@ -805,21 +805,23 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
       .slice(0, 5)
       .join(' ');
 
-    const lower = text.toLowerCase();
-    let cat: 'insult' | 'character' | 'abuse' | 'sexual' | 'criminal' | 'threat' | 'other' = 'character';
+    let cat: 'insult' | 'character' | 'abuse' | 'sexual' | 'criminal' | 'threat' | 'other' = __PUBLIC_BUILD__ ? 'other' : 'character';
     let sev = 7;
-    if (lower.includes('police') || lower.includes('cop') || lower.includes('ic3') || lower.includes('lawsuit') || lower.includes('court') || lower.includes('bankrupt')) {
-      cat = lower.includes('lawsuit') || lower.includes('bankrupt') ? 'threat' : 'criminal';
-      sev = 9;
-    } else if (lower.includes('predator') || lower.includes('porn') || lower.includes('deepfake') || lower.includes('nude') || lower.includes('minor')) {
-      cat = 'sexual';
-      sev = 10;
-    } else if (lower.includes('harem') || lower.includes('triangulat') || lower.includes('trauma') || lower.includes('manipulat')) {
-      cat = 'abuse';
-      sev = 8;
-    } else if (lower.includes('dox') || lower.includes('address') || lower.includes('phone') || lower.includes('front door')) {
-      cat = 'threat';
-      sev = 9;
+    if (!__PUBLIC_BUILD__) {
+      const lower = text.toLowerCase();
+      if (lower.includes('police') || lower.includes('cop') || lower.includes('ic3') || lower.includes('lawsuit') || lower.includes('court') || lower.includes('bankrupt')) {
+        cat = lower.includes('lawsuit') || lower.includes('bankrupt') ? 'threat' : 'criminal';
+        sev = 9;
+      } else if (lower.includes('predator') || lower.includes('porn') || lower.includes('deepfake') || lower.includes('nude') || lower.includes('minor')) {
+        cat = 'sexual';
+        sev = 10;
+      } else if (lower.includes('harem') || lower.includes('triangulat') || lower.includes('trauma') || lower.includes('manipulat')) {
+        cat = 'abuse';
+        sev = 8;
+      } else if (lower.includes('dox') || lower.includes('address') || lower.includes('phone') || lower.includes('front door')) {
+        cat = 'threat';
+        sev = 9;
+      }
     }
 
     const epDur = utterances[utterances.length - 1]?.endSec || 15939;
@@ -4785,7 +4787,6 @@ const TranscriptPanel: React.FC<Props> = ({ config, initialReleaseId, initialSta
                   selectedCategory={selectedCategory}
                   setSelectedCategory={setSelectedCategory}
                   selectedSpeakerEpisodeCount={selectedSpeakerEpisodeCount}
-                  angelaEpisodeCount={angelaEpisodeCount}
                   speakerZipLoading={speakerZipLoading}
                   audioZipLoading={audioZipLoading}
                   handleDownloadSpeakerZip={handleDownloadSpeakerZip}

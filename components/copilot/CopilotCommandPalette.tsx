@@ -307,7 +307,7 @@ export const CopilotCommandPalette: React.FC = () => {
       {
         id: 'nav_transcripts',
         title: 'Transcripts & Diarization',
-        subtitle: demoMode
+        subtitle: (__PUBLIC_BUILD__ || demoMode)
           ? 'Search speaker-labeled transcripts with synchronized audio playback'
           : 'Diarized speaker turns with synchronized waveform audio playback',
         category: 'Navigation',
@@ -318,7 +318,7 @@ export const CopilotCommandPalette: React.FC = () => {
       {
         id: 'nav_clips',
         title: 'Best Clips Catalog',
-        subtitle: demoMode
+        subtitle: (__PUBLIC_BUILD__ || demoMode)
           ? 'Extracted highlight clips, standout quotes, and audio previews'
           : 'Extracted viral soundbites, quotes, and severity ratings',
         category: 'Navigation',
@@ -353,10 +353,10 @@ export const CopilotCommandPalette: React.FC = () => {
       {
         id: 'nav_live_queue',
         title: 'Live Ingest Queue',
-        subtitle: demoMode
+        subtitle: (__PUBLIC_BUILD__ || demoMode)
           ? 'Track Spaces queued for download and transcription'
           : 'Spaces pending download and transcription by GitHub Actions runner',
-        category: demoMode ? 'Navigation' : 'Pipeline',
+        category: (__PUBLIC_BUILD__ || demoMode) ? 'Navigation' : 'Pipeline',
         icon: <Radio size={15} className="text-emerald-400" />,
         onSelect: () => navigateTo('live-queue'),
         keywords: ['queue', 'batch', 'priority', 'ingest', 'live'],

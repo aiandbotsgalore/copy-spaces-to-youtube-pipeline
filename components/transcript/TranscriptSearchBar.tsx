@@ -63,7 +63,6 @@ export interface TranscriptSearchBarProps {
   selectedCategory: string;
   setSelectedCategory: (cat: string) => void;
   selectedSpeakerEpisodeCount: number;
-  angelaEpisodeCount: number;
   speakerZipLoading: boolean;
   audioZipLoading: boolean;
   handleDownloadSpeakerZip: (speaker: string) => void;
@@ -77,6 +76,18 @@ export interface TranscriptSearchBarProps {
 }
 
 function getThemeIcon(categoryId: string) {
+  if (__PUBLIC_BUILD__) {
+    switch (categoryId) {
+      case 'ARCHITECTURE':
+        return <SlidersHorizontal size={12} />;
+      case 'AI_AUDIO':
+        return <Headphones size={12} />;
+      case 'CREATOR_OPS':
+        return <Radio size={12} />;
+      default:
+        return <ListFilter size={12} />;
+    }
+  }
   switch (categoryId) {
     case 'DOXXING':
       return <Crosshair size={12} />;
